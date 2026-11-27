@@ -1,9 +1,9 @@
 [versions]
 # 与旧工程 android/ 保持同一版本线（已在本机验证可解析）
-agp = "9.4.1"
-kotlin = "2.4.20"
-compose-multiplatform = "1.12.0"
-ksp = "2.3.12"
+agp = "9.5.3"
+kotlin = "2.4.21"
+compose-multiplatform = "1.12.2"
+ksp = "2.3.14"
 # P2a Hilt→Koin：BOM 统一版本（AC3），各工件不散装版本号
 koin-bom = "4.2.2"
 # SDK 与工具链单源（各模块 android{} 统一引用，升降级只改此处）
@@ -13,34 +13,34 @@ minSdkApp = "29"
 targetSdk = "36"
 jvmTarget = "17"
 
-androidxCore = "1.19.0"
+androidxCore = "1.19.1"
 composeBom = "2026.09.00"
 activityCompose = "1.13.0"
 # CMP Navigation 已切 miuix-nav，版本号删除
-lifecycle = "2.11.0"
+lifecycle = "2.11.1"
 media3 = "1.11.1"
-okhttp = "5.5.0"
-# P2c Ktor-client（CIO）：升 3.6.0 最新稳定
-# （mavenCentral 200 验证：client-core/cio/mock 全构件存在；POM 实测传递 coroutines 1.11.0 与本项目一致）
-ktor = "3.6.0"
-# Ktor 3.6.0 官方传递版本（ktor-io-jvm 3.6.0 POM 实测）：kotlinx.io.IOException 供给
-kotlinxIo = "0.9.1"
+okhttp = "5.5.1"
+# P2c Ktor-client（CIO）：升 3.6.2 最新稳定
+# （mavenCentral 200 验证：client-core/cio/mock 全构件存在；POM 实测传递 coroutines 1.11.0、kotlinx-io 0.9.3）
+ktor = "3.6.2"
+# Ktor 3.6.2 官方传递版本（ktor-io-jvm 3.6.2 POM 实测）：kotlinx.io.IOException 供给
+kotlinxIo = "0.9.3"
 coil = "3.6.3"
 room = "2.8.5"
 sqlite = "2.7.1"
 okio = "3.18.2"
-datastore = "1.2.1"
+datastore = "1.3.0"
 coroutines = "1.11.0"
 junit = "4.13.2"
 jaudiotagger = "3.0.1"
 vlcj = "4.12.1"
-workManager = "2.11.2"
-robolectric = "4.17"
+workManager = "2.12.0"
+robolectric = "4.18.1"
 androidxTestCore = "1.7.0"
 # M3 刮削引擎：DataStore JSON snapshot 序列化
-kotlinxSerialization = "1.11.0"
-# 洛雪自定义音源：QuickJS 绑定（KMP android+jvm；1.0.15 最新稳定，与本项目 Kotlin 2.4.x 线兼容）
-quickjs = "1.0.15"
+kotlinxSerialization = "1.13.0"
+# 洛雪自定义音源：QuickJS 绑定（KMP android+jvm；1.0.18 最新稳定，与本项目 Kotlin 2.4.x 线兼容）
+quickjs = "1.0.18"
 tablerIcons = "2.2.1"
 jna = "5.19.1"
 # miuix（小米 HyperOS 风格 CMP 组件库）：0.9.4 正式版
@@ -96,13 +96,13 @@ media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasourc
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
 
-# P2c Ktor-client（AC4：版本经 BOM 统一，无散装版本；现升 3.6.0 最新稳定）
+# P2c Ktor-client（AC4：版本经 BOM 统一，无散装版本；现升 3.6.2 最新稳定）
 ktor-bom = { module = "io.ktor:ktor-bom", version.ref = "ktor" }
-# U11：KMP sourceSets 不支持 platform(BOM)，core:webdav commonMain 直连 3.6.0（与 BOM 同线）
+# U11：KMP sourceSets 不支持 platform(BOM)，core:webdav commonMain 直连 3.6.2（与 BOM 同线）
 ktor-client-core = { group = "io.ktor", name = "ktor-client-core", version.ref = "ktor" }
 ktor-client-cio = { group = "io.ktor", name = "ktor-client-cio", version.ref = "ktor" }
 ktor-client-mock = { group = "io.ktor", name = "ktor-client-mock", version.ref = "ktor" }
-# Ktor 3.6.0 官方传递版本（POM 实测 ktor-io-jvm 3.6.0）：kotlinx.io.IOException 供给
+# Ktor 3.6.2 官方传递版本（POM 实测 ktor-io-jvm 3.6.2）：kotlinx.io.IOException 供给
 kotlinx-io-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-io-core", version.ref = "kotlinxIo" }
 
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
