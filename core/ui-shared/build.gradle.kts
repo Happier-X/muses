@@ -2,9 +2,9 @@
 // 形态参考 :core:common（android.kmp.library，双 target），但只做界面：
 //   - commonMain：Salt 纯组件 + 主题 + 平台接口（零安卓 import）
 //   - androidMain：安卓实现（边衬/模糊/Toast 真实现）
-//   - jvmMain：桌面占位实现（U2 完善真实现，供 composeApp/desktop 消费）
+//   - jvmMain：桌面占位实现（供 :desktop 与 Android 共享界面消费）
 // 约束：不动 :core:ui / feature:* / app 现有代码；不升级版本线。
-// Compose Multiplatform 插件与 composeApp 同版本（1.12.0-rc01）。
+// Compose Multiplatform 插件与全仓同一版本线。
 plugins {
     alias(libs.plugins.android.kmp.library)
     alias(libs.plugins.kotlin.multiplatform)

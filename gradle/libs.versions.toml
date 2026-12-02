@@ -33,14 +33,14 @@ datastore = "1.3.0"
 coroutines = "1.11.0"
 junit = "4.13.2"
 jaudiotagger = "3.0.1"
-vlcj = "4.12.1"
 workManager = "2.12.0"
 robolectric = "4.18.1"
 androidxTestCore = "1.7.0"
 # M3 刮削引擎：DataStore JSON snapshot 序列化
 kotlinxSerialization = "1.13.0"
-# 洛雪自定义音源：QuickJS 绑定（KMP android+jvm；1.0.18 最新稳定，与本项目 Kotlin 2.4.x 线兼容）
-quickjs = "1.0.18"
+# 洛雪自定义音源：QuickJS 绑定（KMP android+jvm；1.1.0 最新稳定，Kotlin 2.4.21 + coroutines 1.11.0 构建，同版本线）
+# 1.1.0 破坏性变更仅在 ModuleLoader（import attributes、重载清理），本项目不直接使用 ModuleLoader
+quickjs = "1.1.0"
 tablerIcons = "2.2.1"
 jna = "5.19.1"
 # miuix（小米 HyperOS 风格 CMP 组件库）：0.9.4 正式版
@@ -157,7 +157,6 @@ jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
 
 # P3-S2 桌面解码：VLCJ 只进 :desktop 纯 JVM 模块，禁止进 :core:common（GPL 系见任务 spike.md §2，D1 已接受）
-vlcj = { group = "uk.co.caprica", name = "vlcj", version.ref = "vlcj" }
 
 # 依赖组：6 个 feature 的 KMP 注入对（core + compose-viewmodel）只收敛一处
 [bundles]

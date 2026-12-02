@@ -13,8 +13,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicReference
 
-/** 将带认证的 WebDAV 音频按请求转发给 VLC，使未缓存歌曲无需等待整曲下载。 */
-internal class DesktopWebDavStreamProxy(private val cache: DesktopWebDavAudioCache) {
+/** 将带认证的 WebDAV 音频转发给播放进程，使未缓存歌曲无需等待整曲下载。 */
+class DesktopWebDavStreamProxy(private val cache: DesktopWebDavAudioCache) {
     private data class Stream(val token: String, val url: String, val authorization: String)
 
     private val active = AtomicReference<Stream?>(null)

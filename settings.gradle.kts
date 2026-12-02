@@ -50,8 +50,8 @@ include(":feature:sources")
 // U22：应用壳（MusesApp/TabsLayout/MainViewModel/SettingsScreen 双端共享，CMP Navigation）
 include(":feature:shell")
 
-// P3-S2：桌面播放端口纯 JVM 模块（VLCJ 只进本模块；composeApp 三屏/S4 打包另起任务）
+// Windows 曲库、凭据和 WebDAV 支持。
 include(":desktop")
 
-// P3-S3：composeApp(desktop) Compose Multiplatform UI 壳
-include(":composeApp")
+// Windows 端改为 NSH：Compose 桌面 UI 已删除，只留无界面的引擎进程（本地 RPC 供 NSH 调用）
+include(":engine-host")

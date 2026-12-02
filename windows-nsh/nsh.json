@@ -1,0 +1,25 @@
+{
+  "name": "Muses",
+  "id": "com.muses.player",
+  "version": "0.0.0",
+  "build": 1,
+  "nsh": ">=0.7",
+  "capabilities": {
+    "network": {
+      "hosts": ["127.0.0.1", "localhost"]
+    }
+  },
+  "dependencies": {
+    "engine-supervisor": {
+      "path": "ext/engine-supervisor"
+    }
+  },
+  "tailwind": {
+    "colors": {
+      "brand": {
+        "500": "#4c8dff",
+        "600": "#3d78e0"
+      }
+    }
+  }
+}

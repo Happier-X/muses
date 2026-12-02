@@ -2,7 +2,7 @@
 // U14 全量上收：五个 VM（Scrape/Review/EditMeta/QueueAccess + ReviewQueueTracker）与
 // 三屏（ScrapeScreen/ScrapeReviewScreen/EditMetaSheet）进 commonMain——依赖面全为
 // :core:common KMP 产物（W1-W3 刮削引擎 + Salt 组件 + Coil3），零平台差异。
-// 桌面复用共享刮削体验（原 composeApp 手搓装配层删除）；Koin 装配
+// 桌面复用共享刮削体验（引擎与界面分家后仍由 Koin 装配）；Koin 装配
 // scrapeFeatureModule 双端共用（SavedStateHandle 桌面端由宿主模块显式供给）。
 // 形态同 :feature:library（android.kmp.library，不升级版本线）。
 plugins {
