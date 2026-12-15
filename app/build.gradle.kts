@@ -7,6 +7,17 @@ plugins {
 
 android {
     namespace = "com.muses.player"
+    if (providers.gradleProperty("musesMyGo").orNull == "true") {
+        val generated = layout.buildDirectory.dir("mygo").get().asFile
+        val bridge = rootProject.file("mygo-client/android")
+        check(generated.resolve("jniLibs/arm64-v8a/libmygoapp.so").isFile &&
+            generated.resolve("host/MyGoActivity.kt").isFile) { "请先运行 mygo-client/android.ps1" }
+        sourceSets.getByName("debug") {
+            kotlin.srcDirs(bridge.resolve("src"), generated.resolve("host"))
+            manifest.srcFile(bridge.resolve("AndroidManifest.xml"))
+            jniLibs.srcDir(generated.resolve("jniLibs"))
+        }
+    }
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
@@ -64,6 +75,10 @@ android {
 // AGP 9 内置 Kotlin 支持：jvmTarget 默认取 android.compileOptions.targetCompatibility
 
 dependencies {
+    if (providers.gradleProperty("musesMyGo").orNull == "true") {
+        debugImplementation("androidx.webkit:webkit:1.14.0")
+        debugImplementation("com.google.android.material:material:1.13.0")
+    }
     // 模块依赖：app 聚合全部 core/feature
     implementation(project(":core:common"))
     implementation(project(":feature:scrape"))

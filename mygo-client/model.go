@@ -1,0 +1,59 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+type song struct {
+	ID, Title, Artist, Album string
+	DurationMs               int64
+}
+
+type library struct{ Songs []song }
+
+type state struct {
+	SongID                 string
+	Song                   *song
+	IsPlaying              bool
+	PositionMs, DurationMs int64
+	PlaybackError          string
+}
+
+func filter(songs []song, q string) []song {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return songs
+	}
+	var result []song
+	for _, s := range songs {
+		if strings.Contains(strings.ToLower(s.Title), q) || strings.Contains(strings.ToLower(s.Artist), q) || strings.Contains(strings.ToLower(s.Album), q) {
+			result = append(result, s)
+		}
+	}
+	return result
+}
+
+func clock(ms int64) string {
+	sec := max(0, ms) / 1000
+	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
+}
+
+func (s song) label() string {
+	title := s.Title
+	if title == "" {
+		title = s.ID
+	}
+	if s.Artist != "" {
+		title += " · " + s.Artist
+	}
+	return title
+}
+
+type command struct {
+	path string
+	body any
+}
+
+func play(id string) command        { return command{"/player/play", map[string]string{"songId": id}} }
+func control(action string) command { return command{"/player/" + action, struct{}{}} }
