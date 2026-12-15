@@ -1,0 +1,93 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestCoverBytes(t *testing.T) {
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 8, 5))); err != nil {
+		t.Fatal(err)
+	}
+	e, err := handshake([]byte(`{"port":47821,"token":""}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data.Bytes()))}, nil
+	})}
+	var raw []byte
+	if err := e.request(context.Background(), client, mediaPath("/cover", "a"), nil, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw, data.Bytes()) {
+		t.Fatal("封面字节不匹配")
+	}
+}
+
+func TestDetailRoundTrip(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("LOCALAPPDATA", base)
+	dir := filepath.Join(base, "Muses")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "engine.json"), []byte(`{"port":2345,"token":"test"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const id = "歌 +&/1"
+	old := local
+	defer func() { local = old }()
+	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.Host != "127.0.0.1:2345" || r.Header.Get("Authorization") != "Bearer test" || r.URL.Query().Get("songId") != id || len(r.URL.Query()) != 1 {
+			return nil, fmt.Errorf("曲目请求不匹配")
+		}
+		status, raw := 200, `{"text":"[00:01]第一句","format":"lrc"}`
+		switch r.URL.Path {
+		case "/cover":
+			status, raw = 404, "no cover"
+		case "/lyrics":
+		default:
+			return nil, fmt.Errorf("未知路径")
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(raw))}, nil
+	})}
+	songA := song{ID: id, Title: "春雨", Artist: "歌手", Album: "专辑"}
+	v := screen{player: ui.NewSignal(state{SongID: id, Song: &songA, PositionMs: 1000, DurationMs: 80000}), songs: ui.NewSignal(&library{Songs: []song{songA, {ID: "b", Title: "冬雪"}}}), busy: ui.NewSignal(false), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal("")}
+	tt := ui.NewTester(v.content, 320, 540)
+	defer tt.Close()
+	click := func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatalf("%v %q", err, tt.Texts())
+		}
+		for range 20 {
+			tt.Frame()
+		}
+	}
+	click("搜索歌曲、歌手或专辑")
+	tt.Type("春")
+	waitText(t, tt, "1 首")
+	click("播放详情")
+	waitText(t, tt, "第一句")
+	waitText(t, tt, "无封面")
+	for _, s := range []string{"返回曲库", "春雨", "歌手", "专辑", "上一首", "继续", "下一首"} {
+		if _, ok := tt.Find(s); !ok {
+			t.Errorf("窄屏缺失 %q %q", s, tt.Texts())
+		}
+	}
+	click("返回曲库")
+	waitText(t, tt, "1 首")
+}

@@ -107,6 +107,10 @@ func view() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	go v.run(ctx)
+	v.content()
+}
+
+func (v *screen) content() {
 	query := ui.NewSignal("")
 	results := ui.NewMemoFunc(func() []song {
 		if data := v.songs.Get(); data != nil {
@@ -119,35 +123,57 @@ func view() {
 	row := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(14), s.Gap(10)).Children(func() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
-		ui.Row().Style(row).Children(func() {
-			ui.Text("曲库").Style(s.FontSize(23), s.FontWeight(s.Bold))
-			ui.Text(func() string {
-				if v.songs.Get() == nil {
-					if v.busy.Get() {
-						return "正在加载…"
-					}
-					return "未加载"
+		router := ui.NewRouter("/")
+		router.View(func(route *ui.Route) {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
+				if route.Match("/player") {
+					v.detail(router)
+					return
 				}
-				return fmt.Sprintf("%d 首", len(results.Get()))
-			}).Style(line)
-			ui.Button("刷新").Disabled(v.busy.Get).OnClick(func() { v.send(command{path: "/library/songs"}) })
-		})
-		ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill))
-		ui.Dynamic(func() {
-			if err := v.libraryError.Get(); err != "" {
-				ui.Text(err).Style(s.MaxLines(2))
-			}
-		})
-		ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
-			ui.Row().Style(row, s.Height(60)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
-					ui.Text(t.label()).Style(s.SingleLine(true), s.FontWeight(s.Bold))
-					ui.Text(t.Album).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+				ui.Row().Style(row).Children(func() {
+					ui.Text("曲库").Style(s.FontSize(23), s.FontWeight(s.Bold))
+					ui.Text(func() string {
+						if v.songs.Get() == nil {
+							if v.busy.Get() {
+								return "正在加载…"
+							}
+							return "未加载"
+						}
+						return fmt.Sprintf("%d 首", len(results.Get()))
+					}).Style(line)
+					ui.Button("刷新").Disabled(v.busy.Get).OnClick(func() { v.send(command{path: "/library/songs"}) })
 				})
-				ui.Text(clock(t.DurationMs))
-				ui.Button("播放").Disabled(v.busy.Get).OnClick(func() { v.send(play(t.ID)) })
+				ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill))
+				ui.Dynamic(func() {
+					if err := v.libraryError.Get(); err != "" {
+						ui.Text(err).Style(s.MaxLines(2))
+					}
+				})
+				ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
+					ui.Row().Style(row, s.Height(60)).Children(func() {
+						ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
+							ui.Text(t.label()).Style(s.SingleLine(true), s.FontWeight(s.Bold))
+							ui.Text(t.Album).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+						})
+						ui.Text(clock(t.DurationMs))
+						ui.Button("播放").Disabled(v.busy.Get).OnClick(func() { v.send(play(t.ID)) })
+					})
+				}).RowHeight(60).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
+				ui.Row().Style(row).Children(func() {
+					ui.Text(func() string {
+						p := v.player.Get()
+						if p.Song != nil {
+							return p.Song.label()
+						}
+						if p.SongID != "" {
+							return p.SongID
+						}
+						return "未选曲"
+					}).Style(line, s.FontWeight(s.Bold))
+					ui.Button("播放详情").Disabled(func() bool { return v.player.Get().SongID == "" }).OnClick(func() { router.Push("/player") })
+				})
 			})
-		}).RowHeight(60).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
+		}).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
 		ui.Dynamic(func() {
 			for _, msg := range []string{v.playerError.Get(), v.commandError.Get(), v.player.Get().PlaybackError} {
 				if msg != "" {
@@ -156,16 +182,13 @@ func view() {
 				}
 			}
 		})
-		ui.Text(func() string {
+		ui.ProgressBar(func() float64 {
 			p := v.player.Get()
-			if p.Song != nil {
-				return p.Song.label()
+			if p.DurationMs <= 0 {
+				return 0
 			}
-			if p.SongID != "" {
-				return p.SongID
-			}
-			return "未选曲"
-		}).Style(s.SingleLine(true), s.FontWeight(s.Bold))
+			return min(1, max(0, float64(p.PositionMs)/float64(p.DurationMs)))
+		}).Style(s.Width(s.Fill))
 		ui.Text(func() string {
 			p := v.player.Get()
 			if v.playerError.Get() != "" {

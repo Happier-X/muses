@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +31,14 @@ func handshake(data []byte) (endpoint, error) {
 var local = &http.Client{
 	Transport:     &http.Transport{},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func mediaPath(path, id string) string {
+	return path + "?songId=" + url.QueryEscape(id)
+}
+
+func media(ctx context.Context, path, id string, out any) error {
+	return call(ctx, mediaPath(path, id), nil, out)
 }
 
 func call(ctx context.Context, path string, body any, out any) error {
@@ -75,6 +85,21 @@ func (e endpoint) request(ctx context.Context, c *http.Client, path string, body
 		return err
 	}
 	defer res.Body.Close()
+	if dst, ok := out.(*[]byte); ok {
+		if res.StatusCode == http.StatusNotFound {
+			*dst = nil
+			return nil
+		}
+		if res.StatusCode == http.StatusOK {
+			const limit = 16 << 20
+			data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+			if len(data) > limit {
+				return errors.New("封面超过 16 MiB")
+			}
+			*dst = data
+			return err
+		}
+	}
 	dec := json.NewDecoder(res.Body)
 	if res.StatusCode != 200 {
 		var detail struct{ Error string }

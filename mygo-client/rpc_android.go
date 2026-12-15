@@ -2,8 +2,13 @@ package main
 
 import (
 	"context"
+
 	"github.com/egoist/mygo"
 )
+
+func media(ctx context.Context, path, id string, out any) error {
+	return call(ctx, path, map[string]string{"songId": id}, out)
+}
 
 func call(ctx context.Context, path string, body, out any) error {
 	if body == nil {

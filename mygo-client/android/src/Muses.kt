@@ -2,13 +2,18 @@ package dev.mygo
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.util.Base64
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.model.Song
 import com.muses.player.core.playback.PlaybackPort
+import com.muses.player.feature.player.backdrop.decodeCoverPixels
+import com.muses.player.feature.player.lyric.LyricsParser
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,11 +40,49 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val player: PlaybackPort by inject()
     private var songs = emptyList<Song>()
 
+    private suspend fun cover(uri: String?): String {
+        val image = uri?.let { decodeCoverPixels(it) } ?: return ""
+        val bitmap = Bitmap.createBitmap(image.pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
+        try {
+            val bytes = ByteArrayOutputStream()
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
+            return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
         val host = PluginHost.activity as? MyGoActivity
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/lyrics" || method == "/cover") {
+                    val id = args.getString("songId")
+                    val artwork = player.artworkUri.value.takeIf { player.currentSongId.value == id }
+                    val result = withContext(Dispatchers.IO) {
+                        val song = dao.getById(id)
+                        if (method == "/cover") {
+                            cover(song?.coverUri ?: artwork)
+                        } else {
+                            val raw = song?.lyrics
+                            val lines = if (song?.lyricsFormat in listOf("ttml", "qrc", "yrc")) {
+                                LyricsParser.parseDocument(raw)?.lines
+                            } else null
+                            if (lines.isNullOrEmpty()) {
+                                JSONObject().put("text", raw).put("format", song?.lyricsFormat)
+                            } else {
+                                val rows = JSONArray()
+                                for (line in lines) {
+                                    rows.put(JSONObject().put("ms", line.timeMs).put("text", line.text))
+                                }
+                                JSONObject().put("lines", rows)
+                            }
+                        }
+                    }
+                    reply.success(result)
+                    return@launch
+                }
                 if (method == "/player/state" &&
                     !host.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     return@launch reply.failure(PluginFailure("Inactive", "等待返回前台"))
@@ -77,6 +120,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 val meta = player.currentMeta.value
                 val track = id?.let {
                     JSONObject().put("id", it).put("title", meta?.title).put("artist", meta?.artist)
+                        .put("album", meta?.album)
                 }
                 reply.success(JSONObject().put("songId", id).put("song", track)
                     .put("isPlaying", player.isPlaying.value)
