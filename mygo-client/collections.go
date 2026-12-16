@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -45,6 +47,70 @@ func (c collection) label() string {
 
 type collectionSelection struct {
 	field, id, title string
+}
+
+func (scope collectionSelection) playArgs(id string) map[string]string {
+	args := map[string]string{"songId": id}
+	if scope.id != "" {
+		args[scope.field] = scope.id
+	}
+	return args
+}
+
+func (v *screen) shuffleSongsButton(songs func() []song, count func() string, searching func() bool, scope collectionSelection) {
+	ui.Button("").Label(func() string { return "随机播放全部歌曲，" + count() }).Style(flatControl(), s.FontSize(16)).Disabled(func() bool {
+		return searching() || v.busy.Get() || len(songs()) == 0
+	}).OnClick(func() {
+		if tracks := songs(); !searching() && len(tracks) > 0 {
+			first := tracks[rand.IntN(len(tracks))]
+			args := scope.playArgs(first.ID)
+			args["shuffle"] = "true"
+			v.send(command{"/player/play", args})
+		}
+	}).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.DynamicOn(searching, func(active bool) {
+				if !active {
+					ui.Icon(shuffleIcon).Style(s.FontSize(16))
+				}
+			})
+			ui.Text(count).Style(s.SingleLine(true))
+		})
+	})
+}
+
+func (v *screen) librarySongsList(results func() []song, scope collectionSelection) {
+	ui.Box().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
+		list := ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
+			v.librarySongRow(t, command{"/player/play", scope.playArgs(t.ID)})
+		}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12))
+		scroll := ui.NewScrollState()
+		list.TrackScroll(scroll)
+		viewport := list.Size()
+		currentID := ui.NewMemo(func() string { return v.player.Get().SongID })
+		currentIndex := ui.NewMemo(func() int {
+			id := currentID.Get()
+			return slices.IndexFunc(results(), func(track song) bool { return track.ID == id })
+		})
+		ui.DynamicOn(func() bool {
+			index, height := currentIndex.Get(), viewport.Get().Height
+			if index < 0 || height <= 0 || scroll.Scrolling() {
+				return false
+			}
+			start := float32(index * songRowHeight)
+			top := scroll.Y()
+			return start+songRowHeight <= top || start >= top+height
+		}, func(visible bool) {
+			if visible {
+				ui.Button("跳转到当前播放").Style(flatControl(), s.Position(s.Absolute), s.Right(16), s.Bottom(10),
+					s.Background(s.Palette.Surface), s.Radius(22), s.Height(44), dockShadow).OnClick(func() {
+					if index := currentIndex.Get(); index >= 0 {
+						list.ScrollTo(index, s.Center, ui.Smooth)
+					}
+				})
+			}
+		})
+	})
 }
 
 func libraryHeader(router *ui.Router, category string) {
@@ -111,32 +177,39 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 }
 
 func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collectionSelection]) {
+	refresh := ui.NewSignal(0)
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Button("返回列表").Style(flatControl()).OnClick(router.Back)
 		ui.Text(func() string { return selected.Get().title }).Style(s.Grow(1), s.Width(0), s.FontSize(18), s.SingleLine(true), s.FontWeight(s.Semibold))
+		ui.Button("刷新").Style(flatControl()).OnClick(func() { refresh.Set(refresh.Get() + 1) })
 	})
-	ui.DynamicOn(func() collectionSelection {
+	type collectionLoad struct {
+		scope    collectionSelection
+		revision int
+	}
+	ui.DynamicOn(func() collectionLoad {
 		if router.Path() != "/collection" {
-			return collectionSelection{}
+			return collectionLoad{}
 		}
-		return selected.Get()
-	}, func(selection collectionSelection) {
-		if selection.id == "" {
+		return collectionLoad{scope: selected.Get(), revision: refresh.Get()}
+	}, func(load collectionLoad) {
+		if load.scope.id == "" {
 			return
 		}
-		loadPart(selection.id, func(ctx context.Context, id string) (library, error) {
+		loadExplorePart(load, func(ctx context.Context, request collectionLoad) (library, error) {
 			var data library
-			err := collectionSongs(ctx, selection.field, id, &data)
+			err := collectionSongs(ctx, request.scope.field, request.scope.id, &data)
 			return data, err
 		}, func(data library) {
 			if len(data.Songs) == 0 {
 				ui.Text("暂无曲目")
 				return
 			}
-			ui.List(data.Songs, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
-				action := command{"/player/play", map[string]string{"songId": t.ID, selection.field: selection.id}}
-				v.librarySongRow(t, action)
-			}).RowHeight(songRowHeight).Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12))
+			songs := func() []song { return data.Songs }
+			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
+				v.shuffleSongsButton(songs, func() string { return fmt.Sprintf("%d 首", len(data.Songs)) }, func() bool { return false }, load.scope)
+			})
+			v.librarySongsList(songs, load.scope)
 		})
 	})
 }

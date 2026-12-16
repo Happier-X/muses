@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -334,24 +333,7 @@ func (v *screen) libraryShell() {
 						}
 						return fmt.Sprintf("%d 首", len(results.Get()))
 					}
-					ui.Button("").Label(func() string { return "随机播放曲库全部歌曲，" + count() }).Style(flatControl(), s.FontSize(16)).Disabled(func() bool {
-						library := v.songs.Get()
-						return searching() || v.busy.Get() || library == nil || len(library.Songs) == 0
-					}).OnClick(func() {
-						if library := v.songs.Get(); library != nil && len(library.Songs) > 0 {
-							first := library.Songs[rand.IntN(len(library.Songs))]
-							v.send(command{"/player/play", map[string]string{"songId": first.ID, "shuffle": "true"}})
-						}
-					}).Children(func() {
-						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-							ui.DynamicOn(searching, func(active bool) {
-								if !active {
-									ui.Icon(shuffleIcon).Style(s.FontSize(16))
-								}
-							})
-							ui.Text(count).Style(s.SingleLine(true))
-						})
-					})
+					v.shuffleSongsButton(results.Get, count, searching, collectionSelection{})
 					ui.Box().Style(s.Grow(1), s.Width(0))
 					ui.Button("刷新").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { v.send(command{path: "/library/songs"}) })
 					ui.Button("音源").Style(flatControl()).OnClick(func() { router.Push("/sources") })
@@ -367,37 +349,7 @@ func (v *screen) libraryShell() {
 						ui.Text(err).Style(s.MaxLines(2))
 					}
 				})
-				ui.Box().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
-					list := ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
-						v.librarySongRow(t, play(t.ID))
-					}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12))
-					scroll := ui.NewScrollState()
-					list.TrackScroll(scroll)
-					viewport := list.Size()
-					currentID := ui.NewMemo(func() string { return v.player.Get().SongID })
-					currentIndex := ui.NewMemo(func() int {
-						id := currentID.Get()
-						return slices.IndexFunc(results.Get(), func(track song) bool { return track.ID == id })
-					})
-					ui.DynamicOn(func() bool {
-						index, height := currentIndex.Get(), viewport.Get().Height
-						if index < 0 || height <= 0 || scroll.Scrolling() {
-							return false
-						}
-						start := float32(index * songRowHeight)
-						top := scroll.Y()
-						return start+songRowHeight <= top || start >= top+height
-					}, func(visible bool) {
-						if visible {
-							ui.Button("跳转到当前播放").Style(flatControl(), s.Position(s.Absolute), s.Right(16), s.Bottom(10),
-								s.Background(s.Palette.Surface), s.Radius(22), s.Height(44), dockShadow).OnClick(func() {
-								if index := currentIndex.Get(); index >= 0 {
-									list.ScrollTo(index, s.Center, ui.Smooth)
-								}
-							})
-						}
-					})
-				})
+				v.librarySongsList(results.Get, collectionSelection{})
 			})
 		}).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
 		ui.Dynamic(func() {
