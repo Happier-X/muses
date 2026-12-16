@@ -186,6 +186,14 @@ func (v *screen) libraryShell() {
 					v.historyScreen(router)
 					return
 				}
+				if route.Match("/mine") {
+					mineScreen(router)
+					return
+				}
+				if route.Match("/favorites") {
+					v.favoritesScreen(router)
+					return
+				}
 				libraryHeader(router, "歌曲")
 				ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
 					ui.Text(func() string {

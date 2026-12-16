@@ -3,6 +3,8 @@ package com.muses.player.engine
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.RecentPlaysRepository
+import com.muses.player.core.data.repository.FavoriteSongsStore
+import com.muses.player.core.data.repository.RoomSongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJson
 import com.muses.player.desktop.di.DesktopContainer
@@ -13,6 +15,10 @@ import com.muses.player.core.model.online.OnlineTrackResolver
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.desktop.playback.DesktopWebDavStreamProxy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -28,6 +34,10 @@ import kotlinx.serialization.json.putJsonObject
 class MusicEngine(private val online: OnlineTrackResolver) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
     private val history by lazy { RecentPlaysRepository(DesktopContainer.settingsStore) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val favorites by lazy {
+        FavoriteSongsStore(DesktopContainer.settingsStore, RoomSongRepository(songDao, albumDao, artistDao), scope)
+    }
 
     private val songDao get() = DesktopContainer.database().songDao()
     private val albumDao get() = DesktopContainer.database().albumDao()
@@ -111,6 +121,7 @@ class MusicEngine(private val online: OnlineTrackResolver) {
 
     suspend fun cover(songId: String): ByteArray? {
         val cover = songDao.getById(songId)?.coverUri
+            ?: favorites.state.value.savedOnlineSong(songId)?.coverUri
             ?: history.load().firstOrNull { it.songId == songId }?.coverUri
             ?: return null
         val file = java.io.File(cover)
@@ -148,7 +159,11 @@ class MusicEngine(private val online: OnlineTrackResolver) {
     }
 
     suspend fun playbackQueue(songId: String, albumId: String?, artistId: String?, scope: String?): JsonObject {
-        val queue = if (scope == "history") historyQueue() else librarySongs(albumId, artistId).map { it.id }
+        val queue = when (scope) {
+            "history" -> historyQueue()
+            "favorites" -> favorites.snapshot().playableSongs.map { it.id }
+            else -> librarySongs(albumId, artistId).map { it.id }
+        }
         require(songId in queue) { "歌曲已不在当前列表" }
         return buildJsonObject {
             put("id", songId)
@@ -160,8 +175,24 @@ class MusicEngine(private val online: OnlineTrackResolver) {
 
     private suspend fun playbackSong(songId: String): Song =
         songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
+            ?: favorites.snapshot().savedOnlineSong(songId)
             ?: history.load().firstOrNull { it.songId == songId }?.onlineSong()
             ?: error("曲目不存在")
+
+    suspend fun favoritesList(): JsonObject {
+        val songs = favorites.snapshot().playableSongs
+        return buildJsonObject { putJsonArray("songs") { songs.forEach { add(it.toJson()) } } }
+    }
+
+    suspend fun favorite(songId: String, liked: Boolean?): JsonObject {
+        val song = playbackSong(songId)
+        if (liked != null) favorites.setLiked(song, liked)
+        val state = favorites.snapshot()
+        return buildJsonObject {
+            put("liked", state.isLiked(song))
+            put("fixed", state.isInLibrary(song))
+        }
+    }
 
     suspend fun playbackSource(songId: String): JsonObject {
         val song = playbackSong(songId)
@@ -185,14 +216,7 @@ class MusicEngine(private val online: OnlineTrackResolver) {
             SourceType.LOCAL -> "file" to song.path
         }
         return buildJsonObject {
-            putJsonObject("song") {
-                put("id", song.id)
-                put("title", song.title)
-                put("artist", song.artist)
-                put("album", song.album)
-                put("durationMs", song.durationMs)
-                put("hasCover", !song.coverUri.isNullOrBlank())
-            }
+            put("song", song.toJson())
             putJsonObject("location") {
                 put("kind", kind)
                 put(if (kind == "file") "path" else "url", target)
@@ -200,7 +224,19 @@ class MusicEngine(private val online: OnlineTrackResolver) {
         }
     }
 
-    fun close() = webDav.close()
+    fun close() {
+        scope.cancel()
+        webDav.close()
+    }
+
+    private fun Song.toJson(): JsonObject = buildJsonObject {
+        put("id", id)
+        put("title", title)
+        put("artist", artist)
+        put("album", album)
+        put("durationMs", durationMs)
+        put("hasCover", !coverUri.isNullOrBlank())
+    }
 
     private fun SongEntity.matches(query: String): Boolean {
         val q = query.trim()

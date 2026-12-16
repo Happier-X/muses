@@ -74,6 +74,7 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitma
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Button("返回曲库").Style(flatControl(), s.FontSize(14)).OnClick(router.Back)
+				v.favoriteButton(id)
 				ui.Button(func() string {
 					if lyrics.Get() {
 						return "封面"

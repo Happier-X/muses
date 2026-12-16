@@ -40,6 +40,13 @@ data class FavoriteSongsState(
             if (OnlineTrackRef.parse(song.path) != null && library.none { sameSong(it, song) } && none { sameSong(it, song) }) add(song)
         }
     }
+
+    /** 曲库中的版本优先，线上快照补充尚未入库的收藏。 */
+    val playableSongs: List<Song> get() = library + missingOnlineSongs
+
+    fun savedOnlineSong(id: String): Song? =
+        selections.lastOrNull { it.track.id == id && OnlineTrackRef.parse(it.track.reference) != null }
+            ?.track?.toSong()
 }
 
 /** 喜欢标记独立持久化，保存在线曲目快照；曲库歌曲固定喜欢。 */

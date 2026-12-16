@@ -13,6 +13,7 @@ import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.RecentPlaysRepository
+import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJsonText
@@ -54,10 +55,23 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val artistDao: ArtistDao by inject()
     private val player: PlaybackPort by inject()
     private val history: RecentPlaysRepository by inject()
+    private val favorites: FavoriteSongsStore by inject()
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
     private var songs = emptyList<Song>()
     private var historyCovers = emptyMap<String, String>()
+
+    private suspend fun favorite(args: JSONObject): JSONObject {
+        val id = args.getString("songId")
+        val song = dao.getById(id)?.takeUnless { it.missing }?.toDomain()
+            ?: OnlineTrackSession.find(id)
+            ?: favorites.snapshot().savedOnlineSong(id)
+            ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
+            ?: error("曲目不存在")
+        if (args.has("liked")) favorites.setLiked(song, args.getBoolean("liked"))
+        val state = favorites.snapshot()
+        return JSONObject().put("liked", state.isLiked(song)).put("fixed", state.isInLibrary(song))
+    }
 
     private suspend fun historyQueue(): List<Song> {
         val entries = history.load().sortedByDescending { it.playedAt }
@@ -144,7 +158,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val result = withContext(Dispatchers.IO) {
                         val song = dao.getById(id)
                         if (method == "/cover") {
-                            cover(song?.coverUri ?: artwork ?: recentArtwork)
+                            cover(song?.coverUri ?: artwork ?: recentArtwork
+                                ?: favorites.state.value.savedOnlineSong(id)?.coverUri)
                         } else {
                             val raw = song?.lyrics
                             val format = song?.lyricsFormat
@@ -181,6 +196,24 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject().put("entries", rows))
                     return@launch
                 }
+                if (method == "/library/favorite") {
+                    val result = withContext(Dispatchers.IO) { favorite(args) }
+                    reply.success(result)
+                    return@launch
+                }
+                if (method == "/library/favorites") {
+                    val result = withContext(Dispatchers.IO) {
+                        val rows = JSONArray()
+                        for (song in favorites.snapshot().playableSongs) {
+                            rows.put(JSONObject().put("id", song.id).put("title", song.title)
+                                .put("artist", song.artist).put("album", song.album)
+                                .put("durationMs", song.durationMs).put("hasCover", !song.coverUri.isNullOrBlank()))
+                        }
+                        JSONObject().put("songs", rows)
+                    }
+                    reply.success(result)
+                    return@launch
+                }
                 if (method == "/library/songs") {
                     val (queue, result) = withContext(Dispatchers.IO) {
                         val list = librarySongs(args).map { it.toDomain() }
@@ -202,6 +235,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         val id = args.getString("songId")
                         val queue = when {
                             args.optString("scope") == "history" -> withContext(Dispatchers.IO) { historyQueue() }
+                            args.optString("scope") == "favorites" -> withContext(Dispatchers.IO) {
+                                favorites.snapshot().playableSongs
+                            }
                             isScoped(args) -> withContext(Dispatchers.IO) { librarySongs(args).map { it.toDomain() } }
                             else -> songs
                         }

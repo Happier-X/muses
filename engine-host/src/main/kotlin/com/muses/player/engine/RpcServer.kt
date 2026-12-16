@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -110,6 +111,15 @@ class RpcServer(private val engine: MusicEngine) {
             engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"), body.stringOrNull("scope"))
         }
         route("/library/history") { _, _ -> engine.historyEntries() }
+        route("/library/favorites") { _, _ -> engine.favoritesList() }
+        route("/library/favorite") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请通过播放器操作喜欢标记")
+            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
+            val liked = if ("liked" in body) {
+                body["liked"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的喜欢标记")
+            } else null
+            engine.favorite(songId, liked)
+        }
         route("/library/history-record") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过播放器记录历史")
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
