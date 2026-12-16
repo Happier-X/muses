@@ -74,20 +74,27 @@ class DownloadManager(
     private val scrapeRetryLock = kotlinx.coroutines.sync.Mutex()
     @Volatile private var scrapeRunning = false
     private val scrapeJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Job>()
+    private val scheduledScrape = mutableSetOf<String>()
 
-    fun retryScrapeUploads(ids: Set<String>) = scope.launch {
-        val job = currentCoroutineContext().job
-        scrapeJobs.add(job)
-        try {
+    fun scheduledScrapeUploadIds(): Set<String> = synchronized(scrapeJobs) { scheduledScrape.toSet() }
+
+    fun retryScrapeUploads(ids: Set<String>): Job = synchronized(scrapeJobs) {
+        val requested = ids - scheduledScrape
+        if (requested.isEmpty()) return@synchronized CompletableDeferred(Unit)
+        scheduledScrape.addAll(requested)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             scrapeRetryLock.withLock {
                 val queue = scrapeUploads ?: return@launch
                 val client = scrapeUploadClient?.newSession() ?: return@launch
                 try { runningChanged(true) } catch (_: Exception) {
-                    MusesSnackbar.show("无法启动后台上传，请保持应用在前台后重试"); return@launch
+                    val message = "无法启动后台上传，请保持应用在前台后重试"
+                    requested.forEach { queue.reportError(it, message) }
+                    MusesSnackbar.show(message)
+                    return@launch
                 }
                 scrapeRunning = true
                 try {
-                    for (task in queue.tasks.value.filter { it.id in ids }) {
+                    for (task in queue.tasks.value.filter { it.id in requested }) {
                         try {
                             val source = sources.getSource(task.sourceId)
                             check(source?.type == SourceType.WEBDAV && source.url == task.sourceUrl) {
@@ -104,9 +111,16 @@ class DownloadManager(
                     if (batch?.isActive != true) runningChanged(false)
                 }
             }
-        } finally {
-            scrapeJobs.remove(job)
         }
+        scrapeJobs.add(job)
+        job.invokeOnCompletion {
+            synchronized(scrapeJobs) {
+                scheduledScrape.removeAll(requested)
+                scrapeJobs.remove(job)
+            }
+        }
+        job.start()
+        job
     }
 
     private suspend fun completeScrapeUpload(task: com.muses.player.core.scrape.writeback.PendingScrapeUpload) {
@@ -136,15 +150,16 @@ class DownloadManager(
     }
 
     fun exportScrapeUpload(id: String) = scope.launch {
-        val queue = scrapeUploads ?: return@launch
-        val task = queue.tasks.value.firstOrNull { it.id == id } ?: return@launch
         try {
-            val file = queue.file(task)
-            check(file.isFile && com.muses.player.core.scrape.writeback.audioFileHash(file) == task.preparedHash) { "本地音频完整性核验失败" }
-            storage.save(listOf(file), DownloadTarget()) { _, _ -> }
+            exportScrapeUploadFile(id)
             MusesSnackbar.show("已保存到设备下载目录，待上传任务仍保留")
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { MusesSnackbar.show("导出失败，请检查保存位置、空间和权限") }
+    }
+
+    suspend fun exportScrapeUploadFile(id: String) {
+        val queue = requireNotNull(scrapeUploads) { "待补传队列不可用" }
+        queue.exportCopy(id) { audio -> storage.save(listOf(audio), DownloadTarget()) { _, _ -> } }
     }
 
     fun exportDownload(id: String) = scope.launch {

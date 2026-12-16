@@ -83,10 +83,25 @@ class MyGoDownloads(
         val defaultTarget = manager.currentDefaultTarget()
         val duplicate = manager.libraryDuplicatePrompt.value
         val favoriteState = favorites.snapshot()
+        val pendingScrape = manager.pendingScrapeUploads.value
+        val scheduledScrape = manager.scheduledScrapeUploadIds()
+        val uploadingScrape = manager.uploadingScrapeId.value
         return buildJsonObject {
             put("message", message)
             put("missingFavorites", favoriteState.missingOnlineSongs.size)
             put("preparingFavorites", manager.preparingFavoriteDownloads.value)
+            put("scrapeScheduled", scheduledScrape.isNotEmpty())
+            put("scrapeUploading", uploadingScrape)
+            putJsonArray("scrapeUploads") {
+                for (task in pendingScrape) add(buildJsonObject {
+                    put("id", task.id)
+                    put("title", task.title)
+                    put("error", task.error)
+                    put("source", sources.firstOrNull { it.id == task.sourceId }?.name ?: "原 WebDAV 音源不可用")
+                    put("queued", task.id in scheduledScrape)
+                    put("uploading", task.id == uploadingScrape)
+                })
+            }
             putJsonArray("tasks") {
                 for (task in tasks) add(buildJsonObject {
                     put("id", task.id)
@@ -145,6 +160,17 @@ class MyGoDownloads(
                 if (ids.isNotEmpty()) manager.startWithDefaultTarget(ids)
             }
             "pause" -> manager.pause(id).join()
+            "retryUploads" -> {
+                val ids = manager.currentTasks().filter { it.status == DownloadStatus.PENDING_UPLOAD }.mapTo(mutableSetOf()) { it.id } -
+                    manager.scheduledTaskIds()
+                if (ids.isNotEmpty()) manager.startWithDefaultTarget(ids)
+                manager.retryScrapeUploads(manager.pendingScrapeUploads.value.mapTo(mutableSetOf()) { it.id })
+            }
+            "retryScrapeUpload" -> manager.retryScrapeUploads(setOf(requireNotNull(id)))
+            "exportScrapeUpload" -> {
+                manager.exportScrapeUploadFile(requireNotNull(id))
+                message = "已导出到设备下载目录，待补传任务仍保留"
+            }
             "favorites" -> manager.downloadFavorites(favorites).join()
             "confirm", "decline" -> manager.respondToLibraryDuplicate(requireNotNull(id), action == "confirm")
             "remove" -> manager.remove(requireNotNull(id)).join()

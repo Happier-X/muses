@@ -15,6 +15,8 @@ import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.download.DownloadQueueStore
 import com.muses.player.core.lxsdk.di.lxSdkModule
 import com.muses.player.core.search.di.searchModule
+import com.muses.player.core.scrape.writeback.PendingScrapeUploads
+import com.muses.player.core.scrape.writeback.UploadedAudioInvalidator
 import com.muses.player.core.webdav.webdavCoreModule
 import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.desktop.DesktopScrapeGraph
@@ -59,6 +61,10 @@ val engineModule: Module = module {
             getOrNull<OnlineTrackMetadataResolver>() ?: NoOpOnlineTrackMetadataResolver,
             getOrNull(), createDownloadStorage(get()), urlProbe = getOrNull(),
             errorLog = getOrNull(), candidateProvider = getOrNull(),
+            scrapeUploads = PendingScrapeUploads.shared,
+            scrapeUploadClient = DesktopScrapeGraph.webDavClient,
+            uploadedAudioInvalidator = UploadedAudioInvalidator { DesktopContainer.audioCache().invalidate(it) },
+            scrapeQueueStore = DesktopScrapeGraph.queueStore,
         )
     }
 }

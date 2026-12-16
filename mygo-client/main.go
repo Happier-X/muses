@@ -235,7 +235,7 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/downloads") {
-					downloadsScreen(router)
+					v.downloadsScreen(router)
 					return
 				}
 				if route.Match("/scrape") {

@@ -81,6 +81,18 @@ class PendingScrapeUploads(private val directory: File) {
     fun file(task: PendingScrapeUpload): File = File(directory, "${task.id}/${task.fileName}")
     fun forSong(songId: String) = state.value.firstOrNull { it.songId == songId }
 
+    suspend fun exportCopy(id: String, save: suspend (File) -> Unit) = withContext(Dispatchers.IO) {
+        check(uploadMutex.tryLock()) { "正在上传，请等待上传结束后再导出" }
+        try {
+            val task = state.value.firstOrNull { it.id == id } ?: error("待补传任务已不存在")
+            val audio = file(task)
+            check(audio.isFile && audioFileHash(audio) == task.preparedHash) { "本地音频完整性核验失败" }
+            save(audio)
+        } finally {
+            uploadMutex.unlock()
+        }
+    }
+
     private fun persist(tasks: List<PendingScrapeUpload>) {
         check(directory.isDirectory || directory.mkdirs()) { "无法创建本地待上传目录" }
         val staging = File(directory, "tasks.json.part")

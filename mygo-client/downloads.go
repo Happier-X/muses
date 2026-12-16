@@ -24,6 +24,10 @@ type downloadTask struct {
 }
 
 type downloadDuplicate struct{ ID, Message string }
+type pendingScrapeUpload struct {
+	ID, Title, Source, Error string
+	Queued, Uploading        bool
+}
 
 type downloadQueue struct {
 	Tasks              []downloadTask
@@ -31,9 +35,12 @@ type downloadQueue struct {
 	MissingFavorites   int
 	PreparingFavorites bool
 	Message            string
+	ScrapeScheduled    bool
+	ScrapeUploading    string
+	ScrapeUploads      []pendingScrapeUpload
 }
 
-func downloadsScreen(router *ui.Router) {
+func (v *screen) downloadsScreen(router *ui.Router) {
 	ui.DynamicOn(func() bool { return router.Path() == "/downloads" }, func(visible bool) {
 		if !visible {
 			return
@@ -52,7 +59,8 @@ func downloadsScreen(router *ui.Router) {
 		})
 		queue := ui.NewMemoFunc(result.Get, func(a, b downloadQueue) bool {
 			return a.Duplicate == b.Duplicate && a.MissingFavorites == b.MissingFavorites &&
-				a.PreparingFavorites == b.PreparingFavorites && slices.Equal(a.Tasks, b.Tasks)
+				a.PreparingFavorites == b.PreparingFavorites && slices.Equal(a.Tasks, b.Tasks) &&
+				a.ScrapeScheduled == b.ScrapeScheduled && a.ScrapeUploading == b.ScrapeUploading && slices.Equal(a.ScrapeUploads, b.ScrapeUploads)
 		})
 		refresh := func() {
 			if !busy.Get() {
@@ -76,7 +84,7 @@ func downloadsScreen(router *ui.Router) {
 			actionError.Set("")
 			go func() {
 				request := ctx
-				if action != "target" && action != "export" {
+				if action != "target" && action != "export" && action != "exportScrapeUpload" {
 					var stop context.CancelFunc
 					request, stop = context.WithTimeout(ctx, 15*time.Second)
 					defer stop()
@@ -117,6 +125,14 @@ func downloadsScreen(router *ui.Router) {
 				ui.Button("重试").Style(flatControl()).OnClick(retry)
 			}, func() {
 				ui.Loading(func() { chartMessage("正在加载…") }, func() {
+					ui.Watch(func() int { return len(queue.Get().ScrapeUploads) }, func(count, previous int) {
+						if count < previous {
+							select {
+							case v.reload <- struct{}{}:
+							default:
+							}
+						}
+					})
 					ui.Dynamic(func() {
 						downloadQueueContent(queue.Get(), busy.Get, act, func(task downloadTask) { selected.Set(&task) })
 					})
@@ -158,15 +174,15 @@ func downloadsScreen(router *ui.Router) {
 }
 
 func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string, string), more func(downloadTask)) {
-	active := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Active })
+	active := queue.ScrapeScheduled || slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Active })
 	pending := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Status != "COMPLETED" })
 	label, action := "全部下载", "start"
 	if active {
 		label, action = "全部暂停", "pause"
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-		ui.Text(fmt.Sprintf("全部任务 · %d", len(queue.Tasks))).Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
-		ui.Button(label).Style(flatControl()).Disabled(func() bool { return busy() || !pending }).
+		ui.Text(fmt.Sprintf("全部任务 · %d", len(queue.Tasks)+len(queue.ScrapeUploads))).Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
+		ui.Button(label).Style(flatControl()).Disabled(func() bool { return busy() || !active && !pending }).
 			OnClick(func() { act(action, "") })
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -189,7 +205,24 @@ func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string
 			})
 		})
 	}
-	if len(queue.Tasks) == 0 {
+	pendingUploads := len(queue.ScrapeUploads)
+	for _, task := range queue.Tasks {
+		if task.Status == "PENDING_UPLOAD" {
+			pendingUploads++
+		}
+	}
+	if pendingUploads > 0 {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+			ui.Text(fmt.Sprintf("待补传 · %d", pendingUploads)).Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
+			ui.Button("全部补传").Style(flatControl()).
+				Disabled(func() bool { return busy() || active || queue.ScrapeUploading != "" }).
+				OnClick(func() { act("retryUploads", "") })
+		})
+		for _, task := range queue.ScrapeUploads {
+			scrapeUploadRow(task, queue.ScrapeUploading != "", busy, act)
+		}
+	}
+	if len(queue.Tasks) == 0 && len(queue.ScrapeUploads) == 0 {
 		chartMessage("还没有下载任务")
 	}
 	for i, group := range []string{"进行中", "待处理", "已完成"} {
@@ -210,6 +243,30 @@ func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string
 			}
 		}
 	}
+}
+
+func scrapeUploadRow(task pendingScrapeUpload, uploading bool, busy func() bool, act func(string, string)) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+		ui.Text(task.Title).Style(s.FontWeight(s.Semibold), s.SingleLine(true))
+		status := "刮削 · 本地已保存，待上传"
+		if task.Uploading {
+			status = "刮削 · 上传与核验中"
+		} else if task.Queued {
+			status = "刮削 · 等待上传"
+		}
+		ui.Text(status+" · "+task.Source).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		if task.Error != "" {
+			ui.Text(task.Error).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button("导出到本地").Style(flatControl()).
+				Disabled(func() bool { return busy() || uploading || task.Queued }).
+				OnClick(func() { act("exportScrapeUpload", task.ID) })
+			ui.Button("补传").Style(flatControl()).
+				Disabled(func() bool { return busy() || task.Queued || task.Uploading }).
+				OnClick(func() { act("retryScrapeUpload", task.ID) })
+		})
+	})
 }
 
 var downloadStatusLabels = map[string]string{
