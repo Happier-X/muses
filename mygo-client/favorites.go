@@ -13,20 +13,31 @@ func mineScreen(router *ui.Router) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Text("我的").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(0, 16), s.Gap(8)).Children(func() {
-		ui.Button("我喜欢").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
-			OnClick(func() { router.Push("/favorites") })
-		ui.Button("刮削").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
-			OnClick(func() { router.Push("/scrape") })
-		ui.Button("下载").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
-			OnClick(func() { router.Push("/downloads") })
-		ui.Button("统计").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
-			OnClick(func() { router.Push("/statistics") })
-		ui.Button("历史记录").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
-			OnClick(func() { router.Push("/history") })
-		ui.Button("设置").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
-			OnClick(func() { router.Push("/settings") })
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(8, 12, 16, 12), s.Gap(8)).Children(func() {
+		ui.Text("曲库工具").Style(s.Padding(0, 4), s.FontSize(15), s.FontWeight(s.Semibold))
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+			mineLink(router, "音源", "/sources")
+			mineLink(router, "刮削", "/scrape")
+			mineLink(router, "下载", "/downloads")
+			mineLink(router, "统计", "/statistics")
+			mineLink(router, "历史记录", "/history")
+			mineLink(router, "我喜欢", "/favorites")
+		})
+		ui.Text("应用").Style(s.Padding(0, 4), s.FontSize(15), s.FontWeight(s.Semibold))
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+			mineLink(router, "设置", "/settings")
+		})
 	})
+}
+
+func mineLink(router *ui.Router, title, path string) {
+	ui.Button("").Label(title).Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Padding(0, 14)).
+		OnClick(func() { router.Push(path) }).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(title).Style(s.FontSize(16))
+				ui.Text("›").Style(s.FontSize(19), s.TextColor(s.Palette.TextMuted))
+			})
+		})
 }
 
 func (v *screen) favoritesScreen(router *ui.Router) {

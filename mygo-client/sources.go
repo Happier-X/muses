@@ -98,7 +98,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 		}()
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Button("返回曲库").Style(flatControl()).OnClick(router.Back)
+		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 		ui.Text("音源").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
 		ui.Button("添加音源").Style(flatControl()).Disabled(busy).OnClick(func() { adding.Set(&struct{}{}) })
 		ui.Button("刷新").Style(flatControl()).Disabled(busy).OnClick(func() { revision.Set(revision.Get() + 1) })
