@@ -9,13 +9,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (v *screen) localMusicControls() func() {
+type localMusicScan struct {
+	start   func(bool)
+	busy    func() bool
+	status  *ui.Signal[string]
+	imports *ui.Signal[int]
+}
+
+func (v *screen) newLocalMusicScan() localMusicScan {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop)
 	scanning := ui.NewSignal(false)
 	status := ui.NewSignal("")
+	imports := ui.NewSignal(0)
+	busy := func() bool { return scanning.Get() || v.busy.Get() }
 	start := func(pickFolder bool) {
-		if scanning.Get() {
+		if busy() {
 			return
 		}
 		scanning.Set(true)
@@ -45,6 +54,9 @@ func (v *screen) localMusicControls() func() {
 				if result == "" {
 					return
 				}
+				if pickFolder {
+					imports.Set(imports.Get() + 1)
+				}
 				select {
 				case v.reload <- struct{}{}:
 				default:
@@ -52,18 +64,19 @@ func (v *screen) localMusicControls() func() {
 			})
 		}()
 	}
-	return func() {
-		unavailable := func() bool { return scanning.Get() || v.busy.Get() }
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
-			ui.Button("添加音乐文件夹").Style(flatControl()).Disabled(unavailable).OnClick(func() { start(true) })
-			ui.Button("扫描本地音乐").Style(flatControl()).Disabled(unavailable).OnClick(func() { start(false) })
-		})
-		ui.Dynamic(func() {
-			if text := status.Get(); text != "" {
-				ui.Text(text).Style(s.Width(s.Fill), s.Padding(0, 16), s.FontSize(13), s.MaxLines(5))
-			}
-		})
-	}
+	return localMusicScan{start: start, busy: busy, status: status, imports: imports}
+}
+
+func (scan localMusicScan) controls() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
+		ui.Button("添加音乐文件夹").Style(flatControl()).Disabled(scan.busy).OnClick(func() { scan.start(true) })
+		ui.Button("扫描本地音乐").Style(flatControl()).Disabled(scan.busy).OnClick(func() { scan.start(false) })
+	})
+	ui.Dynamic(func() {
+		if text := scan.status.Get(); text != "" {
+			ui.Text(text).Style(s.Width(s.Fill), s.Padding(0, 16), s.FontSize(13), s.MaxLines(5))
+		}
+	})
 }
 
 func requestLocalScan(ctx context.Context, path string, body map[string]string) (string, error) {

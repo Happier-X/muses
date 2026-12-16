@@ -200,7 +200,7 @@ func (v *screen) content() {
 
 func (v *screen) libraryShell() {
 	query := ui.NewSignal("")
-	localMusic := v.localMusicControls()
+	localMusic := v.newLocalMusicScan()
 	results := ui.NewMemoFunc(func() []song {
 		if data := v.songs.Get(); data != nil {
 			return filter(data.Songs, query.Get())
@@ -243,7 +243,7 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/sources") {
-					v.sourcesScreen(router)
+					v.sourcesScreen(router, localMusic)
 					return
 				}
 				if route.Match("/online-sources") {
@@ -343,7 +343,7 @@ func (v *screen) libraryShell() {
 					ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill), s.Height(40),
 						s.Background(s.Palette.Surface), s.BorderWidth(0), s.Radius(20), s.FontSize(16))
 				})
-				localMusic()
+				localMusic.controls()
 				ui.Dynamic(func() {
 					if err := v.libraryError.Get(); err != "" {
 						ui.Text(err).Style(s.MaxLines(2))
