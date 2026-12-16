@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -14,13 +15,13 @@ const downloadsPath = "/library/downloads"
 const downloadPollInterval = 4 * time.Second
 
 type downloadTask struct {
-	ID, Title, Artist, Status, Error, Location string
-	TargetKey, TargetLabel, StatusDetail       string
-	QualityKey, Quality, RequestedQuality      string
-	ActualQuality, Warnings                    string
-	HasLocalAudio                              bool
-	Active                                     bool
-	Bytes, TotalBytes                          int64
+	ID, Title, Artist, Album, Status, Error, Location string
+	TargetKey, TargetLabel, StatusDetail              string
+	QualityKey, Quality, RequestedQuality             string
+	ActualQuality, Warnings                           string
+	HasLocalAudio                                     bool
+	Active                                            bool
+	Bytes, TotalBytes                                 int64
 }
 
 type downloadDuplicate struct{ ID, Message string }
@@ -49,6 +50,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 		ui.OnCleanup(cancel)
 		busy := ui.NewSignal(false)
 		selected := ui.NewSignal[*downloadTask](nil)
+		expanded := ui.NewSet[string]()
 		actionError := ui.NewSignal("")
 		result := ui.NewAsync(func() string { return downloadsPath }, func(ctx context.Context, path string) (downloadQueue, error) {
 			request, stop := context.WithTimeout(ctx, 3*time.Second)
@@ -134,7 +136,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 						}
 					})
 					ui.Dynamic(func() {
-						downloadQueueContent(queue.Get(), busy.Get, act, func(task downloadTask) { selected.Set(&task) })
+						downloadQueueContent(queue.Get(), expanded, busy.Get, act, func(task downloadTask) { selected.Set(&task) })
 					})
 				})
 			})
@@ -155,7 +157,15 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 					case "target", "quality":
 						downloadTaskOptions(*task, mode, busy.Get, apply)
 					default:
-						downloadTaskDetails(*task)
+						ui.Button(func() string {
+							if expanded.Has(task.ID) {
+								return "收起详情"
+							}
+							return "查看详情"
+						}).Style(flatControl()).OnClick(func() {
+							expanded.Toggle(task.ID)
+							selected.Set(nil)
+						})
 						if !task.Active && task.Status != "COMPLETED" {
 							ui.Button("更改保存位置").Style(flatControl()).Disabled(busy.Get).OnClick(func() { stage.Set("target") })
 							if task.HasLocalAudio {
@@ -173,7 +183,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 	})
 }
 
-func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string, string), more func(downloadTask)) {
+func downloadQueueContent(queue downloadQueue, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
 	active := queue.ScrapeScheduled || slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Active })
 	pending := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Status != "COMPLETED" })
 	label, action := "全部下载", "start"
@@ -189,6 +199,8 @@ func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string
 		summary := fmt.Sprintf("%d 首未入库", queue.MissingFavorites)
 		if queue.PreparingFavorites {
 			summary = "正在准备…"
+		} else if queue.MissingFavorites == 0 {
+			summary = "已全部入库"
 		}
 		ui.Text(summary).Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
 		ui.Button("下载我喜欢").Style(flatControl()).
@@ -225,21 +237,22 @@ func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string
 	if len(queue.Tasks) == 0 && len(queue.ScrapeUploads) == 0 {
 		chartMessage("还没有下载任务")
 	}
-	for i, group := range []string{"进行中", "待处理", "已完成"} {
-		heading := false
-		for _, task := range queue.Tasks {
-			taskGroup := 1
-			if task.Active {
-				taskGroup = 0
-			} else if task.Status == "COMPLETED" {
-				taskGroup = 2
-			}
-			if taskGroup == i {
-				if !heading {
-					ui.Text(group).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-					heading = true
-				}
-				downloadTaskRow(task, busy, act, more)
+	var groups [3][]downloadTask
+	for _, task := range queue.Tasks {
+		switch {
+		case task.Active:
+			groups[0] = append(groups[0], task)
+		case task.Status == "COMPLETED":
+			groups[2] = append(groups[2], task)
+		default:
+			groups[1] = append(groups[1], task)
+		}
+	}
+	for i, label := range []string{"进行中", "待处理", "已完成"} {
+		if tasks := groups[i]; len(tasks) > 0 {
+			ui.Text(fmt.Sprintf("%s · %d", label, len(tasks))).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			for _, task := range tasks {
+				downloadTaskRow(task, expanded, busy, act, more)
 			}
 		}
 	}
@@ -275,19 +288,22 @@ var downloadStatusLabels = map[string]string{
 	"PAUSED": "已暂停", "FAILED": "失败", "COMPLETED": "已完成",
 }
 
-func downloadTaskRow(task downloadTask, busy func() bool, act func(string, string), more func(downloadTask)) {
+func downloadTaskRow(task downloadTask, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(4)).Children(func() {
-				ui.Text(task.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
-				status := downloadStatusLabels[task.Status]
-				if task.StatusDetail != "" {
-					status = task.StatusDetail
+			ui.Button("").Label(func() string {
+				if expanded.Has(task.ID) {
+					return "收起 " + task.Title + " 的下载详情"
 				}
-				if task.Artist != "" {
-					status = task.Artist + " · " + status
-				}
-				ui.Text(status).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+				return "查看 " + task.Title + " 的下载详情"
+			}).Style(flatControl(), s.Grow(1), s.Width(0), s.Padding(0), s.Height(44)).
+				OnClick(func() { expanded.Toggle(task.ID) }).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Text(task.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+					if subtitle := (song{Artist: task.Artist, Album: task.Album}).subtitle(); subtitle != "" {
+						ui.Text(subtitle).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.SingleLine(true))
+					}
+				})
 			})
 			if task.Status != "COMPLETED" {
 				label, action := "继续", "start"
@@ -301,18 +317,65 @@ func downloadTaskRow(task downloadTask, busy func() bool, act func(string, strin
 				}
 				ui.Button(label).Style(flatControl()).Disabled(busy).OnClick(func() { act(action, task.ID) })
 			}
-			ui.Button("更多").Label(task.Title + "的下载操作").Style(flatControl()).OnClick(func() { more(task) })
+			ui.Button("⋯").Label(task.Title + "的下载操作").Style(flatControl()).OnClick(func() { more(task) })
 		})
-		if task.Status != "COMPLETED" && task.TotalBytes > 0 {
-			progress := min(1.0, max(0.0, float64(task.Bytes)/float64(task.TotalBytes)))
-			ui.ProgressBar(progress).Label(fmt.Sprintf("进度 %.0f%%", progress*100)).Style(s.Width(s.Fill), s.Height(4))
+		status := downloadStatusLabels[task.Status]
+		if task.StatusDetail != "" {
+			status = task.StatusDetail
 		}
-		for _, detail := range []string{task.Error, task.Location} {
+		quality := task.ActualQuality
+		if quality == "" {
+			quality = "所选" + task.Quality
+			if task.Status == "COMPLETED" {
+				quality = "音质未核实"
+			}
+		}
+		ui.Text(status+" · "+quality).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+		knownProgress := task.TotalBytes > 0 && task.Status != "PREPARING" && task.Status != "METADATA" &&
+			!(task.Status == "UPLOADING" && task.StatusDetail != "")
+		progress := progressFraction(task.Bytes, task.TotalBytes)
+		if task.Bytes > 0 {
+			amount := downloadBytes(task.Bytes)
+			if task.TotalBytes > 0 {
+				amount += " / " + downloadBytes(task.TotalBytes)
+			}
+			if task.Active && knownProgress {
+				amount += fmt.Sprintf(" · %.0f%%", progress*100)
+			}
+			ui.Text(amount).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+		}
+		if task.Active && knownProgress {
+			ui.ProgressBar(progress).Label(fmt.Sprintf("进度 %.0f%%", progress*100)).Style(s.Width(s.Fill), s.Height(4))
+		} else if task.Active {
+			ui.Spinner().Style(s.Size(16))
+		}
+		ui.DynamicOn(func() bool { return expanded.Has(task.ID) }, func(open bool) {
+			if open {
+				downloadTaskDetails(task)
+			} else if task.TargetLabel != "" {
+				ui.Text("保存到："+task.TargetLabel).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.SingleLine(true))
+			}
+		})
+		for _, detail := range []string{task.Error, task.Warnings} {
 			if detail != "" {
 				ui.Text(detail).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			}
 		}
 	})
+}
+
+func downloadBytes(n int64) string {
+	units := [...]string{"B", "KB", "MB", "GB", "TB"}
+	value := float64(n)
+	unit := 0
+	for value >= 1024 && unit < len(units)-1 {
+		value /= 1024
+		unit++
+	}
+	if unit == 0 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f %s", value, units[unit])
 }
 
 func downloadTaskDetails(task downloadTask) {
@@ -325,11 +388,14 @@ func downloadTaskDetails(task downloadTask) {
 	case task.Status == "COMPLETED":
 		quality += " · 实际音质未核实"
 	}
-	for _, line := range []string{quality, "保存到：" + task.TargetLabel, task.Warnings} {
-		if line != "" {
-			ui.Text(line).Style(s.Width(s.Fill), s.MaxLines(5), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-		}
+	lines := []string{quality}
+	if task.TargetLabel != "" {
+		lines = append(lines, "保存到："+task.TargetLabel)
 	}
+	if task.Location != "" {
+		lines = append(lines, "文件位置："+task.Location)
+	}
+	ui.Text(strings.Join(lines, "\n")).Style(s.Width(s.Fill), s.MaxLines(6), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 }
 
 func downloadTaskOptions(task downloadTask, action string, busy func() bool, apply func(string, string)) {

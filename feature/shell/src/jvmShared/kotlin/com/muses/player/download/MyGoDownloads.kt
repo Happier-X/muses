@@ -107,6 +107,7 @@ class MyGoDownloads(
                     put("id", task.id)
                     put("title", task.track.title)
                     put("artist", task.track.artist)
+                    put("album", task.track.album)
                     put("status", task.status.name)
                     put("active", task.status.active || task.id in scheduled && task.status != DownloadStatus.COMPLETED)
                     val saving = task.status in listOf(DownloadStatus.SAVING, DownloadStatus.UPLOADING, DownloadStatus.PENDING_UPLOAD) ||
