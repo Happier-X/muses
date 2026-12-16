@@ -90,7 +90,7 @@ func (v *screen) historyScreen(router *ui.Router) {
 				}
 				subtitle += " · " + time.UnixMilli(row.entry.PlayedAt).Local().Format("15:04")
 				action := command{"/player/play", map[string]string{"songId": track.ID, "scope": "history"}}
-				v.songRowWithSubtitle(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID })
+				v.songRowWithActions(track, subtitle, action)
 			}).RowHeight(songRowHeight).Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12))
 		})
 	})

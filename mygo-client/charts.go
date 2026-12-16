@@ -146,7 +146,7 @@ func (v *screen) exploreCollectionSongs(page searchPage, ranked bool) {
 		if ranked {
 			subtitle = strings.TrimSuffix(fmt.Sprintf("第 %d 名 · %s", ranks[track.ID], subtitle), " · ")
 		}
-		v.songRowWithSubtitle(track, subtitle, play(track, "false"), func() bool { return v.player.Get().SongID == track.ID })
+		v.songRowWithActions(track, subtitle, play(track, "false"))
 	}).RowHeight(songRowHeight).Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12))
 }
 

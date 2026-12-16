@@ -137,6 +137,7 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 					ui.Button("不感兴趣").Style(flatControl()).Disabled(working.Get).OnClick(func() {
 						run("/explore/recommendations-dismiss", map[string]string{"songId": track.ID}, 12*time.Second, "正在保存反馈…")
 					})
+					v.songMoreButton(track)
 				})
 			}).RowHeight(songRowHeight).Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12))
 		})

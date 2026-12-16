@@ -92,6 +92,7 @@ func (v *screen) searchResults(router *ui.Router, submitted *ui.Signal[onlineSea
 					v.songRow(track, command{"/player/play", args})
 				})
 				downloadSongButton(router, track.ID)
+				v.songMoreButton(track)
 			})
 		}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12))
 	}

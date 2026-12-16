@@ -511,8 +511,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         if (id !in player.queueSongIds.value) {
                             val track = withContext(Dispatchers.IO) {
                                 dao.getById(id)?.takeUnless { it.missing }?.toDomain()
-                            } ?: error("曲目已不在曲库中")
-                            player.addToQueue(listOf(track))
+                                    ?: OnlineTrackSession.find(id)
+                                    ?: search.find(id)
+                                    ?: favorites.snapshot().savedOnlineSong(id)
+                                    ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
+                            } ?: error("曲目已失效，请刷新列表")
+                            player.addToQueue(playbackPreferences.applyQuality(listOf(track)))
                             val queued = withTimeoutOrNull(2_000) { player.queueSongIds.first { id in it } }
                             check(queued != null) { "添加到播放队列失败，请重试" }
                         }

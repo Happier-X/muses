@@ -234,7 +234,11 @@ class MusicEngine(
 
     private suspend fun playbackSong(songId: String): Song = findPlaybackSong(songId) ?: error("曲目不存在")
 
-    suspend fun queueTrack(songId: String): JsonObject = playbackSong(songId).toJson()
+    suspend fun queueTrack(songId: String): JsonObject {
+        val track = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
+        OnlineTrackSession.remember(listOf(track))
+        return track.toJson()
+    }
 
     private suspend fun findPlaybackSong(songId: String): Song? =
         songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()

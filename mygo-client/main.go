@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -39,6 +40,7 @@ type screen struct {
 	settingsError                           *ui.Signal[string]
 	startupUpdate                           *ui.Signal[*appUpdateInfo]
 	queueSong                               *ui.Signal[*song]
+	queueAdded                              map[string]song
 	viewContext                             context.Context
 	lastSyncSeen                            int64
 	libraryError, playerError, commandError *ui.Signal[string]
@@ -131,6 +133,13 @@ func (v *screen) run(ctx context.Context) {
 					v.playerError.Set(message(err))
 				}
 				if err == nil {
+					if len(v.queueAdded) > 0 && (current.path == "/player/queue-add" || !slices.Equal(v.player.Get().Queue, data.Queue)) {
+						for id := range v.queueAdded {
+							if !slices.Contains(data.Queue, id) {
+								delete(v.queueAdded, id)
+							}
+						}
+					}
 					v.player.Set(data)
 					v.playerError.Set("")
 				}
@@ -161,6 +170,7 @@ func view() <-chan struct{} {
 	v.settingsError = ui.NewSignal("")
 	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
 	v.queueSong = ui.NewSignal[*song](nil)
+	v.queueAdded = make(map[string]song)
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	v.viewContext = ctx

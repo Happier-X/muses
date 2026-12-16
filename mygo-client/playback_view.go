@@ -14,11 +14,21 @@ func queueButton(size float32, open func()) {
 }
 
 func (v *screen) librarySongRow(track song, playAction command) {
+	v.songRowWithActions(track, track.subtitle(), playAction)
+}
+
+func (v *screen) songRowWithActions(track song, subtitle string, playAction command) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
-		ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() { v.songRow(track, playAction) })
-		ui.Button("⋯").Label("更多操作："+track.label()).Style(flatControl(), s.Width(42), s.Height(42)).
-			OnClick(func() { v.queueSong.Set(&track) })
+		ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
+			v.songRowWithSubtitle(track, subtitle, playAction, func() bool { return v.player.Get().SongID == track.ID })
+		})
+		v.songMoreButton(track)
 	})
+}
+
+func (v *screen) songMoreButton(track song) {
+	ui.Button("⋯").Label("更多操作："+track.label()).Style(flatControl(), s.Width(42), s.Height(42)).
+		OnClick(func() { v.queueSong.Set(&track) })
 }
 
 func (v *screen) queueSongActions() {
@@ -35,6 +45,7 @@ func (v *screen) queueSongActions() {
 			}).Style(flatControl()).Disabled(func() bool { return queued() || v.busy.Get() }).OnClick(func() {
 				v.commandError.Set("")
 				requested.Set(true)
+				v.queueAdded[track.ID] = *track
 				v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
 			})
 			ui.Dynamic(func() {
@@ -230,6 +241,9 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 						state := v.player.Get()
 						if state.SongID == id && state.Song != nil {
 							return *state.Song
+						}
+						if track, ok := v.queueAdded[id]; ok {
+							return track
 						}
 						return song{ID: id, Title: "未知曲目"}
 					}, func(track song) {

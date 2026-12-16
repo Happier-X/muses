@@ -55,7 +55,7 @@ func (v *screen) favoritesScreen(router *ui.Router) {
 				return
 			}
 			ui.List(data.Songs, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
-				v.songRow(track, command{"/player/play", map[string]string{"songId": track.ID, "scope": "favorites"}})
+				v.librarySongRow(track, command{"/player/play", map[string]string{"songId": track.ID, "scope": "favorites"}})
 			}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12))
 		})
 	})
