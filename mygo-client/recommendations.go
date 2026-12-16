@@ -19,7 +19,7 @@ func recommendationPreview(router *ui.Router) {
 		type preview struct {
 			Titles []string
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill)).Children(func() {
 			ui.Button("").Label("猜你喜欢").Style(flatControl(), s.Width(s.Fill), s.Padding(14, 16),
 				s.Radius(12), s.Background(s.Palette.Surface)).OnClick(func() {
 				router.Push("/recommendations")
