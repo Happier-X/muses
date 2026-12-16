@@ -2,6 +2,7 @@ package com.muses.player.feature.sources
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,13 +22,14 @@ actual fun rememberLocalFolderPicker(onPicked: (String) -> Unit): () -> Unit {
     val dirPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri: Uri? ->
-        if (treeUri != null) {
+        val physicalPath = treeUri?.let(::resolveLocalFolderPath)
+        if (treeUri != null && physicalPath != null) {
             // 持久化读写权限：重启后扫描/播放仍可访问该目录
             context.contentResolver.takePersistableUriPermission(
                 treeUri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
-            resolvePhysicalPath(treeUri)?.let(onPicked)
+            onPicked(physicalPath)
         }
     }
 
@@ -35,13 +37,16 @@ actual fun rememberLocalFolderPicker(onPicked: (String) -> Unit): () -> Unit {
 }
 
 /** DocumentsContract 文档 id → 物理路径（externalstorage provider 标准格式） */
-private fun resolvePhysicalPath(treeUri: Uri): String? =
+fun resolveLocalFolderPath(treeUri: Uri): String? =
     runCatching {
+        require(treeUri.authority == "com.android.externalstorage.documents")
         val docId = DocumentsContract.getTreeDocumentId(treeUri)
         val (volume, subPath) = docId.split(':', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+        require(volume.isNotBlank() && '/' !in volume && volume != "." && volume != "..")
+        require(subPath.split('/').none { it == "." || it == ".." })
         when {
             volume.equals("primary", ignoreCase = true) ->
-                "/storage/emulated/0" + if (subPath.isNotEmpty()) "/$subPath" else ""
+                Environment.getExternalStorageDirectory().absolutePath + if (subPath.isNotEmpty()) "/$subPath" else ""
             else -> "/storage/$volume" + if (subPath.isNotEmpty()) "/$subPath" else ""
         }
     }.getOrNull()

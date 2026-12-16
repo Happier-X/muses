@@ -3,12 +3,15 @@ package com.muses.player.feature.sources
 import com.muses.player.core.data.repository.ScanMergeResult
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.repository.SourceRepository
+import com.muses.player.core.data.store.platformNowMs
 import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 /** 音源页扫描和曲库刷新共用串行入口，避免扫描器进度与入库互相覆盖。 */
 class LibraryRefreshScanner(
@@ -22,10 +25,42 @@ class LibraryRefreshScanner(
         songs.replaceSourceSongs(source.id, port.scan(source, readTags))
     }
 
-    suspend fun refresh(): String = mutex.withLock {
+    @OptIn(ExperimentalUuidApi::class)
+    suspend fun importLocalFolder(path: String): String = mutex.withLock {
+        val directory = path.trimEnd('/')
+        require(directory.startsWith('/') && directory.length > 1) { "音乐目录无效" }
+        check(port.supports(SourceType.LOCAL)) { "此设备暂不支持本地扫描" }
+        val targets = sources.observeSources().first().filter { it.type == SourceType.LOCAL }
+        val existing = targets.firstOrNull { it.path?.trimEnd('/') == directory }
+        if (existing == null) {
+            require(targets.none { source ->
+                val other = source.path?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return@none false
+                directory.startsWith("$other/") || other.startsWith("$directory/")
+            }) { "该目录与已添加的音乐文件夹重叠，请重新选择" }
+        }
+        val source = existing ?: run {
+            val now = platformNowMs()
+            Source(Uuid.random().toString(), directory.substringAfterLast('/'), SourceType.LOCAL,
+                path = directory, createdAt = now, updatedAt = now)
+        }
+        val tracks = port.scan(source, readTags = existing == null)
+        if (existing == null) sources.upsert(source)
+        val result = songs.replaceSourceSongs(source.id, tracks)
+        when {
+            result.skipped -> "${source.name} · 扫描结果异常，已保留原有歌曲"
+            result.scanned == 0 -> "${source.name} · 未发现支持的音频文件"
+            else -> "${source.name} · 找到 ${result.scanned} 首，新增 ${result.added} 首"
+        }
+    }
+
+    suspend fun refresh(): String = refreshSources { it.type != SourceType.ONLINE }
+
+    suspend fun refreshLocal(): String = refreshSources { it.type == SourceType.LOCAL }
+
+    private suspend fun refreshSources(include: (Source) -> Boolean): String = mutex.withLock {
         var added = 0
         val warnings = mutableListOf<String>()
-        val targets = sources.observeSources().first().filter { it.type != SourceType.ONLINE }
+        val targets = sources.observeSources().first().filter(include)
         for (source in targets) {
             if (!port.supports(source.type)) {
                 warnings += "${source.name}：暂不支持扫描"

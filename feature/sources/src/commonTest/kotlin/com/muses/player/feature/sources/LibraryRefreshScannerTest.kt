@@ -66,6 +66,21 @@ class LibraryRefreshScannerTest {
     }
 
     @Test
+    fun importing_known_folder_reuses_source_and_local_refresh_skips_webdav() = runTest {
+        val local = source("local", SourceType.LOCAL).copy(path = "/storage/emulated/0/Music")
+        val webdav = source("dav", SourceType.WEBDAV)
+        val songs = Songs()
+        val port = Port { listOf(Song("new-${it.id}", it.id, "/new.mp3", "新增歌曲")) }
+        val scanner = LibraryRefreshScanner(Sources(listOf(local, webdav)), songs, port)
+
+        assertTrue(scanner.importLocalFolder("${local.path}/").contains("新增 1 首"))
+        assertFailsWith<IllegalArgumentException> { scanner.importLocalFolder("${local.path}/Live") }
+        assertEquals("刷新完成，新增 0 首歌曲", scanner.refreshLocal())
+        assertEquals(listOf("local", "local"), port.scanned)
+        assertEquals(listOf("local", "local"), songs.merged)
+    }
+
+    @Test
     fun failed_source_does_not_block_other_sources_or_merge_failed_results() = runTest {
         val songs = Songs()
         val port = Port {

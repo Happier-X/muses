@@ -6,7 +6,15 @@ import (
 	"github.com/egoist/mygo"
 )
 
-func (v *screen) localMusicControls() func() { return func() {} }
+func scanLocalMusic(ctx context.Context, pickFolder bool, onScanning func()) (string, error) {
+	path := "/library/scan-local"
+	if pickFolder {
+		path = "/library/import-local"
+	} else {
+		onScanning()
+	}
+	return requestLocalScan(ctx, path, map[string]string{})
+}
 
 func media(ctx context.Context, path, id string, out any) error {
 	return call(ctx, path, map[string]string{"songId": id}, out)
