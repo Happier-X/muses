@@ -130,6 +130,14 @@ class MusicEngine(private val online: OnlineTrackResolver) {
         }
     }
 
+    suspend fun playbackItem(songId: String): JsonObject {
+        val song = requireNotNull(songDao.getById(songId)) { "曲目不存在" }
+        return buildJsonObject {
+            put("song", song.toJson())
+            if (song.sourceType == SourceType.LOCAL.name) put("localPath", song.path)
+        }
+    }
+
     suspend fun playbackSource(songId: String): JsonObject {
         val song = requireNotNull(songDao.getById(songId)) { "曲目不存在" }
         val (kind, target) = when (song.sourceType) {

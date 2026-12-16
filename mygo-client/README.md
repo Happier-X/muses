@@ -37,7 +37,7 @@ go mod download
 go run .
 ```
 
-`rpc_windows.go` 每次请求都读取 `%LOCALAPPDATA%\Muses\engine.json`，仅访问回环地址，携带握手中的 Bearer 令牌。兼容开发模式 47821 空令牌。曲库使用 GET /library/songs，状态使用 GET /player/state，播放使用 POST /player/play 和 songId，其他控制发送空对象。服务重启后点刷新。若能看到曲库但不能播放，请检查 Rust 可执行文件和服务日志。
+`rpc_windows.go` 每次请求都读取 `%LOCALAPPDATA%\Muses\engine.json`，仅访问回环地址，携带握手中的 Bearer 令牌。兼容开发模式 47821 空令牌。Windows 客户端管理播放队列，并优先通过 MyGo 音频包播放本地 WAV 和 MP3。WebDAV、在线曲目、其他格式以及 MyGo 无法打开的文件走 Rust 兼容播放。服务重启后点刷新。若兼容播放失败，请检查 Rust 可执行文件和服务日志。
 
 自行启动的开发服务可在对应终端按 Ctrl+C 结束。
 

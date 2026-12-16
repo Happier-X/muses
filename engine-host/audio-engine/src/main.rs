@@ -23,6 +23,11 @@ enum Command {
         id: String,
         queue: Vec<String>,
     },
+    FallbackPlay {
+        id: String,
+        paused: bool,
+    },
+    FallbackStop,
     PlayAt {
         id: String,
         index: usize,
@@ -75,6 +80,7 @@ struct Player {
     output: Option<OutputStream>,
     sink: Option<Sink>,
     queue: Queue,
+    fallback: bool,
     duration_ms: u64,
     volume: u8,
     error: Option<String>,
@@ -142,7 +148,21 @@ impl Player {
         match command {
             Command::Play { id, queue } => {
                 let index = self.queue.replace(queue, &id)?;
+                self.fallback = false;
                 self.load(index)?;
+            }
+            Command::FallbackPlay { id, paused } => {
+                let index = self.queue.replace(vec![id.clone()], &id)?;
+                self.fallback = true;
+                self.load_with_pause(index, paused)?;
+            }
+            Command::FallbackStop => {
+                if self.fallback {
+                    self.queue = Queue::default();
+                    self.sink = None;
+                    self.duration_ms = 0;
+                    self.fallback = false;
+                }
             }
             Command::PlayAt { id, index } => {
                 self.queue.require_item(index, &id)?;
@@ -209,7 +229,8 @@ impl Player {
                 }
             }
             Command::State => {
-                if self.sink.as_ref().is_some_and(Sink::empty)
+                if !self.fallback
+                    && self.sink.as_ref().is_some_and(Sink::empty)
                     && let Some(index) = self.queue.next(true)
                 {
                     self.load(index)?;
@@ -223,6 +244,7 @@ impl Player {
         json!({
             "songId": self.queue.current.and_then(|index| self.queue.id_at(index)),
             "isPlaying": self.sink.as_ref().is_some_and(|sink| !sink.empty() && !sink.is_paused()),
+            "ended": self.sink.as_ref().is_some_and(Sink::empty),
             "positionMs": self.sink.as_ref().map_or(0, |sink| {
                 if sink.empty() { self.duration_ms } else { sink.get_pos().as_millis() as u64 }
             }),
@@ -250,6 +272,7 @@ fn main() -> Result<()> {
         output: None,
         sink: None,
         queue: Queue::default(),
+        fallback: false,
         duration_ms: 0,
         volume: 100,
         error: None,

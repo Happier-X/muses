@@ -47,6 +47,8 @@ func message(err error) string {
 
 // 单一工作协程串行处理轮询和操作，避免旧状态覆盖切歌结果。
 func (v *screen) run(ctx context.Context) {
+	playback := newPlayback()
+	defer playback.close()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	cmd := command{path: "/library/songs"}
@@ -80,7 +82,7 @@ func (v *screen) run(ctx context.Context) {
 			})
 		} else {
 			var data state
-			err := call(request, current.path, current.body, &data)
+			err := playback.request(request, current, &data)
 			data.SampledAt = time.Now()
 			mygo.RunOnMain(func() {
 				if ctx.Err() != nil {

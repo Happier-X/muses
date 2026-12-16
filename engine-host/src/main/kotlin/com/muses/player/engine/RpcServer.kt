@@ -113,6 +113,22 @@ class RpcServer(private val engine: MusicEngine) {
             engine.playbackSource(songId)
         }
         route("/player/state") { _, _ -> player("state") }
+        route("/library/playback-item") { _, body ->
+            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
+            engine.playbackItem(songId)
+        }
+        route("/library/playback-queue") { _, body ->
+            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
+            engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"))
+        }
+        route("/player/fallback-play") { _, body ->
+            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
+            player("fallbackPlay", buildJsonObject {
+                put("id", songId)
+                put("paused", body["paused"]?.jsonPrimitive?.booleanOrNull ?: false)
+            })
+        }
+        route("/player/fallback-stop") { _, _ -> player("fallbackStop") }
         route("/player/play") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             player("play", engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId")))

@@ -1,0 +1,13 @@
+package main
+
+import "context"
+
+type androidPlayback struct{}
+
+func newPlayback() androidPlayback { return androidPlayback{} }
+
+func (androidPlayback) request(ctx context.Context, cmd command, out *state) error {
+	return call(ctx, cmd.path, cmd.body, out)
+}
+
+func (androidPlayback) close() {}
