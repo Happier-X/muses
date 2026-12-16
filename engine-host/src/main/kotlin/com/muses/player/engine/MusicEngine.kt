@@ -240,6 +240,8 @@ class MusicEngine(
         return track.toJson()
     }
 
+    suspend fun removeSourceHistory(ids: Set<String>): Boolean = runCatching { history.removeSongs(ids) }.isSuccess
+
     private suspend fun findPlaybackSong(songId: String): Song? =
         songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
             ?: OnlineTrackSession.find(songId)

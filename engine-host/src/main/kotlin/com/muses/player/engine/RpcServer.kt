@@ -9,6 +9,7 @@ import com.muses.player.core.appupdate.windowsUpdateDir
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
+import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
@@ -124,6 +125,22 @@ class RpcServer(
             val id = body.stringOrNull("id") ?: return@route error("缺少音源")
             val name = body.stringOrNull("name") ?: return@route error("缺少音源名称")
             buildJsonObject { put("message", localFolders.rename(id, name)) }
+        }
+        route("/sources/remove") { ex, body ->
+            if (ex.requestMethod != "POST" || ex.requestHeaders.getFirst("Content-Type") != "application/json") {
+                return@route error("请从音源页移除音源")
+            }
+            val id = body.stringOrNull("id") ?: return@route error("缺少音源")
+            val ids = when (body.stringOrNull("type")) {
+                "LOCAL" -> localFolders.remove(id)
+                "WEBDAV" -> webDav.remove(id) { DesktopContainer.database().removeLibrarySource(id, SourceType.WEBDAV) }
+                else -> return@route error("请选择本地或 WebDAV 音源")
+            }
+            val cleaned = engine.removeSourceHistory(ids)
+            buildJsonObject {
+                putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
+                put("message", if (cleaned) "已移除音源" else "已移除音源，部分历史记录未能清理")
+            }
         }
         route("/sources/scan-local") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从音源页扫描目录")

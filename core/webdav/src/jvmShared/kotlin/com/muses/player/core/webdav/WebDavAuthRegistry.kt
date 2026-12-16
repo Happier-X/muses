@@ -52,6 +52,11 @@ class WebDavAuthRegistry constructor(
         loaded = true
     }
 
+    internal fun invalidate() {
+        registered = emptyList()
+        loaded = false
+    }
+
     /**
      * 返回该 URL 应携带的 Authorization header 值；无匹配注册源返回 null。
      *

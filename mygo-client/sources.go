@@ -46,7 +46,16 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 	showLocalStatus := ui.NewSignal(false)
 	selected := ui.NewSignal[*musicSource](nil)
 	webDav := ui.NewSignal[*musicSource](nil)
+	managed := ui.NewSignal[*musicSource](nil)
+	removing := ui.NewSignal[*musicSource](nil)
 	busy := func() bool { return working.Get() || localScan.busy() }
+	ui.Watch(v.sourceRemoval.Get, func(notice, _ string) {
+		if notice != "" {
+			showLocalStatus.Set(false)
+			status.Set(notice)
+			revision.Set(revision.Get() + 1)
+		}
+	})
 	run := func(path string, args map[string]string, scan bool) {
 		if busy() {
 			return
@@ -117,20 +126,55 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 						ui.Text(source.Name).Style(s.FontSize(16), s.FontWeight(s.Semibold), s.SingleLine(true))
 						ui.Text(source.subtitle()).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					})
-					if source.Type == "LOCAL" {
-						ui.Button("改名").Style(flatControl()).Disabled(busy).OnClick(func() { selected.Set(&source) })
-						ui.Button("扫描").Style(flatControl()).Disabled(busy).OnClick(func() {
-							run("/sources/scan-local", map[string]string{"id": source.ID}, true)
-						})
-					}
-					if source.Type == "WEBDAV" {
-						ui.Button("编辑").Style(flatControl()).Disabled(busy).OnClick(func() { webDav.Set(&source) })
-						ui.Button("扫描").Style(flatControl()).Disabled(busy).OnClick(func() {
-							run("/sources/webdav-scan", map[string]string{"id": source.ID}, true)
-						})
+					if source.Type == "LOCAL" || source.Type == "WEBDAV" {
+						ui.Button("⋯").Label("管理音源 " + source.Name).Style(flatControl()).Disabled(busy).
+							OnClick(func() { managed.Set(&source) })
 					}
 				})
 			}).RowHeight(70).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 16))
+		})
+	})
+	ui.DialogFor(managed, func(source *musicSource, panel ui.Element) {
+		panel.Label("管理音源").Children(func() {
+			ui.Text(source.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+			ui.Button("编辑").Style(flatControl()).Disabled(busy).OnClick(func() {
+				managed.Set(nil)
+				if source.Type == "LOCAL" {
+					selected.Set(source)
+				} else {
+					webDav.Set(source)
+				}
+			})
+			ui.Button("扫描").Style(flatControl()).Disabled(busy).OnClick(func() {
+				managed.Set(nil)
+				path := "/sources/scan-local"
+				if source.Type == "WEBDAV" {
+					path = "/sources/webdav-scan"
+				}
+				run(path, map[string]string{"id": source.ID}, true)
+			})
+			ui.Button("移除音源").Style(flatControl()).Disabled(busy).OnClick(func() {
+				managed.Set(nil)
+				removing.Set(source)
+			})
+			ui.Button("取消").OnClick(func() { managed.Set(nil) })
+		})
+	})
+	ui.DialogFor(removing, func(source *musicSource, panel ui.Element) {
+		panel.Label("确认移除音源").Children(func() {
+			ui.Text("移除「"+source.Name+"」？").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+			ui.Text("该音源的曲目将从曲库和播放队列中移除，原始文件会保留。")
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+				ui.Button("取消").OnClick(func() { removing.Set(nil) })
+				ui.PrimaryButton("确认移除").Disabled(busy).OnClick(func() {
+					showLocalStatus.Set(false)
+					status.Set("")
+					v.sourceRemoval.Set("")
+					v.commandError.Set("")
+					v.send(command{"/player/source-remove", map[string]string{"id": source.ID, "type": source.Type}})
+					removing.Set(nil)
+				})
+			})
 		})
 	})
 	ui.DialogFor(adding, func(_ *struct{}, panel ui.Element) {

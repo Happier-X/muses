@@ -117,6 +117,28 @@ class WebDavSourceManager(
         buildJsonObject { put("message", text) }
     }
 
+    suspend fun remove(id: String, removeLibraryEntries: suspend () -> Set<String>): Set<String> = writes.withLock {
+        source(id)
+        withContext(NonCancellable) {
+            val password = credentials.getPassword(id)
+            credentials.clearPassword(id)
+            val removed = try {
+                removeLibraryEntries()
+            } catch (failure: Exception) {
+                if (password != null) {
+                    try {
+                        credentials.savePassword(id, password)
+                    } catch (rollback: Exception) {
+                        failure.addSuppressed(rollback)
+                    }
+                }
+                throw failure
+            }
+            runCatching { registry.refresh() }.onFailure { registry.invalidate() }
+            removed
+        }
+    }
+
     private suspend fun source(id: String): Source =
         requireNotNull(sources.getSource(id)?.takeIf { it.type == SourceType.WEBDAV }) { "找不到 WebDAV 音源" }
 

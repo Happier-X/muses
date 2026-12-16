@@ -42,6 +42,7 @@ type screen struct {
 	startupUpdate                           *ui.Signal[*appUpdateInfo]
 	queueSong                               *ui.Signal[*song]
 	favoritesRevision                       *ui.Signal[int]
+	sourceRemoval                           *ui.Signal[string]
 	queueAdded                              map[string]song
 	viewContext                             context.Context
 	lastSyncSeen                            int64
@@ -86,6 +87,9 @@ func (v *screen) run(ctx context.Context) {
 		timeout := 15 * time.Second
 		if current.path == "/library/songs" {
 			timeout = 35 * time.Second
+		}
+		if current.path == "/player/source-remove" {
+			timeout = 2 * time.Minute
 		}
 		request, cancel := context.WithTimeout(ctx, timeout)
 		if current.path == "/library/songs" {
@@ -144,6 +148,13 @@ func (v *screen) run(ctx context.Context) {
 					}
 					v.player.Set(data)
 					v.playerError.Set("")
+					if current.path == "/player/source-remove" {
+						v.sourceRemoval.Set(data.SourceNotice)
+						select {
+						case v.reload <- struct{}{}:
+						default:
+						}
+					}
 				}
 			})
 		}
@@ -173,6 +184,7 @@ func view() <-chan struct{} {
 	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
 	v.queueSong = ui.NewSignal[*song](nil)
 	v.favoritesRevision = ui.NewSignal(0)
+	v.sourceRemoval = ui.NewSignal("")
 	v.queueAdded = make(map[string]song)
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())

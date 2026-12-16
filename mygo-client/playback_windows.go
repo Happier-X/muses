@@ -187,7 +187,19 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		}
 	}
 	index := slices.Index(p.queue, p.current.SongID)
+	sourceNotice := ""
 	switch cmd.path {
+	case "/player/source-remove":
+		var result struct {
+			SongIDs []string
+			Message string
+		}
+		if err := call(ctx, "/sources/remove", cmd.body, &result); err != nil {
+			return err
+		}
+		p.removeSourceSongs(ctx, result.SongIDs, index)
+		p.historyRevision++
+		sourceNotice = result.Message
 	case "/player/play":
 		var scope struct{ Queue []string }
 		if err := call(ctx, "/library/playback-queue", cmd.body, &scope); err != nil {
@@ -291,12 +303,43 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		p.sampleNative()
 	}
 	*out = p.current
+	out.SourceNotice = sourceNotice
 	out.HistoryRevision = p.historyRevision
 	out.Queue = slices.Clone(p.queue)
 	if index := slices.Index(p.queue, p.current.SongID); index >= 0 {
 		out.QueueIndex = &index
 	}
 	return nil
+}
+
+func (p *windowsPlayback) removeSourceSongs(ctx context.Context, ids []string, currentIndex int) {
+	removed := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		removed[id] = true
+	}
+	currentRemoved := removed[p.current.SongID]
+	next := ""
+	if currentRemoved {
+		for offset := 1; offset <= len(p.queue); offset++ {
+			id := p.queue[(currentIndex+offset)%len(p.queue)]
+			if !removed[id] {
+				next = id
+				break
+			}
+		}
+	}
+	drop := func(id string) bool { return removed[id] }
+	p.queue = slices.DeleteFunc(p.queue, drop)
+	p.original = slices.DeleteFunc(p.original, drop)
+	if currentRemoved {
+		paused := !p.current.IsPlaying && !p.ended && p.current.PlaybackError == ""
+		p.close()
+		if next == "" {
+			p.clearCurrent()
+		} else {
+			p.load(ctx, next, paused)
+		}
+	}
 }
 
 func (p *windowsPlayback) clearCurrent() {

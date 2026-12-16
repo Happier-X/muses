@@ -7,6 +7,7 @@ import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.data.repository.RoomSongRepository
 import com.muses.player.core.data.repository.RoomSourceRepository
 import com.muses.player.core.data.repository.ScanMergeResult
+import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.media.scanner.WebDavLibraryScanner
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.Source
@@ -31,13 +32,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal class LocalFolderLibrary(database: MusesDatabase) {
+internal class LocalFolderLibrary(private val database: MusesDatabase) {
     private val sourceRepo = RoomSourceRepository(database.sourceDao())
     private val songDao = database.songDao()
     private val songRepo = RoomSongRepository(songDao, database.albumDao(), database.artistDao())
     private val scanLock = Mutex()
 
     suspend fun sources(): List<Source> = sourceRepo.observeSources().first()
+
+    suspend fun remove(id: String): Set<String> = scanLock.withLock { database.removeLibrarySource(id, SourceType.LOCAL) }
 
     suspend fun rename(id: String, name: String): String = scanLock.withLock {
         val source = localSource(id)

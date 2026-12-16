@@ -19,10 +19,13 @@ import com.muses.player.core.data.dao.AlbumDao
 import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.SongEntity
+import com.muses.player.core.data.db.MusesDatabase
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlayStatsRepository
+import com.muses.player.core.data.repository.PlaybackStateRepository
+import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.clientSnapshot
 import com.muses.player.core.data.repository.RecentPlaysRepository
@@ -60,8 +63,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -87,6 +93,9 @@ internal fun registerPlugins() {
 
 private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val dao: SongDao by inject()
+    private val database: MusesDatabase by inject()
+    private val playbackState: PlaybackStateRepository by inject()
+    private val localSourceChanges = Mutex()
     private val albumDao: AlbumDao by inject()
     private val artistDao: ArtistDao by inject()
     private val player: PlaybackPort by inject()
@@ -333,8 +342,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
-                    val message = scanLocalMusic(host, libraryScanner, pickFolder = method == "/library/import-local",
-                        sourceId = if (method == "/sources/scan-local") args.getString("id") else null)
+                    val message = localSourceChanges.withLock {
+                        scanLocalMusic(host, libraryScanner, pickFolder = method == "/library/import-local",
+                            sourceId = if (method == "/sources/scan-local") args.getString("id") else null)
+                    }
                     reply.success(JSONObject().put("message", message))
                     return@launch
                 }
@@ -350,7 +361,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/sources/rename-local") {
-                    val message = libraryScanner.renameLocalFolder(args.getString("id"), args.getString("name"))
+                    val message = localSourceChanges.withLock {
+                        libraryScanner.renameLocalFolder(args.getString("id"), args.getString("name"))
+                    }
                     reply.success(JSONObject().put("message", message))
                     return@launch
                 }
@@ -488,7 +501,21 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 player.connect()
+                var sourceNotice = ""
                 when (method) {
+                    "/player/source-remove" -> withContext(NonCancellable) {
+                        val id = args.getString("id")
+                        val removed = when (args.getString("type")) {
+                            "LOCAL" -> localSourceChanges.withLock { database.removeLibrarySource(id, SourceType.LOCAL) }
+                            "WEBDAV" -> webDav.remove(id) { database.removeLibrarySource(id, SourceType.WEBDAV) }
+                            else -> error("请选择本地或 WebDAV 音源")
+                        }
+                        songs = songs.filterNot { it.id in removed }
+                        player.removeFromQueue(removed)
+                        val snapshotCleaned = runCatching { playbackState.removeSongs(removed) }.isSuccess
+                        val historyCleaned = runCatching { history.removeSongs(removed) }.isSuccess
+                        sourceNotice = if (snapshotCleaned && historyCleaned) "已移除音源" else "已移除音源，部分播放记录未能清理"
+                    }
                     "/player/play" -> {
                         val id = args.getString("songId")
                         val queue = when {
@@ -562,6 +589,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         .put("album", meta?.album)
                 }
                 reply.success(JSONObject().put("songId", id).put("song", track)
+                    .put("sourceNotice", sourceNotice)
                     .put("historyRevision", history.updated.value)
                     .put("queue", JSONArray(player.queueSongIds.value))
                     .put("shuffleEnabled", config.shuffleEnabled)
