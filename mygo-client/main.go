@@ -237,6 +237,10 @@ func (v *screen) libraryShell() {
 					downloadsScreen(router)
 					return
 				}
+				if route.Match("/scrape") {
+					v.scrapeScreen(router)
+					return
+				}
 				if route.Match("/download-settings") {
 					downloadSettingsScreen(router)
 					return

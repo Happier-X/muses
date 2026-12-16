@@ -17,6 +17,8 @@ import com.muses.player.core.lxsdk.di.lxSdkModule
 import com.muses.player.core.search.di.searchModule
 import com.muses.player.core.webdav.webdavCoreModule
 import com.muses.player.desktop.di.DesktopContainer
+import com.muses.player.desktop.DesktopScrapeGraph
+import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.createDownloadStorage
 import com.muses.player.core.model.online.NoOpOnlineTrackMetadataResolver
@@ -38,6 +40,10 @@ val engineModule: Module = module {
     single { RecentPlaysRepository(get()) }
     single { PlayStatsRepository(get()) }
     single { DownloadQueueStore(get()) }
+    single {
+        MyGoScrape(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.textMetaMatcher,
+            DesktopScrapeGraph.coverMatcher, DesktopScrapeGraph.orchestrator, get())
+    }
     single {
         DownloadManager(
             get(), get(), get(), get(), get(), get(),

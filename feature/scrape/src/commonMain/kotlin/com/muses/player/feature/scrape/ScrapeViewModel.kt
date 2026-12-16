@@ -19,6 +19,7 @@ import com.muses.player.core.scrape.text.TextMetaMatcher
 import com.muses.player.core.scrape.writeback.WritebackInProgressException
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
@@ -37,7 +38,9 @@ class ScrapeViewModel(
     private val coverMatcher: CoverMatcher,
     private val writebackOrchestrator: WritebackOrchestrator,
     private val songRepository: SongRepository,
+    private val workerScope: CoroutineScope? = null,
 ) : ViewModel() {
+    private val workflowScope get() = workerScope ?: viewModelScope
     private val _queueSongIds = MutableStateFlow<List<String>>(emptyList())
     val queueSongIds: StateFlow<List<String>> = _queueSongIds.asStateFlow()
     private val _queueTitles = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -72,10 +75,10 @@ class ScrapeViewModel(
 
     init {
         reloadQueue()
-        viewModelScope.launch { queueStore.updated.collect { reloadQueue() } }
+        workflowScope.launch { queueStore.updated.collect { reloadQueue() } }
     }
 
-    fun reloadQueue() = viewModelScope.launch {
+    fun reloadQueue() = workflowScope.launch {
             try {
                 val ids = queueStore.load().map { it.songId }
                 _queueSongIds.value = ids
@@ -100,11 +103,11 @@ class ScrapeViewModel(
     }
 
     fun removeFromQueue(songIds: List<String>) {
-        viewModelScope.launch { queueStore.remove(songIds) }
+        workflowScope.launch { queueStore.remove(songIds) }
     }
 
     fun clearQueue() {
-        viewModelScope.launch { queueStore.clear() }
+        workflowScope.launch { queueStore.clear() }
     }
 
     private suspend fun matchTextAndCover(song: Song): Pair<OnlineTextMatchResult, OnlineCoverMatchResult> =
@@ -164,7 +167,7 @@ class ScrapeViewModel(
         }
         interruptedPreview = base
         _pageState.value = ScrapePageState.Matching(0, ids.size, "准备匹配…")
-        matchingJob = viewModelScope.launch {
+        matchingJob = workflowScope.launch {
             val items = base.items.toMutableList()
             val noMatch = base.noMatchIds.toMutableSet()
             val networkFailed = _throttledIds.value.toMutableSet()
@@ -280,7 +283,7 @@ class ScrapeViewModel(
         if (selected.isEmpty()) return
         _errorMessage.value = null
         _pageState.value = ScrapePageState.Writing(selected.size)
-        writebackJob = viewModelScope.launch {
+        writebackJob = workflowScope.launch {
             try {
                 val songs = songRepository.getSongs(selected.map { it.songId })
                 val changes = selected.filter { it.songId in songs }.associate { item ->
@@ -344,7 +347,7 @@ class ScrapeViewModel(
         val state = _pageState.value as? ScrapePageState.Result ?: return
         if (_undoing.value || state.journalId.isBlank()) return
         _undoing.value = true
-        viewModelScope.launch {
+        workflowScope.launch {
             try {
                 val result = writebackOrchestrator.revertScrapeJournal(state.journalId)
                 if (result.failed > 0) {
@@ -365,7 +368,7 @@ class ScrapeViewModel(
         val info = _pendingUndo.value ?: return
         if (_undoing.value) return
         _undoing.value = true
-        viewModelScope.launch {
+        workflowScope.launch {
             try {
                 val result = writebackOrchestrator.revertScrapeJournal(info.journalId)
                 if (result.failed > 0) _errorMessage.value = undoFailureMessage(result) else lastJournalId = null
@@ -383,7 +386,7 @@ class ScrapeViewModel(
     fun previewHistory(journalId: String, songId: String) {
         if (_undoing.value) return
         val seq = ++historyPreviewSeq
-        viewModelScope.launch {
+        workflowScope.launch {
             try {
                 val preview = writebackOrchestrator.previewHistoricalEntry(journalId, songId)
                 if (seq == historyPreviewSeq) _historyPreview.value = preview
@@ -398,7 +401,7 @@ class ScrapeViewModel(
         val preview = _historyPreview.value ?: return
         if (_undoing.value || _pageState.value !is ScrapePageState.Queue) return
         _undoing.value = true
-        viewModelScope.launch {
+        workflowScope.launch {
             try {
                 val result = writebackOrchestrator.restoreHistoricalEntry(preview)
                 _errorMessage.value = if (result.failed > 0) "历史恢复未完成，记录已保留；请核对文件后重试" else "已恢复标签，恢复前状态已保存为新版本"
@@ -413,7 +416,7 @@ class ScrapeViewModel(
     /** 放弃无法恢复的撤销记录（界面已确认后调用）。 */
     fun discardPendingUndo() {
         val info = _pendingUndo.value ?: return
-        viewModelScope.launch {
+        workflowScope.launch {
             try {
                 writebackOrchestrator.discardRollbackJournal(info.journalId)
                 reloadQueue()
@@ -453,7 +456,7 @@ class ScrapeViewModel(
         }
         _throttledIds.value = _throttledIds.value.filter { it != songId }
         if (_throttledIds.value.isEmpty()) _throttleMessage.value = null
-        viewModelScope.launch {
+        workflowScope.launch {
             try { queueStore.remove(listOf(songId)) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { _errorMessage.value = "更新已完成，但队列刷新失败" }

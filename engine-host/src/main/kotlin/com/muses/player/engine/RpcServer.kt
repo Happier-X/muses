@@ -5,6 +5,7 @@ import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.desktop.di.DesktopContainer
+import com.muses.player.feature.scrape.MyGoScrape
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
@@ -42,6 +43,7 @@ class RpcServer(
     private val recommendations: OnlineRecommendationSession,
     private val webDav: WebDavSourceManager,
     private val online: LxSourceManager,
+    private val scrape: () -> MyGoScrape,
 ) {
 
     /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，供本机开发调试 */
@@ -214,6 +216,11 @@ class RpcServer(
         }
         route("/library/history") { _, _ -> engine.historyEntries() }
         route("/library/statistics") { _, _ -> engine.statistics() }
+        route("/library/scrape") { ex, body ->
+            if (ex.requestMethod == "POST") {
+                scrape().request(requireNotNull(body.stringOrNull("action")), body.stringOrNull("id"))
+            } else scrape().request()
+        }
         route("/library/downloads") { ex, body ->
             if (ex.requestMethod == "POST") {
                 engine.downloadQueue.act(

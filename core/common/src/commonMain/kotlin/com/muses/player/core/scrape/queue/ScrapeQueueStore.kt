@@ -11,6 +11,8 @@ import com.muses.player.core.scrape.writeback.WritebackJson
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 待刮削队列存储（规格书 = src/features/scrape/queue.ts）。
@@ -33,6 +35,7 @@ class ScrapeQueueStore(
     }
 
     private val _updated = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val mutex = Mutex()
 
     /** 队列变化事件（替代 Web window.dispatchEvent） */
     val updated: SharedFlow<Unit> = _updated
@@ -55,14 +58,14 @@ class ScrapeQueueStore(
      * 加载队列：懒清理曲库中已不存在的 songId（读取时过滤）。
      * 若懒清理移除了脏数据，写回一次保持存储干净（对齐 loadScrapeQueue）。
      */
-    suspend fun load(): List<ScrapeQueueItem> {
+    suspend fun load(): List<ScrapeQueueItem> = mutex.withLock {
         val raw = readRaw()
         val songIds = existingSongIds()
         val items = raw.items.filter { it.songId in songIds }
         if (items.size != raw.items.size) {
             write(ScrapeQueueSnapshot(version = SNAPSHOT_VERSION, items = items))
         }
-        return items
+        items
     }
 
     /** 队列中是否包含某 songId */
@@ -72,7 +75,7 @@ class ScrapeQueueStore(
     /**
      * 批量入队（幂等）：已存在的 songId 只更新 addedAt；返回新增数量。
      */
-    suspend fun enqueue(songIds: List<String>): EnqueueResult {
+    suspend fun enqueue(songIds: List<String>): EnqueueResult = mutex.withLock {
         val raw = readRaw()
         val existing = raw.items.associateBy { it.songId }.toMutableMap()
         val now = nowIso()
@@ -90,11 +93,11 @@ class ScrapeQueueStore(
             }
         }
         write(ScrapeQueueSnapshot(version = SNAPSHOT_VERSION, items = existing.values.toList()))
-        return EnqueueResult(added = added)
+        EnqueueResult(added = added)
     }
 
     /** 批量移除；返回移除数量（无变化不写回，对齐 removeScrapeSongs） */
-    suspend fun remove(songIds: List<String>): RemoveResult {
+    suspend fun remove(songIds: List<String>): RemoveResult = mutex.withLock {
         val raw = readRaw()
         val removeSet = songIds.toSet()
         val items = raw.items.filter { it.songId !in removeSet }
@@ -102,13 +105,13 @@ class ScrapeQueueStore(
         if (removed > 0) {
             write(ScrapeQueueSnapshot(version = SNAPSHOT_VERSION, items = items))
         }
-        return RemoveResult(removed = removed)
+        RemoveResult(removed = removed)
     }
 
     /** 清空队列（空表不写回） */
-    suspend fun clear() {
+    suspend fun clear() = mutex.withLock {
         if (readRaw().items.isEmpty()) {
-            return
+            return@withLock
         }
         write(ScrapeQueueSnapshot(version = SNAPSHOT_VERSION, items = emptyList()))
     }

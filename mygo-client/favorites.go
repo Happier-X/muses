@@ -16,6 +16,8 @@ func mineScreen(router *ui.Router) {
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(0, 16), s.Gap(8)).Children(func() {
 		ui.Button("我喜欢").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
 			OnClick(func() { router.Push("/favorites") })
+		ui.Button("刮削").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
+			OnClick(func() { router.Push("/scrape") })
 		ui.Button("下载").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
 			OnClick(func() { router.Push("/downloads") })
 		ui.Button("统计").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).

@@ -31,7 +31,7 @@ fun main() {
         koin.get(), koin.get(), koin.get(), koin.get(),
         downloads = { favorites -> MyGoDownloads(koin.get(), favorites, koin.get()) },
     )
-    val server = RpcServer(engine, koin.get(), koin.get(), koin.get())
+    val server = RpcServer(engine, koin.get(), koin.get(), koin.get(), scrape = { koin.get() })
     server.start()
 
     val handshake = EngineHost.handshakeFile()

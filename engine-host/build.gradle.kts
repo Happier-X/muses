@@ -22,6 +22,7 @@ dependencies {
     implementation(project(":core:search"))
     implementation(project(":core:ai"))
     implementation(project(":feature:shell"))
+    implementation(project(":feature:scrape"))
 
     implementation(libs.koin.core)
     implementation(libs.okhttp)

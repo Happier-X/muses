@@ -39,6 +39,7 @@ import com.muses.player.core.search.OnlineChartSession
 import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
+import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.sources.LibraryRefreshScanner
 import com.muses.player.feature.sources.resolveLocalFolderPath
 import com.muses.player.download.DownloadManager
@@ -86,6 +87,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val downloads: DownloadManager by inject()
     private val settings: SettingsRepository by inject()
     private val downloadQueue by lazy { MyGoDownloads(downloads, favorites, settings) }
+    private val scrape by lazy {
+        val koin = getKoin()
+        MyGoScrape(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+    }
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
     private val webDav: WebDavSourceManager by inject()
@@ -162,6 +167,14 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/library/scrape") {
+                    val result = scrape.request(
+                        args.optString("action").takeIf { it.isNotBlank() },
+                        args.optString("id").takeIf { it.isNotBlank() },
+                    )
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/library/download-enqueue") {
                     val id = args.getString("songId")
                     val result = withContext(Dispatchers.IO) {
