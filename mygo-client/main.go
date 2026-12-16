@@ -233,6 +233,10 @@ func (v *screen) libraryShell() {
 					statisticsScreen(router)
 					return
 				}
+				if route.Match("/downloads") {
+					downloadsScreen(router)
+					return
+				}
 				if route.Match("/mine") {
 					mineScreen(router)
 					return

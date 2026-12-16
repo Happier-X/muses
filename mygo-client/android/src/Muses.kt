@@ -38,6 +38,8 @@ import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.sources.LibraryRefreshScanner
+import com.muses.player.download.DownloadManager
+import com.muses.player.download.MyGoDownloads
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +79,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val history: RecentPlaysRepository by inject()
     private val playStats: PlayStatsRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
+    private val downloads: DownloadManager by inject()
+    private val downloadQueue by lazy { MyGoDownloads(downloads, favorites) }
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
     private val webDav: WebDavSourceManager by inject()
@@ -153,6 +157,15 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/library/downloads") {
+                    val action = args.optString("action")
+                    val id = args.optString("id").takeIf { it.isNotBlank() }
+                    val result = withContext(Dispatchers.IO) {
+                        if (action.isBlank()) downloadQueue.snapshot() else downloadQueue.act(action, id)
+                    }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/settings/playback") {
                     val result = if (args.has("key")) {
                         val value = when (val raw = args.opt("value")) {

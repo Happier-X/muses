@@ -26,6 +26,8 @@ import com.muses.player.core.search.OnlineChartSession
 import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.core.search.http.SearchHttp
 import com.muses.player.desktop.playback.DesktopWebDavStreamProxy
+import com.muses.player.download.DownloadManager
+import com.muses.player.download.MyGoDownloads
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,12 +55,14 @@ class MusicEngine(
     val playbackPreferences: PlaybackPreferences,
     private val metadata: OnlineTrackMetadataResolver,
     private val playStats: PlayStatsRepository,
+    downloads: () -> DownloadManager,
 ) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val favorites by lazy {
         FavoriteSongsStore(DesktopContainer.settingsStore, RoomSongRepository(songDao, albumDao, artistDao), scope)
     }
+    val downloadQueue by lazy { MyGoDownloads(downloads(), favorites) }
 
     private val songDao get() = DesktopContainer.database().songDao()
     private val albumDao get() = DesktopContainer.database().albumDao()

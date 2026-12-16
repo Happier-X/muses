@@ -17,6 +17,10 @@ import com.muses.player.core.lxsdk.di.lxSdkModule
 import com.muses.player.core.search.di.searchModule
 import com.muses.player.core.webdav.webdavCoreModule
 import com.muses.player.desktop.di.DesktopContainer
+import com.muses.player.download.DownloadManager
+import com.muses.player.download.createDownloadStorage
+import com.muses.player.core.model.online.NoOpOnlineTrackMetadataResolver
+import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
@@ -34,6 +38,14 @@ val engineModule: Module = module {
     single { RecentPlaysRepository(get()) }
     single { PlayStatsRepository(get()) }
     single { DownloadQueueStore(get()) }
+    single {
+        DownloadManager(
+            get(), get(), get(), get(), get(), get(),
+            getOrNull<OnlineTrackMetadataResolver>() ?: NoOpOnlineTrackMetadataResolver,
+            getOrNull(), createDownloadStorage(get()), urlProbe = getOrNull(),
+            errorLog = getOrNull(), candidateProvider = getOrNull(),
+        )
+    }
 }
 
 val engineModules: List<Module> = listOf(engineModule, lxSdkModule(), searchModule(), aiModule(), webdavCoreModule)

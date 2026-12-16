@@ -21,8 +21,10 @@ dependencies {
     implementation(project(":core:lxsdk"))
     implementation(project(":core:search"))
     implementation(project(":core:ai"))
+    implementation(project(":feature:shell"))
 
     implementation(libs.koin.core)
+    implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
 

@@ -214,6 +214,11 @@ class RpcServer(
         }
         route("/library/history") { _, _ -> engine.historyEntries() }
         route("/library/statistics") { _, _ -> engine.statistics() }
+        route("/library/downloads") { ex, body ->
+            if (ex.requestMethod == "POST") {
+                engine.downloadQueue.act(requireNotNull(body.stringOrNull("action")), body.stringOrNull("id"))
+            } else engine.downloadQueue.snapshot()
+        }
         route("/library/listen-time") { ex, body ->
             require(ex.requestMethod == "POST") { "请通过播放器记录听歌时长" }
             val listenMs = requireNotNull(body["listenMs"]?.jsonPrimitive?.longOrNull) { "无效的听歌时长" }

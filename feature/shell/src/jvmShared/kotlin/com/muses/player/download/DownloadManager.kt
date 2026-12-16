@@ -171,6 +171,10 @@ class DownloadManager(
     private val ready = scope.async { store.recoverInterrupted() }
     private val taskState = RefreshableState(store.tasks, scope, emptyList(), SharingStarted.Eagerly)
     val tasks = taskState.state
+    suspend fun currentTasks(): List<DownloadTask> {
+        ready.await()
+        return store.load()
+    }
     private val sourceState = RefreshableState(sources.observeSources(), scope, emptyList(), SharingStarted.Eagerly)
     val availableSources = sourceState.state
     val defaultTarget = store.defaultTarget.stateIn(scope, SharingStarted.Eagerly, DownloadTarget())
@@ -231,6 +235,9 @@ class DownloadManager(
     private var activeId: String? = null
     private val pendingStarts = mutableSetOf<String>()
     private val schedulerLock = Any()
+    fun scheduledTaskIds(): Set<String> = synchronized(schedulerLock) {
+        pendingStarts + listOfNotNull(activeId)
+    }
     private val duplicatePromptLock = kotlinx.coroutines.sync.Mutex()
     private val duplicatePromptState = MutableStateFlow<DownloadLibraryDuplicate?>(null)
     val libraryDuplicatePrompt = duplicatePromptState.asStateFlow()
@@ -333,6 +340,8 @@ class DownloadManager(
             }
         }
     }
+
+    suspend fun startWithDefaultTarget(ids: Set<String>) = start(ids, store.defaultTarget.first()).join()
 
     fun pause(id: String? = null) = scope.launch {
         ready.await()
