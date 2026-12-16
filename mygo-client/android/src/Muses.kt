@@ -12,11 +12,15 @@ import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
+import com.muses.player.core.data.repository.RecentPlaysRepository
+import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJsonText
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
+import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.RepeatMode
+import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.sources.LibraryRefreshScanner
@@ -49,8 +53,19 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val albumDao: AlbumDao by inject()
     private val artistDao: ArtistDao by inject()
     private val player: PlaybackPort by inject()
+    private val history: RecentPlaysRepository by inject()
+    private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
     private var songs = emptyList<Song>()
+    private var historyCovers = emptyMap<String, String>()
+
+    private suspend fun historyQueue(): List<Song> {
+        val entries = history.load().sortedByDescending { it.playedAt }
+        val ids = entries.map { it.songId }
+        val librarySongs = songRepository.getSongs(ids)
+        val onlineSongs = OnlineTrackSession.findAll(ids)
+        return entries.mapNotNull { librarySongs[it.songId] ?: onlineSongs[it.songId] ?: it.onlineSong() }
+    }
 
     private suspend fun librarySongs(args: JSONObject): List<SongEntity> {
         val related = when {
@@ -125,10 +140,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/lyrics" || method == "/cover") {
                     val id = args.getString("songId")
                     val artwork = player.artworkUri.value.takeIf { player.currentSongId.value == id }
+                    val recentArtwork = historyCovers[id]
                     val result = withContext(Dispatchers.IO) {
                         val song = dao.getById(id)
                         if (method == "/cover") {
-                            cover(song?.coverUri ?: artwork)
+                            cover(song?.coverUri ?: artwork ?: recentArtwork)
                         } else {
                             val raw = song?.lyrics
                             val format = song?.lyricsFormat
@@ -146,6 +162,23 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/library/albums" || method == "/library/artists") {
                     withContext(Dispatchers.IO) { reply.success(collections(method)) }
+                    return@launch
+                }
+                if (method == "/library/history") {
+                    val (covers, rows) = withContext(Dispatchers.IO) {
+                        val entries = history.load().sortedByDescending { it.playedAt }
+                        val covers = entries.mapNotNull { entry -> entry.coverUri?.let { entry.songId to it } }.toMap()
+                        val rows = JSONArray()
+                        for (entry in entries) {
+                            val song = JSONObject().put("id", entry.songId).put("title", entry.title)
+                                .put("hasCover", !entry.coverUri.isNullOrBlank())
+                            rows.put(JSONObject().put("song", song).put("subtitle", entry.subtitle)
+                                .put("playedAt", entry.playedAt))
+                        }
+                        covers to rows
+                    }
+                    historyCovers = covers
+                    reply.success(JSONObject().put("entries", rows))
                     return@launch
                 }
                 if (method == "/library/songs") {
@@ -167,10 +200,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 when (method) {
                     "/player/play" -> {
                         val id = args.getString("songId")
-                        val queue = if (isScoped(args)) {
-                            withContext(Dispatchers.IO) { librarySongs(args).map { it.toDomain() } }
-                        } else songs
-                        require(queue.any { it.id == id }) { "歌曲已移除，请刷新" }
+                        val queue = when {
+                            args.optString("scope") == "history" -> withContext(Dispatchers.IO) { historyQueue() }
+                            isScoped(args) -> withContext(Dispatchers.IO) { librarySongs(args).map { it.toDomain() } }
+                            else -> songs
+                        }
+                        require(queue.any { it.id == id }) { "歌曲已不在曲库中" }
                         player.play(id, queue)
                         check(player.currentSongId.value == id) { "正在连接播放服务，请重试" }
                     }
@@ -215,6 +250,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         .put("album", meta?.album)
                 }
                 reply.success(JSONObject().put("songId", id).put("song", track)
+                    .put("historyRevision", history.updated.value)
                     .put("queue", JSONArray(player.queueSongIds.value))
                     .put("shuffleEnabled", config.shuffleEnabled)
                     .put("repeatMode", config.repeatMode.wire)

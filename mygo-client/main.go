@@ -182,6 +182,10 @@ func (v *screen) libraryShell() {
 					v.sourcesScreen(router)
 					return
 				}
+				if route.Match("/history") {
+					v.historyScreen(router)
+					return
+				}
 				libraryHeader(router, "歌曲")
 				ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
 					ui.Text(func() string {
@@ -195,6 +199,7 @@ func (v *screen) libraryShell() {
 					}).Style(s.FontSize(16), s.Grow(1), s.Width(0), s.SingleLine(true))
 					ui.Button("刷新").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { v.send(command{path: "/library/songs"}) })
 					ui.Button("音源").Style(flatControl()).OnClick(func() { router.Push("/sources") })
+					ui.Button("历史记录").Style(flatControl()).OnClick(func() { router.Push("/history") })
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
 					ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill), s.Height(40),
@@ -248,6 +253,10 @@ func (v *screen) songRow(track song, action command) {
 }
 
 func (v *screen) songRowWithHighlight(track song, action command, current func() bool) {
+	v.songRowWithSubtitle(track, track.subtitle(), action, current)
+}
+
+func (v *screen) songRowWithSubtitle(track song, subtitle string, action command, current func() bool) {
 	ui.Button("").Label(track.label()).Disabled(v.busy.Get).OnClick(func() { v.send(action) }).
 		Style(flatControl(), s.Width(s.Fill), s.Height(64), s.Padding(10, 12), s.Radius(8)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
@@ -270,7 +279,7 @@ func (v *screen) songRowWithHighlight(track song, action command, current func()
 						title = track.ID
 					}
 					ui.Text(title).Style(s.FontSize(15), s.LineHeight(20.0/15), s.SingleLine(true), s.TextColor(colorFor(s.Palette.Text)))
-					if subtitle := track.subtitle(); subtitle != "" {
+					if subtitle != "" {
 						ui.Text(subtitle).Style(s.FontSize(12), s.LineHeight(16.0/12), s.SingleLine(true), s.TextColor(colorFor(s.Palette.TextMuted)))
 					}
 				})

@@ -107,7 +107,13 @@ class RpcServer(private val engine: MusicEngine) {
         }
         route("/library/playback-queue") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
-            engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"))
+            engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"), body.stringOrNull("scope"))
+        }
+        route("/library/history") { _, _ -> engine.historyEntries() }
+        route("/library/history-record") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请通过播放器记录历史")
+            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
+            engine.recordHistory(songId)
         }
         route("/lyrics") { ex, _ -> engine.lyrics(ex.queryParams["songId"].orEmpty()) }
 

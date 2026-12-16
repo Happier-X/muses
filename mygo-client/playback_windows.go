@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -16,18 +17,21 @@ import (
 )
 
 type nativeTrack struct {
-	player  *audio.Player
-	decoder *decodedTrack
-	ended   atomic.Bool
+	player   *audio.Player
+	decoder  *decodedTrack
+	ended    atomic.Bool
+	started  bool
+	recorded bool
 }
 
 // 播放协程统一管理队列和 MyGo 播放器。
 type windowsPlayback struct {
-	original []string
-	queue    []string
-	current  state
-	native   *nativeTrack
-	ended    bool
+	original        []string
+	queue           []string
+	current         state
+	native          *nativeTrack
+	ended           bool
+	historyRevision int64
 }
 
 func newPlayback() *windowsPlayback {
@@ -105,6 +109,7 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 	p.native = track
 	track.player.OnEnd(func() { track.ended.Store(true) })
 	if !paused {
+		track.started = true
 		track.player.Play()
 	}
 }
@@ -128,6 +133,20 @@ func (p *windowsPlayback) switchTo(ctx context.Context, id string, paused bool) 
 }
 
 func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) error {
+	if track := p.native; track != nil && track.started && !track.recorded &&
+		(track.decoder == nil || !track.decoder.failed.Load()) &&
+		audio.Err() == nil && track.player.Position() > 0 {
+		track.recorded = true
+		recording, cancel := context.WithTimeout(ctx, 2*time.Second)
+		var response struct{}
+		err := call(recording, "/library/history-record", map[string]string{"songId": p.current.SongID}, &response)
+		cancel()
+		if err == nil {
+			p.historyRevision++
+		} else {
+			log.Printf("写入历史记录失败：%v", err)
+		}
+	}
 	index := slices.Index(p.queue, p.current.SongID)
 	switch cmd.path {
 	case "/player/play":
@@ -208,6 +227,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		p.sampleNative()
 	}
 	*out = p.current
+	out.HistoryRevision = p.historyRevision
 	out.Queue = slices.Clone(p.queue)
 	if index := slices.Index(p.queue, p.current.SongID); index >= 0 {
 		out.QueueIndex = &index
@@ -245,6 +265,7 @@ func (p *windowsPlayback) toggle(ctx context.Context) {
 		if p.native.player.Playing() {
 			p.native.player.Pause()
 		} else {
+			p.native.started = true
 			p.native.player.Play()
 		}
 		return

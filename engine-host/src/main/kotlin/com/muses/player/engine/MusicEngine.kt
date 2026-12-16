@@ -1,12 +1,17 @@
 package com.muses.player.engine
 
 import com.muses.player.core.data.db.SongEntity
+import com.muses.player.core.data.mapper.toDomain
+import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJson
 import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.core.model.SourceType
+import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackResolver
+import com.muses.player.core.model.playback.onlineSong
+import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.desktop.playback.DesktopWebDavStreamProxy
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
@@ -18,10 +23,11 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 /**
- * 读取旧版 Room 曲库，为 Rust 解析音源并为状态补充曲目详情。
+ * 为 MyGo 客户端提供曲库、播放地址和历史记录。
  */
 class MusicEngine(private val online: OnlineTrackResolver) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
+    private val history by lazy { RecentPlaysRepository(DesktopContainer.settingsStore) }
 
     private val songDao get() = DesktopContainer.database().songDao()
     private val albumDao get() = DesktopContainer.database().albumDao()
@@ -104,30 +110,67 @@ class MusicEngine(private val online: OnlineTrackResolver) {
     }
 
     suspend fun cover(songId: String): ByteArray? {
-        val cover = songDao.getById(songId)?.coverUri ?: return null
+        val cover = songDao.getById(songId)?.coverUri
+            ?: history.load().firstOrNull { it.songId == songId }?.coverUri
+            ?: return null
         val file = java.io.File(cover)
         return if (file.isFile) file.readBytes() else null
     }
 
-    suspend fun playbackQueue(songId: String, albumId: String?, artistId: String?): JsonObject {
-        val songs = librarySongs(albumId, artistId)
-        require(songs.any { it.id == songId }) { "曲目已不在当前列表" }
+    suspend fun historyEntries(): JsonObject {
+        val entries = history.load().sortedByDescending { it.playedAt }
         return buildJsonObject {
-            put("id", songId)
-            putJsonArray("queue") {
-                songs.forEach { add(JsonPrimitive(it.id)) }
+            putJsonArray("entries") {
+                for (entry in entries) add(buildJsonObject {
+                    putJsonObject("song") {
+                        put("id", entry.songId)
+                        put("title", entry.title)
+                        put("hasCover", !entry.coverUri.isNullOrBlank())
+                    }
+                    put("subtitle", entry.subtitle)
+                    put("playedAt", entry.playedAt)
+                })
             }
         }
     }
 
+    suspend fun recordHistory(songId: String): JsonObject {
+        val song = playbackSong(songId)
+        history.record(song.toRecentPlayEntry(System.currentTimeMillis()))
+        return buildJsonObject { }
+    }
+
+    private suspend fun historyQueue(): List<String> {
+        val entries = history.load().sortedByDescending { it.playedAt }
+        val available = entries.map { it.songId }.chunked(900)
+            .flatMap { songDao.getByIds(it) }.filterNot { it.missing }.map { it.id }.toHashSet()
+        return entries.filter { it.songId in available || it.onlineSong() != null }.map { it.songId }
+    }
+
+    suspend fun playbackQueue(songId: String, albumId: String?, artistId: String?, scope: String?): JsonObject {
+        val queue = if (scope == "history") historyQueue() else librarySongs(albumId, artistId).map { it.id }
+        require(songId in queue) { "歌曲已不在当前列表" }
+        return buildJsonObject {
+            put("id", songId)
+            putJsonArray("queue") {
+                queue.forEach { add(JsonPrimitive(it)) }
+            }
+        }
+    }
+
+    private suspend fun playbackSong(songId: String): Song =
+        songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
+            ?: history.load().firstOrNull { it.songId == songId }?.onlineSong()
+            ?: error("曲目不存在")
+
     suspend fun playbackSource(songId: String): JsonObject {
-        val song = requireNotNull(songDao.getById(songId)) { "曲目不存在" }
+        val song = playbackSong(songId)
         val (kind, target) = when (song.sourceType) {
-            SourceType.ONLINE.name -> {
+            SourceType.ONLINE -> {
                 val reference = requireNotNull(OnlineTrackRef.parse(song.path)) { "在线曲目地址无效" }
                 "http" to online.resolve(reference).url
             }
-            SourceType.WEBDAV.name -> {
+            SourceType.WEBDAV -> {
                 val source = DesktopContainer.database().sourceDao().getById(song.sourceId)
                 val username = requireNotNull(source?.username) { "WebDAV 缺少用户名" }
                 val password = requireNotNull(DesktopContainer.credentials().getPassword(song.sourceId)) {
@@ -139,10 +182,17 @@ class MusicEngine(private val online: OnlineTrackResolver) {
                 if (cached != null) "file" to cached.absolutePath
                 else "http" to webDav.open(song.path, authorization)
             }
-            else -> "file" to song.path
+            SourceType.LOCAL -> "file" to song.path
         }
         return buildJsonObject {
-            put("song", song.toJson())
+            putJsonObject("song") {
+                put("id", song.id)
+                put("title", song.title)
+                put("artist", song.artist)
+                put("album", song.album)
+                put("durationMs", song.durationMs)
+                put("hasCover", !song.coverUri.isNullOrBlank())
+            }
             putJsonObject("location") {
                 put("kind", kind)
                 put(if (kind == "file") "path" else "url", target)

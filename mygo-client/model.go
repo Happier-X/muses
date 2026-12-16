@@ -24,6 +24,7 @@ type state struct {
 	IsPlaying              bool
 	PositionMs, DurationMs int64
 	PlaybackError          string
+	HistoryRevision        int64
 	SampledAt              time.Time `json:"-"`
 }
 
