@@ -242,12 +242,12 @@ func (v *screen) libraryShell() {
 				}
 				if route.Match("/albums") {
 					libraryHeader(router, "专辑")
-					browseCollections(router, selected, "/albums", "专辑", "albumId")
+					browseCollections(router, selected, "/albums", "专辑", "albumId", localMusic)
 					return
 				}
 				if route.Match("/artists") {
 					libraryHeader(router, "艺术家")
-					browseCollections(router, selected, "/artists", "艺术家", "artistId")
+					browseCollections(router, selected, "/artists", "艺术家", "artistId", localMusic)
 					return
 				}
 				if route.Match("/collection") {
@@ -347,7 +347,7 @@ func (v *screen) libraryShell() {
 					}
 					v.shuffleSongsButton(results.Get, count, searching, collectionSelection{})
 					ui.Box().Style(s.Grow(1), s.Width(0))
-					ui.Button("刷新").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { v.send(command{path: "/library/songs"}) })
+					ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(localMusic.busy).OnClick(func() { localMusic.start(false) })
 					ui.Button("音源").Style(flatControl()).OnClick(func() { router.Push("/sources") })
 					ui.Button("历史记录").Style(flatControl()).OnClick(func() { router.Push("/history") })
 				})

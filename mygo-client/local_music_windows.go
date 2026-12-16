@@ -19,8 +19,8 @@ func pickDownloadDirectory(ctx context.Context, current downloadPreferences) (do
 	return result, err
 }
 
-func scanLocalMusic(ctx context.Context, pickFolder bool, onScanning func()) (string, error) {
-	path, body := "/library/scan-local", map[string]string{}
+func scanMusicLibrary(ctx context.Context, pickFolder bool, onScanning func()) (string, error) {
+	path, body := "/library/scan-all", map[string]string{}
 	if pickFolder {
 		dir, err := pickLocalMusicDirectory(ctx)
 		if err != nil || dir == "" {

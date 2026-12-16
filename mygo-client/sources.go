@@ -115,7 +115,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			ui.Text(text).Style(s.Width(s.Fill), s.Padding(0, 16), s.FontSize(13), s.MaxLines(5))
 		}
 	})
-	ui.DynamicOn(func() [2]int { return [2]int{revision.Get(), localScan.imports.Get()} }, func(_ [2]int) {
+	ui.DynamicOn(func() [2]int { return [2]int{revision.Get(), localScan.revision.Get()} }, func(_ [2]int) {
 		loadPart("/sources/list", func(ctx context.Context, path string) ([]musicSource, error) {
 			var response struct{ Sources []musicSource }
 			err := call(ctx, path, nil, &response)

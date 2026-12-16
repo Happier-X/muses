@@ -11,6 +11,7 @@ import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.media.scanner.toJson
+import com.muses.player.core.media.scanner.scanLibrarySources
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
@@ -97,6 +98,13 @@ class RpcServer(
         route("/library/albums") { _, _ -> engine.albums() }
         route("/library/artists") { _, _ -> engine.artists() }
         route("/library/refresh") { _, _ -> emptyJson() }
+        route("/library/scan-all") { ex, _ ->
+            if (ex.requestMethod != "POST") return@route error("请从曲库扫描音源")
+            val message = scanLibrarySources(localFolders.sources(), localFolders::rescanOne) { id ->
+                webDav.scan(id).stringOrNull("message").orEmpty()
+            }
+            buildJsonObject { put("message", message) }
+        }
         route("/library/import-local") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过安装的 Muses 添加目录")
             val folder = body.stringOrNull("path") ?: return@route error("缺少音乐文件夹")

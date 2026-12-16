@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -10,10 +11,10 @@ import (
 )
 
 type localMusicScan struct {
-	start   func(bool)
-	busy    func() bool
-	status  *ui.Signal[string]
-	imports *ui.Signal[int]
+	start    func(bool)
+	busy     func() bool
+	status   *ui.Signal[string]
+	revision *ui.Signal[int]
 }
 
 func (v *screen) newLocalMusicScan() localMusicScan {
@@ -21,7 +22,7 @@ func (v *screen) newLocalMusicScan() localMusicScan {
 	ui.OnCleanup(stop)
 	scanning := ui.NewSignal(false)
 	status := ui.NewSignal("")
-	imports := ui.NewSignal(0)
+	revision := ui.NewSignal(0)
 	busy := func() bool { return scanning.Get() || v.busy.Get() }
 	start := func(pickFolder bool) {
 		if busy() {
@@ -31,13 +32,17 @@ func (v *screen) newLocalMusicScan() localMusicScan {
 		if pickFolder {
 			status.Set("选择音乐文件夹后将开始扫描…")
 		} else {
-			status.Set("正在准备扫描音乐文件夹…")
+			status.Set("正在准备扫描曲库…")
 		}
 		go func() {
-			result, err := scanLocalMusic(ctx, pickFolder, func() {
+			result, err := scanMusicLibrary(ctx, pickFolder, func() {
 				mygo.RunOnMain(func() {
 					if ctx.Err() == nil {
-						status.Set("正在扫描音乐文件夹…")
+						if pickFolder {
+							status.Set("正在扫描音乐文件夹…")
+						} else {
+							status.Set("正在扫描本地和 WebDAV 音源…")
+						}
 					}
 				})
 			})
@@ -54,9 +59,7 @@ func (v *screen) newLocalMusicScan() localMusicScan {
 				if result == "" {
 					return
 				}
-				if pickFolder {
-					imports.Set(imports.Get() + 1)
-				}
+				revision.Set(revision.Get() + 1)
 				select {
 				case v.reload <- struct{}{}:
 				default:
@@ -64,17 +67,23 @@ func (v *screen) newLocalMusicScan() localMusicScan {
 			})
 		}()
 	}
-	return localMusicScan{start: start, busy: busy, status: status, imports: imports}
+	return localMusicScan{start: start, busy: busy, status: status, revision: revision}
 }
 
 func (scan localMusicScan) controls() {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
 		ui.Button("添加音乐文件夹").Style(flatControl()).Disabled(scan.busy).OnClick(func() { scan.start(true) })
-		ui.Button("扫描本地音乐").Style(flatControl()).Disabled(scan.busy).OnClick(func() { scan.start(false) })
 	})
+	scan.showStatus()
+}
+
+func (scan localMusicScan) showStatus() {
 	ui.Dynamic(func() {
 		if text := scan.status.Get(); text != "" {
-			ui.Text(text).Style(s.Width(s.Fill), s.Padding(0, 16), s.FontSize(13), s.MaxLines(5))
+			ui.Column().Style(s.Width(s.Fill), s.Height(min(108, 20*(strings.Count(text, "\n")+1))),
+				s.Overflow(s.ScrollY), s.Padding(0, 16)).Children(func() {
+				ui.Text(text).Style(s.Width(s.Fill), s.FontSize(13))
+			})
 		}
 	})
 }

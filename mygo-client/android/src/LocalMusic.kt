@@ -17,19 +17,21 @@ internal suspend fun scanLocalMusic(
     pickFolder: Boolean,
     sourceId: String? = null,
 ): String {
+    check(host.requestLocalMusicPermission()) { "需要音乐和音频访问权限才能扫描本地曲库" }
+    if (!pickFolder) return sourceId?.let { scanner.scanLocalFolder(it) } ?: scanner.refreshLocal()
+
+    val path = host.pickLocalMusicDirectory() ?: return ""
+    return scanner.importLocalFolder(path)
+}
+
+internal suspend fun MyGoActivity.requestLocalMusicPermission(): Boolean {
     val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
-    if (host.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-        val granted = host.awaitResult(ActivityResultContracts.RequestPermission(), permission)
-        check(granted) { "需要音乐和音频访问权限才能扫描本地曲库" }
-    }
-    if (!pickFolder) return sourceId?.let { scanner.scanLocalFolder(it) } ?: scanner.refreshLocal()
-
-    val path = host.pickLocalMusicDirectory() ?: return ""
-    return scanner.importLocalFolder(path)
+    return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
+        awaitResult(ActivityResultContracts.RequestPermission(), permission)
 }
 
 internal suspend fun MyGoActivity.pickLocalMusicDirectory(): String? {

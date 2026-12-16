@@ -37,6 +37,7 @@ import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.media.scanner.toJson
+import com.muses.player.core.media.scanner.scanLibrarySources
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.download.DownloadTargetKind
@@ -74,6 +75,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.json.JSONArray
 import org.json.JSONObject
 import org.koin.core.component.KoinComponent
@@ -341,6 +343,18 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         }
                     }
                     reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
+                if (method == "/library/scan-all") {
+                    val sources = libraryScanner.listSources()
+                    val canScanLocal = sources.none { it.type == SourceType.LOCAL } || host.requestLocalMusicPermission()
+                    val message = scanLibrarySources(sources, scanLocal = { id ->
+                        check(canScanLocal) { "需要音乐和音频访问权限" }
+                        localSourceChanges.withLock { libraryScanner.scanLocalFolder(id) }
+                    }, scanWebDav = { id ->
+                        withContext(Dispatchers.IO) { webDav.scan(id).getValue("message").jsonPrimitive.content }
+                    })
+                    reply.success(JSONObject().put("message", message))
                     return@launch
                 }
                 if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {

@@ -145,9 +145,18 @@ func loadCollections(ctx context.Context, path string) ([]collection, error) {
 	return result.Artists, err
 }
 
-func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string) {
-	ui.DynamicOn(func() bool { return router.Path() == path }, func(visible bool) {
-		if !visible {
+func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string, scan localMusicScan) {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Justify(s.End)).Children(func() {
+		ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(scan.busy).OnClick(func() { scan.start(false) })
+	})
+	scan.showStatus()
+	ui.DynamicOn(func() int {
+		if router.Path() != path {
+			return -1
+		}
+		return scan.revision.Get()
+	}, func(revision int) {
+		if revision < 0 {
 			return
 		}
 		loadPart(path, loadCollections, func(items []collection) {
