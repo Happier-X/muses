@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -10,8 +11,39 @@ import (
 )
 
 type lyricLine struct {
-	MS   int64
-	Text string
+	MS                              int64
+	Text, Translation, Romanization string
+	Syllables                       []lyricWord
+}
+
+type lyricWord struct {
+	Text                   string
+	StartTimeMS, EndTimeMS int64
+}
+
+func (l *lyricLine) UnmarshalJSON(data []byte) error {
+	type lineFields lyricLine
+	wire := struct {
+		*lineFields
+		TimeMS *int64
+	}{lineFields: (*lineFields)(l)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if wire.TimeMS != nil {
+		l.MS = *wire.TimeMS
+	}
+	return nil
+}
+
+func (w lyricWord) progress(ms int64) float32 {
+	if ms < w.StartTimeMS {
+		return 0
+	}
+	if ms >= w.EndTimeMS {
+		return 1
+	}
+	return float32(ms-w.StartTimeMS) / float32(w.EndTimeMS-w.StartTimeMS)
 }
 
 type lyrics struct {
@@ -44,7 +76,7 @@ func parseLyrics(raw string) []lyricLine {
 		}
 		if m := wordLine.FindStringSubmatch(row); m != nil {
 			text := syllable.ReplaceAllString(row[len(m[0]):], "")
-			lines = append(lines, lyricLine{number(m[1]), text})
+			lines = append(lines, lyricLine{MS: number(m[1]), Text: text})
 			continue
 		}
 		var times []int64
@@ -57,12 +89,12 @@ func parseLyrics(raw string) []lyricLine {
 			row = strings.TrimSpace(row[len(m[0]):])
 		}
 		if len(times) == 0 {
-			plain = append(plain, lyricLine{-1, row})
+			plain = append(plain, lyricLine{MS: -1, Text: row})
 			continue
 		}
 		row = wordTag.ReplaceAllString(row, "")
 		for _, ms := range times {
-			lines = append(lines, lyricLine{ms, row})
+			lines = append(lines, lyricLine{MS: ms, Text: row})
 		}
 	}
 	if len(lines) == 0 {
@@ -83,19 +115,42 @@ func groupLines(lines []lyricLine) []lyricLine {
 			continue
 		}
 		if n := len(out); n > 0 && out[n-1].MS == l.MS {
-			out[n-1].Text += "\n" + l.Text
-		} else {
-			out = append(out, l)
+			previous := &out[n-1]
+			if len(previous.Syllables) == 0 && len(l.Syllables) == 0 {
+				previous.Text += "\n" + l.Text
+				continue
+			}
+			if len(l.Syllables) == 0 {
+				previous.Translation = joinLyricText(previous.Translation, l.Text)
+				continue
+			}
+			if len(previous.Syllables) == 0 {
+				l.Translation = joinLyricText(l.Translation, previous.Text)
+				*previous = l
+				continue
+			}
 		}
+		out = append(out, l)
 	}
 	return out
+}
+
+func joinLyricText(first, second string) string {
+	if first == "" {
+		return second
+	}
+	return first + "\n" + second
 }
 
 func activeLine(lines []lyricLine, ms int64) int {
 	if len(lines) == 0 || lines[0].MS < 0 {
 		return -1
 	}
-	return sort.Search(len(lines), func(i int) bool { return lines[i].MS > ms }) - 1
+	i := sort.Search(len(lines), func(i int) bool { return lines[i].MS > ms }) - 1
+	if i > 0 && len(lines[i].Syllables) > 0 && ms < lines[i].Syllables[0].StartTimeMS {
+		return i - 1
+	}
+	return i
 }
 
 func loadLyrics(ctx context.Context, id string) ([]lyricLine, error) {

@@ -75,6 +75,7 @@ func (v *screen) run(ctx context.Context) {
 		} else {
 			var data state
 			err := call(request, current.path, current.body, &data)
+			data.SampledAt = time.Now()
 			mygo.RunOnMain(func() {
 				if ctx.Err() != nil {
 					return
@@ -139,11 +140,13 @@ func (v *screen) libraryShell() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
 		router := ui.NewRouter("/")
 		router.Animation = &playerMotion
+		router.Transition = ui.PageMatch
+		artwork := v.playingArtwork()
 		selected := ui.NewSignal(collectionSelection{})
 		router.View(func(route *ui.Route) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
 				if route.Match("/player") {
-					v.detail(router)
+					v.detail(router, artwork)
 					return
 				}
 				if route.Match("/albums") {
@@ -197,7 +200,7 @@ func (v *screen) libraryShell() {
 		})
 		ui.DynamicOn(func() bool { return router.Path() != "/player" }, func(visible bool) {
 			if visible {
-				v.miniPlayer(router)
+				v.miniPlayer(router, artwork)
 			}
 		})
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))

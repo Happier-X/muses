@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 type song struct {
@@ -19,6 +20,18 @@ type state struct {
 	IsPlaying              bool
 	PositionMs, DurationMs int64
 	PlaybackError          string
+	SampledAt              time.Time `json:"-"`
+}
+
+func (p state) positionAt(now time.Time) int64 {
+	if !p.IsPlaying || p.SampledAt.IsZero() {
+		return p.PositionMs
+	}
+	position := p.PositionMs + min(1500, max(0, now.Sub(p.SampledAt).Milliseconds()))
+	if p.DurationMs > 0 {
+		return min(position, p.DurationMs)
+	}
+	return position
 }
 
 func filter(songs []song, q string) []song {

@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"slices"
+	"reflect"
 	"testing"
 	"time"
 
@@ -12,8 +13,8 @@ import (
 
 func TestLyrics(t *testing.T) {
 	lines := parseLyrics("\ufeff[ar:人]\r\n[offset:+100]\n[00:02.345][00:01.2]风\n[00:01.20]Wind\n[00:03]<00:03.00>雨")
-	want := []lyricLine{{1100, "风\nWind"}, {2245, "风"}, {2900, "雨"}}
-	if !slices.Equal(lines, want) {
+	want := []lyricLine{{MS: 1100, Text: "风\nWind"}, {MS: 2245, Text: "风"}, {MS: 2900, Text: "雨"}}
+	if !reflect.DeepEqual(lines, want) {
 		t.Fatal(lines)
 	}
 	for _, tc := range []struct {
@@ -24,12 +25,42 @@ func TestLyrics(t *testing.T) {
 			t.Fatalf("%d ms: %d", tc.ms, n)
 		}
 	}
-	if got := parseLyrics("[250,500](250,250,0)好(500,250)啊"); len(got) != 1 || got[0] != (lyricLine{250, "好啊"}) {
+	if got := parseLyrics("[250,500](250,250,0)好(500,250)啊"); len(got) != 1 || got[0].MS != 250 || got[0].Text != "好啊" {
 		t.Fatal(got)
 	}
 	plain := parseLyrics("首行\r\n次行")
 	if len(plain) != 2 || activeLine(plain, 3000) != -1 || len(parseLyrics("[ti:空]\n  ")) != 0 {
 		t.Fatal(plain)
+	}
+}
+
+func TestTimedLyricsWireAndClock(t *testing.T) {
+	var doc lyrics
+	if err := json.Unmarshal([]byte(`{"lines":[
+		{"ms":500,"text":"引子"},
+		{"timeMs":1000,"text":"春风","syllables":[{"text":"春","startTimeMs":1200,"endTimeMs":1400}]},
+		{"timeMs":1000,"text":"Spring breeze"}
+	]}`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	lines := groupLines(doc.Lines)
+	if len(lines) != 2 || lines[0].MS != 500 || lines[1].MS != 1000 || lines[1].Translation != "Spring breeze" {
+		t.Fatal(lines)
+	}
+	if activeLine(lines, 1100) != 0 || activeLine(lines, 1200) != 1 {
+		t.Fatal("提前切换了有前奏的歌词行")
+	}
+	if word := lines[1].Syllables[0]; word.progress(1100) != 0 || word.progress(1300) != 0.5 || word.progress(1400) != 1 {
+		t.Fatal(word)
+	}
+	now := time.Now()
+	sample := state{IsPlaying: true, PositionMs: 1200, DurationMs: 1800, SampledAt: now}
+	if sample.positionAt(now.Add(100*time.Millisecond)) != 1300 || sample.positionAt(now.Add(time.Second)) != 1800 {
+		t.Fatal("播放时钟与媒体进度不一致")
+	}
+	sample.IsPlaying = false
+	if sample.positionAt(now.Add(time.Second)) != 1200 {
+		t.Fatal("暂停时歌词进度继续移动")
 	}
 }
 
@@ -91,7 +122,7 @@ func TestTrackChangeDropsLateReply(t *testing.T) {
 func TestLyricsFollowProgress(t *testing.T) {
 	var lines []lyricLine
 	for i := range 100 {
-		lines = append(lines, lyricLine{int64(i * 1000), fmt.Sprintf("歌词 %d", i)})
+		lines = append(lines, lyricLine{MS: int64(i * 1000), Text: fmt.Sprintf("歌词 %d", i)})
 	}
 	p := ui.NewSignal[int64](0)
 	tt := ui.NewTester(func() { lyricsView(lines, p.Get) }, 300, 180)

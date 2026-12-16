@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -32,7 +33,7 @@ func loadPart[T any](id string, fetch func(context.Context, string) (T, error), 
 	})
 }
 
-func (v *screen) detail(router *ui.Router) {
+func (v *screen) detail(router *ui.Router, artwork func(string) *ui.Bitmap) {
 	playerTheme := ui.DarkTheme()
 	playerTheme.Background = s.Hex("#05070d")
 	playerTheme.Surface = s.Hex("#1a1e2e")
@@ -41,11 +42,11 @@ func (v *screen) detail(router *ui.Router) {
 	playerTheme.Text = s.RGBA(255, 255, 255, 0.95)
 	playerTheme.TextMuted = s.RGBA(255, 255, 255, 0.60)
 	ui.Themed(playerTheme).Style(s.Width(s.Fill), s.Height(s.Fill), playerShade).Children(func() {
-		v.detailContent(router)
+		v.detailContent(router, artwork)
 	})
 }
 
-func (v *screen) detailContent(router *ui.Router) {
+func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitmap) {
 	lyrics := ui.NewSignal(false)
 	ui.DynamicOn(func() string {
 		if router.Path() != "/player" {
@@ -57,11 +58,13 @@ func (v *screen) detailContent(router *ui.Router) {
 			ui.Text("未选曲")
 			return
 		}
-		cover := artworkFor(id)
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8, 24, 16, 24), s.Gap(8)).Children(func() {
+		cover := func() *ui.Bitmap { return artwork(id) }
+		page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8, 24, 16, 24), s.Gap(8))
+		attachPlayerDismiss(page, router)
+		page.Children(func() {
 			ui.Loading(func() {}, func() {
 				ui.Dynamic(func() {
-					if bitmap := cover.Get(); bitmap != nil {
+					if bitmap := cover(); bitmap != nil {
 						fill := s.Of(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Top(0), s.Left(0))
 						ui.Image(bitmap).Fit(ui.Cover).Style(fill, s.Blur(28), s.Scale(1.08), s.Opacity(0.75), coverMotion, s.Enter(s.Opacity(0)))
 						ui.Box().Style(fill, artworkShade, s.Opacity(0.75))
@@ -82,26 +85,58 @@ func (v *screen) detailContent(router *ui.Router) {
 				ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				ui.Text(func() string { return v.currentTrack().Album }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
-			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0)).Children(func() {
-				ui.DynamicOn(lyrics.Get, func(showLyrics bool) {
-					direction := float32(-24)
-					if showLyrics {
-						direction = 24
+			playerPager(lyrics, func() {
+				stage := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center))
+				size := stage.Size()
+				side := func() float32 {
+					bounds := size.Get()
+					if bounds.Width == 0 || bounds.Height == 0 {
+						return 160
 					}
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
-						ui.Animate(&ui.Transition{Animation: playerMotion, Opacity: true, Pose: true}),
-						s.Enter(s.Of(s.X(direction), s.Opacity(0)))).Children(func() {
-						if showLyrics {
-							loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, func() int64 { return v.player.Get().PositionMs }) })
-							return
+					return min(420, bounds.Width, bounds.Height)
+				}
+				stage.Children(func() {
+					artworkTile(cover, "无封面", 12, ui.Cover, s.Width(side), s.Height(side), s.Dynamic(func() s.Attr {
+						if lyrics.Get() {
+							return s.Attr{}
 						}
-						artworkTile(cover.Get, "无封面", 12, ui.Contain, s.Height(s.Fill), s.Width(s.Fill), s.MaxWidth(420), s.MaxHeight(420))
-					})
+						return matchArtwork(id)
+					}))
 				})
+			}, func() {
+				loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, v.lyricPosition(id)) })
 			})
 			v.playerControls()
 		})
 	})
+}
+
+// 用相邻播放状态之间的单调时间推进音节，暂停、换歌或失联时停止。
+func (v *screen) lyricPosition(id string) func() int64 {
+	position := ui.NewSignal[int64](0)
+	loop := ui.OnFrame(func(frame ui.Frame) bool {
+		state := v.player.Get()
+		if state.SongID != id || !state.IsPlaying || state.SampledAt.IsZero() {
+			return false
+		}
+		ms := state.positionAt(frame.Now)
+		position.Set(ms)
+		return frame.Now.Sub(state.SampledAt) < 1500*time.Millisecond && (state.DurationMs <= 0 || ms < state.DurationMs)
+	})
+	ui.Effect(func() {
+		state := v.player.Get()
+		if state.SongID != id {
+			loop.Stop()
+			return
+		}
+		position.Set(state.positionAt(time.Now()))
+		if state.IsPlaying && !state.SampledAt.IsZero() {
+			loop.Start()
+		} else {
+			loop.Stop()
+		}
+	})
+	return position.Get
 }
 
 func (v *screen) currentTrack() song {
@@ -112,14 +147,16 @@ func (v *screen) currentTrack() song {
 	return song{ID: p.SongID, Title: p.SongID}
 }
 
-func (v *screen) miniPlayer(router *ui.Router) {
+func (v *screen) miniPlayer(router *ui.Router, artwork func(string) *ui.Bitmap) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 18), coverMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
 		noTrack := func() bool { return v.player.Get().SongID == "" }
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(2), s.Radius(28), s.Background(s.Palette.Surface), dockShadow).Children(func() {
 			ui.Button("").Label("播放详情").Disabled(noTrack).Style(flatControl(), s.Grow(1), s.Width(0), s.Height(48), s.Padding(0), s.Radius(24)).
 				OnClick(func() { router.Push("/player") }).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-						ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) { coverTile(id, 40, 8, "♪") })
+						ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
+							artworkTile(func() *ui.Bitmap { return artwork(id) }, "♪", 8, ui.Cover, s.Size(40), matchArtwork(id))
+						})
 						ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
 							ui.Text(func() string {
 								if title := v.currentTrack().Title; title != "" {
@@ -136,19 +173,46 @@ func (v *screen) miniPlayer(router *ui.Router) {
 	})
 }
 
-func artworkFor(id string) *ui.Async[*ui.Bitmap] {
-	return ui.NewAsync(func() string { return id }, func(ctx context.Context, id string) (*ui.Bitmap, error) {
-		select {
-		case artworkRequests <- struct{}{}:
-			defer func() { <-artworkRequests }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		defer cancel()
-		bitmap, _ := loadCover(ctx, id)
-		return bitmap, nil
+func (v *screen) playingArtwork() func(string) *ui.Bitmap {
+	type trackArtwork struct {
+		id    string
+		image *ui.Bitmap
+	}
+	result := ui.NewAsync(func() string { return v.player.Get().SongID }, func(ctx context.Context, id string) (trackArtwork, error) {
+		image, err := fetchArtwork(ctx, id)
+		return trackArtwork{id, image}, err
 	})
+	return func(id string) *ui.Bitmap {
+		cover := result.Get()
+		if cover.id == id {
+			return cover.image
+		}
+		return nil
+	}
+}
+
+func fetchArtwork(ctx context.Context, id string) (*ui.Bitmap, error) {
+	if id == "" {
+		return nil, nil
+	}
+	select {
+	case artworkRequests <- struct{}{}:
+		defer func() { <-artworkRequests }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	bitmap, _ := loadCover(ctx, id)
+	return bitmap, nil
+}
+
+func matchArtwork(id string) s.Attr {
+	if id == "" {
+		return s.Attr{}
+	}
+	type coverKey string
+	return ui.Animate(&ui.Transition{Animation: playerMotion, Match: coverKey(id), Fly: true, ScaleContent: true})
 }
 
 func coverTile(id string, size, radius float32, placeholder string) {
@@ -160,7 +224,7 @@ func collectionArtwork(id string, placeholder string, radius float32, size s.Att
 		artworkTile(func() *ui.Bitmap { return nil }, placeholder, radius, ui.Cover, size)
 		return
 	}
-	cover := artworkFor(id)
+	cover := ui.NewAsync(func() string { return id }, fetchArtwork)
 	artworkTile(cover.Get, placeholder, radius, ui.Cover, size)
 }
 
@@ -190,14 +254,30 @@ func lyricsView(lines []lyricLine, position func() int64) {
 		rows[i] = i
 	}
 	list := ui.List(rows, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+		line := lines[i]
 		ui.Column().Style(s.Width(s.Fill), s.Padding(14, 0)).Children(func() {
-			ui.Text(lines[i].Text).Style(s.Width(s.Fill), s.FontSize(24), s.LineHeight(1.2), s.FontWeight(s.Semibold), lyricMotion,
-				s.TextColor(func() s.Color {
-					if current.Get() == i {
-						return s.Hex("#ffffff")
+			active := func() bool { return current.Get() == i }
+			lineStyle := s.Of(s.Width(s.Fill), s.FontSize(24), s.LineHeight(1.2), s.FontWeight(s.Semibold))
+			if len(line.Syllables) == 0 {
+				ui.Text(line.Text).Style(lineStyle, lyricMotion, s.TextColor(func() s.Color {
+					if active() {
+						return sungText
 					}
-					return s.RGBA(255, 255, 255, 0.60)
+					return unsungText
 				}))
+			} else {
+				ui.Spans(func() []ui.Span {
+					if !active() {
+						return []ui.Span{{Text: line.Text, Style: s.TextColor(unsungText)}}
+					}
+					return sungSpans(line, position())
+				}).Label(line.Text).Style(lineStyle)
+			}
+			for _, text := range []string{line.Romanization, line.Translation} {
+				if text != "" {
+					ui.Text(text).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(unsungText))
+				}
+			}
 		})
 	}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
 	ui.Effect(func() {
@@ -207,4 +287,29 @@ func lyricsView(lines []lyricLine, position func() int64) {
 			list.ScrollTo(0, s.Center)
 		}
 	})
+}
+
+var (
+	sungText   = s.Hex("#ffffff")
+	unsungText = s.RGBA(255, 255, 255, 0.60)
+)
+
+func sungSpans(line lyricLine, ms int64) []ui.Span {
+	spans := make([]ui.Span, 0, len(line.Syllables))
+	remaining := line.Text
+	for _, word := range line.Syllables {
+		i := strings.Index(remaining, word.Text)
+		if i < 0 || word.Text == "" {
+			continue
+		}
+		if i > 0 {
+			spans = append(spans, ui.Span{Text: remaining[:i], Style: s.TextColor(unsungText)})
+		}
+		spans = append(spans, ui.Span{Text: word.Text, Style: s.TextColor(unsungText.Mix(sungText, word.progress(ms)))})
+		remaining = remaining[i+len(word.Text):]
+	}
+	if remaining != "" {
+		spans = append(spans, ui.Span{Text: remaining, Style: s.TextColor(unsungText)})
+	}
+	return spans
 }

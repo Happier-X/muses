@@ -1,0 +1,51 @@
+package com.muses.player.core.lyrics.model
+
+import com.muses.player.core.lyrics.parser.KugouKrcLyricsParser
+import com.muses.player.core.lyrics.parser.LrcLyricsParser
+import com.muses.player.core.lyrics.parser.QQMusicQrcLyricsParser
+import com.muses.player.core.lyrics.parser.TtmlLyricsParser
+import com.muses.player.feature.player.lyric.LyricsParser
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+fun storedLyricLines(raw: String?, format: String?): List<LyricLine> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return when (format?.lowercase()) {
+        "ttml" -> TtmlLyricsParser.parse(raw).lines
+        "qrc" -> QQMusicQrcLyricsParser.parse(raw).lines
+        "yrc" -> NeteaseLyricParser.parseYrc(raw)
+        "krc" -> KugouKrcLyricsParser.parse(raw).lines
+        "lrc" -> LrcLyricsParser.parse(raw).lines
+        else -> LyricsParser.parseDocument(raw)?.lines.orEmpty()
+    }
+}
+
+/** 原始逐字时间统一为绝对毫秒，普通 LRC 仍按行显示。 */
+fun timedLyricsJson(lines: List<LyricLine>): JsonArray = buildJsonArray {
+    lines.forEach { line ->
+        add(buildJsonObject {
+            put("timeMs", line.timeMs)
+            put("ms", line.timeMs)
+            put("text", line.text)
+            put("translation", line.translation)
+            put("romanization", line.romanization)
+            if (line.timingKind == LyricTimingKind.Precise && line.syllables.isNotEmpty()) {
+                putJsonArray("syllables") {
+                    line.syllables.forEach { word ->
+                        add(buildJsonObject {
+                            put("text", word.text)
+                            put("startTimeMs", word.startTimeMs)
+                            put("endTimeMs", word.endTimeMs)
+                        })
+                    }
+                }
+            }
+        })
+    }
+}
+
+fun timedLyricsJsonText(lines: List<LyricLine>): String = timedLyricsJson(lines).toString()

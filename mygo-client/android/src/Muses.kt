@@ -12,10 +12,11 @@ import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
+import com.muses.player.core.lyrics.model.storedLyricLines
+import com.muses.player.core.lyrics.model.timedLyricsJsonText
 import com.muses.player.core.model.Song
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
-import com.muses.player.feature.player.lyric.LyricsParser
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -104,18 +105,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             cover(song?.coverUri ?: artwork)
                         } else {
                             val raw = song?.lyrics
-                            val lines = if (song?.lyricsFormat in listOf("ttml", "qrc", "yrc")) {
-                                LyricsParser.parseDocument(raw)?.lines
-                            } else null
-                            if (lines.isNullOrEmpty()) {
-                                JSONObject().put("text", raw).put("format", song?.lyricsFormat)
-                            } else {
-                                val rows = JSONArray()
-                                for (line in lines) {
-                                    rows.put(JSONObject().put("ms", line.timeMs).put("text", line.text))
-                                }
-                                JSONObject().put("lines", rows)
-                            }
+                            val format = song?.lyricsFormat
+                            val lines = storedLyricLines(raw, format)
+                            JSONObject().put("text", raw).put("format", format)
+                                .put("lines", JSONArray(timedLyricsJsonText(lines)))
                         }
                     }
                     reply.success(result)
