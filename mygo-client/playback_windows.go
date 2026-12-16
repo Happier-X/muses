@@ -16,22 +16,17 @@ import (
 )
 
 type nativeTrack struct {
-	player *audio.Player
-	ended  atomic.Bool
+	player  *audio.Player
+	decoder *decodedTrack
+	ended   atomic.Bool
 }
 
-type fallbackState struct {
-	state
-	Ended bool
-}
-
-// 播放队列和后端切换由界面的播放协程统一处理。
+// 播放协程统一管理队列和 MyGo 播放器。
 type windowsPlayback struct {
 	original []string
 	queue    []string
 	current  state
 	native   *nativeTrack
-	fallback bool
 	ended    bool
 }
 
@@ -41,25 +36,14 @@ func newPlayback() *windowsPlayback {
 }
 
 func (p *windowsPlayback) close() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = p.stop(ctx)
-}
-
-func (p *windowsPlayback) stop(ctx context.Context) error {
-	if p.fallback {
-		var result fallbackState
-		if err := call(ctx, "/player/fallback-stop", struct{}{}, &result); err != nil {
-			return err
-		}
-		p.fallback = false
-	}
 	if p.native != nil {
+		if p.native.decoder != nil {
+			p.native.decoder.cancel()
+		}
 		p.native.player.Close()
 		p.native = nil
 	}
 	p.ended = false
-	return nil
 }
 
 func (p *windowsPlayback) reorder() {
@@ -79,10 +63,12 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 	}
 	args := map[string]string{"songId": id}
 	var item struct {
-		Song      *song
-		LocalPath string
+		Song     *song
+		Location struct {
+			Kind, Path, URL string
+		}
 	}
-	if err := call(ctx, "/library/playback-item", args, &item); err != nil {
+	if err := call(ctx, "/library/playback-source", args, &item); err != nil {
 		p.current.PlaybackError = err.Error()
 		return
 	}
@@ -90,54 +76,37 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 	if item.Song != nil {
 		p.current.DurationMs = item.Song.DurationMs
 	}
-	switch strings.ToLower(filepath.Ext(item.LocalPath)) {
-	case ".wav", ".mp3":
-		if file, err := os.Open(item.LocalPath); err == nil {
-			if player, err := audio.OpenStream(file); err == nil {
-				track := &nativeTrack{player: player}
-				p.native = track
-				player.OnEnd(func() { track.ended.Store(true) })
-				if !paused {
-					player.Play()
+
+	track := &nativeTrack{}
+	if item.Location.Kind == "file" {
+		switch strings.ToLower(filepath.Ext(item.Location.Path)) {
+		case ".wav", ".mp3":
+			if file, err := os.Open(item.Location.Path); err == nil {
+				track.player, err = audio.OpenStream(file)
+				if err != nil {
+					file.Close()
 				}
-				p.sampleNative()
-				return
-			} else {
-				file.Close()
 			}
 		}
 	}
-
-	p.loadFallback(ctx, paused)
-}
-
-func (p *windowsPlayback) loadFallback(ctx context.Context, paused bool) {
-	p.fallback = true
-	p.current.IsPlaying = false
-	p.current.PositionMs = 0
-	args := map[string]any{"songId": p.current.SongID, "paused": paused}
-	if err := p.fallbackRequest(ctx, "/player/fallback-play", args); err != nil {
-		p.current.PlaybackError = err.Error()
+	if track.player == nil {
+		input := item.Location.Path
+		if item.Location.Kind == "http" {
+			input = item.Location.URL
+		}
+		decoder, err := newDecodedTrack(item.Location.Kind, input)
+		if err != nil {
+			p.current.PlaybackError = err.Error()
+			return
+		}
+		track.decoder = decoder
+		track.player = audio.NewPlayer(decoder)
 	}
-}
-
-func (p *windowsPlayback) fallbackRequest(ctx context.Context, path string, body any) error {
-	var result fallbackState
-	if err := call(ctx, path, body, &result); err != nil {
-		return err
+	p.native = track
+	track.player.OnEnd(func() { track.ended.Store(true) })
+	if !paused {
+		track.player.Play()
 	}
-	if result.SongID != p.current.SongID {
-		p.fallback = false
-		p.current.IsPlaying = false
-		p.current.PlaybackError = "播放服务已重启，请重新播放"
-		return nil
-	}
-	p.current.IsPlaying = result.IsPlaying
-	p.current.PositionMs = result.PositionMs
-	p.current.DurationMs = result.DurationMs
-	p.current.PlaybackError = result.PlaybackError
-	p.ended = result.Ended
-	return nil
 }
 
 func (p *windowsPlayback) sampleNative() {
@@ -148,17 +117,14 @@ func (p *windowsPlayback) sampleNative() {
 	if duration := track.player.Duration().Milliseconds(); duration > 0 {
 		p.current.DurationMs = duration
 	}
-	if p.ended {
+	if p.ended && p.current.DurationMs > 0 {
 		p.current.PositionMs = p.current.DurationMs
 	}
 }
 
-func (p *windowsPlayback) switchTo(ctx context.Context, id string, paused bool) error {
-	if err := p.stop(ctx); err != nil {
-		return err
-	}
+func (p *windowsPlayback) switchTo(ctx context.Context, id string, paused bool) {
+	p.close()
 	p.load(ctx, id, paused)
-	return nil
 }
 
 func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) error {
@@ -173,9 +139,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		if !slices.Contains(scope.Queue, id) {
 			return errors.New("曲目已不在当前列表")
 		}
-		if err := p.switchTo(ctx, id, false); err != nil {
-			return err
-		}
+		p.switchTo(ctx, id, false)
 		p.original = scope.Queue
 		p.reorder()
 	case "/player/next", "/player/previous":
@@ -184,9 +148,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			if cmd.path == "/player/previous" {
 				step = len(p.queue) - 1
 			}
-			if err := p.switchTo(ctx, p.queue[(index+step)%len(p.queue)], false); err != nil {
-				return err
-			}
+			p.switchTo(ctx, p.queue[(index+step)%len(p.queue)], false)
 		}
 	case "/player/queue-play", "/player/queue-remove":
 		args := cmd.body.(map[string]any)
@@ -195,19 +157,15 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			return errors.New("播放队列已变化，请重新选择")
 		}
 		if cmd.path == "/player/queue-play" {
-			if err := p.switchTo(ctx, id, false); err != nil {
-				return err
-			}
-		} else if err := p.remove(ctx, target, id); err != nil {
-			return err
+			p.switchTo(ctx, id, false)
+		} else {
+			p.remove(ctx, target, id)
 		}
 	case "/player/queue-clear":
 		if !slices.Equal(p.queue, cmd.body.(map[string][]string)["expected"]) {
 			return errors.New("播放队列已变化，请重新确认")
 		}
-		if err := p.stop(ctx); err != nil {
-			return err
-		}
+		p.close()
 		p.original, p.queue = nil, nil
 		p.clearCurrent()
 	case "/player/shuffle":
@@ -219,35 +177,29 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	case "/player/repeat":
 		p.current.RepeatMode = cmd.body.(map[string]string)["mode"]
 	case "/player/toggle":
-		if err := p.toggle(ctx); err != nil {
-			return err
-		}
+		p.toggle(ctx)
 	case "/player/seek":
-		if err := p.seek(ctx, cmd); err != nil {
+		if err := p.seek(cmd); err != nil {
 			return err
 		}
 	case "/player/state":
-		if p.fallback {
-			if err := p.fallbackRequest(ctx, cmd.path, nil); err != nil {
-				return err
-			}
-		}
 		if p.native != nil {
 			p.sampleNative()
-			if audio.Err() != nil && (p.current.IsPlaying || p.ended) {
-				p.native.player.Close()
-				p.native = nil
-				p.ended = false
-				p.loadFallback(ctx, false)
+			if p.native.decoder != nil && p.native.decoder.failed.Load() {
+				p.close()
+				p.current.IsPlaying = false
+				p.current.PlaybackError = "音源读取或解码失败"
+			} else if err := audio.Err(); err != nil && (p.current.IsPlaying || p.ended) {
+				p.close()
+				p.current.IsPlaying = false
+				p.current.PlaybackError = "无法打开音频输出：" + err.Error()
 			}
 		}
 		if p.ended && index >= 0 {
 			if p.current.RepeatMode != "one" {
 				index = (index + 1) % len(p.queue)
 			}
-			if err := p.switchTo(ctx, p.queue[index], false); err != nil {
-				return err
-			}
+			p.switchTo(ctx, p.queue[index], false)
 		}
 	default:
 		return errors.New("不支持的播放操作")
@@ -267,13 +219,11 @@ func (p *windowsPlayback) clearCurrent() {
 	p.current = state{ShuffleEnabled: p.current.ShuffleEnabled, RepeatMode: p.current.RepeatMode}
 }
 
-func (p *windowsPlayback) remove(ctx context.Context, index int, id string) error {
+func (p *windowsPlayback) remove(ctx context.Context, index int, id string) {
 	current := id == p.current.SongID
 	paused := !p.current.IsPlaying && !p.ended && p.current.PlaybackError == ""
 	if current {
-		if err := p.stop(ctx); err != nil {
-			return err
-		}
+		p.close()
 	}
 	p.queue = slices.Delete(p.queue, index, index+1)
 	p.original = slices.DeleteFunc(p.original, func(songID string) bool { return songID == id })
@@ -284,39 +234,32 @@ func (p *windowsPlayback) remove(ctx context.Context, index int, id string) erro
 			p.load(ctx, p.queue[index%len(p.queue)], paused)
 		}
 	}
-	return nil
 }
 
-func (p *windowsPlayback) toggle(ctx context.Context) error {
+func (p *windowsPlayback) toggle(ctx context.Context) {
 	if p.native != nil {
 		if p.native.ended.Load() {
-			return p.switchTo(ctx, p.current.SongID, false)
+			p.switchTo(ctx, p.current.SongID, false)
+			return
 		}
 		if p.native.player.Playing() {
 			p.native.player.Pause()
 		} else {
 			p.native.player.Play()
 		}
-		return nil
-	}
-	if p.fallback {
-		return p.fallbackRequest(ctx, "/player/toggle", struct{}{})
+		return
 	}
 	if p.current.SongID != "" {
-		return p.switchTo(ctx, p.current.SongID, false)
+		p.switchTo(ctx, p.current.SongID, false)
 	}
-	return nil
 }
 
-func (p *windowsPlayback) seek(ctx context.Context, cmd command) error {
+func (p *windowsPlayback) seek(cmd command) error {
 	args := cmd.body.(map[string]any)
 	if id, _ := args["songId"].(string); id != "" && p.current.SongID != id {
 		return errors.New("歌曲已切换，请重新调整进度")
 	}
 	if p.native == nil {
-		if p.fallback {
-			return p.fallbackRequest(ctx, cmd.path, cmd.body)
-		}
 		return errors.New("当前歌曲尚未就绪")
 	}
 	target := max(0, args["positionMs"].(int64))

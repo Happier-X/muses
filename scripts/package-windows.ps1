@@ -19,6 +19,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'MyGo Windows 构建失败' }
 
     & (Join-Path $PSScriptRoot 'package-engine.ps1') -Version $Version -Destination "$release/payload/engine"
+    & (Join-Path $PSScriptRoot 'package-decoder.ps1') -BuildDir $out -Destination (Join-Path $payload 'decoder')
 
     $defines = "/DAppVersion=$Version", "/DPayloadPath=$payload", "/DOutputPath=$out"
     & $isccPath @defines (Join-Path $PSScriptRoot 'muses-windows.iss')

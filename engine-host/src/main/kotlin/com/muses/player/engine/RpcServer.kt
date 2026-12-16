@@ -11,33 +11,27 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.putJsonArray
 
 /**
- * 引擎 RPC：本机回环 HTTP + JSON，供 NSH 界面（TSX）调用。
+ * 引擎 RPC：本机回环 HTTP + JSON，供 MyGo 桌面客户端调用。
  *
  * - 只绑 127.0.0.1，端口由系统分配（0），启动时连同一次性 token 写进握手文件；
  * - 每个请求校验 `Authorization: Bearer <token>`；token 每次进程启动随机生成，
- *   文件在退出时删除，别的进程拿不到就调不动；
- * - 播放指令转发给 Rust 音频进程，状态附带曲库里的曲目信息。
+ *   文件在退出时删除。
  *
  * 用 JDK 自带 HttpServer：不引入服务端框架，依赖面与打包体积都不变。
  */
 class RpcServer(private val engine: MusicEngine) {
 
-    /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，方便直接 nsh run 调界面 */
+    /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，供本机开发调试 */
     private val devMode = System.getenv("MUSES_ENGINE_DEV") == "1"
 
     val token: String = if (devMode) "" else java.util.UUID.randomUUID().toString()
@@ -46,7 +40,6 @@ class RpcServer(private val engine: MusicEngine) {
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), if (devMode) 47821 else 0), 0)
 
     val port: Int get() = server.address.port
-    private val playback = lazy { RustPlayback(port, token) }
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
     private val localFolders by lazy { LocalFolderLibrary(DesktopContainer.database()) }
 
@@ -112,60 +105,13 @@ class RpcServer(private val engine: MusicEngine) {
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
         }
-        route("/player/state") { _, _ -> player("state") }
-        route("/library/playback-item") { _, body ->
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
-            engine.playbackItem(songId)
-        }
         route("/library/playback-queue") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"))
         }
-        route("/player/fallback-play") { _, body ->
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
-            player("fallbackPlay", buildJsonObject {
-                put("id", songId)
-                put("paused", body["paused"]?.jsonPrimitive?.booleanOrNull ?: false)
-            })
-        }
-        route("/player/fallback-stop") { _, _ -> player("fallbackStop") }
-        route("/player/play") { _, body ->
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
-            player("play", engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId")))
-        }
-        route("/player/toggle") { _, _ -> player("toggle") }
-        queueAction("/player/queue-play", "playAt")
-        queueAction("/player/queue-remove", "removeAt")
-        route("/player/queue-clear") { _, body ->
-            val expected = body["expected"] as? JsonArray ?: return@route error("缺少队列快照")
-            if (expected.any { it !is JsonPrimitive || !it.isString }) return@route error("无效的队列快照")
-            player("clearQueue", buildJsonObject { put("expected", expected) })
-        }
-        route("/player/shuffle") { _, body ->
-            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的随机播放状态")
-            player("shuffle", buildJsonObject { put("enabled", enabled) })
-        }
-        route("/player/repeat") { _, body ->
-            val mode = body.stringOrNull("mode") ?: return@route error("缺少循环模式")
-            if (mode != "all" && mode != "one") return@route error("无效的循环模式")
-            player("repeat", buildJsonObject { put("mode", mode) })
-        }
-        route("/player/next") { _, _ -> player("next") }
-        route("/player/previous") { _, _ -> player("previous") }
-        route("/player/seek") { _, body ->
-            val position = body["positionMs"]?.jsonPrimitive?.longOrNull ?: return@route error("缺少播放位置")
-            player("seek", buildJsonObject {
-                put("milliseconds", position.coerceAtLeast(0))
-                body.stringOrNull("songId")?.let { put("id", it) }
-            })
-        }
-        route("/player/volume") { _, body ->
-            val value = body.stringOrNull("value")?.toIntOrNull() ?: return@route error("缺少音量")
-            player("volume", buildJsonObject { put("value", value.coerceIn(0, 100)) })
-        }
         route("/lyrics") { ex, _ -> engine.lyrics(ex.queryParams["songId"].orEmpty()) }
 
-        // 封面：直接吐封面文件字节，界面按 URL 取（NSH 图片组件支持 http 源）
+        // 封面：直接吐封面文件字节，界面按 URL 取
         server.createContext("/cover") { ex ->
             // 图片组件带不了请求头，token 也可以走查询参数
             if (!authorized(ex) && ex.queryParams["token"] != token) {
@@ -182,45 +128,13 @@ class RpcServer(private val engine: MusicEngine) {
             }
         }
 
-        // SSE：状态变了才推一整帧，没变就发心跳保活
-        server.createContext("/player/events") { ex ->
-            if (!authorized(ex)) return@createContext reply(ex, 401, "unauthorized")
-            ex.responseHeaders.add("Content-Type", "text/event-stream; charset=utf-8")
-            ex.responseHeaders.add("Cache-Control", "no-cache")
-            ex.sendResponseHeaders(200, 0)
-            ex.responseBody.use { out ->
-                var last = ""
-                while (true) {
-                    val frame = runBlocking { player("state") }.toString()
-                    val payload = if (frame == last) ": keep-alive\n\n" else "data: $frame\n\n"
-                    out.write(payload.toByteArray())
-                    out.flush()
-                    last = frame
-                    Thread.sleep(500)
-                }
-            }
-        }
-
         server.start()
     }
 
     fun stop() {
         server.stop(0)
-        if (playback.isInitialized()) playback.value.close()
         engine.close()
         executor.shutdownNow()
-    }
-
-    private suspend fun player(action: String, fields: JsonObject = emptyJson()): JsonObject =
-        engine.state(playback.value.request(action, fields))
-
-    private fun queueAction(path: String, action: String) = route(path) { _, body ->
-        val songId = body.stringOrNull("songId") ?: return@route error("缺少曲目")
-        val index = body["index"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 } ?: return@route error("无效的队列位置")
-        player(action, buildJsonObject {
-            put("id", songId)
-            put("index", index)
-        })
     }
 
     private fun route(path: String, handler: suspend (HttpExchange, JsonObject) -> JsonObject) {

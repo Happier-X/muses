@@ -13,8 +13,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -94,14 +92,6 @@ class MusicEngine(private val online: OnlineTrackResolver) {
         }
     }
 
-    suspend fun state(state: JsonObject): JsonObject {
-        val song = state["songId"]?.jsonPrimitive?.contentOrNull?.let { songDao.getById(it) }
-        return buildJsonObject {
-            state.forEach { (key, value) -> put(key, value) }
-            song?.let { put("song", it.toJson()) }
-        }
-    }
-
     suspend fun lyrics(songId: String): JsonObject {
         val song = songDao.getById(songId) ?: return buildJsonObject { put("text", null as String?) }
         val lines = storedLyricLines(song.lyrics, song.lyricsFormat)
@@ -130,14 +120,6 @@ class MusicEngine(private val online: OnlineTrackResolver) {
         }
     }
 
-    suspend fun playbackItem(songId: String): JsonObject {
-        val song = requireNotNull(songDao.getById(songId)) { "曲目不存在" }
-        return buildJsonObject {
-            put("song", song.toJson())
-            if (song.sourceType == SourceType.LOCAL.name) put("localPath", song.path)
-        }
-    }
-
     suspend fun playbackSource(songId: String): JsonObject {
         val song = requireNotNull(songDao.getById(songId)) { "曲目不存在" }
         val (kind, target) = when (song.sourceType) {
@@ -160,7 +142,7 @@ class MusicEngine(private val online: OnlineTrackResolver) {
             else -> "file" to song.path
         }
         return buildJsonObject {
-            put("durationMs", song.durationMs.coerceAtLeast(0))
+            put("song", song.toJson())
             putJsonObject("location") {
                 put("kind", kind)
                 put(if (kind == "file") "path" else "url", target)

@@ -6,13 +6,13 @@
 
 ## Windows
 
-正式安装包自带曲库服务、精简 JRE 和 Rust 播放进程。打开 Muses 时连接已有服务，或从安装目录启动服务。应用退出时，Windows 回收本次启动的服务及其音频子进程。从旧 MSI 版升级时，先退出旧版，再运行安装包并按提示迁移。
+正式安装包自带曲库服务、精简 JRE 和 FFmpeg 解码组件。MyGo 管理队列、播放控制和音频输出。打开 Muses 时连接已有曲库服务，或从安装目录启动服务。从旧 MSI 版升级时，先退出旧版，再运行安装包并按提示迁移。
 
 在曲库点击“添加音乐文件夹”并选择目录，引擎会扫描该目录及其子目录，读取新歌曲的标题、艺术家、专辑、封面和内嵌歌词。文件留在原位置。向目录添加文件后，点击“扫描本地音乐”更新曲库。扫描会保留已入库曲目的标签和稳定 ID，失败或异常锐减时沿用原有曲库。
 
 ### 打包和发布预检
 
-安装 Go 1.27.3、JDK 21、Rust 和 Inno Setup 6，在仓库根目录执行以下命令。
+安装 Go 1.27.3、JDK 21 和 Inno Setup 6，在仓库根目录执行以下命令。打包脚本会下载并校验固定版本的 FFmpeg 解码组件。
 
 ```powershell
 pwsh -File scripts/package-windows.ps1 -Version 0.9.9
@@ -22,10 +22,9 @@ pwsh -File scripts/package-windows.ps1 -Version 0.9.9
 
 ### 从源码开发
 
-已有服务运行时直接启动 Go 客户端。否则先配置 JDK 21 和 Rust 工具链，在单独终端启动无界面服务。
+已有服务运行时直接启动 Go 客户端。否则先配置 JDK 21，在单独终端启动无界面服务。开发时可在系统 PATH 中准备 FFmpeg，用于播放远程曲目和其他编码格式。
 
 ```powershell
-cargo build --release --locked --manifest-path engine-host/audio-engine/Cargo.toml --target-dir engine-host/build/rust-audio
 ./gradlew.bat :engine-host:run
 ```
 
@@ -37,7 +36,7 @@ go mod download
 go run .
 ```
 
-`rpc_windows.go` 每次请求都读取 `%LOCALAPPDATA%\Muses\engine.json`，仅访问回环地址，携带握手中的 Bearer 令牌。兼容开发模式 47821 空令牌。Windows 客户端管理播放队列，并优先通过 MyGo 音频包播放本地 WAV 和 MP3。WebDAV、在线曲目、其他格式以及 MyGo 无法打开的文件走 Rust 兼容播放。服务重启后点刷新。若兼容播放失败，请检查 Rust 可执行文件和服务日志。
+`rpc_windows.go` 每次请求都读取 `%LOCALAPPDATA%\Muses\engine.json`，仅访问回环地址，携带握手中的 Bearer 令牌。兼容开发模式 47821 空令牌。本地 WAV 和 MP3 由 MyGo 自带解码器处理。WebDAV、在线曲目和其他格式由 FFmpeg 流式解码，再交给同一个 MyGo 播放器。服务重启后点刷新。
 
 自行启动的开发服务可在对应终端按 Ctrl+C 结束。
 

@@ -34,6 +34,9 @@ Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; Flags: uncheck
 Source: "{#PayloadPath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\mygo-client\muses.ico"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+Type: files; Name: "{app}\engine\MusesEngine\app\muses-audio.exe"
+
 [Icons]
 Name: "{autoprograms}\Muses"; Filename: "{app}\Muses.exe"; WorkingDir: "{app}"; IconFilename: "{app}\muses.ico"
 Name: "{autodesktop}\Muses"; Filename: "{app}\Muses.exe"; WorkingDir: "{app}"; IconFilename: "{app}\muses.ico"; Tasks: desktopicon
