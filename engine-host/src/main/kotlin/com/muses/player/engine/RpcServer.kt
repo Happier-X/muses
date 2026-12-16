@@ -218,7 +218,7 @@ class RpcServer(
         route("/library/statistics") { _, _ -> engine.statistics() }
         route("/library/scrape") { ex, body ->
             if (ex.requestMethod == "POST") {
-                scrape().request(requireNotNull(body.stringOrNull("action")), body.stringOrNull("id"))
+                scrape().request(body)
             } else scrape().request()
         }
         route("/library/downloads") { ex, body ->

@@ -6,6 +6,7 @@ import com.muses.player.core.scrape.cover.CoverMatcher
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
 import com.muses.player.core.scrape.text.TextMetaMatcher
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +16,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
@@ -23,15 +29,34 @@ class MyGoScrape(
     private val store: ScrapeQueueStore,
     textMatcher: TextMetaMatcher,
     coverMatcher: CoverMatcher,
-    orchestrator: WritebackOrchestrator,
+    private val orchestrator: WritebackOrchestrator,
     private val songs: SongRepository,
 ) {
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val viewModel = ScrapeViewModel(store, textMatcher, coverMatcher, orchestrator, songs, scope)
     private val actions = Mutex()
+    private var previewRevision = Random.nextLong(1L shl 51)
+    private var lastPreview: ScrapePageState.Preview? = null
+    private val writeableFields = setOf("title", "artist", "album", "lyrics")
 
-    suspend fun request(action: String? = null, id: String? = null): JsonObject = withContext(dispatcher) {
+    suspend fun request(body: JsonObject): JsonObject {
+        val action = body["action"]?.jsonPrimitive?.contentOrNull
+        val id = body["id"]?.jsonPrimitive?.contentOrNull
+        val revision = body["revision"]?.jsonPrimitive?.longOrNull
+        val fields = body["fields"]?.jsonObject?.mapValues { (_, values) ->
+            values.jsonArray.map { it.jsonPrimitive.content }.toSet()
+        }.orEmpty()
+        return request(action, id, revision, fields)
+    }
+
+    private suspend fun request(
+        action: String?,
+        id: String?,
+        revision: Long?,
+        fields: Map<String, Set<String>>,
+    ): JsonObject = withContext(dispatcher) {
+        viewModel.initialLoad.join()
         actions.withLock {
             when (action) {
                 null -> Unit
@@ -58,10 +83,63 @@ class MyGoScrape(
                 "stop" -> viewModel.stopMatching()
                 "queue" -> viewModel.backToQueue()
                 "retry" -> viewModel.retrySingle(requireNotNull(id))
+                "review" -> {
+                    val preview = viewModel.pageState.value as? ScrapePageState.Preview
+                        ?: error("匹配预览已变更，请刷新后重新查看")
+                    check(revision == revisionOf(preview)) { "匹配预览已变更，请刷新后重新查看" }
+                    val item = preview.items.firstOrNull { it.songId == id } ?: error("候选已不存在")
+                    return@withLock buildJsonObject { put("lyrics", item.resolvedLyrics()) }
+                }
+                "apply" -> {
+                    val preview = viewModel.pageState.value as? ScrapePageState.Preview
+                        ?: error("匹配预览已变更，请刷新后重新确认")
+                    check(revision == revisionOf(preview) && !viewModel.undoing.value) { "匹配预览已变更，请刷新后重新确认" }
+                    val available = preview.items.associate { it.songId to it.availableFields().intersect(writeableFields) }
+                    require(fields.isNotEmpty() && fields.all { (songId, selected) ->
+                        selected.isNotEmpty() && available[songId].orEmpty().containsAll(selected)
+                    }) { "所选字段已变更，请重新确认" }
+                    val current = songs.getSongs(fields.keys.toList())
+                    check(preview.items.filter { it.songId in fields }.all { item ->
+                        val song = current[item.songId] ?: return@all false
+                        fields.getValue(item.songId).all { field ->
+                            when (field) {
+                                "title" -> song.title == item.currentTitle
+                                "artist" -> song.artist == item.currentArtist
+                                "album" -> song.album == item.currentAlbum
+                                "lyrics" -> song.lyrics == item.currentLyrics
+                                else -> false
+                            }
+                        }
+                    }) { "曲库中的歌曲信息已变化，请返回队列重新匹配" }
+                    viewModel.setWritebackSelection(fields)
+                    viewModel.confirmWriteback()
+                }
+                "stopWriteback" -> viewModel.cancelWriteback()
+                "undo" -> {
+                    check(!viewModel.undoing.value && viewModel.pageState.value !is ScrapePageState.Writing &&
+                        viewModel.pageState.value !is ScrapePageState.Matching) { "请等待当前操作结束" }
+                    viewModel.reloadQueue().join()
+                    val result = viewModel.pageState.value as? ScrapePageState.Result
+                    val journal = viewModel.pendingUndo.value
+                    check(!id.isNullOrBlank() && journal?.journalId == id) { "撤销记录已变更，请刷新后重新确认" }
+                    viewModel.dismissError()
+                    if (result?.journalId == id) viewModel.undoLastWriteback()
+                    else viewModel.undoPendingJournal()
+                }
                 else -> error("未知的刮削操作")
             }
             snapshot()
         }
+    }
+
+    suspend fun request(): JsonObject = request(null, null, null, emptyMap())
+
+    private fun revisionOf(preview: ScrapePageState.Preview): Long {
+        if (lastPreview !== preview) {
+            lastPreview = preview
+            previewRevision++
+        }
+        return previewRevision
     }
 
     private fun requireQueue() {
@@ -73,8 +151,17 @@ class MyGoScrape(
         val ids = if (state == ScrapePageState.Queue) store.load().map { it.songId } else emptyList()
         val tracks = if (ids.isEmpty()) emptyMap() else songs.getSongs(ids)
         val titles = viewModel.queueTitles.value
+        val undoing = viewModel.undoing.value
+        val journal = if (undoing || state is ScrapePageState.Writing || state is ScrapePageState.Matching) null
+            else orchestrator.getCurrentRollbackJournal()?.takeIf { it.entries.isNotEmpty() }
         return buildJsonObject {
             put("error", viewModel.errorMessage.value)
+            put("undoing", undoing)
+            journal?.let {
+                put("undoId", it.journalId)
+                put("undoCount", it.entries.size)
+                put("unconfirmedCount", it.entries.count { entry -> !entry.fileSaved })
+            }
             when (state) {
                 ScrapePageState.Queue -> {
                     put("stage", "queue")
@@ -98,6 +185,7 @@ class MyGoScrape(
                 }
                 is ScrapePageState.Preview -> {
                     put("stage", "preview")
+                    put("revision", revisionOf(state))
                     putJsonArray("candidates") {
                         for (item in state.items) add(buildJsonObject {
                             put("id", item.songId)
@@ -109,6 +197,9 @@ class MyGoScrape(
                             put("matchedAlbum", item.matchedAlbum)
                             put("hasLyrics", !item.matchedLyrics.isNullOrBlank())
                             put("hasCover", !item.coverUrl.isNullOrBlank())
+                            putJsonArray("fields") {
+                                for (field in item.availableFields().intersect(writeableFields)) add(field)
+                            }
                         })
                     }
                     val failed = viewModel.throttledIds.value.toSet()
@@ -120,7 +211,22 @@ class MyGoScrape(
                         })
                     }
                 }
-                else -> error("刮削队列正在处理")
+                is ScrapePageState.Writing -> {
+                    put("stage", "writing")
+                    put("total", state.count)
+                }
+                is ScrapePageState.Result -> {
+                    put("stage", "result")
+                    putJsonArray("results") {
+                        for (item in state.results) add(buildJsonObject {
+                            put("id", item.songId)
+                            put("title", state.titles[item.songId] ?: "曲目")
+                            put("status", item.status.wire)
+                            put("error", item.error ?: item.fileResult.message)
+                            put("libraryUpdated", item.libraryUpdated)
+                        })
+                    }
+                }
             }
         }
     }

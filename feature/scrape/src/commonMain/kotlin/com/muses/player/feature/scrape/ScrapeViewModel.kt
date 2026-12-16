@@ -73,8 +73,9 @@ class ScrapeViewModel(
     var lastJournalId: String? = null
         private set
 
+    internal val initialLoad = reloadQueue()
+
     init {
-        reloadQueue()
         workflowScope.launch { queueStore.updated.collect { reloadQueue() } }
     }
 
@@ -261,6 +262,13 @@ class ScrapeViewModel(
     fun setAllFields(field: String, checked: Boolean) = updatePreview { it.copy(items = it.items.setAllFields(field, checked)) }
     fun selectFields(fields: Set<String>) = updatePreview { it.copy(items = it.items.selectFields(fields)) }
 
+    fun setWritebackSelection(fieldsBySong: Map<String, Set<String>>) = updatePreview { state ->
+        state.copy(items = state.items.map { item ->
+            val fields = fieldsBySong[item.songId].orEmpty().intersect(item.availableFields())
+            item.copy(checked = fields.isNotEmpty(), checkedFields = fields)
+        })
+    }
+
     fun updatePreviewItem(songId: String, title: String?, artist: String?, album: String?, lyrics: String? = null) =
         updatePreview { it.copy(items = it.items.updateItem(songId, title, artist, album, lyrics)) }
 
@@ -333,6 +341,7 @@ class ScrapeViewModel(
                 } else {
                     "已停止写回，本次没有歌曲写入文件"
                 }
+                reloadQueue()
                 throw e
             } catch (e: Exception) {
                 _errorMessage.value = if (e is WritebackInProgressException) e.message else "应用失败，请检查文件或 WebDAV 连接后重试"
@@ -356,7 +365,7 @@ class ScrapeViewModel(
                 }
                 lastJournalId = null
                 _pageState.value = ScrapePageState.Queue
-                reloadQueue()
+                reloadQueue().join()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { _errorMessage.value = if (e is WritebackInProgressException) e.message else "恢复曲库失败，请重试" }
             finally { _undoing.value = false }
@@ -372,7 +381,7 @@ class ScrapeViewModel(
             try {
                 val result = writebackOrchestrator.revertScrapeJournal(info.journalId)
                 if (result.failed > 0) _errorMessage.value = undoFailureMessage(result) else lastJournalId = null
-                reloadQueue()
+                reloadQueue().join()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

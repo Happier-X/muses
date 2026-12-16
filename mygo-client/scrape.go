@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,14 +17,33 @@ type scrapeCandidate struct {
 	ID, Title, Artist, Album                  string
 	MatchedTitle, MatchedArtist, MatchedAlbum string
 	HasLyrics, HasCover                       bool
+	Fields                                    []string
 }
 
 type scrapeSnapshot struct {
-	Stage, Error, CurrentItem string
-	Current, Total            int
-	Tracks                    []song
-	Candidates                []scrapeCandidate
-	Unmatched                 []struct{ ID, Title, Reason string }
+	Stage, Error, CurrentItem, UndoID string
+	Current, Total, UndoCount         int
+	UnconfirmedCount                  int
+	Revision                          int64
+	Undoing                           bool
+	Tracks                            []song
+	Candidates                        []scrapeCandidate
+	Unmatched                         []struct{ ID, Title, Reason string }
+	Results                           []struct {
+		ID, Title, Status, Error string
+		LibraryUpdated           bool
+	}
+}
+
+type scrapeConfirmation struct {
+	message string
+	label   string
+	body    map[string]any
+}
+
+type scrapeReviewRequest struct {
+	id       string
+	revision int64
 }
 
 func (v *screen) scrapeScreen(router *ui.Router) {
@@ -38,6 +58,8 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 		status := ui.NewSignal("")
 		picker := ui.NewSignal[*struct{}](nil)
 		clear := ui.NewSignal[*struct{}](nil)
+		confirm := ui.NewSignal[*scrapeConfirmation](nil)
+		review := ui.NewSignal[*scrapeReviewRequest](nil)
 		result := ui.NewAsync(func() string { return scrapePath }, func(ctx context.Context, path string) (scrapeSnapshot, error) {
 			request, stop := context.WithTimeout(ctx, 8*time.Second)
 			defer stop()
@@ -53,14 +75,15 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 		var stopPoll func()
 		var poll func()
 		poll = func() {
-			if result.Peek().Stage == "matching" {
+			data := result.Peek()
+			if data.Stage == "matching" || data.Stage == "writing" || data.Undoing {
 				refresh()
 			}
 			stopPoll = view.After(2*time.Second, poll)
 		}
 		stopPoll = view.After(2*time.Second, poll)
 		ui.OnCleanup(func() { stopPoll() })
-		act := func(action, id string) {
+		send := func(body map[string]any) {
 			if busy.Get() {
 				return
 			}
@@ -70,14 +93,14 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 				request, stop := context.WithTimeout(ctx, 15*time.Second)
 				defer stop()
 				var data scrapeSnapshot
-				err := call(request, scrapePath, map[string]string{"action": action, "id": id}, &data)
+				err := call(request, scrapePath, body, &data)
 				view.Post(func() {
 					if ctx.Err() != nil {
 						return
 					}
 					if err != nil {
 						status.Set(err.Error())
-					} else if action == "enqueue" {
+					} else if body["action"] == "enqueue" {
 						view.Toast("已加入待刮削队列")
 					}
 					busy.Set(false)
@@ -85,6 +108,7 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 				})
 			}()
 		}
+		act := func(action, id string) { send(map[string]any{"action": action, "id": id}) }
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Gap(12), s.Padding(0, 16)).Children(func() {
 			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 			ui.Text("刮削").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
@@ -97,9 +121,42 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 				ui.Button("重试").Style(flatControl()).OnClick(retry)
 			}, func() {
 				ui.Loading(func() { chartMessage("正在加载…") }, func() {
+					type writeState struct {
+						stage   string
+						undoing bool
+					}
+					ui.Watch(func() writeState {
+						data := result.Get()
+						return writeState{data.Stage, data.Undoing}
+					}, func(current, previous writeState) {
+						if current.stage == "result" || previous.stage == "writing" || previous.undoing && !current.undoing {
+							select {
+							case v.reload <- struct{}{}:
+							default:
+							}
+						}
+					})
 					ui.Dynamic(func() {
 						data := result.Get()
 						chartMessage(data.Error)
+						if data.Undoing {
+							chartMessage("正在恢复标签…")
+							return
+						}
+						if data.UndoID != "" && data.Stage != "matching" && data.Stage != "writing" {
+							ui.Button(fmt.Sprintf("撤销写回（%d 首）", data.UndoCount)).Style(flatControl()).Disabled(busy.Get).
+								OnClick(func() {
+									message := "恢复撤销记录中歌曲写回前的标签和曲库记录？"
+									if data.UnconfirmedCount > 0 {
+										message += fmt.Sprintf("其中 %d 首写入未确认，恢复时会跳过。", data.UnconfirmedCount)
+									}
+									confirm.Set(&scrapeConfirmation{
+										message: message,
+										label:   "恢复标签",
+										body:    map[string]any{"action": "undo", "id": data.UndoID},
+									})
+								})
+						}
 						switch data.Stage {
 						case "queue":
 							scrapeQueueContent(data.Tracks, busy.Get, act, func() { picker.Set(&struct{}{}) }, func() { clear.Set(&struct{}{}) })
@@ -110,8 +167,13 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 							ui.Button("停止匹配").Style(flatControl()).Disabled(busy.Get).OnClick(func() { act("stop", "") })
 						case "preview":
 							ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Gap(8)).Children(func() {
-								scrapePreviewContent(data, busy.Get, act)
+								scrapePreviewContent(data, busy.Get, act, confirm.Set, review.Set)
 							})
+						case "writing":
+							chartMessage(fmt.Sprintf("正在写回 %d 首歌曲…", data.Total))
+							ui.Button("停止写回").Style(flatControl()).Disabled(busy.Get).OnClick(func() { act("stopWriteback", "") })
+						case "result":
+							scrapeWritebackResult(data, busy.Get, act)
 						}
 					})
 				})
@@ -128,6 +190,31 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 				ui.Text("清空待匹配队列？歌曲会保留在曲库中。")
 				ui.Button("清空队列").OnClick(func() { clear.Set(nil); act("clear", "") })
 				ui.Button("取消").Style(flatControl()).OnClick(func() { clear.Set(nil) })
+			})
+		})
+		ui.DialogFor(confirm, func(prompt *scrapeConfirmation, panel ui.Element) {
+			panel.Label(prompt.label).Children(func() {
+				ui.Text(prompt.message).Style(s.Width(s.Fill), s.MaxLines(4))
+				ui.Button(prompt.label).Disabled(busy.Get).OnClick(func() {
+					confirm.Set(nil)
+					send(prompt.body)
+				})
+				ui.Button("取消").Style(flatControl()).OnClick(func() { confirm.Set(nil) })
+			})
+		})
+		ui.DialogFor(review, func(item *scrapeReviewRequest, panel ui.Element) {
+			panel.Label("歌词候选").Children(func() {
+				ui.Text("歌词候选").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+				loadExplorePart(*item, func(ctx context.Context, item scrapeReviewRequest) (string, error) {
+					var reply struct{ Lyrics string }
+					err := call(ctx, scrapePath, map[string]any{"action": "review", "id": item.id, "revision": item.revision}, &reply)
+					return reply.Lyrics, err
+				}, func(lyrics string) {
+					ui.Column().Style(s.Width(s.Fill), s.Height(260), s.Overflow(s.ScrollY)).Children(func() {
+						ui.Text(lyrics).Style(s.Width(s.Fill))
+					})
+				})
+				ui.Button("关闭").Style(flatControl()).OnClick(func() { review.Set(nil) })
 			})
 		})
 	})
@@ -203,7 +290,19 @@ func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string
 	})
 }
 
-func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string, string)) {
+func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string, string), confirm func(*scrapeConfirmation), review func(*scrapeReviewRequest)) {
+	choices := make(map[string]map[string]*ui.Signal[bool], len(data.Candidates))
+	selection := func() map[string][]string {
+		fields := make(map[string][]string)
+		for id, items := range choices {
+			for name, checked := range items {
+				if checked.Get() {
+					fields[id] = append(fields[id], name)
+				}
+			}
+		}
+		return fields
+	}
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(fmt.Sprintf("匹配预览 · %d 首", len(data.Candidates))).Style(s.Grow(1))
 		ui.Button("返回队列").Style(flatControl()).Disabled(busy).OnClick(func() { act("queue", "") })
@@ -211,24 +310,37 @@ func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string
 	for _, candidate := range data.Candidates {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 			ui.Text(candidate.Title).Style(s.FontWeight(s.Semibold), s.SingleLine(true))
-			for _, field := range []struct{ label, before, after string }{
-				{"歌名", candidate.Title, candidate.MatchedTitle},
-				{"艺术家", candidate.Artist, candidate.MatchedArtist},
-				{"专辑", candidate.Album, candidate.MatchedAlbum},
+			flags := make(map[string]*ui.Signal[bool], len(candidate.Fields))
+			choices[candidate.ID] = flags
+			for _, field := range []struct{ key, label, before, after string }{
+				{"title", "歌名", candidate.Title, candidate.MatchedTitle},
+				{"artist", "艺术家", candidate.Artist, candidate.MatchedArtist},
+				{"album", "专辑", candidate.Album, candidate.MatchedAlbum},
 			} {
-				if field.after != "" && field.before != field.after {
+				if slices.Contains(candidate.Fields, field.key) {
 					old := field.before
 					if old == "" {
 						old = "空"
 					}
-					ui.Text(field.label + "  " + old + " → " + field.after).Style(s.FontSize(13))
+					checked := ui.NewSignal(false)
+					flags[field.key] = checked
+					ui.Checkbox(checked, field.label+"  "+old+" → "+field.after).Disabled(busy)
 				}
 			}
 			if candidate.HasCover {
 				ui.Text("找到封面候选").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 			}
 			if candidate.HasLyrics {
-				ui.Text("找到歌词候选").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					if slices.Contains(candidate.Fields, "lyrics") {
+						checked := ui.NewSignal(false)
+						flags["lyrics"] = checked
+						ui.Checkbox(checked, "写入歌词").Disabled(busy)
+					}
+					ui.Button("查看候选歌词").Style(flatControl()).OnClick(func() {
+						review(&scrapeReviewRequest{candidate.ID, data.Revision})
+					})
+				})
 			}
 		})
 	}
@@ -238,4 +350,34 @@ func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string
 			ui.Button("重试").Style(flatControl()).Disabled(busy).OnClick(func() { act("retry", track.ID) })
 		})
 	}
+	ui.Button(func() string { return fmt.Sprintf("写回所选（%d 首）", len(selection())) }).
+		Disabled(func() bool { return busy() || len(selection()) == 0 }).
+		OnClick(func() {
+			fields := selection()
+			confirm(&scrapeConfirmation{
+				message: fmt.Sprintf("将所选字段写入 %d 首歌曲的文件标签和曲库记录。", len(fields)),
+				label:   "确认写回",
+				body:    map[string]any{"action": "apply", "revision": data.Revision, "fields": fields},
+			})
+		})
+}
+
+func scrapeWritebackResult(data scrapeSnapshot, busy func() bool, act func(string, string)) {
+	ui.Text("写回结果").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Gap(8)).Children(func() {
+		for _, song := range data.Results {
+			message := "写回失败"
+			switch {
+			case song.Status == "success":
+				message = "写回成功"
+			case song.LibraryUpdated:
+				message = "曲库已更新，文件保存失败"
+			}
+			ui.Text(song.Title+" · "+message).Style(s.Width(s.Fill), s.SingleLine(true))
+			if song.Error != "" {
+				chartMessage(song.Error)
+			}
+		}
+	})
+	ui.Button("返回队列").Style(flatControl()).Disabled(busy).OnClick(func() { act("queue", "") })
 }

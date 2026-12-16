@@ -52,6 +52,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.json.JSONArray
 import org.json.JSONObject
 import org.koin.core.component.KoinComponent
@@ -168,10 +170,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         host.lifecycleScope.launch {
             try {
                 if (method == "/library/scrape") {
-                    val result = scrape.request(
-                        args.optString("action").takeIf { it.isNotBlank() },
-                        args.optString("id").takeIf { it.isNotBlank() },
-                    )
+                    val result = scrape.request(Json.parseToJsonElement(args.toString()).jsonObject)
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
