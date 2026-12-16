@@ -42,7 +42,7 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 		panel.Label("歌曲操作").Children(func() {
 			ui.Text(track.label()).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
 			if strings.HasPrefix(track.ID, "online:") {
-				v.favoriteControl(track.ID, true)
+				v.favoriteSongAction(track.ID)
 				downloadSongAction(router, track.ID, "添加到下载队列", closeSheet)
 			} else {
 				scrapeSongAction(router, track.ID, closeSheet)
@@ -106,34 +106,57 @@ func scrapeSongAction(router *ui.Router, id string, onQueued func()) {
 func (v *screen) playerControls(id string, position func() int64, openQueue func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		v.seekBar(id, position)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(18), s.Justify(s.Center)).Children(func() {
-			mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon }, 48, 28, v.busy.Get, func() { v.send(control("previous")) })
-			mediaButton(v.playPauseLabel, v.playPauseIcon, 48, 28, v.busy.Get, func() { v.send(control("toggle")) })
-			mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon }, 48, 28, v.busy.Get, func() { v.send(control("next")) })
-			queueButton(40, openQueue)
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Justify(s.Center)).Children(func() {
-			ui.Button(func() string {
-				if v.player.Get().ShuffleEnabled {
-					return "随机播放：开"
-				}
-				return "随机播放：关"
-			}).Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
-				v.send(command{path: "/player/shuffle", body: map[string]bool{"enabled": !v.player.Get().ShuffleEnabled}})
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(v.playbackModeButtons)
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon }, 42, 26, v.busy.Get, func() { v.send(control("previous")) })
+				mediaButton(v.playPauseLabel, v.playPauseIcon, 42, 26, v.busy.Get, func() { v.send(control("toggle")) })
+				mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon }, 42, 26, v.busy.Get, func() { v.send(control("next")) })
 			})
-			ui.Button(func() string {
-				if v.player.Get().RepeatMode == "one" {
-					return "单曲循环"
-				}
-				return "列表循环"
-			}).Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
-				mode := "one"
-				if v.player.Get().RepeatMode == "one" {
-					mode = "all"
-				}
-				v.send(command{path: "/player/repeat", body: map[string]string{"mode": mode}})
+			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+				queueButton(30, openQueue)
+				mediaButton(func() string { return "更多歌曲操作" }, func() *ui.SVG { return moreIcon }, 30, 19, v.busy.Get, func() {
+					if track := v.currentTrack(); track.ID == id {
+						v.queueSong.Set(&track)
+					}
+				})
 			})
 		})
+	})
+}
+
+func (v *screen) playbackModeButtons() {
+	repeatOne := func() bool { return v.player.Get().RepeatMode == "one" }
+	mediaButton(func() string {
+		if repeatOne() {
+			return "单曲循环，点击切换为列表循环"
+		}
+		return "列表循环，点击切换为单曲循环"
+	}, func() *ui.SVG {
+		if repeatOne() {
+			return repeatOneIcon
+		}
+		return repeatIcon
+	}, 30, 19, v.busy.Get, func() {
+		mode := "one"
+		if repeatOne() {
+			mode = "all"
+		}
+		v.send(command{path: "/player/repeat", body: map[string]string{"mode": mode}})
+	})
+	shuffle := func() bool { return v.player.Get().ShuffleEnabled }
+	mediaButton(func() string {
+		if shuffle() {
+			return "随机播放，点击切换为顺序播放"
+		}
+		return "顺序播放，点击切换为随机播放"
+	}, func() *ui.SVG {
+		if shuffle() {
+			return shuffleIcon
+		}
+		return orderIcon
+	}, 30, 19, v.busy.Get, func() {
+		v.send(command{path: "/player/shuffle", body: map[string]bool{"enabled": !shuffle()}})
 	})
 }
 
@@ -307,9 +330,18 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 						}
 					})
 				}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Grow(1), s.Height(0))
-				if index := currentIndex.Get(); index >= 0 && index < len(ids.Get()) {
-					list.ScrollTo(index, s.Center)
+				jumpToCurrent := func() {
+					if index := currentIndex.Get(); index >= 0 && index < len(ids.Get()) {
+						list.ScrollTo(index, s.Center)
+					}
 				}
+				jumpToCurrent()
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+					ui.Button("跳转到当前播放").Style(flatControl()).Disabled(func() bool {
+						index := currentIndex.Get()
+						return index < 0 || index >= len(ids.Get())
+					}).OnClick(jumpToCurrent)
+				})
 			})
 		})
 	})

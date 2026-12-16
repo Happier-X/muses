@@ -54,11 +54,16 @@ func flatControl() s.Attr {
 }
 
 var (
-	playIcon     = playbackIcon("M6 4 Q6 2.8 7.2 3.5 L20.5 11.1 Q22 12 20.5 12.9 L7.2 20.5 Q6 21.2 6 20Z")
-	pauseIcon    = playbackIcon("M6 4H9Q10 4 10 5V19Q10 20 9 20H6Q5 20 5 19V5Q5 4 6 4Z M15 4H18Q19 4 19 5V19Q19 20 18 20H15Q14 20 14 19V5Q14 4 15 4Z")
-	previousIcon = playbackIcon("M5 4H7Q8 4 8 5V19Q8 20 7 20H5Q4 20 4 19V5Q4 4 5 4Z M20 5V19Q20 20.5 18.5 19.6L9.5 12.8Q8.4 12 9.5 11.2L18.5 4.4Q20 3.5 20 5Z")
-	nextIcon     = playbackIcon("M17 4H19Q20 4 20 5V19Q20 20 19 20H17Q16 20 16 19V5Q16 4 17 4Z M4 5Q4 3.5 5.5 4.4L14.5 11.2Q15.6 12 14.5 12.8L5.5 19.6Q4 20.5 4 19Z")
-	queueIcon    = playbackIcon("M3 5h18v2H3z M3 11h18v2H3z M3 17h11v2H3z M17 15.5l4 2.5-4 2.5z")
+	playIcon      = playbackIcon("M6 4 Q6 2.8 7.2 3.5 L20.5 11.1 Q22 12 20.5 12.9 L7.2 20.5 Q6 21.2 6 20Z")
+	pauseIcon     = playbackIcon("M6 4H9Q10 4 10 5V19Q10 20 9 20H6Q5 20 5 19V5Q5 4 6 4Z M15 4H18Q19 4 19 5V19Q19 20 18 20H15Q14 20 14 19V5Q14 4 15 4Z")
+	previousIcon  = playbackIcon("M5 4H7Q8 4 8 5V19Q8 20 7 20H5Q4 20 4 19V5Q4 4 5 4Z M20 5V19Q20 20.5 18.5 19.6L9.5 12.8Q8.4 12 9.5 11.2L18.5 4.4Q20 3.5 20 5Z")
+	nextIcon      = playbackIcon("M17 4H19Q20 4 20 5V19Q20 20 19 20H17Q16 20 16 19V5Q16 4 17 4Z M4 5Q4 3.5 5.5 4.4L14.5 11.2Q15.6 12 14.5 12.8L5.5 19.6Q4 20.5 4 19Z")
+	queueIcon     = playbackIcon("M3 5h18v2H3z M3 11h18v2H3z M3 17h11v2H3z M17 15.5l4 2.5-4 2.5z")
+	moreIcon      = playbackIcon("M5 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4 M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4 M19 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4")
+	repeatIcon    = playbackIcon("M4 7h12V3l5 5-5 5V9H6v3H4z M20 17H8v4l-5-5 5-5v4h10v-3h2z")
+	repeatOneIcon = playbackIcon("M4 5h12V1l5 5-5 5V7H6v4H4z M20 19H8v4l-5-5 5-5v4h10v-4h2z M10 10l3-1v6h-2v-4l-1 1z")
+	shuffleIcon   = playbackIcon("M3 6h4l4 4-1.5 1.5L6 8H3z M3 16h3l9-9h2V4l4 4-4 4V9h-1L7 18H3z M13 12.5l3 3.5h1v-3l4 4-4 4v-3h-2l-3.5-4z")
+	orderIcon     = playbackIcon("M4 5h3v2H4z M9 5h11v2H9z M4 11h3v2H4z M9 11h11v2H9z M4 17h3v2H4z M9 17h11v2H9z")
 )
 
 func playbackIcon(path string) *ui.SVG {
