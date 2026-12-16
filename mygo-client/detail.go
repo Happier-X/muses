@@ -302,7 +302,7 @@ func coverTile(id string, size, radius float32, placeholder string) {
 	collectionArtwork(id, placeholder, radius, s.Size(size))
 }
 
-func collectionArtwork(id string, placeholder string, radius float32, size s.Attr) {
+func collectionArtwork[R s.CornersValue](id string, placeholder string, radius R, size s.Attr) {
 	if id == "" {
 		artworkTile(func() *ui.Bitmap { return nil }, placeholder, radius, ui.Cover, size)
 		return
@@ -314,7 +314,7 @@ func collectionArtwork(id string, placeholder string, radius float32, size s.Att
 	artworkTile(cover.Get, placeholder, radius, ui.Cover, size)
 }
 
-func artworkTile(bitmap func() *ui.Bitmap, placeholder string, radius float32, fit ui.Fit, size ...s.Attr) {
+func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string, radius R, fit ui.Fit, size ...s.Attr) {
 	ui.Box().Style(s.Of(size...), s.Radius(radius), s.Background(s.Palette.Background), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		fallback := func() { ui.Text(placeholder).Style(s.TextColor(s.Palette.TextMuted)) }
 		ui.Loading(fallback, func() {

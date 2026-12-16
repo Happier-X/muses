@@ -25,6 +25,9 @@ func (c collection) cardTitle() string {
 }
 
 func (c collection) cardSubtitle() string {
+	if c.Name != "" {
+		return fmt.Sprintf("%d 首歌曲", c.SongCount)
+	}
 	parts := []string{fmt.Sprintf("%d 首", c.SongCount)}
 	if c.Year > 0 {
 		parts = append(parts, strconv.Itoa(c.Year))
@@ -161,26 +164,61 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 		}
 		loadPart(path, loadCollections, func(items []collection) {
 			if len(items) == 0 {
-				ui.Text("暂无" + title)
+				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text("暂无" + title).Style(s.TextColor(s.Palette.TextMuted))
+				})
 				return
 			}
 			open := func(item collection) {
 				selected.Set(collectionSelection{field: field, id: item.ID, title: item.label()})
 				router.Push("/collection")
 			}
-			ui.GridView(items, func(item collection) string { return item.ID }, func(item collection, _ ui.ListRow) {
+			const gap, padding = 16, 16
+			artist := field == "artistId"
+			alignment := s.Start
+			if artist {
+				alignment = s.Center
+			}
+			coverSize := ui.NewSignal[float32](116)
+			radius := func() float32 {
+				if artist {
+					return coverSize.Get() / 2
+				}
+				return 8
+			}
+			window := ui.Current().Size()
+			grid := ui.GridView(items, func(item collection) string { return item.ID }, func(item collection, _ ui.ListRow) {
 				ui.Button("").Label(item.label()).OnClick(func() { open(item) }).Style(flatControl(),
 					s.Width(s.Fill), s.Height(s.Fill), s.Radius(12), s.Padding(12), s.Background(s.Palette.Surface)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(12)).Children(func() {
-						collectionArtwork(item.CoverSongID, "♪", 8, s.Of(s.Width(s.Fill), s.Grow(1), s.Height(0)))
+						collectionArtwork(item.CoverSongID, "♪", radius, s.Of(s.Width(s.Fill), s.Height(coverSize.Get)))
 						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-							ui.Text(item.cardTitle()).Style(s.FontSize(17), s.LineHeight(1.3), s.FontWeight(s.Semibold), s.SingleLine(true))
-							ui.Text(item.cardSubtitle()).Style(s.FontSize(13), s.LineHeight(1.35), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							ui.Text(item.cardTitle()).Style(s.Width(s.Fill), s.TextAlign(alignment), s.FontSize(17), s.LineHeight(1.3), s.FontWeight(s.Semibold), s.SingleLine(true))
+							ui.Text(item.cardSubtitle()).Style(s.Width(s.Fill), s.TextAlign(alignment), s.FontSize(13), s.LineHeight(1.35), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 						})
 					})
 				})
-			}).CellSize(140, 204).OnActivate(open).ItemLabel(collection.label).
-				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(16), s.Padding(0, 16, 16, 16))
+			}).CellSize(140, 194).OnActivate(open).ItemLabel(collection.label).
+				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(gap), s.Padding(0, padding, padding, padding))
+			viewport := grid.Size()
+			gridWidth := ui.NewMemo(func() float32 { return viewport.Get().Width })
+			wide := ui.NewMemo(func() bool { return window.Get().Width >= 768 })
+			ui.Effect(func() {
+				contentWidth := gridWidth.Get() - 2*padding
+				if contentWidth <= gap+2 {
+					return
+				}
+				columns := 2
+				minWidth := float32(int((contentWidth - gap) / 2))
+				if wide.Get() {
+					minWidth = 180
+					columns = max(1, int((contentWidth+gap)/(minWidth+gap)))
+				}
+				cellWidth := (contentWidth - gap*float32(columns-1)) / float32(columns)
+				coverSize.Set(max(1, cellWidth-24))
+				// 封面为正方形，额外高度留给标题、歌曲数和间距。
+				grid.CellSize(minWidth, cellWidth+54)
+			})
 		})
 	})
 }
