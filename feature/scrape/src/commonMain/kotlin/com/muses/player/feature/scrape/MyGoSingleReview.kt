@@ -1,10 +1,12 @@
 package com.muses.player.feature.scrape
 
-import com.muses.player.core.ai.AiRecommendConfig
 import com.muses.player.core.ai.AiScrapeMatcher
+import com.muses.player.core.data.repository.CredentialsRepository
+import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
+import com.muses.player.core.scrape.editmeta.EditDimKey
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
 import com.muses.player.core.scrape.writeback.CoverBytesFetcher
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
@@ -27,6 +29,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 class MyGoSingleReview(
     private val queue: ScrapeQueueStore,
@@ -36,6 +39,8 @@ class MyGoSingleReview(
     private val aiMatcher: AiScrapeMatcher,
     private val coverFetcher: CoverBytesFetcher,
     private val drafts: ScrapeReviewDraftStore,
+    private val settings: SettingsRepository,
+    private val credentials: CredentialsRepository,
     private val onSaved: suspend (String) -> Unit,
 ) {
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
@@ -66,7 +71,7 @@ class MyGoSingleReview(
                 active?.scope?.cancel()
                 val scope = CoroutineScope(SupervisorJob() + dispatcher)
                 val vm = ScrapeReviewViewModel(id, ids.joinToString(","), search, songs, orchestrator, queue,
-                    aiMatcher, { AiRecommendConfig() }, draftStore = drafts, workerScope = scope)
+                    aiMatcher, { readScrapeAiConfig(settings, credentials) }, draftStore = drafts, workerScope = scope)
                 active = Session(id, scope, vm)
                 scope.launch {
                     vm.state.collect { state ->
@@ -81,6 +86,13 @@ class MyGoSingleReview(
             val field = body.string("field").orEmpty()
             when (action) {
                 "", "open" -> Unit
+                "diagnose" -> {
+                    check(state is ScrapeReviewState.Review || state is ScrapeReviewState.Empty) { "请等待当前操作结束" }
+                    check(!vm.keyword.value.titleBlank) { "请输入歌名或搜索词" }
+                    vm.startSourceDiagnostics()
+                }
+                "stopDiagnostics" -> vm.stopSourceDiagnostics()
+                "cancelAi" -> vm.cancelAiMatching()
                 "clearSavedDraft" -> {
                     check(state is ScrapeReviewState.Success) { "歌曲尚未写回" }
                     drafts.clear(id)
@@ -97,6 +109,7 @@ class MyGoSingleReview(
                     val review = state as? ScrapeReviewState.Review ?: error("请先等待候选加载")
                     check(body["revision"]?.jsonPrimitive?.longOrNull == session.revision) { "候选已经变更，请重新确认" }
                     when (action) {
+                        "matchAi" -> vm.matchWithAi()
                         "text" -> vm.selectTextCandidate(index)
                         "textField" -> vm.selectTextFieldCandidate(
                             ReviewTextField.entries.firstOrNull { it.key == field } ?: error("无效字段"), index,
@@ -122,6 +135,7 @@ class MyGoSingleReview(
                         }
                         "previewLyrics" -> return@withLock buildJsonObject { put("lyrics", review.selectedLyrics?.text) }
                         "apply" -> {
+                            check(vm.aiState.value != ScrapeAiState.Matching) { "请先等待或取消 AI 匹配" }
                             val image = if ("cover" in review.checkedFields) {
                                 val url = review.selectedCover?.remoteUrl
                                 check(url != null && url == session.approvedCoverUrl) { "请先查看并确认所选封面" }
@@ -175,6 +189,7 @@ class MyGoSingleReview(
         val draftWriteFailed = !drafts.awaitPendingWrites(session.id)
         val state = current(session)
         val keyword = session.vm.keyword.value
+        val diagnostics = session.vm.diagnostics.value
         return buildJsonObject {
             put("revision", session.revision)
             put("titleQuery", keyword.title)
@@ -182,6 +197,44 @@ class MyGoSingleReview(
             put("albumQuery", keyword.album)
             put("error", session.vm.applyError.value)
             put("draftWriteFailed", draftWriteFailed)
+            putJsonObject("ai") {
+                when (val ai = session.vm.aiState.value) {
+                    ScrapeAiState.Idle -> Unit
+                    ScrapeAiState.Matching -> put("running", true)
+                    is ScrapeAiState.Failed -> put("error", ai.message)
+                    is ScrapeAiState.Ready -> {
+                        put("ready", true)
+                        put("suggested", ai.decision.text.index != null || ai.decision.lyrics.index != null)
+                        put("textIndex", ai.decision.text.index)
+                        put("lyricsIndex", ai.decision.lyrics.index)
+                        put("textReason", ai.decision.text.reason)
+                        put("lyricsReason", ai.decision.lyrics.reason)
+                    }
+                }
+            }
+            putJsonObject("diagnostics") {
+                put("running", diagnostics.running)
+                put("error", diagnostics.error)
+                val query = diagnostics.query
+                if (query != null) {
+                    put("query", listOfNotNull(query.title, query.artist, query.album).joinToString(" · "))
+                    put("sources", "${metadataSourceLabel(diagnostics.sources.metadata)} / ${lyricsSourceLabel(diagnostics.sources.lyrics)}")
+                }
+                put("completed", diagnostics.rows.size)
+                val byTarget = diagnostics.rows.associateBy { it.target }
+                putJsonArray("rows") {
+                    for (target in diagnostics.targets) add(buildJsonObject {
+                        put("source", scrapeSourceLabel(target.source))
+                        put("dimension", when (target.dimension) {
+                            EditDimKey.TEXT -> "歌曲信息"
+                            EditDimKey.COVER -> "封面"
+                            EditDimKey.LYRICS -> "歌词"
+                        })
+                        put("summary", byTarget[target]?.let(::diagnosticSummary)
+                            ?: if (diagnostics.running) "等待结果" else "未执行")
+                    })
+                }
+            }
             when (state) {
                 ScrapeReviewState.Searching -> put("stage", "searching")
                 ScrapeReviewState.Writing -> put("stage", "writing")

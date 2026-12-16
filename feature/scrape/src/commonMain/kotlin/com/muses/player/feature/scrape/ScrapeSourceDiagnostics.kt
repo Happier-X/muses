@@ -20,6 +20,7 @@ data class SourceDiagnosticsState(
     val running: Boolean = false,
     val targets: List<SourceDiagnosticTarget> = emptyList(),
     val rows: List<SourceDiagnosticResult> = emptyList(),
+    val error: String? = null,
 )
 
 @Composable
@@ -44,6 +45,7 @@ internal fun SourceDiagnosticsSheet(vm: ScrapeReviewViewModel, onDismiss: () -> 
                         Text("${metadataSourceLabel(state.sources.metadata)} / ${lyricsSourceLabel(state.sources.lyrics)}")
                         Text("${if (state.running) "诊断中" else "已停止或完成"} ${state.rows.size}/${state.targets.size}")
                     }
+                    state.error?.let { Text(it) }
                 }
             }
             items(state.targets) { target ->

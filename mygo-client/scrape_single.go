@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -24,6 +25,21 @@ type singleReviewState struct {
 	DraftWriteFailed                             bool
 	Text                                         []struct{ Label, Source string }
 	Covers, Lyrics, Checked, Available           []string
+	AI                                           singleReviewAI
+	Diagnostics                                  singleReviewDiagnostics
+}
+
+type singleReviewAI struct {
+	Running, Ready, Suggested       bool
+	Error, TextReason, LyricsReason string
+	TextIndex, LyricsIndex          *int
+}
+
+type singleReviewDiagnostics struct {
+	Running               bool
+	Error, Query, Sources string
+	Completed             int
+	Rows                  []struct{ Source, Dimension, Summary string }
 }
 
 type singleReviewDialog struct {
@@ -93,7 +109,8 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 		var stopPoll func()
 		var poll func()
 		poll = func() {
-			if data := state.Peek(); data != nil && (data.Stage == "searching" || data.Stage == "writing") {
+			if data := state.Peek(); data != nil &&
+				(data.Stage == "searching" || data.Stage == "writing" || data.AI.Running || data.Diagnostics.Running) {
 				send("", nil)
 			}
 			stopPoll = view.After(2*time.Second, poll)
@@ -132,8 +149,12 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					}
 					ui.Button("返回刮削").Style(flatControl()).OnClick(router.Back)
 				case "empty", "review":
-					ui.Button("修改搜索词").Style(flatControl()).Disabled(busy.Get).
-						OnClick(func() { dialog.Set(&singleReviewDialog{kind: "search"}) })
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Button("修改搜索词").Style(flatControl()).Disabled(busy.Get).
+							OnClick(func() { dialog.Set(&singleReviewDialog{kind: "search"}) })
+						ui.Button("来源诊断").Style(flatControl()).Disabled(busy.Get).
+							OnClick(func() { dialog.Set(&singleReviewDialog{kind: "diagnostics"}) })
+					})
 					if data.Stage == "review" {
 						switch {
 						case data.DraftBaselineChanged:
@@ -141,6 +162,7 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 						case data.RestoredDraft:
 							chartMessage("已恢复上次审核草稿，请核对后再写回。")
 						}
+						singleReviewAIControls(data, busy.Get, send, func() { router.Push("/recommendation-settings") })
 						singleReviewContent(data, busy.Get, send, dialog.Set)
 					}
 				}
@@ -157,6 +179,13 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 			}
 			panel.Children(func() {
 				switch item.kind {
+				case "diagnostics":
+					panel.Label("来源诊断")
+					ui.Dynamic(func() {
+						if latest := state.Get(); latest != nil {
+							singleReviewDiagnosticsContent(latest, busy.Get, send)
+						}
+					})
 				case "search":
 					title := ui.NewSignal(data.TitleQuery)
 					artist := ui.NewSignal(data.ArtistQuery)
@@ -187,10 +216,82 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 				case "previewLyrics", "previewCover":
 					singleReviewPreview(id, data, item.kind, func(token int64) { submit("approveCover", map[string]any{"token": token}) })
 				}
-				ui.Button("关闭").Style(flatControl()).OnClick(func() { dialog.Set(nil) })
+				ui.Button("关闭").Style(flatControl()).Disabled(busy.Get).OnClick(func() {
+					if item.kind == "diagnostics" && state.Peek().Diagnostics.Running {
+						send("stopDiagnostics", nil)
+					}
+					dialog.Set(nil)
+				})
 			})
 		})
 	})
+}
+
+func singleReviewAIControls(data *singleReviewState, busy func() bool, send func(string, map[string]any), settings func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text("AI 帮我选").Style(s.Grow(1), s.FontWeight(s.Semibold))
+			if data.AI.Running {
+				ui.Button("取消").Label("取消 AI 匹配").Style(flatControl()).Disabled(busy).
+					OnClick(func() { send("cancelAi", nil) })
+			} else {
+				label := "开始匹配"
+				if data.AI.Ready || data.AI.Error != "" {
+					label = "重新匹配"
+				}
+				ui.Button(label).Label("开始 AI 匹配").Style(flatControl()).
+					Disabled(func() bool { return busy() || len(data.Text) == 0 && len(data.Lyrics) == 0 }).
+					OnClick(func() { send("matchAi", nil) })
+			}
+		})
+		switch {
+		case data.AI.Running:
+			ui.Text("正在比较歌曲信息和歌词候选…").Style(s.TextColor(s.Palette.TextMuted))
+		case data.AI.Error != "":
+			ui.Text(data.AI.Error).Style(s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
+			ui.Button("推荐设置").Label("打开 AI 服务配置").Style(flatControl()).OnClick(settings)
+		case data.AI.Ready:
+			message := "AI 未找到足够明确的候选"
+			if data.AI.Suggested {
+				message = "已更新候选选择，请核对后再写回"
+			}
+			ui.Text(message).Style(s.FontWeight(s.Semibold))
+			for _, detail := range []string{"歌曲信息：" + data.AI.TextReason, "歌词：" + data.AI.LyricsReason} {
+				ui.Text(detail).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			}
+		default:
+			ui.Text("用已配置的 AI 服务比较歌曲信息和歌词候选。").Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		}
+	})
+}
+
+func singleReviewDiagnosticsContent(data *singleReviewState, busy func() bool, send func(string, map[string]any)) {
+	report := data.Diagnostics
+	ui.Text("来源诊断").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+	ui.Text("按当前搜索词和来源逐项查询，审核选择和音频标签会保留。").Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	if report.Query != "" {
+		ui.Text(report.Query+" · "+report.Sources).Style(s.Width(s.Fill), s.FontSize(13))
+		ui.Text(fmt.Sprintf("已检查 %d / %d", report.Completed, len(report.Rows))).Style(s.FontSize(13))
+	}
+	if report.Error != "" {
+		ui.Text(report.Error).Style(s.Width(s.Fill), s.FontSize(13))
+	}
+	if report.Running {
+		ui.Button("停止诊断").Style(flatControl()).Disabled(busy).OnClick(func() { send("stopDiagnostics", nil) })
+	} else {
+		ui.Button("开始诊断").Style(flatControl()).Disabled(func() bool { return busy() || strings.TrimSpace(data.TitleQuery) == "" }).
+			OnClick(func() { send("diagnose", nil) })
+	}
+	if len(report.Rows) > 0 {
+		ui.Column().Style(s.Width(s.Fill), s.Height(min(300, len(report.Rows)*54)), s.Overflow(s.ScrollY), s.Gap(4)).Children(func() {
+			for _, row := range report.Rows {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(2)).Children(func() {
+					ui.Text(row.Source+" · "+row.Dimension).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+					ui.Text(row.Summary).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				})
+			}
+		})
+	}
 }
 
 func singleReviewContent(data *singleReviewState, busy func() bool, send func(string, map[string]any), dialog func(*singleReviewDialog)) {
@@ -258,7 +359,7 @@ func singleReviewContent(data *singleReviewState, busy func() bool, send func(st
 		})
 	}
 	ui.Button("应用所选字段").Disabled(func() bool {
-		return busy() || len(data.Checked) == 0 || slices.Contains(data.Checked, "cover") && !data.CoverApproved
+		return busy() || data.AI.Running || len(data.Checked) == 0 || slices.Contains(data.Checked, "cover") && !data.CoverApproved
 	}).OnClick(func() { dialog(&singleReviewDialog{kind: "apply"}) })
 	if slices.Contains(data.Checked, "cover") && !data.CoverApproved {
 		chartMessage("写入封面前，请重新查看并确认候选图片。")
@@ -267,12 +368,15 @@ func singleReviewContent(data *singleReviewState, busy func() bool, send func(st
 
 func singleReviewOptions(data *singleReviewState, item *singleReviewDialog, submit func(string, map[string]any)) {
 	var labels []string
+	var recommended *int
 	switch item.kind {
 	case "cover":
 		labels = data.Covers
 	case "lyrics":
 		labels = data.Lyrics
+		recommended = data.AI.LyricsIndex
 	default:
+		recommended = data.AI.TextIndex
 		for _, hit := range data.Text {
 			labels = append(labels, hit.Label+" · "+hit.Source)
 		}
@@ -283,7 +387,11 @@ func singleReviewOptions(data *singleReviewState, item *singleReviewDialog, subm
 	}
 	ui.Text(item.label).Style(s.FontWeight(s.Semibold))
 	ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
-		ui.Button(labels[i]).Style(flatControl(), s.Width(s.Fill), s.Height(40), s.SingleLine(true)).
+		label := labels[i]
+		if recommended != nil && i == *recommended {
+			label = "AI 推荐 · " + label
+		}
+		ui.Button(label).Style(flatControl(), s.Width(s.Fill), s.Height(40), s.SingleLine(true)).
 			OnClick(func() { submit(item.kind, map[string]any{"index": i, "field": item.field}) })
 	}).RowHeight(40).Style(s.Width(s.Fill), s.Height(min(280, len(labels)*40)))
 }

@@ -26,14 +26,16 @@ val scrapeFeatureModule = module {
             aiMatcher = get(),
             draftStore = get(),
             lrcApiSettings = get(),
-            readAiConfig = {
-                AiRecommendConfig(
-                    baseUrl = settings.aiBaseUrl.first(), model = settings.aiModel.first(),
-                    apiKey = credentials.getPassword(AI_API_KEY_SOURCE_ID).orEmpty(),
-                )
-            },
+            readAiConfig = { readScrapeAiConfig(settings, credentials) },
         )
     }
     viewModel { EditMetaViewModel(get(), get(), get()) }
     viewModel { ScrapeQueueAccessViewModel(get()) }
 }
+
+internal suspend fun readScrapeAiConfig(settings: SettingsRepository, credentials: CredentialsRepository) =
+    AiRecommendConfig(
+        baseUrl = settings.aiBaseUrl.first(),
+        model = settings.aiModel.first(),
+        apiKey = credentials.getPassword(AI_API_KEY_SOURCE_ID).orEmpty(),
+    )

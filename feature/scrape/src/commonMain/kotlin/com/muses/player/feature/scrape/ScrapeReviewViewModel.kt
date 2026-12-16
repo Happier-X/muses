@@ -214,6 +214,10 @@ class ScrapeReviewViewModel constructor(
                 editCloudMetaSearch.diagnose(query, sources.searchOptions()) { row ->
                     if (seq == diagnosticSeq) _diagnostics.value = _diagnostics.value.copy(rows = _diagnostics.value.rows + row)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (seq == diagnosticSeq) _diagnostics.value = _diagnostics.value.copy(error = "来源诊断中断，已保留完成的结果")
             } finally {
                 if (seq == diagnosticSeq) _diagnostics.value = _diagnostics.value.copy(running = false)
             }
@@ -367,8 +371,7 @@ class ScrapeReviewViewModel constructor(
             } catch (e: Exception) {
                 if (seq == aiSeq && _state.value === review) {
                     if (e is AiServiceUrlException) {
-                        MusesSnackbar.show(e.message.orEmpty())
-                        _aiState.value = ScrapeAiState.Idle
+                        _aiState.value = ScrapeAiState.Failed(e.message ?: "AI 服务地址无效")
                     } else {
                         _aiState.value = ScrapeAiState.Failed("AI 匹配失败，原选择已保留，请检查配置或网络后重试")
                     }

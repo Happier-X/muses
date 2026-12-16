@@ -96,7 +96,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     }
     private val singleReview by lazy {
         val koin = getKoin()
-        MyGoSingleReview(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), scrape::refreshAfterSingleWriteback)
+        MyGoSingleReview(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(),
+            scrape::refreshAfterSingleWriteback)
     }
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
