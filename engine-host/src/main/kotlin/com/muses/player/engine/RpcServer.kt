@@ -10,6 +10,7 @@ import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.removeLibrarySource
+import com.muses.player.core.media.scanner.toJson
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
@@ -146,6 +147,14 @@ class RpcServer(
             if (ex.requestMethod != "POST") return@route error("请从音源页扫描目录")
             val id = body.stringOrNull("id") ?: return@route error("缺少音源")
             buildJsonObject { put("message", localFolders.rescanOne(id)) }
+        }
+        route("/sources/scan-progress") { _, body ->
+            val id = body.stringOrNull("id") ?: return@route error("缺少音源")
+            when (body.stringOrNull("type")) {
+                "LOCAL" -> localFolders.progress(id).toJson()
+                "WEBDAV" -> webDav.progress(id).toJson()
+                else -> error("无效的音源类型")
+            }
         }
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")

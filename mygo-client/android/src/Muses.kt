@@ -36,6 +36,7 @@ import com.muses.player.core.lyrics.model.timedLyricsJsonText
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.lxsdk.lyricLines
+import com.muses.player.core.media.scanner.toJson
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.download.DownloadTargetKind
@@ -359,6 +360,16 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             })
                     }
                     reply.success(JSONObject().put("sources", rows))
+                    return@launch
+                }
+                if (method == "/sources/scan-progress") {
+                    val id = args.getString("id")
+                    val progress = when (args.getString("type")) {
+                        "LOCAL" -> libraryScanner.localProgress(id)
+                        "WEBDAV" -> webDav.progress(id)
+                        else -> error("无效的音源类型")
+                    }
+                    reply.success(JSONObject(progress.toJson().toString()))
                     return@launch
                 }
                 if (method == "/sources/rename-local") {

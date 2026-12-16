@@ -4,10 +4,12 @@ import com.muses.player.core.data.repository.ScanMergeResult
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.data.store.platformNowMs
+import com.muses.player.core.media.scanner.ScanProgress
 import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.uuid.ExperimentalUuidApi
@@ -20,6 +22,11 @@ class LibraryRefreshScanner(
     private val port: LibraryScanPort,
 ) {
     private val mutex = Mutex()
+    private val activeLocalSource = MutableStateFlow<String?>(null)
+
+    suspend fun localProgress(id: String): ScanProgress =
+        if (activeLocalSource.value == id) port.progressFor(SourceType.LOCAL).first().takeUnless { it.finished } ?: ScanProgress()
+        else ScanProgress()
 
     suspend fun listSources(): List<Source> = sources.observeSources().first()
 
@@ -33,8 +40,13 @@ class LibraryRefreshScanner(
 
     suspend fun scanLocalFolder(id: String): String = mutex.withLock {
         val source = localSource(id)
-        val result = songs.replaceSourceSongs(source.id, port.scan(source, readTags = false))
-        localReport(source, result)
+        activeLocalSource.value = id
+        try {
+            val result = songs.replaceSourceSongs(source.id, port.scan(source, readTags = false))
+            localReport(source, result)
+        } finally {
+            activeLocalSource.value = null
+        }
     }
 
     private suspend fun localSource(id: String): Source = requireNotNull(sources.getSource(id)?.takeIf { it.type == SourceType.LOCAL }) {

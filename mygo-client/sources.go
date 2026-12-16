@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -48,7 +50,14 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 	webDav := ui.NewSignal[*musicSource](nil)
 	managed := ui.NewSignal[*musicSource](nil)
 	removing := ui.NewSignal[*musicSource](nil)
+	scanning := ui.NewSignal[*musicSource](nil)
+	scanFailed := ui.NewSignal(false)
 	busy := func() bool { return working.Get() || localScan.busy() }
+	ui.Watch(scanning.Get, func(source, last *musicSource) {
+		if source == nil && last != nil && working.Get() {
+			scanning.Set(last)
+		}
+	})
 	ui.Watch(v.sourceRemoval.Get, func(notice, _ string) {
 		if notice != "" {
 			showLocalStatus.Set(false)
@@ -56,20 +65,22 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			revision.Set(revision.Get() + 1)
 		}
 	})
-	run := func(path string, args map[string]string, scan bool) {
+	run := func(path string, args map[string]string, scan *musicSource) {
 		if busy() {
 			return
 		}
 		showLocalStatus.Set(false)
 		working.Set(true)
-		if scan {
+		if scan != nil {
+			scanFailed.Set(false)
 			status.Set("正在扫描音源…")
+			scanning.Set(scan)
 		} else {
 			status.Set("正在保存音源名称…")
 		}
 		go func() {
 			result, err := requestLocalScan(ctx, path, args)
-			if scan && err == nil {
+			if scan != nil && err == nil {
 				select {
 				case v.reload <- struct{}{}:
 				default:
@@ -79,13 +90,17 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 				if ctx.Err() != nil {
 					return
 				}
-				working.Set(false)
 				if err != nil {
+					if scan != nil {
+						scanFailed.Set(true)
+					}
 					status.Set(err.Error())
+					working.Set(false)
 					return
 				}
 				status.Set(result)
-				if !scan {
+				working.Set(false)
+				if scan == nil {
 					revision.Set(revision.Get() + 1)
 				}
 			})
@@ -151,13 +166,31 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 				if source.Type == "WEBDAV" {
 					path = "/sources/webdav-scan"
 				}
-				run(path, map[string]string{"id": source.ID}, true)
+				run(path, map[string]string{"id": source.ID}, source)
 			})
 			ui.Button("移除音源").Style(flatControl()).Disabled(busy).OnClick(func() {
 				managed.Set(nil)
 				removing.Set(source)
 			})
 			ui.Button("取消").OnClick(func() { managed.Set(nil) })
+		})
+	})
+	ui.DialogFor(scanning, func(source *musicSource, panel ui.Element) {
+		panel.Label("扫描音源").Children(func() {
+			ui.Text(source.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+			ui.DynamicOn(working.Get, func(active bool) {
+				if active {
+					sourceScanProgress(*source)
+					return
+				}
+				title := "扫描结束"
+				if scanFailed.Get() {
+					title = "扫描失败"
+				}
+				ui.Text(title).Style(s.FontWeight(s.Semibold))
+				ui.Text(status.Get()).Style(s.MaxLines(5))
+				ui.PrimaryButton("完成").OnClick(func() { scanning.Set(nil) })
+			})
 		})
 	})
 	ui.DialogFor(removing, func(source *musicSource, panel ui.Element) {
@@ -223,10 +256,68 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 				ui.Button("取消").OnClick(func() { selected.Set(nil) })
 				ui.PrimaryButton("保存").Disabled(func() bool { return busy() || strings.TrimSpace(name.Get()) == "" }).OnClick(func() {
-					run("/sources/rename-local", map[string]string{"id": source.ID, "name": name.Get()}, false)
+					run("/sources/rename-local", map[string]string{"id": source.ID, "name": name.Get()}, nil)
 					selected.Set(nil)
 				})
 			})
 		})
+	})
+}
+
+func sourceScanProgress(source musicSource) {
+	type scanProgress struct {
+		Current, Total int
+		File           string
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	view := ui.Current()
+	progress := ui.NewSignal(scanProgress{})
+	go func() {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			request, stop := context.WithTimeout(ctx, 3*time.Second)
+			var data scanProgress
+			err := call(request, "/sources/scan-progress", map[string]string{"id": source.ID, "type": source.Type}, &data)
+			stop()
+			if err == nil && data != (scanProgress{}) {
+				view.Post(func() {
+					if ctx.Err() == nil {
+						progress.Set(data)
+					}
+				})
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	ui.DynamicOn(func() bool { return progress.Get().Total > 0 }, func(known bool) {
+		if known {
+			ui.ProgressBar(func() float64 {
+				data := progress.Get()
+				return progressFraction(int64(data.Current), int64(data.Total))
+			}).Style(s.Width(s.Fill))
+		} else {
+			ui.Spinner()
+		}
+	})
+	ui.Text(func() string {
+		data := progress.Get()
+		if data.Total > 0 {
+			return fmt.Sprintf("已处理 %d / %d", data.Current, data.Total)
+		}
+		if data.Current > 0 {
+			return fmt.Sprintf("已找到 %d 首", data.Current)
+		}
+		return "正在枚举音乐目录…"
+	})
+	ui.Dynamic(func() {
+		if file := progress.Get().File; file != "" {
+			ui.Text(file).Style(s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+		}
 	})
 }

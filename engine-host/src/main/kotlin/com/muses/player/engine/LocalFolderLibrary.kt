@@ -9,6 +9,7 @@ import com.muses.player.core.data.repository.RoomSourceRepository
 import com.muses.player.core.data.repository.ScanMergeResult
 import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.media.scanner.WebDavLibraryScanner
+import com.muses.player.core.media.scanner.ScanProgress
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
@@ -37,6 +38,9 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
     private val songDao = database.songDao()
     private val songRepo = RoomSongRepository(songDao, database.albumDao(), database.artistDao())
     private val scanLock = Mutex()
+    @Volatile private var activeProgress: Pair<String, ScanProgress>? = null
+
+    fun progress(id: String): ScanProgress = activeProgress?.takeIf { it.first == id }?.second ?: ScanProgress()
 
     suspend fun sources(): List<Source> = sourceRepo.observeSources().first()
 
@@ -51,7 +55,14 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
     }
 
     suspend fun rescanOne(id: String): String = withContext(Dispatchers.IO) {
-        scanLock.withLock { scanSource(localSource(id)) }
+        scanLock.withLock {
+            activeProgress = id to ScanProgress()
+            try {
+                scanSource(localSource(id)) { current, name -> activeProgress = id to ScanProgress(current = current, currentFile = name) }
+            } finally {
+                activeProgress = null
+            }
+        }
     }
 
     suspend fun add(path: String): String = withContext(Dispatchers.IO) {
@@ -98,9 +109,9 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
         }
     }
 
-    private suspend fun scanSource(source: Source): String {
+    private suspend fun scanSource(source: Source, onTrack: ((Int, String) -> Unit)? = null): String {
         val root = resolveFolder(requireNotNull(source.path) { "缺少目录地址" })
-        return report(source, songRepo.replaceSourceSongs(source.id, collect(source, root)))
+        return report(source, songRepo.replaceSourceSongs(source.id, collect(source, root, onTrack)))
     }
 
     private suspend fun localSource(id: String): Source = requireNotNull(sourceRepo.getSource(id)?.takeIf { it.type == SourceType.LOCAL }) {
@@ -119,7 +130,7 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
     private fun comparablePath(path: String): Path? = runCatching { resolveFolder(path) }.getOrNull()
         ?: runCatching { Path.of(path).takeIf { it.isAbsolute }?.normalize() }.getOrNull()
 
-    private suspend fun collect(source: Source, root: Path): List<Song> {
+    private suspend fun collect(source: Source, root: Path, onTrack: ((Int, String) -> Unit)? = null): List<Song> {
         val context = currentCoroutineContext()
         val existing = songDao.getBySource(source.id).mapNotNull { song ->
             runCatching { Path.of(song.path).normalize() to song }.getOrNull()
@@ -141,6 +152,7 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
                     if (resolved.startsWith(root) && resolved !in tracks) {
                         tracks[resolved] = existing[resolved]?.toDomain()?.copy(path = resolved.toString())
                             ?: readSong(source, resolved)
+                        onTrack?.invoke(tracks.size, file.fileName.toString())
                     }
                 }
                 return FileVisitResult.CONTINUE

@@ -4,6 +4,7 @@ import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.media.scanner.WebDavLibraryScanner
+import com.muses.player.core.media.scanner.ScanProgress
 import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.decodeWebDavSourcePaths
@@ -29,6 +30,11 @@ class WebDavSourceManager(
     private val songs: SongRepository,
 ) {
     private val writes = Mutex()
+    @Volatile private var activeScanId: String? = null
+
+    fun progress(id: String): ScanProgress =
+        if (activeScanId == id) scanner.scanProgress.value.takeUnless { it.finished } ?: ScanProgress()
+        else ScanProgress()
 
     data class Connection(val id: String, val url: String, val username: String, val password: String) {
         override fun toString(): String = "WebDAV 连接"
@@ -108,7 +114,12 @@ class WebDavSourceManager(
 
     suspend fun scan(id: String): JsonObject = writes.withLock {
         val source = source(id)
-        val result = songs.replaceSourceSongs(id, scanner.scan(source))
+        activeScanId = id
+        val result = try {
+            songs.replaceSourceSongs(id, scanner.scan(source))
+        } finally {
+            activeScanId = null
+        }
         val text = when {
             result.skipped -> "${source.name} · 扫描结果异常，已保留原有歌曲"
             result.scanned == 0 -> "${source.name} · 未发现支持的音频文件"
