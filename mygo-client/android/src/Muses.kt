@@ -8,7 +8,9 @@ import android.util.Base64
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import com.muses.player.BuildConfig
 import com.muses.player.core.ai.OnlineRecommendationSession
+import com.muses.player.core.appupdate.myGoAppUpdate
 import com.muses.player.core.data.dao.AlbumDao
 import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
@@ -179,6 +181,14 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/settings/app-update") {
+                    val channel = if (host.packageName == "com.miui.player") "-mi" else ""
+                    val result = myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check")) { tag ->
+                        "muses-$tag$channel.apk"
+                    }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/settings/webdav-sync") {
                     val result = withContext(Dispatchers.IO) { dataSync.request(Json.parseToJsonElement(args.toString()).jsonObject) }
                     reply.success(JSONObject(result.toString()))

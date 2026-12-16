@@ -1,6 +1,7 @@
 package com.muses.player.engine
 
 import com.muses.player.core.ai.OnlineRecommendationSession
+import com.muses.player.core.appupdate.myGoAppUpdate
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
@@ -123,6 +124,10 @@ class RpcServer(
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
+        }
+        route("/settings/app-update") { ex, body ->
+            val check = ex.requestMethod == "POST" && body["check"]?.jsonPrimitive?.booleanOrNull == true
+            myGoAppUpdate(EngineHost.version, check) { tag -> "Muses-$tag-setup.exe" }
         }
         route("/settings/playback") { ex, body ->
             if (ex.requestMethod == "POST") {
