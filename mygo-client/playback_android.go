@@ -10,4 +10,4 @@ func (androidPlayback) request(ctx context.Context, cmd command, out *state) err
 	return call(ctx, cmd.path, cmd.body, out)
 }
 
-func (androidPlayback) close() {}
+func (androidPlayback) finish() {}

@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -212,6 +213,12 @@ class RpcServer(
             )
         }
         route("/library/history") { _, _ -> engine.historyEntries() }
+        route("/library/statistics") { _, _ -> engine.statistics() }
+        route("/library/listen-time") { ex, body ->
+            require(ex.requestMethod == "POST") { "请通过播放器记录听歌时长" }
+            val listenMs = requireNotNull(body["listenMs"]?.jsonPrimitive?.longOrNull) { "无效的听歌时长" }
+            engine.addListenTime(listenMs)
+        }
         route("/library/favorites") { _, _ -> engine.favoritesList() }
         route("/library/favorite") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过播放器操作喜欢标记")

@@ -14,6 +14,8 @@ import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
+import com.muses.player.core.data.repository.PlayStatsRepository
+import com.muses.player.core.data.repository.clientSnapshot
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
@@ -73,6 +75,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val charts: OnlineChartSession by inject()
     private val playlists: OnlinePlaylistSession by inject()
     private val history: RecentPlaysRepository by inject()
+    private val playStats: PlayStatsRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
@@ -80,6 +83,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val onlineSources: LxSourceManager by inject()
     private var songs = emptyList<Song>()
     private var historyCovers = emptyMap<String, String>()
+    private var statisticsCovers = emptyMap<String, String>()
 
     private suspend fun favorite(args: JSONObject): JSONObject {
         val id = args.getString("songId")
@@ -233,12 +237,13 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val id = args.getString("songId")
                     val artwork = player.artworkUri.value.takeIf { player.currentSongId.value == id }
                     val recentArtwork = historyCovers[id]
+                    val statisticsArtwork = statisticsCovers[id]
                     val result = withContext(Dispatchers.IO) {
                         val song = dao.getById(id)
                         if (method == "/cover") {
                             cover(charts.artwork(id) ?: playlists.artwork(id)
                                 ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
-                                ?: favorites.state.value.savedOnlineSong(id)?.coverUri)
+                                ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: statisticsArtwork)
                         } else {
                             val raw = song?.lyrics
                             val format = song?.lyricsFormat
@@ -277,6 +282,13 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     }
                     historyCovers = covers
                     reply.success(JSONObject().put("entries", rows))
+                    return@launch
+                }
+                if (method == "/library/statistics") {
+                    val stats = withContext(Dispatchers.IO) { playStats.load() }
+                    val top = stats.topSongs()
+                    statisticsCovers = top.mapNotNull { row -> row.coverUri?.let { row.songId to it } }.toMap()
+                    reply.success(JSONObject(stats.clientSnapshot(top).toString()))
                     return@launch
                 }
                 if (method == "/explore/platforms") {

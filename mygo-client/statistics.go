@@ -1,0 +1,235 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+type dailyStatistics struct {
+	ListenMS  int64
+	PlayCount int
+}
+
+type rankedSong struct {
+	SongID, Title, Subtitle string
+	HasCover                bool
+	PlayCount               int
+}
+
+type playStatistics struct {
+	TotalListenMS  int64
+	TotalPlayCount int
+	EarliestMonth  string
+	Days           map[string]dailyStatistics
+	TopSongs       []rankedSong
+}
+
+func statisticsScreen(router *ui.Router) {
+	latest := ui.NewSignal(statisticsMonth(time.Now()))
+	month := ui.NewSignal(latest.Peek())
+	ui.DynamicOn(func() bool { return router.Path() == "/statistics" }, func(visible bool) {
+		if !visible {
+			return
+		}
+		stats := ui.NewAsync(func() string { return "/library/statistics" }, func(ctx context.Context, path string) (playStatistics, error) {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			var result playStatistics
+			err := call(ctx, path, nil, &result)
+			return result, err
+		})
+		snapshot := ui.NewMemoFunc(stats.Get, func(a, b playStatistics) bool {
+			return a.TotalListenMS == b.TotalListenMS && a.TotalPlayCount == b.TotalPlayCount &&
+				a.EarliestMonth == b.EarliestMonth && maps.Equal(a.Days, b.Days) && slices.Equal(a.TopSongs, b.TopSongs)
+		})
+		refresh := func() {
+			latest.Set(statisticsMonth(time.Now()))
+			ui.Refresh(stats)
+		}
+		ctx := ui.Current()
+		var cancelRefresh func()
+		var poll func()
+		poll = func() {
+			refresh()
+			cancelRefresh = ctx.After(20*time.Second, poll)
+		}
+		cancelRefresh = ctx.After(20*time.Second, poll)
+		ui.OnCleanup(func() { cancelRefresh() })
+
+		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
+			ui.Text("统计").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+			ui.Button("刷新").Style(flatControl()).OnClick(refresh)
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(0, 12, 16, 12), s.Gap(12)).Children(func() {
+			ui.Errored(func(err error, retry func()) {
+				chartMessage(err.Error())
+				ui.Button("重试").Style(flatControl()).OnClick(retry)
+			}, func() {
+				ui.Loading(func() { chartMessage("正在加载…") }, func() {
+					ui.Dynamic(func() { statisticsContent(snapshot.Get(), latest, month) })
+				})
+			})
+		})
+	})
+}
+
+func statisticsMonth(date time.Time) time.Time {
+	return time.Date(date.Year(), date.Month(), 1, 0, 0, 0, 0, date.Location())
+}
+
+func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time]) {
+	if stats.TotalPlayCount == 0 && stats.TotalListenMS == 0 {
+		chartMessage("空空如也~")
+		return
+	}
+	earliest, err := time.ParseInLocation("2006-01", stats.EarliestMonth, time.Local)
+	if err != nil || earliest.After(latest.Peek()) {
+		earliest = latest.Peek()
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Align(s.Center), s.Padding(0, 4),
+		s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+		ui.Button("‹").Label("上个月").Style(flatControl(), s.Size(44)).
+			Disabled(func() bool { return !month.Get().After(earliest) }).
+			OnClick(func() { month.Set(month.Get().AddDate(0, -1, 0)) })
+		ui.Text(func() string {
+			date := month.Get()
+			return fmt.Sprintf("%d 年 %d 月", date.Year(), date.Month())
+		}).Style(s.Grow(1), s.Width(0), s.TextAlign(s.Center), s.FontWeight(s.Semibold))
+		ui.Button("›").Label("下个月").Style(flatControl(), s.Size(44)).
+			Disabled(func() bool { return !month.Get().Before(latest.Get()) }).
+			OnClick(func() { month.Set(month.Get().AddDate(0, 1, 0)) })
+	})
+
+	ui.DynamicOn(month.Get, func(selected time.Time) {
+		days := selected.AddDate(0, 1, -1).Day()
+		daily := make([]dailyStatistics, days)
+		var listenMS int64
+		var listenDays, playCount int
+		for i := range daily {
+			stat := stats.Days[selected.AddDate(0, 0, i).Format(time.DateOnly)]
+			daily[i] = stat
+			listenMS += stat.ListenMS
+			playCount += stat.PlayCount
+			if stat.ListenMS > 0 || stat.PlayCount > 0 {
+				listenDays++
+			}
+		}
+		statisticsCalendar(selected, daily)
+		statisticsCard("本月概览", func() {
+			statisticsRow("听歌天数", fmt.Sprintf("%d 天", listenDays))
+			statisticsRow("听歌时长", listenDuration(listenMS))
+			statisticsRow("播放次数", fmt.Sprintf("%d 次", playCount))
+		})
+	})
+	statisticsCard("累计数据", func() {
+		statisticsRow("听歌时长", listenDuration(stats.TotalListenMS))
+		statisticsRow("播放次数", fmt.Sprintf("%d 次", stats.TotalPlayCount))
+	})
+	statisticsCard("高频歌曲", func() {
+		if len(stats.TopSongs) == 0 {
+			chartMessage("空空如也~")
+		}
+		for i, song := range stats.TopSongs {
+			statisticsSong(i+1, song)
+		}
+	})
+}
+
+func statisticsCalendar(month time.Time, days []dailyStatistics) {
+	cell := s.Of(s.Grow(1), s.Width(0))
+	offset := (int(month.Weekday()) + 6) % 7
+	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12), s.Padding(12, 16), s.Gap(4)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			for _, weekday := range []string{"一", "二", "三", "四", "五", "六", "日"} {
+				ui.Text(weekday).Style(cell, s.TextAlign(s.Center), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			}
+		})
+		for start := 0; start < offset+len(days); start += 7 {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				for col := range 7 {
+					day := start + col - offset
+					square := ui.Box().Style(cell, s.AspectRatio(1), s.Radius(6))
+					if day >= 0 && day < len(days) {
+						stat := days[day]
+						square.Role(ui.RoleText).Label(fmt.Sprintf("%d 日，听歌 %s，播放 %d 次", day+1, listenDuration(stat.ListenMS), stat.PlayCount)).
+							Style(s.Background(statisticsHeatColor(stat.ListenMS)))
+					}
+				}
+			})
+		}
+	})
+}
+
+func statisticsHeatColor(ms int64) s.Color {
+	switch {
+	case ms >= 60*60_000:
+		return s.Palette.Accent
+	case ms >= 30*60_000:
+		return s.Palette.Accent.Alpha(.78)
+	case ms >= 15*60_000:
+		return s.Palette.Accent.Alpha(.55)
+	case ms > 0:
+		return s.Palette.Accent.Alpha(.30)
+	default:
+		return s.Palette.Text.Alpha(.06)
+	}
+}
+
+func statisticsCard(title string, rows func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Text(title).Style(s.Padding(0, 8), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(rows)
+	})
+}
+
+func statisticsRow(label, value string) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Padding(0, 20), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(label).Style(s.Grow(1))
+		ui.Text(value).Style(s.TextColor(s.Palette.TextMuted), s.FontWeight(s.Semibold))
+	})
+}
+
+func statisticsSong(rank int, song rankedSong) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Padding(0, 12), s.Align(s.Center), s.Gap(10)).Children(func() {
+		rankColor := s.Palette.TextMuted
+		if rank <= 3 {
+			rankColor = s.Palette.Accent
+		}
+		ui.Text(fmt.Sprint(rank)).Style(s.Width(20), s.TextAlign(s.Center), s.TextColor(rankColor))
+		coverID := ""
+		if song.HasCover {
+			coverID = song.SongID
+		}
+		coverTile(coverID, 44, 8, "♪")
+		ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(2)).Children(func() {
+			ui.Text(song.Title).Style(s.FontSize(15), s.SingleLine(true))
+			if song.Subtitle != "" {
+				ui.Text(song.Subtitle).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+			}
+		})
+		ui.Text(fmt.Sprintf("%d 次", song.PlayCount)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	})
+}
+
+func listenDuration(ms int64) string {
+	minutes := ms / 60_000
+	switch {
+	case ms <= 0:
+		return "0 分钟"
+	case minutes == 0:
+		return "不到 1 分钟"
+	case minutes < 60:
+		return fmt.Sprintf("%d 分钟", minutes)
+	case minutes%60 == 0:
+		return fmt.Sprintf("%d 小时", minutes/60)
+	default:
+		return fmt.Sprintf("%d 小时 %d 分", minutes/60, minutes%60)
+	}
+}

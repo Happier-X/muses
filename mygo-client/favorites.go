@@ -13,9 +13,11 @@ func mineScreen(router *ui.Router) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Text("我的").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Padding(0, 16), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(0, 16), s.Gap(8)).Children(func() {
 		ui.Button("我喜欢").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
 			OnClick(func() { router.Push("/favorites") })
+		ui.Button("统计").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
+			OnClick(func() { router.Push("/statistics") })
 		ui.Button("历史记录").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
 			OnClick(func() { router.Push("/history") })
 		ui.Button("设置").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).

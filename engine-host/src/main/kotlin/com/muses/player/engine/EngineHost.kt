@@ -25,7 +25,7 @@ fun main() {
     System.setProperty("java.awt.headless", "true")
     val koin = startKoin { modules(engineModules) }.koin
 
-    val engine = MusicEngine(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+    val engine = MusicEngine(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
     val server = RpcServer(engine, koin.get(), koin.get(), koin.get())
     server.start()
 

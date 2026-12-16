@@ -13,11 +13,21 @@ import (
 
 func main() {
 	mygo.App.SetName("Muses")
+	var playbackDone <-chan struct{}
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{Title: "Muses · 曲库", Width: 760, Height: 680, MinWidth: 340, MinHeight: 400, Content: ui.View(view)})
+		mygo.NewWindow(mygo.WindowOptions{Title: "Muses · 曲库", Width: 760, Height: 680, MinWidth: 340, MinHeight: 400, Content: ui.View(func() {
+			playbackDone = view()
+		})})
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
+	}
+	if playbackDone != nil {
+		// 让播放协程在进程退出前完成最后一次听歌时长写入。
+		select {
+		case <-playbackDone:
+		case <-time.After(3 * time.Second):
+		}
 	}
 }
 
@@ -52,7 +62,7 @@ func message(err error) string {
 // 单一工作协程串行处理轮询和操作，避免旧状态覆盖切歌结果。
 func (v *screen) run(ctx context.Context) {
 	playback := newPlayback()
-	defer playback.close()
+	defer playback.finish()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	cmd := command{path: "/library/songs"}
@@ -136,7 +146,7 @@ func (v *screen) run(ctx context.Context) {
 	}
 }
 
-func view() {
+func view() <-chan struct{} {
 	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignalFunc(state{}, nil), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
 	v.preferences = ui.NewSignalFunc(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true}, nil)
 	v.settingsBusy = ui.NewSignal(false)
@@ -145,8 +155,13 @@ func view() {
 	ctx, cancel := context.WithCancel(context.Background())
 	v.viewContext = ctx
 	ui.OnCleanup(cancel)
-	go v.run(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		v.run(ctx)
+	}()
 	v.content()
+	return done
 }
 
 func (v *screen) content() {
@@ -212,6 +227,10 @@ func (v *screen) libraryShell() {
 				}
 				if route.Match("/history") {
 					v.historyScreen(router)
+					return
+				}
+				if route.Match("/statistics") {
+					statisticsScreen(router)
 					return
 				}
 				if route.Match("/mine") {

@@ -17,11 +17,13 @@ import (
 )
 
 type nativeTrack struct {
-	player   *audio.Player
-	decoder  *decodedTrack
-	ended    atomic.Bool
-	started  bool
-	recorded bool
+	player         *audio.Player
+	decoder        *decodedTrack
+	ended          atomic.Bool
+	started        bool
+	recorded       bool
+	heard          bool
+	listenPosition time.Duration
 }
 
 // 播放协程统一管理队列和 MyGo 播放器。
@@ -32,6 +34,7 @@ type windowsPlayback struct {
 	native          *nativeTrack
 	ended           bool
 	historyRevision int64
+	pendingListen   time.Duration
 }
 
 func newPlayback() *windowsPlayback {
@@ -41,6 +44,7 @@ func newPlayback() *windowsPlayback {
 
 func (p *windowsPlayback) close() {
 	if p.native != nil {
+		p.sampleListenTime()
 		if p.native.decoder != nil {
 			p.native.decoder.cancel()
 		}
@@ -48,6 +52,39 @@ func (p *windowsPlayback) close() {
 		p.native = nil
 	}
 	p.ended = false
+}
+
+func (p *windowsPlayback) finish() {
+	p.close()
+	p.flushListenTime(context.Background())
+}
+
+func (p *windowsPlayback) sampleListenTime() {
+	track := p.native
+	if track == nil || !track.started {
+		return
+	}
+	position := track.player.Position()
+	if delta := position - track.listenPosition; delta > 0 {
+		p.pendingListen += delta
+		track.heard = true
+	}
+	track.listenPosition = position
+}
+
+func (p *windowsPlayback) flushListenTime(ctx context.Context) {
+	ms := p.pendingListen.Milliseconds()
+	if ms <= 0 || ctx.Err() != nil {
+		return
+	}
+	// 请求超时后无法判断引擎是否已写盘，避免重发相同增量。
+	p.pendingListen -= time.Duration(ms) * time.Millisecond
+	request, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var response struct{}
+	if err := call(request, "/library/listen-time", map[string]int64{"listenMs": ms}, &response); err != nil {
+		log.Printf("写入听歌时长失败：%v", err)
+	}
 }
 
 func (p *windowsPlayback) reorder() {
@@ -133,9 +170,11 @@ func (p *windowsPlayback) switchTo(ctx context.Context, id string, paused bool) 
 }
 
 func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) error {
-	if track := p.native; track != nil && track.started && !track.recorded &&
+	p.sampleListenTime()
+	previousTrack := p.native
+	if track := p.native; track != nil && track.heard && !track.recorded &&
 		(track.decoder == nil || !track.decoder.failed.Load()) &&
-		audio.Err() == nil && track.player.Position() > 0 {
+		audio.Err() == nil {
 		track.recorded = true
 		recording, cancel := context.WithTimeout(ctx, 2*time.Second)
 		var response struct{}
@@ -227,6 +266,9 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	default:
 		return errors.New("不支持的播放操作")
 	}
+	if cmd.path == "/player/state" && (p.pendingListen >= 20*time.Second || previousTrack != p.native || !p.current.IsPlaying) {
+		p.flushListenTime(ctx)
+	}
 	if p.native != nil {
 		p.sampleNative()
 	}
@@ -291,6 +333,8 @@ func (p *windowsPlayback) seek(cmd command) error {
 	if p.current.DurationMs > 0 {
 		target = min(target, p.current.DurationMs)
 	}
+	p.sampleListenTime()
 	p.native.player.Seek(time.Duration(target) * time.Millisecond)
+	p.native.listenPosition = p.native.player.Position()
 	return nil
 }

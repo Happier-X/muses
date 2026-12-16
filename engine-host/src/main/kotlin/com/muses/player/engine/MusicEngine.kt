@@ -2,6 +2,9 @@ package com.muses.player.engine
 
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
+import com.muses.player.core.data.repository.PlayStatsDay
+import com.muses.player.core.data.repository.PlayStatsRepository
+import com.muses.player.core.data.repository.clientSnapshot
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.RoomSongRepository
@@ -49,6 +52,7 @@ class MusicEngine(
     private val history: RecentPlaysRepository,
     val playbackPreferences: PlaybackPreferences,
     private val metadata: OnlineTrackMetadataResolver,
+    private val playStats: PlayStatsRepository,
 ) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -147,6 +151,7 @@ class MusicEngine(
             ?: search.find(songId)?.coverUri
             ?: favorites.state.value.savedOnlineSong(songId)?.coverUri
             ?: history.load().firstOrNull { it.songId == songId }?.coverUri
+            ?: playStats.load().songs[songId]?.coverUri
             ?: return null
         if (cover.startsWith("https://") || cover.startsWith("http://")) {
             return try {
@@ -180,7 +185,19 @@ class MusicEngine(
 
     suspend fun recordHistory(songId: String): JsonObject {
         val song = playbackSong(songId)
-        history.record(song.toRecentPlayEntry(System.currentTimeMillis()))
+        val entry = song.toRecentPlayEntry(System.currentTimeMillis())
+        history.record(entry)
+        runCatching {
+            playStats.recordPlay(entry.songId, entry.title, entry.subtitle, entry.coverUri, PlayStatsDay.of(entry.playedAt))
+        }.onFailure { if (it is CancellationException) throw it }
+        return buildJsonObject { }
+    }
+
+    suspend fun statistics(): JsonObject = playStats.load().clientSnapshot()
+
+    suspend fun addListenTime(listenMs: Long): JsonObject {
+        require(listenMs > 0) { "无效的听歌时长" }
+        playStats.addListenMs(listenMs, PlayStatsDay.of(System.currentTimeMillis()))
         return buildJsonObject { }
     }
 
