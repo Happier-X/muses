@@ -15,6 +15,24 @@ type lxScript struct {
 	Enabled, CanUpdate        bool
 }
 
+const (
+	lxListPath     = "/sources/lx-list"
+	lxBuiltinsPath = "/sources/lx-builtins"
+)
+
+type lxListing struct {
+	BuiltinsEnabled bool
+	Scripts         []lxScript
+}
+
+func loadLxSources(show func(lxListing)) {
+	loadExplorePart(lxListPath, func(ctx context.Context, path string) (lxListing, error) {
+		var result lxListing
+		err := call(ctx, path, nil, &result)
+		return result, err
+	}, show)
+}
+
 func onlineSourcesScreen(router *ui.Router) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
@@ -55,10 +73,6 @@ func onlineSourcesScreen(router *ui.Router) {
 		ui.Button("导入脚本").Style(flatControl()).Disabled(working.Get).OnClick(func() { importing.Set(&lxScript{}) })
 	})
 	ui.Dynamic(func() { chartMessage(status.Get()) })
-	type listing struct {
-		BuiltinsEnabled bool
-		Scripts         []lxScript
-	}
 	ui.DynamicOn(func() int {
 		if router.Path() != "/online-sources" {
 			return -1
@@ -68,15 +82,11 @@ func onlineSourcesScreen(router *ui.Router) {
 		if number < 0 {
 			return
 		}
-		loadExplorePart("/sources/lx-list", func(ctx context.Context, path string) (listing, error) {
-			var result listing
-			err := call(ctx, path, nil, &result)
-			return result, err
-		}, func(data listing) {
+		loadLxSources(func(data lxListing) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text("内置音源").Style(s.Grow(1), s.FontSize(16))
 				lxToggle(data.BuiltinsEnabled, working.Get, func() {
-					update("/sources/lx-builtins", map[string]any{"enabled": !data.BuiltinsEnabled})
+					update(lxBuiltinsPath, map[string]any{"enabled": !data.BuiltinsEnabled})
 				})
 			})
 			if len(data.Scripts) == 0 {
@@ -129,7 +139,7 @@ func onlineSourcesScreen(router *ui.Router) {
 	})
 	ui.DialogFor(deleting, func(script *lxScript, panel ui.Element) {
 		panel.Label("确认删除在线音源").Children(func() {
-			ui.Text("删除「" + script.Name + "」？").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+			ui.Text("删除「"+script.Name+"」？").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 				ui.Button("取消").OnClick(func() { deleting.Set(nil) })
 				ui.PrimaryButton("确认删除").OnClick(func() {

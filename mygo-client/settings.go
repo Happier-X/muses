@@ -62,11 +62,11 @@ func (v *screen) settingsScreen(router *ui.Router) {
 			var data playbackSettings
 			err := call(ctx, path, nil, &data)
 			return data, err
-		}, v.playbackSettingsForm)
+		}, func(initial playbackSettings) { v.playbackSettingsForm(router, initial) })
 	})
 }
 
-func (v *screen) playbackSettingsForm(initial playbackSettings) {
+func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSettings) {
 	ui.Current().Post(func() {
 		if v.viewContext.Err() == nil && v.preferences.Peek().Quality == "" {
 			v.preferences.Set(initial)
@@ -134,6 +134,15 @@ func (v *screen) playbackSettingsForm(initial playbackSettings) {
 			switchRow("封面强调色", "coverContentColor", func(p playbackSettings) bool { return p.CoverContentColor })
 		})
 		ui.Dynamic(func() { chartMessage(v.settingsError.Get()) })
+		ui.Text("音源").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+			busy := ui.NewSignal(false)
+			loadLxSources(func(data lxListing) {
+				builtinLxSetting(data.BuiltinsEnabled, busy)
+			})
+			ui.Button("管理在线音源").Style(flatControl(), s.Width(s.Fill), s.Height(46)).Disabled(busy.Get).
+				OnClick(func() { router.Push("/online-sources") })
+		})
 	})
 	ui.DialogFor(qualityDialog, func(_ *struct{}, panel ui.Element) {
 		panel.Label("在线播放音质").Children(func() {
@@ -149,4 +158,49 @@ func (v *screen) playbackSettingsForm(initial playbackSettings) {
 			ui.Button("取消").Style(flatControl()).OnClick(func() { qualityDialog.Set(nil) })
 		})
 	})
+}
+
+func builtinLxSetting(initial bool, busy *ui.Signal[bool]) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	enabled := ui.NewSignal(initial)
+	status := ui.NewSignal("")
+	save := func() {
+		if busy.Get() {
+			return
+		}
+		next := !enabled.Get()
+		busy.Set(true)
+		status.Set("")
+		go func() {
+			request, stop := context.WithTimeout(ctx, 15*time.Second)
+			defer stop()
+			var result struct{ Message string }
+			err := call(request, lxBuiltinsPath, map[string]bool{"enabled": next}, &result)
+			mygo.RunOnMain(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				busy.Set(false)
+				if err != nil {
+					status.Set(err.Error())
+					return
+				}
+				enabled.Set(next)
+			})
+		}()
+	}
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(8, 12), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
+			ui.Text("使用内置 LX 音源")
+			ui.Text(func() string {
+				if enabled.Get() {
+					return "使用应用内置和自行导入的 LX 音源"
+				}
+				return "关闭后仅使用自行导入的 LX 音源"
+			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+		})
+		ui.DynamicOn(enabled.Get, func(active bool) { lxToggle(active, busy.Get, save) })
+	})
+	ui.Dynamic(func() { chartMessage(status.Get()) })
 }
