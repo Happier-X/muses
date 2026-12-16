@@ -160,12 +160,12 @@ type desktopLyricLine struct {
 
 func selectDesktopLyric(lines []lyricLine, position int64, track song, translation bool) desktopLyricLine {
 	if idx := activeLine(lines, position); idx >= 0 && lines[idx].Text != "" {
-		active := lines[idx]
+		active := &lines[idx]
 		var secondary string
 		if translation {
 			secondary = active.Translation
 		}
-		return desktopLyricLine{active.Text, secondary, &active}
+		return desktopLyricLine{active.Text, secondary, active}
 	}
 	title := track.Title
 	if title == "" {
@@ -180,30 +180,28 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 		position = v.lyricPosition(id)
 	}
 	font := func() float32 { return float32(desktopLyricSize(v.preferences.Get())) }
-	line := func() desktopLyricLine {
+	line := ui.NewMemo(func() desktopLyricLine {
 		prefs := v.preferences.Get()
 		return selectDesktopLyric(lines, position(), v.currentTrack(), prefs.Translation)
-	}
+	})
 	tint := func() s.Color {
 		if preferences().HighContrast {
 			return s.RGB(255, 255, 255)
 		}
 		return desktopLyricTint(v.preferences.Get().DesktopColor, artwork(id).tint)
 	}
-	shadow := ui.TextShadow(0, .75, 3, s.RGBA(0, 0, 0, .55))
 	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10), s.Gap(2)).Children(func() {
-		ui.Spans(func() []ui.Span {
-			current := line()
-			if current.line != nil && len(current.line.Syllables) > 0 {
-				return lyricSpans(*current.line, position(), tint(), s.RGBA(255, 255, 255, .45))
-			}
-			return []ui.Span{{Text: current.primary, Style: s.TextColor(tint())}}
-		}).Label(func() string { return line().primary }).Style(s.Width(s.Fill), s.FontSize(font), s.FontWeight(s.Semibold),
-			shadow, s.TextAlign(s.Center), s.SingleLine(true))
-		ui.DynamicOn(func() bool { return line().secondary != "" }, func(visible bool) {
-			if visible {
-				ui.Text(func() string { return line().secondary }).Style(s.Width(s.Fill),
-					s.FontSize(func() float32 { return font() * .64 }), s.TextColor(tint), shadow, s.TextAlign(s.Center), s.SingleLine(true))
+		ui.DynamicOn(line.Get, func(current desktopLyricLine) {
+			desktopLyricMarquee(current.primary, font, s.FontWeight(s.Semibold), func() []ui.Span {
+				if current.line != nil && len(current.line.Syllables) > 0 {
+					return lyricSpans(*current.line, position(), tint(), s.RGBA(255, 255, 255, .45))
+				}
+				return []ui.Span{{Text: current.primary, Style: s.TextColor(tint())}}
+			})
+			if current.secondary != "" {
+				desktopLyricMarquee(current.secondary, func() float32 { return font() * .64 }, s.Attr{}, func() []ui.Span {
+					return []ui.Span{{Text: current.secondary, Style: s.TextColor(tint())}}
+				})
 			}
 		})
 	})
