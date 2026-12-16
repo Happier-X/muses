@@ -34,9 +34,9 @@ internal suspend fun scanLocalMusic(
     return scanner.importLocalFolder(path)
 }
 
-private suspend fun <I, O> MyGoActivity.awaitResult(contract: ActivityResultContract<I, O>, input: I): O {
+internal suspend fun <I, O> MyGoActivity.awaitResult(contract: ActivityResultContract<I, O>, input: I): O {
     val result = CompletableDeferred<O>()
-    val launcher = activityResultRegistry.register("muses-local-music-${UUID.randomUUID()}", contract) {
+    val launcher = activityResultRegistry.register("muses-picker-${UUID.randomUUID()}", contract) {
         result.complete(it)
     }
     try {

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.Base64
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.muses.player.core.ai.OnlineRecommendationSession
@@ -18,6 +19,7 @@ import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJsonText
+import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.online.OnlineTrackSession
@@ -68,6 +70,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
     private val webDav: WebDavSourceManager by inject()
+    private val onlineSources: LxSourceManager by inject()
     private var songs = emptyList<Song>()
     private var historyCovers = emptyMap<String, String>()
 
@@ -139,6 +142,29 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/sources/lx-pick") {
+                    val uri = host.awaitResult(ActivityResultContracts.OpenDocument(), arrayOf("*/*"))
+                    val script = if (uri == null) "" else withContext(Dispatchers.IO) {
+                        val input = requireNotNull(host.contentResolver.openInputStream(uri)) { "无法读取脚本文件" }
+                        LxSourceManager.readScript(input)
+                    }
+                    reply.success(JSONObject().put("script", script))
+                    return@launch
+                }
+                if (method.startsWith("/sources/lx-")) {
+                    val result = withContext(Dispatchers.IO) {
+                        when (method) {
+                            "/sources/lx-list" -> onlineSources.list()
+                            "/sources/lx-validate" -> onlineSources.validate(args.getString("script"))
+                            "/sources/lx-import" -> onlineSources.confirmImport(args.getString("token"), args.optString("name"))
+                            "/sources/lx-enabled" -> onlineSources.setEnabled(args.getString("id"), args.getBoolean("enabled"))
+                            "/sources/lx-builtins" -> onlineSources.setBuiltins(args.getBoolean("enabled"))
+                            else -> error("未知的在线音源操作")
+                        }
+                    }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method.startsWith("/sources/webdav-")) {
                     val result = withContext(Dispatchers.IO) {
                         val id = args.optString("id")

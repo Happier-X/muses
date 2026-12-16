@@ -8,6 +8,7 @@ import com.muses.player.core.lxsdk.crypto.LxCryptoJvm
 import com.muses.player.core.lxsdk.http.LxHttpClient
 import com.muses.player.core.lxsdk.store.FileLxScriptStore
 import com.muses.player.core.lxsdk.store.LxScriptStore
+import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.online.CachedOnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackResolver
@@ -56,6 +57,7 @@ fun lxSdkModule() = module {
         )
     }
     single { BuiltinLxSourceUpdater(get(), get(), get(), get()) }
+    single { LxSourceManager(get(), get(), get(), get()) }
     single<OnlineTrackResolver> { LxOnlineTrackResolver(get(), candidateProvider = getOrNull(), urlProbe = getOrNull()) }
 
     /**

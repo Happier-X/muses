@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -82,6 +83,9 @@ func (v *screen) visibleSources(router *ui.Router) {
 		ui.Button("添加 WebDAV").Style(flatControl()).Disabled(working.Get).OnClick(func() { webDav.Set(&musicSource{}) })
 		ui.Button("刷新").Style(flatControl()).Disabled(working.Get).OnClick(func() { revision.Set(revision.Get() + 1) })
 	})
+	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
+		ui.Button("在线音源").Style(flatControl()).Disabled(working.Get).OnClick(func() { router.Push("/online-sources") })
+	})
 	ui.Dynamic(func() {
 		if text := status.Get(); text != "" {
 			ui.Text(text).Style(s.Width(s.Fill), s.Padding(0, 16), s.FontSize(13), s.MaxLines(5))
@@ -91,7 +95,7 @@ func (v *screen) visibleSources(router *ui.Router) {
 		loadPart("/sources/list", func(ctx context.Context, path string) ([]musicSource, error) {
 			var response struct{ Sources []musicSource }
 			err := call(ctx, path, nil, &response)
-			return response.Sources, err
+			return slices.DeleteFunc(response.Sources, func(source musicSource) bool { return source.Type == "ONLINE" }), err
 		}, func(sources []musicSource) {
 			if len(sources) == 0 {
 				ui.Text("暂无音源，可在曲库添加音乐文件夹").Style(s.Padding(0, 16), s.TextColor(s.Palette.TextMuted))

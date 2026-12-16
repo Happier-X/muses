@@ -1,6 +1,7 @@
 package com.muses.player.engine
 
 import com.muses.player.core.ai.OnlineRecommendationSession
+import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.desktop.di.DesktopContainer
@@ -38,6 +39,7 @@ class RpcServer(
     private val engine: MusicEngine,
     private val recommendations: OnlineRecommendationSession,
     private val webDav: WebDavSourceManager,
+    private val online: LxSourceManager,
 ) {
 
     /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，供本机开发调试 */
@@ -129,6 +131,25 @@ class RpcServer(
         route("/sources/webdav-scan") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从音源页开始扫描")
             webDav.scan(body.stringOrNull("id").orEmpty())
+        }
+        route("/sources/lx-list") { _, _ -> online.list() }
+        route("/sources/lx-validate") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从在线音源页校验脚本")
+            online.validate(body.stringOrNull("script").orEmpty())
+        }
+        route("/sources/lx-import") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从在线音源页导入脚本")
+            online.confirmImport(body.stringOrNull("token").orEmpty(), body.stringOrNull("name").orEmpty())
+        }
+        route("/sources/lx-enabled") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从在线音源页修改启用状态")
+            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的开关状态")
+            online.setEnabled(body.stringOrNull("id").orEmpty(), enabled)
+        }
+        route("/sources/lx-builtins") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从在线音源页修改内置音源")
+            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的开关状态")
+            online.setBuiltins(enabled)
         }
         route("/library/playback-queue") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")

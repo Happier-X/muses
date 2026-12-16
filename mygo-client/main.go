@@ -183,6 +183,10 @@ func (v *screen) libraryShell() {
 					v.sourcesScreen(router)
 					return
 				}
+				if route.Match("/online-sources") {
+					onlineSourcesScreen(router)
+					return
+				}
 				if route.Match("/history") {
 					v.historyScreen(router)
 					return
