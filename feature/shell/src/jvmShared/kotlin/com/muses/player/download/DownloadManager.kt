@@ -148,14 +148,19 @@ class DownloadManager(
     }
 
     fun exportDownload(id: String) = scope.launch {
-        val task = store.load().firstOrNull { it.id == id } ?: return@launch
         try {
-            val audio = task.localAudioPath?.let(::File) ?: error("没有待上传音频")
-            check(audio.isFile && com.muses.player.core.scrape.writeback.audioFileHash(audio) == task.localAudioHash) { "本地音频完整性核验失败" }
-            storage.save(listOf(audio), DownloadTarget()) { _, _ -> }
+            exportDownloadFile(id)
             MusesSnackbar.show("已保存到设备下载目录，待上传任务仍保留")
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { MusesSnackbar.show("导出失败，请检查保存位置、空间和权限") }
+    }
+
+    suspend fun exportDownloadFile(id: String) {
+        val task = currentTasks().firstOrNull { it.id == id } ?: error("下载任务不存在")
+        check(!task.status.active && task.id !in scheduledTaskIds()) { "请先暂停任务" }
+        val audio = task.localAudioPath?.let(::File) ?: error("没有待上传音频")
+        check(audio.isFile && com.muses.player.core.scrape.writeback.audioFileHash(audio) == task.localAudioHash) { "本地音频完整性核验失败" }
+        storage.save(listOf(audio), DownloadTarget()) { _, _ -> }
     }
     // WebDAV 使用 HTTP/1.1，提高部分 Android / 代理组合上传时的连接兼容性。
     private val webDavClient = client.newBuilder().protocols(listOf(Protocol.HTTP_1_1))
@@ -375,9 +380,24 @@ class DownloadManager(
     }
 
     fun configure(id: String, target: DownloadTarget? = null, quality: String? = null) = scope.launch {
+        configureTask(id, target, quality)
+    }
+
+    suspend fun configureTask(id: String, target: DownloadTarget? = null, quality: String? = null): Boolean {
         ready.await()
-        store.update { it.map { task -> if (task.id == id && !task.status.active && task.status != DownloadStatus.COMPLETED)
-            task.copy(target = target ?: task.target, quality = if (task.localAudioPath == null) quality ?: task.quality else task.quality) else task } }
+        var changed = false
+        store.update { list ->
+            val scheduled = scheduledTaskIds()
+            list.map { task ->
+                if (task.id != id || task.id in scheduled || task.status.active || task.status == DownloadStatus.COMPLETED ||
+                    (quality != null && task.localAudioPath != null)
+                ) task else {
+                    changed = true
+                    task.copy(target = target ?: task.target, quality = quality ?: task.quality)
+                }
+            }
+        }
+        return changed
     }
 
     private suspend fun change(id: String, transform: (DownloadTask) -> DownloadTask) = store.update {

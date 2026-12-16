@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -16,6 +15,10 @@ const downloadPollInterval = 4 * time.Second
 
 type downloadTask struct {
 	ID, Title, Artist, Status, Error, Location string
+	TargetKey, TargetLabel, StatusDetail       string
+	QualityKey, Quality, RequestedQuality      string
+	ActualQuality, Warnings                    string
+	HasLocalAudio                              bool
 	Active                                     bool
 	Bytes, TotalBytes                          int64
 }
@@ -27,6 +30,7 @@ type downloadQueue struct {
 	Duplicate          downloadDuplicate
 	MissingFavorites   int
 	PreparingFavorites bool
+	Message            string
 }
 
 func downloadsScreen(router *ui.Router) {
@@ -37,6 +41,7 @@ func downloadsScreen(router *ui.Router) {
 		ctx, cancel := context.WithCancel(context.Background())
 		ui.OnCleanup(cancel)
 		busy := ui.NewSignal(false)
+		selected := ui.NewSignal[*downloadTask](nil)
 		actionError := ui.NewSignal("")
 		result := ui.NewAsync(func() string { return downloadsPath }, func(ctx context.Context, path string) (downloadQueue, error) {
 			request, stop := context.WithTimeout(ctx, 3*time.Second)
@@ -63,25 +68,34 @@ func downloadsScreen(router *ui.Router) {
 		}
 		cancelPoll = view.After(downloadPollInterval, poll)
 		ui.OnCleanup(func() { cancelPoll() })
-		act := func(action, id string) {
+		change := func(action, id, value string) {
 			if busy.Get() {
 				return
 			}
 			busy.Set(true)
 			actionError.Set("")
 			go func() {
-				request, stop := context.WithTimeout(ctx, 15*time.Second)
-				defer stop()
+				request := ctx
+				if action != "target" && action != "export" {
+					var stop context.CancelFunc
+					request, stop = context.WithTimeout(ctx, 15*time.Second)
+					defer stop()
+				}
 				body := map[string]string{"action": action}
 				if id != "" {
 					body["id"] = id
 				}
+				if value != "" {
+					body["value"] = value
+				}
 				var data downloadQueue
 				err := call(request, downloadsPath, body, &data)
-				mygo.RunOnMain(func() {
+				view.Post(func() {
 					if ctx.Err() == nil {
 						if err != nil {
 							actionError.Set(err.Error())
+						} else if data.Message != "" {
+							view.Toast(data.Message)
 						}
 						busy.Set(false)
 						refresh()
@@ -89,6 +103,7 @@ func downloadsScreen(router *ui.Router) {
 				})
 			}()
 		}
+		act := func(action, id string) { change(action, id, "") }
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 			ui.Text("下载").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
@@ -102,14 +117,47 @@ func downloadsScreen(router *ui.Router) {
 				ui.Button("重试").Style(flatControl()).OnClick(retry)
 			}, func() {
 				ui.Loading(func() { chartMessage("正在加载…") }, func() {
-					ui.Dynamic(func() { downloadQueueContent(queue.Get(), busy.Get, act) })
+					ui.Dynamic(func() {
+						downloadQueueContent(queue.Get(), busy.Get, act, func(task downloadTask) { selected.Set(&task) })
+					})
 				})
+			})
+		})
+		ui.DialogFor(selected, func(task *downloadTask, panel ui.Element) {
+			stage := ui.NewSignal("")
+			apply := func(action, value string) {
+				selected.Set(nil)
+				change(action, task.ID, value)
+			}
+			panel.Label("下载任务").Children(func() {
+				ui.Text(task.Title).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+				ui.DynamicOn(stage.Get, func(mode string) {
+					switch mode {
+					case "remove":
+						ui.Text("移出队列会停止该任务，已保存的文件会保留。").Style(s.MaxLines(3))
+						ui.Button("确认移出").Disabled(busy.Get).OnClick(func() { apply("remove", "") })
+					case "target", "quality":
+						downloadTaskOptions(*task, mode, busy.Get, apply)
+					default:
+						downloadTaskDetails(*task)
+						if !task.Active && task.Status != "COMPLETED" {
+							ui.Button("更改保存位置").Style(flatControl()).Disabled(busy.Get).OnClick(func() { stage.Set("target") })
+							if task.HasLocalAudio {
+								ui.Button("导出到本地").Style(flatControl()).Disabled(busy.Get).OnClick(func() { apply("export", "") })
+							} else {
+								ui.Button("更改下载品质").Style(flatControl()).Disabled(busy.Get).OnClick(func() { stage.Set("quality") })
+							}
+						}
+						ui.Button("移出队列").Style(flatControl()).Disabled(busy.Get).OnClick(func() { stage.Set("remove") })
+					}
+				})
+				ui.Button("关闭").Style(flatControl()).OnClick(func() { selected.Set(nil) })
 			})
 		})
 	})
 }
 
-func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string, string)) {
+func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string, string), more func(downloadTask)) {
 	active := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Active })
 	pending := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Status != "COMPLETED" })
 	label, action := "全部下载", "start"
@@ -158,7 +206,7 @@ func downloadQueueContent(queue downloadQueue, busy func() bool, act func(string
 					ui.Text(group).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 					heading = true
 				}
-				downloadTaskRow(task, busy, act)
+				downloadTaskRow(task, busy, act, more)
 			}
 		}
 	}
@@ -170,12 +218,15 @@ var downloadStatusLabels = map[string]string{
 	"PAUSED": "已暂停", "FAILED": "失败", "COMPLETED": "已完成",
 }
 
-func downloadTaskRow(task downloadTask, busy func() bool, act func(string, string)) {
+func downloadTaskRow(task downloadTask, busy func() bool, act func(string, string), more func(downloadTask)) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(4)).Children(func() {
 				ui.Text(task.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
 				status := downloadStatusLabels[task.Status]
+				if task.StatusDetail != "" {
+					status = task.StatusDetail
+				}
 				if task.Artist != "" {
 					status = task.Artist + " · " + status
 				}
@@ -193,6 +244,7 @@ func downloadTaskRow(task downloadTask, busy func() bool, act func(string, strin
 				}
 				ui.Button(label).Style(flatControl()).Disabled(busy).OnClick(func() { act(action, task.ID) })
 			}
+			ui.Button("更多").Label(task.Title + "的下载操作").Style(flatControl()).OnClick(func() { more(task) })
 		})
 		if task.Status != "COMPLETED" && task.TotalBytes > 0 {
 			progress := min(1.0, max(0.0, float64(task.Bytes)/float64(task.TotalBytes)))
@@ -203,5 +255,40 @@ func downloadTaskRow(task downloadTask, busy func() bool, act func(string, strin
 				ui.Text(detail).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			}
 		}
+	})
+}
+
+func downloadTaskDetails(task downloadTask) {
+	quality := "所选品质：" + task.Quality
+	switch {
+	case task.ActualQuality != "":
+		quality += " · 实际：" + task.ActualQuality
+	case task.RequestedQuality != "" && task.RequestedQuality != task.Quality:
+		quality += " · 请求：" + task.RequestedQuality + "（已降档）"
+	case task.Status == "COMPLETED":
+		quality += " · 实际音质未核实"
+	}
+	for _, line := range []string{quality, "保存到：" + task.TargetLabel, task.Warnings} {
+		if line != "" {
+			ui.Text(line).Style(s.Width(s.Fill), s.MaxLines(5), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		}
+	}
+}
+
+func downloadTaskOptions(task downloadTask, action string, busy func() bool, apply func(string, string)) {
+	loadExplorePart(downloadSettingsPath, func(ctx context.Context, path string) (downloadPreferences, error) {
+		var prefs downloadPreferences
+		err := call(ctx, path, nil, &prefs)
+		return prefs, err
+	}, func(prefs downloadPreferences) {
+		options, selected := prefs.Targets, task.TargetKey
+		if action == "quality" {
+			options, selected = prefs.Qualities, task.QualityKey
+		}
+		ui.List(options, func(option downloadOption) string { return option.Key }, func(option downloadOption, _ ui.ListRow) {
+			ui.Button(option.Label).Style(flatControl(), s.Width(s.Fill), s.Height(40)).
+				Disabled(func() bool { return busy() || option.Key == selected }).
+				OnClick(func() { apply(action, option.Key) })
+		}).RowHeight(40).Style(s.Width(s.Fill), s.Height(min(240, len(options)*40)))
 	})
 }

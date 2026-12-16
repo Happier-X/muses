@@ -6,6 +6,8 @@ import com.muses.player.core.lxsdk.LxQuality
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.download.DownloadStatus
 import com.muses.player.core.model.download.DownloadTarget
+import com.muses.player.core.model.download.DownloadTargetKind
+import com.muses.player.core.model.download.downloadTargetAvailable
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
@@ -73,12 +75,16 @@ class MyGoDownloads(
     }
 
     private fun DownloadTarget.clientKey(): String = "${kind.name}:${sourceId.orEmpty()}:$directory"
-    suspend fun snapshot(): JsonObject {
+    suspend fun snapshot(message: String? = null): JsonObject {
         val scheduled = manager.scheduledTaskIds()
         val tasks = manager.currentTasks()
+        val sources = manager.currentSources()
+        val targetsByKey = downloadTargetOptions(sources).associateBy { it.clientKey() }
+        val defaultTarget = manager.currentDefaultTarget()
         val duplicate = manager.libraryDuplicatePrompt.value
         val favoriteState = favorites.snapshot()
         return buildJsonObject {
+            put("message", message)
             put("missingFavorites", favoriteState.missingOnlineSongs.size)
             put("preparingFavorites", manager.preparingFavoriteDownloads.value)
             putJsonArray("tasks") {
@@ -88,7 +94,27 @@ class MyGoDownloads(
                     put("artist", task.track.artist)
                     put("status", task.status.name)
                     put("active", task.status.active || task.id in scheduled && task.status != DownloadStatus.COMPLETED)
-                    val saving = task.status == DownloadStatus.SAVING || task.status == DownloadStatus.UPLOADING
+                    val saving = task.status in listOf(DownloadStatus.SAVING, DownloadStatus.UPLOADING, DownloadStatus.PENDING_UPLOAD) ||
+                        task.status == DownloadStatus.FAILED && (task.failureStage in listOf(DownloadStatus.SAVING, DownloadStatus.UPLOADING) ||
+                            task.failureStage == null && task.transferTotalBytes != null)
+                    val target = task.target ?: defaultTarget
+                    val targetLabel = targetsByKey[target.clientKey()]?.label ?: target.label
+                    put("targetLabel", if (downloadTargetAvailable(target, sources)) targetLabel else "$targetLabel（原音源不可用）")
+                    put("targetKey", task.target?.clientKey())
+                    put("qualityKey", task.quality)
+                    put("quality", LxQuality.fromKey(task.quality)?.label ?: task.quality)
+                    put("requestedQuality", task.requestedQuality?.let { LxQuality.fromKey(it)?.label ?: it })
+                    put("actualQuality", task.actualQualityLabel)
+                    put("hasLocalAudio", task.localAudioPath != null)
+                    put("warnings", (listOfNotNull(task.qualityWarning) + task.warnings).distinct().joinToString("\n"))
+                    val statusDetail = when {
+                        task.skippedExisting -> "同名歌曲，已跳过"
+                        task.status == DownloadStatus.UPLOADING -> task.transferMessage
+                        task.status == DownloadStatus.FAILED && saving ->
+                            if (target.kind == DownloadTargetKind.WEBDAV) "上传失败" else "保存失败"
+                        else -> null
+                    }
+                    put("statusDetail", statusDetail)
                     put("bytes", if (saving) task.transferredBytes else task.downloadedBytes)
                     put("totalBytes", if (saving) task.transferTotalBytes else task.totalBytes)
                     put("error", task.error)
@@ -97,12 +123,18 @@ class MyGoDownloads(
             }
             if (duplicate != null) putJsonObject("duplicate") {
                 put("id", duplicate.id)
-                put("message", duplicate.message(manager.availableSources.value.associate { it.id to it.name }))
+                put("message", duplicate.message(sources.associate { it.id to it.name }))
             }
         }
     }
 
-    suspend fun act(action: String, id: String?): JsonObject {
+    suspend fun act(
+        action: String,
+        id: String?,
+        value: String = "",
+        authorizeTarget: suspend (DownloadTarget) -> Boolean = { true },
+    ): JsonObject {
+        var message: String? = null
         when (action) {
             "start" -> {
                 val scheduled = manager.scheduledTaskIds()
@@ -115,8 +147,25 @@ class MyGoDownloads(
             "pause" -> manager.pause(id).join()
             "favorites" -> manager.downloadFavorites(favorites).join()
             "confirm", "decline" -> manager.respondToLibraryDuplicate(requireNotNull(id), action == "confirm")
+            "remove" -> manager.remove(requireNotNull(id)).join()
+            "export" -> {
+                manager.exportDownloadFile(requireNotNull(id))
+                message = "已导出到设备下载目录，待上传任务仍保留"
+            }
+            "quality" -> {
+                val quality = requireNotNull(LxQuality.fromKey(value)) { "无效的下载音质" }
+                check(manager.configureTask(requireNotNull(id), quality = quality.key)) { "任务状态已变更，无法调整音质" }
+            }
+            "target" -> {
+                val taskId = requireNotNull(id)
+                val target = downloadTargetOptions(manager.currentSources()).firstOrNull { it.clientKey() == value }
+                    ?: error("保存位置已变更，请重新选择")
+                if (authorizeTarget(target)) {
+                    check(manager.configureTask(taskId, target = target)) { "任务状态已变更，无法调整保存位置" }
+                }
+            }
             else -> error("未知的下载操作")
         }
-        return snapshot()
+        return snapshot(message)
     }
 }

@@ -216,7 +216,9 @@ class RpcServer(
         route("/library/statistics") { _, _ -> engine.statistics() }
         route("/library/downloads") { ex, body ->
             if (ex.requestMethod == "POST") {
-                engine.downloadQueue.act(requireNotNull(body.stringOrNull("action")), body.stringOrNull("id"))
+                engine.downloadQueue.act(
+                    requireNotNull(body.stringOrNull("action")), body.stringOrNull("id"), body.stringOrNull("value").orEmpty(),
+                )
             } else engine.downloadQueue.snapshot()
         }
         route("/library/download-enqueue") { ex, body ->

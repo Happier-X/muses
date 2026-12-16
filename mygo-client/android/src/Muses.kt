@@ -194,7 +194,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val action = args.optString("action")
                     val id = args.optString("id").takeIf { it.isNotBlank() }
                     val result = withContext(Dispatchers.IO) {
-                        if (action.isBlank()) downloadQueue.snapshot() else downloadQueue.act(action, id)
+                        if (action.isBlank()) downloadQueue.snapshot()
+                        else downloadQueue.act(action, id, args.optString("value")) { target ->
+                            target.kind != DownloadTargetKind.LOCAL || authorizeDownloadTarget(host, target.directory)
+                        }
                     }
                     reply.success(JSONObject(result.toString()))
                     return@launch
