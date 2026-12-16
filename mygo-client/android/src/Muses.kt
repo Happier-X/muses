@@ -45,6 +45,8 @@ import com.muses.player.feature.sources.LibraryRefreshScanner
 import com.muses.player.feature.sources.resolveLocalFolderPath
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.MyGoDownloads
+import com.muses.player.sync.MyGoWebDavSync
+import com.muses.player.sync.WebDavSyncManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -89,6 +91,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val favorites: FavoriteSongsStore by inject()
     private val downloads: DownloadManager by inject()
     private val settings: SettingsRepository by inject()
+    private val syncManager: WebDavSyncManager by inject()
+    private val dataSync by lazy { MyGoWebDavSync(syncManager) }
     private val downloadQueue by lazy { MyGoDownloads(downloads, favorites, settings) }
     private val scrape by lazy {
         val koin = getKoin()
@@ -175,6 +179,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/settings/webdav-sync") {
+                    val result = withContext(Dispatchers.IO) { dataSync.request(Json.parseToJsonElement(args.toString()).jsonObject) }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/library/scrape-review") {
                     val result = singleReview.request(Json.parseToJsonElement(args.toString()).jsonObject)
                     reply.success(JSONObject(result.toString()))

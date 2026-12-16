@@ -7,6 +7,7 @@ import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
+import com.muses.player.sync.MyGoWebDavSync
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
@@ -46,6 +47,7 @@ class RpcServer(
     private val online: LxSourceManager,
     private val scrape: () -> MyGoScrape,
     private val singleReview: () -> MyGoSingleReview,
+    private val sync: () -> MyGoWebDavSync,
 ) {
 
     /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，供本机开发调试 */
@@ -218,6 +220,9 @@ class RpcServer(
         }
         route("/library/history") { _, _ -> engine.historyEntries() }
         route("/library/statistics") { _, _ -> engine.statistics() }
+        route("/settings/webdav-sync") { ex, body ->
+            if (ex.requestMethod == "POST") sync().request(body) else sync().request()
+        }
         route("/library/scrape") { ex, body ->
             if (ex.requestMethod == "POST") {
                 scrape().request(body)

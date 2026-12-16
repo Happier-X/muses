@@ -52,6 +52,7 @@ func (v *screen) settingsScreen(router *ui.Router) {
 		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 		ui.Text("设置").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
 		ui.Button("下载设置").Style(flatControl()).OnClick(func() { router.Push("/download-settings") })
+		ui.Button("WebDAV 同步").Style(flatControl()).OnClick(func() { router.Push("/webdav-sync") })
 	})
 	ui.DynamicOn(func() bool { return router.Path() == "/settings" }, func(visible bool) {
 		if !visible {

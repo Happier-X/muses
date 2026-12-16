@@ -38,6 +38,7 @@ type screen struct {
 	settingsBusy                            *ui.Signal[bool]
 	settingsError                           *ui.Signal[string]
 	viewContext                             context.Context
+	lastSyncSeen                            int64
 	libraryError, playerError, commandError *ui.Signal[string]
 	busy                                    *ui.Signal[bool]
 	requests                                chan command
@@ -263,6 +264,10 @@ func (v *screen) libraryShell() {
 				}
 				if route.Match("/settings") {
 					v.settingsScreen(router)
+					return
+				}
+				if route.Match("/webdav-sync") {
+					v.webdavSyncScreen(router)
 					return
 				}
 				if route.Match("/explore") {
