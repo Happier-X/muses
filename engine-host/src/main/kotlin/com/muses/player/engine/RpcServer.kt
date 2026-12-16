@@ -198,11 +198,15 @@ class RpcServer(
         }
         route("/sources/lx-validate-url") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页下载脚本")
-            online.validateUrl(body.stringOrNull("url").orEmpty())
+            online.validateUrl(body.stringOrNull("url").orEmpty(), body.stringOrNull("id"))
         }
         route("/sources/lx-check-update") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页检查更新")
             online.validateUpdate(body.stringOrNull("id").orEmpty())
+        }
+        route("/sources/lx-rename") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从在线音源页编辑名称")
+            online.rename(body.stringOrNull("id").orEmpty(), body.stringOrNull("name").orEmpty())
         }
         route("/sources/lx-delete") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页删除脚本")

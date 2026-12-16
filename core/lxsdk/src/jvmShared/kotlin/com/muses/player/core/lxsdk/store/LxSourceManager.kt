@@ -64,10 +64,11 @@ class LxSourceManager(
 
     suspend fun validate(source: String): JsonObject = changes.withLock { stage(source) }
 
-    suspend fun validateUrl(sourceUrl: String): JsonObject = changes.withLock {
+    suspend fun validateUrl(sourceUrl: String, replaceId: String? = null): JsonObject = changes.withLock {
         pending = null
+        val previous = replaceId?.let { customScript(it) }
         val url = checkedUrl(sourceUrl)
-        stage(downloadScript(url.toString()), sourceUrl = url.toString())
+        stage(downloadScript(url.toString()), sourceUrl = url.toString(), previous = previous)
     }
 
     suspend fun validateUpdate(id: String): JsonObject = changes.withLock {
@@ -115,9 +116,10 @@ class LxSourceManager(
         val oldSource = previous?.let { sources.getSource(it.id) }
         require(oldSource == null || oldSource.type == SourceType.ONLINE) { "该音源无法更新" }
         val now = System.currentTimeMillis()
+        val scriptChanged = previous == null || previous.source != staged.script || previous.sourceUrl != staged.sourceUrl
         withContext(NonCancellable) {
             try {
-                if (previous == null || previous.source != staged.script) {
+                if (scriptChanged) {
                     scripts.save(id, staged.script, enabled = previous?.enabled ?: true, sourceUrl = staged.sourceUrl)
                 }
                 sources.upsert(oldSource?.copy(name = name, updatedAt = now)
@@ -125,7 +127,7 @@ class LxSourceManager(
             } catch (failure: Exception) {
                 try {
                     if (previous == null) scripts.delete(id)
-                    else if (previous.source != staged.script) scripts.save(id, previous.source, previous.enabled, previous.sourceUrl)
+                    else if (scriptChanged) scripts.save(id, previous.source, previous.enabled, previous.sourceUrl)
                 } catch (rollback: Exception) {
                     failure.addSuppressed(rollback)
                 }
@@ -135,6 +137,19 @@ class LxSourceManager(
             runtime.refreshFromStore()
         }
         buildJsonObject { put("message", if (previous == null) "已导入「$name」" else "已更新「$name」") }
+    }
+
+    suspend fun rename(id: String, displayName: String): JsonObject = changes.withLock {
+        customScript(id)
+        val name = displayName.trim()
+        require(name.isNotEmpty()) { "请输入音源名称" }
+        val source = sources.getSource(id)
+        require(source == null || source.type == SourceType.ONLINE) { "该音源无法编辑" }
+        val now = System.currentTimeMillis()
+        sources.upsert(source?.copy(name = name, updatedAt = now)
+            ?: Source(id, name, SourceType.ONLINE, path = id, createdAt = now, updatedAt = now))
+        if (pending?.previous?.id == id) pending = null
+        buildJsonObject { put("message", "已更新「$name」") }
     }
 
     suspend fun delete(id: String): JsonObject = changes.withLock {

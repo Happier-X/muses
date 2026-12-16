@@ -38,6 +38,7 @@ func onlineSourcesScreen(router *ui.Router) {
 	ui.OnCleanup(cancel)
 	revision := ui.NewSignal(0)
 	importing := ui.NewSignal[*lxScript](nil)
+	editing := ui.NewSignal[*lxScript](nil)
 	managing := ui.NewSignal[*lxScript](nil)
 	deleting := ui.NewSignal[*lxScript](nil)
 	working := ui.NewSignal(false)
@@ -110,18 +111,27 @@ func onlineSourcesScreen(router *ui.Router) {
 			}).RowHeight(70).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 16))
 		})
 	})
+	finish := func(message string) {
+		importing.Set(nil)
+		editing.Set(nil)
+		if message != "" {
+			status.Set(message)
+			revision.Set(revision.Get() + 1)
+		}
+	}
 	ui.DialogFor(importing, func(script *lxScript, panel ui.Element) {
-		lxImportDialog(panel, *script, func(message string) {
-			importing.Set(nil)
-			if message != "" {
-				status.Set(message)
-				revision.Set(revision.Get() + 1)
-			}
-		})
+		lxImportDialog(panel, *script, false, finish)
+	})
+	ui.DialogFor(editing, func(script *lxScript, panel ui.Element) {
+		lxImportDialog(panel, *script, true, finish)
 	})
 	ui.DialogFor(managing, func(script *lxScript, panel ui.Element) {
 		panel.Label("管理在线音源").Children(func() {
 			ui.Text(script.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+			ui.Button("编辑音源").Style(flatControl()).OnClick(func() {
+				managing.Set(nil)
+				editing.Set(script)
+			})
 			if script.CanUpdate {
 				ui.Button("检查更新").Style(flatControl()).OnClick(func() {
 					managing.Set(nil)
@@ -192,9 +202,11 @@ func lxPlatformNames(platforms []string) string {
 	return strings.Join(labels, "、")
 }
 
-func lxImportDialog(panel ui.Element, target lxScript, close func(string)) {
+func lxImportDialog(panel ui.Element, target lxScript, editing bool, close func(string)) {
 	title, confirmLabel := "导入洛雪音源脚本", "确认导入"
-	if target.ID != "" {
+	if editing {
+		title, confirmLabel = "编辑在线音源", "保存修改"
+	} else if target.ID != "" {
 		title, confirmLabel = "更新在线音源", "确认更新"
 	}
 	panel.Label(title).Children(func() {
@@ -202,7 +214,7 @@ func lxImportDialog(panel ui.Element, target lxScript, close func(string)) {
 		ui.OnCleanup(cancel)
 		script := ui.NewSignal("")
 		sourceURL := ui.NewSignal("")
-		displayName := ui.NewSignal("")
+		displayName := ui.NewSignal(target.Name)
 		type draft struct{ script, url string }
 		validated := ui.NewSignal(draft{})
 		validation := ui.NewSignalFunc(lxValidation{}, nil)
@@ -243,12 +255,16 @@ func lxImportDialog(panel ui.Element, target lxScript, close func(string)) {
 				return func() {
 					validated.Set(input)
 					validation.Set(data)
-					displayName.Set(data.Name)
+					if !editing {
+						displayName.Set(data.Name)
+					}
 				}, err
 			})
 		}
 		ui.Text(title).Style(s.FontSize(18), s.FontWeight(s.Semibold))
-		if target.ID != "" {
+		if editing {
+			ui.TextInput(displayName).Label("音源名称").Placeholder("音源名称").ReadOnly(working.Get).Style(s.Width(s.Fill))
+		} else if target.ID != "" {
 			ui.Text(target.Name).Style(s.MaxLines(2))
 			ui.Button("从原网址检查更新").Style(flatControl()).Disabled(working.Get).OnClick(func() {
 				validate("/sources/lx-check-update", map[string]string{"id": target.ID}, 70*time.Second, "正在下载并校验脚本…")
@@ -277,13 +293,23 @@ func lxImportDialog(panel ui.Element, target lxScript, close func(string)) {
 					}
 					validate("/sources/lx-validate", map[string]string{"script": source}, 30*time.Second, "正在校验脚本…")
 				})
+		}
+		if editing || target.ID == "" {
+			placeholder := "输入脚本网址"
+			if editing {
+				placeholder = "新脚本网址，留空仅改名"
+			}
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.TextInput(sourceURL).Label("脚本网址").Placeholder("输入脚本网址").ReadOnly(working.Get).
+				ui.TextInput(sourceURL).Label("脚本网址").Placeholder(placeholder).ReadOnly(working.Get).
 					Style(s.Grow(1), s.Width(0), s.Height(40))
 				ui.Button("下载并校验").Style(flatControl()).Disabled(func() bool {
 					return working.Get() || strings.TrimSpace(sourceURL.Get()) == ""
 				}).OnClick(func() {
-					validate("/sources/lx-validate-url", map[string]string{"url": strings.TrimSpace(sourceURL.Get())},
+					args := map[string]string{"url": strings.TrimSpace(sourceURL.Get())}
+					if editing {
+						args["id"] = target.ID
+					}
+					validate("/sources/lx-validate-url", args,
 						70*time.Second, "正在下载并校验脚本…")
 				})
 			})
@@ -301,17 +327,27 @@ func lxImportDialog(panel ui.Element, target lxScript, close func(string)) {
 				if text := lxMetadata(data.Author, data.Version); text != "" {
 					ui.Text(text).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				}
-				ui.TextInput(displayName).Label("音源名称").Placeholder("音源名称").ReadOnly(working.Get).Style(s.Width(s.Fill))
+				if !editing {
+					ui.TextInput(displayName).Label("音源名称").Placeholder("音源名称").ReadOnly(working.Get).Style(s.Width(s.Fill))
+				}
 			}
 			chartMessage(status.Get())
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 			ui.Button("取消").Disabled(working.Get).OnClick(func() { close("") })
-			ui.PrimaryButton(confirmLabel).Disabled(func() bool { return working.Get() || !isValidated() }).OnClick(func() {
+			renameOnly := func() bool { return editing && strings.TrimSpace(sourceURL.Get()) == "" }
+			ui.PrimaryButton(confirmLabel).Disabled(func() bool {
+				return working.Get() || (editing && strings.TrimSpace(displayName.Get()) == "") || (!renameOnly() && !isValidated())
+			}).OnClick(func() {
+				path := "/sources/lx-import"
 				args := map[string]string{"token": validation.Get().Token, "name": displayName.Get()}
+				if renameOnly() {
+					path = "/sources/lx-rename"
+					args = map[string]string{"id": target.ID, "name": displayName.Get()}
+				}
 				run(15*time.Second, "正在保存音源…", func(ctx context.Context) (func(), error) {
 					var result struct{ Message string }
-					err := call(ctx, "/sources/lx-import", args, &result)
+					err := call(ctx, path, args, &result)
 					return func() { close(result.Message) }, err
 				})
 			})

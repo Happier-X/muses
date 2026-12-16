@@ -309,7 +309,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         when (method) {
                             "/sources/lx-list" -> onlineSources.list()
                             "/sources/lx-validate" -> onlineSources.validate(args.getString("script"))
-                            "/sources/lx-validate-url" -> onlineSources.validateUrl(args.getString("url"))
+                            "/sources/lx-validate-url" -> onlineSources.validateUrl(args.getString("url"), args.optString("id").takeIf { it.isNotEmpty() })
+                            "/sources/lx-rename" -> onlineSources.rename(args.getString("id"), args.getString("name"))
                             "/sources/lx-check-update" -> onlineSources.validateUpdate(args.getString("id"))
                             "/sources/lx-delete" -> onlineSources.delete(args.getString("id"))
                             "/sources/lx-import" -> onlineSources.confirmImport(args.getString("token"), args.optString("name"))

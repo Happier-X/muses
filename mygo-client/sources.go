@@ -197,7 +197,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 		})
 	})
 	ui.DialogFor(importing, func(script *lxScript, panel ui.Element) {
-		lxImportDialog(panel, *script, func(message string) {
+		lxImportDialog(panel, *script, false, func(message string) {
 			importing.Set(nil)
 			if message != "" {
 				showLocalStatus.Set(false)
