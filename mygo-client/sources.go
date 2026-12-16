@@ -65,22 +65,18 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			revision.Set(revision.Get() + 1)
 		}
 	})
-	run := func(path string, args map[string]string, scan *musicSource) {
+	runScan := func(path string, source *musicSource) {
 		if busy() {
 			return
 		}
 		showLocalStatus.Set(false)
 		working.Set(true)
-		if scan != nil {
-			scanFailed.Set(false)
-			status.Set("正在扫描音源…")
-			scanning.Set(scan)
-		} else {
-			status.Set("正在保存音源名称…")
-		}
+		scanFailed.Set(false)
+		status.Set("正在扫描音源…")
+		scanning.Set(source)
 		go func() {
-			result, err := requestLocalScan(ctx, path, args)
-			if scan != nil && err == nil {
+			result, err := requestLocalScan(ctx, path, map[string]string{"id": source.ID})
+			if err == nil {
 				select {
 				case v.reload <- struct{}{}:
 				default:
@@ -91,18 +87,13 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 					return
 				}
 				if err != nil {
-					if scan != nil {
-						scanFailed.Set(true)
-					}
+					scanFailed.Set(true)
 					status.Set(err.Error())
 					working.Set(false)
 					return
 				}
 				status.Set(result)
 				working.Set(false)
-				if scan == nil {
-					revision.Set(revision.Get() + 1)
-				}
 			})
 		}()
 	}
@@ -166,7 +157,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 				if source.Type == "WEBDAV" {
 					path = "/sources/webdav-scan"
 				}
-				run(path, map[string]string{"id": source.ID}, source)
+				runScan(path, source)
 			})
 			ui.Button("移除音源").Style(flatControl()).Disabled(busy).OnClick(func() {
 				managed.Set(nil)
@@ -249,16 +240,72 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 		})
 	})
 	ui.DialogFor(selected, func(source *musicSource, panel ui.Element) {
-		name := ui.NewSignal(source.Name)
-		panel.Label("修改音源名称").Children(func() {
-			ui.Text("修改音源名称").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.TextInput(name).Label("音源名称").Style(s.Width(s.Fill))
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-				ui.Button("取消").OnClick(func() { selected.Set(nil) })
-				ui.PrimaryButton("保存").Disabled(func() bool { return busy() || strings.TrimSpace(name.Get()) == "" }).OnClick(func() {
-					run("/sources/rename-local", map[string]string{"id": source.ID, "name": name.Get()}, nil)
-					selected.Set(nil)
-				})
+		editLocalSource(panel, *source, func(notice string) {
+			selected.Set(nil)
+			if notice != "" {
+				showLocalStatus.Set(false)
+				status.Set(notice)
+				revision.Set(revision.Get() + 1)
+			}
+		})
+	})
+}
+
+func editLocalSource(panel ui.Element, source musicSource, close func(string)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	view := ui.Current()
+	name := ui.NewSignal(source.Name)
+	path := ui.NewSignal(source.Path)
+	busy := ui.NewSignal(false)
+	status := ui.NewSignal("")
+	run := func(timeout time.Duration, request func(context.Context) (string, error), done func(string)) {
+		if busy.Get() {
+			return
+		}
+		busy.Set(true)
+		status.Set("")
+		go func() {
+			requestCtx, stop := context.WithTimeout(ctx, timeout)
+			defer stop()
+			result, err := request(requestCtx)
+			view.Post(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				busy.Set(false)
+				if err != nil {
+					status.Set(err.Error())
+					return
+				}
+				done(result)
+			})
+		}()
+	}
+	panel.Label("编辑本地音源").Children(func() {
+		ui.Text("编辑本地音源").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+		ui.TextInput(name).Label("显示名称").ReadOnly(busy.Get).Style(s.Width(s.Fill))
+		ui.TextInput(path).Label("音乐目录").ReadOnly(true).Style(s.Width(s.Fill))
+		ui.Button("选择目录").Style(flatControl()).Disabled(busy.Get).OnClick(func() {
+			run(10*time.Minute, pickLocalMusicDirectory, func(directory string) {
+				if directory != "" {
+					path.Set(directory)
+				}
+			})
+		})
+		ui.Dynamic(func() { chartMessage(status.Get()) })
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button("取消").Disabled(busy.Get).OnClick(func() { close("") })
+			ui.PrimaryButton("保存").Disabled(func() bool { return busy.Get() || strings.TrimSpace(name.Get()) == "" }).OnClick(func() {
+				args := map[string]string{"id": source.ID, "name": strings.TrimSpace(name.Get())}
+				if directory := path.Get(); directory != source.Path {
+					args["path"] = directory
+				}
+				run(20*time.Second, func(ctx context.Context) (string, error) {
+					var result struct{ Message string }
+					err := call(ctx, "/sources/edit-local", args, &result)
+					return result.Message, err
+				}, close)
 			})
 		})
 	})

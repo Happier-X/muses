@@ -28,10 +28,15 @@ internal suspend fun scanLocalMusic(
     }
     if (!pickFolder) return sourceId?.let { scanner.scanLocalFolder(it) } ?: scanner.refreshLocal()
 
-    val uri = host.awaitResult(ActivityResultContracts.OpenDocumentTree(), null) ?: return ""
-    val path = requireNotNull(resolveLocalFolderPath(uri)) { "请选择设备存储或存储卡中的音乐文件夹" }
-    host.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val path = host.pickLocalMusicDirectory() ?: return ""
     return scanner.importLocalFolder(path)
+}
+
+internal suspend fun MyGoActivity.pickLocalMusicDirectory(): String? {
+    val uri = awaitResult(ActivityResultContracts.OpenDocumentTree(), null) ?: return null
+    val path = requireNotNull(resolveLocalFolderPath(uri)) { "请选择设备存储或存储卡中的音乐文件夹" }
+    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    return path
 }
 
 internal suspend fun <I, O> MyGoActivity.awaitResult(contract: ActivityResultContract<I, O>, input: I): O {

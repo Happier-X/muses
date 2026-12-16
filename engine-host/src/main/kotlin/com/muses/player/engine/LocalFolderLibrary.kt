@@ -46,12 +46,16 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
 
     suspend fun remove(id: String): Set<String> = scanLock.withLock { database.removeLibrarySource(id, SourceType.LOCAL) }
 
-    suspend fun rename(id: String, name: String): String = scanLock.withLock {
-        val source = localSource(id)
-        val title = name.trim()
-        require(title.isNotEmpty() && title.length <= 80) { "音源名称应为 1 至 80 个字符" }
-        sourceRepo.upsert(source.copy(name = title, updatedAt = System.currentTimeMillis()))
-        "已更新音源名称"
+    suspend fun edit(id: String, name: String, path: String?): String = withContext(Dispatchers.IO) {
+        scanLock.withLock {
+            val source = localSource(id)
+            val title = name.trim()
+            require(title.isNotEmpty() && title.length <= 80) { "音源名称应为 1 至 80 个字符" }
+            val root = path?.let(::resolveFolder)
+            if (root != null) requireIndependentFolder(root, localSources().filterNot { it.id == id })
+            sourceRepo.upsert(source.copy(name = title, path = root?.toString() ?: source.path, updatedAt = System.currentTimeMillis()))
+            if (root != null && root.toString() != source.path) "已更新音源目录，请扫描以刷新曲库" else "已更新音源名称"
+        }
     }
 
     suspend fun rescanOne(id: String): String = withContext(Dispatchers.IO) {
@@ -70,15 +74,10 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
             val root = resolveFolder(path)
             val known = localSources()
             val existing = known.firstOrNull { it.path?.let(::comparablePath) == root }
-            if (existing == null) {
-                require(known.none { source ->
-                    val other = source.path?.let(::comparablePath) ?: return@none false
-                    root.startsWith(other) || other.startsWith(root)
-                }) { "该目录与已添加的音乐文件夹重叠，请重新选择" }
-            }
+            if (existing == null) requireIndependentFolder(root, known)
             val now = System.currentTimeMillis()
             val source = existing ?: Source(
-                id = UUID.nameUUIDFromBytes("windows-local|${root.toString().lowercase(Locale.ROOT)}".toByteArray()).toString(),
+                id = newSourceId(root),
                 name = root.fileName?.toString() ?: root.toString(),
                 type = SourceType.LOCAL,
                 path = root.toString(),
@@ -119,6 +118,18 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
     }
 
     private suspend fun localSources() = sources().filter { it.type == SourceType.LOCAL }
+
+    private suspend fun newSourceId(root: Path): String {
+        val id = UUID.nameUUIDFromBytes("windows-local|${root.toString().lowercase(Locale.ROOT)}".toByteArray()).toString()
+        return if (sourceRepo.getSource(id) == null) id else UUID.randomUUID().toString()
+    }
+
+    private fun requireIndependentFolder(root: Path, sources: List<Source>) {
+        require(sources.none { source ->
+            val other = source.path?.let(::comparablePath) ?: return@none false
+            root.startsWith(other) || other.startsWith(root)
+        }) { "该目录与已添加的音乐文件夹重叠，请重新选择" }
+    }
 
     private fun resolveFolder(path: String): Path {
         require(path.isNotBlank()) { "缺少音乐文件夹" }

@@ -30,12 +30,16 @@ class LibraryRefreshScanner(
 
     suspend fun listSources(): List<Source> = sources.observeSources().first()
 
-    suspend fun renameLocalFolder(id: String, name: String): String = mutex.withLock {
+    suspend fun editLocalFolder(id: String, name: String, path: String?): String = mutex.withLock {
         val source = localSource(id)
         val title = name.trim()
         require(title.isNotEmpty() && title.length <= 80) { "音源名称应为 1 至 80 个字符" }
-        sources.upsert(source.copy(name = title, updatedAt = platformNowMs()))
-        "已更新音源名称"
+        val directory = path?.let(::normalizeLocalPath)
+        if (directory != null) {
+            requireIndependentFolder(directory, listSources().filter { it.type == SourceType.LOCAL && it.id != id })
+        }
+        sources.upsert(source.copy(name = title, path = directory ?: source.path, updatedAt = platformNowMs()))
+        if (directory != null && directory != source.path) "已更新音源目录，请扫描以刷新曲库" else "已更新音源名称"
     }
 
     suspend fun scanLocalFolder(id: String): String = mutex.withLock {
@@ -59,17 +63,11 @@ class LibraryRefreshScanner(
 
     @OptIn(ExperimentalUuidApi::class)
     suspend fun importLocalFolder(path: String): String = mutex.withLock {
-        val directory = path.trimEnd('/')
-        require(directory.startsWith('/') && directory.length > 1) { "音乐目录无效" }
+        val directory = normalizeLocalPath(path)
         check(port.supports(SourceType.LOCAL)) { "此设备暂不支持本地扫描" }
         val targets = sources.observeSources().first().filter { it.type == SourceType.LOCAL }
         val existing = targets.firstOrNull { it.path?.trimEnd('/') == directory }
-        if (existing == null) {
-            require(targets.none { source ->
-                val other = source.path?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return@none false
-                directory.startsWith("$other/") || other.startsWith("$directory/")
-            }) { "该目录与已添加的音乐文件夹重叠，请重新选择" }
-        }
+        if (existing == null) requireIndependentFolder(directory, targets)
         val source = existing ?: run {
             val now = platformNowMs()
             Source(Uuid.random().toString(), directory.substringAfterLast('/'), SourceType.LOCAL,
@@ -79,6 +77,17 @@ class LibraryRefreshScanner(
         if (existing == null) sources.upsert(source)
         val result = songs.replaceSourceSongs(source.id, tracks)
         localReport(source, result)
+    }
+
+    private fun normalizeLocalPath(path: String): String = path.trimEnd('/').also { directory ->
+        require(directory.startsWith('/') && directory.length > 1) { "音乐目录无效" }
+    }
+
+    private fun requireIndependentFolder(directory: String, targets: List<Source>) {
+        require(targets.none { source ->
+            val other = source.path?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return@none false
+            directory == other || directory.startsWith("$other/") || other.startsWith("$directory/")
+        }) { "该目录与已添加的音乐文件夹重叠，请重新选择" }
     }
 
     private fun localReport(source: Source, result: ScanMergeResult): String = when {

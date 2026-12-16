@@ -22,6 +22,12 @@ func scanLocalMusic(ctx context.Context, pickFolder bool, onScanning func()) (st
 	return requestLocalScan(ctx, path, map[string]string{})
 }
 
+func pickLocalMusicDirectory(ctx context.Context) (string, error) {
+	var result struct{ Path string }
+	err := call(ctx, "/sources/pick-local-directory", nil, &result)
+	return result.Path, err
+}
+
 func media(ctx context.Context, path, id string, out any) error {
 	return call(ctx, path, map[string]string{"songId": id}, out)
 }

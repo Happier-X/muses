@@ -121,11 +121,14 @@ class RpcServer(
                 }
             }
         }
-        route("/sources/rename-local") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从音源页修改名称")
-            val id = body.stringOrNull("id") ?: return@route error("缺少音源")
-            val name = body.stringOrNull("name") ?: return@route error("缺少音源名称")
-            buildJsonObject { put("message", localFolders.rename(id, name)) }
+        for (endpoint in listOf("/sources/edit-local", "/sources/rename-local")) {
+            route(endpoint) { ex, body ->
+                if (ex.requestMethod != "POST") return@route error("请从音源页编辑")
+                val id = body.stringOrNull("id") ?: return@route error("缺少音源")
+                val name = body.stringOrNull("name") ?: return@route error("缺少音源名称")
+                val path = body.stringOrNull("path").takeIf { endpoint == "/sources/edit-local" }
+                buildJsonObject { put("message", localFolders.edit(id, name, path)) }
+            }
         }
         route("/sources/remove") { ex, body ->
             if (ex.requestMethod != "POST" || ex.requestHeaders.getFirst("Content-Type") != "application/json") {

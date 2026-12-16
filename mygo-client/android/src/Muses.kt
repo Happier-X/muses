@@ -372,9 +372,19 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(progress.toJson().toString()))
                     return@launch
                 }
-                if (method == "/sources/rename-local") {
+                if (method == "/sources/pick-local-directory") {
+                    reply.success(JSONObject().put("path", host.pickLocalMusicDirectory().orEmpty()))
+                    return@launch
+                }
+                if (method == "/sources/edit-local" || method == "/sources/rename-local") {
+                    val path = args.optString("path").takeIf { method == "/sources/edit-local" && it.isNotEmpty() }
+                    if (path != null) {
+                        require(host.contentResolver.persistedUriPermissions.any {
+                            it.isReadPermission && resolveLocalFolderPath(it.uri)?.trimEnd('/') == path.trimEnd('/')
+                        }) { "请重新选择音乐文件夹并授予访问权限" }
+                    }
                     val message = localSourceChanges.withLock {
-                        libraryScanner.renameLocalFolder(args.getString("id"), args.getString("name"))
+                        libraryScanner.editLocalFolder(args.getString("id"), args.getString("name"), path)
                     }
                     reply.success(JSONObject().put("message", message))
                     return@launch
