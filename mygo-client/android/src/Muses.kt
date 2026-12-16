@@ -19,6 +19,8 @@ import com.muses.player.core.data.dao.AlbumDao
 import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.SongEntity
+import com.muses.player.core.data.log.ErrorLogStore
+import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlayStatsRepository
 import com.muses.player.core.data.repository.SettingsRepository
@@ -98,6 +100,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val favorites: FavoriteSongsStore by inject()
     private val downloads: DownloadManager by inject()
     private val settings: SettingsRepository by inject()
+    private val errorLog: ErrorLogStore by inject()
     private val syncManager: WebDavSyncManager by inject()
     private val dataSync by lazy { MyGoWebDavSync(syncManager) }
     private val downloadQueue by lazy { MyGoDownloads(downloads, favorites, settings) }
@@ -186,6 +189,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/settings/error-log") {
+                    val text = errorLog.dumpWithVersion(BuildConfig.VERSION_NAME)
+                    reply.success(JSONObject().put("text", text.orEmpty()))
+                    return@launch
+                }
                 if (method == "/settings/app-update") {
                     val channel = if (host.packageName == "com.miui.player") "-mi" else ""
                     val startupSettings = settings.takeIf { args.optBoolean("startup") }

@@ -144,6 +144,7 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 				OnClick(func() { router.Push("/online-sources") })
 		})
 		appUpdateSettings()
+		feedbackSettings()
 	})
 	ui.DialogFor(qualityDialog, func(_ *struct{}, panel ui.Element) {
 		panel.Label("在线播放音质").Children(func() {

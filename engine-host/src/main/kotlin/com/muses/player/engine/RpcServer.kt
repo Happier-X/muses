@@ -6,6 +6,8 @@ import com.muses.player.core.appupdate.launchMyGoWindowsInstaller
 import com.muses.player.core.appupdate.myGoAppUpdate
 import com.muses.player.core.appupdate.myGoUpdateDownload
 import com.muses.player.core.appupdate.windowsUpdateDir
+import com.muses.player.core.data.log.ErrorLogStore
+import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
@@ -52,6 +54,7 @@ class RpcServer(
     private val webDav: WebDavSourceManager,
     private val online: LxSourceManager,
     private val settings: SettingsRepository,
+    private val errorLog: ErrorLogStore,
     private val scrape: () -> MyGoScrape,
     private val singleReview: () -> MyGoSingleReview,
     private val sync: () -> MyGoWebDavSync,
@@ -130,6 +133,10 @@ class RpcServer(
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
+        }
+        route("/settings/error-log") { _, _ ->
+            val text = errorLog.dumpWithVersion(EngineHost.version)
+            buildJsonObject { put("text", text.orEmpty()) }
         }
         route("/settings/app-update") { ex, body ->
             if (ex.requestMethod == "POST") body.stringOrNull("action")?.let { action ->

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -18,12 +19,20 @@ type appUpdateInfo struct {
 
 func appUpdateSettings() {
 	ui.Text("应用更新").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
-		loadExplorePart(appUpdatePath, func(ctx context.Context, path string) (appUpdateInfo, error) {
-			var info appUpdateInfo
-			err := call(ctx, path, nil, &info)
-			return info, err
-		}, appUpdateForm)
+	loadExplorePart(appUpdatePath, func(ctx context.Context, path string) (appUpdateInfo, error) {
+		var info appUpdateInfo
+		err := call(ctx, path, nil, &info)
+		return info, err
+	}, func(info appUpdateInfo) {
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+			appUpdateForm(info)
+		})
+		version, _, _ := strings.Cut(info.Version, "-")
+		ui.Text("关于").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+		ui.Row().Style(s.Width(s.Fill), s.Height(46), s.Padding(0, 12), s.Align(s.Center), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+			ui.Text("Muses").Style(s.Grow(1))
+			ui.Text(version).Style(s.TextColor(s.Palette.TextMuted))
+		})
 	})
 }
 

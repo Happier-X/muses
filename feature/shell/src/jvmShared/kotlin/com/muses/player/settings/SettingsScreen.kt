@@ -14,6 +14,7 @@ import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.ViewModel
 import com.muses.player.core.data.log.ErrorLogStore
+import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.ui.components.SettingsAboutFeedbackContent
 import com.muses.player.core.ui.components.SettingsBlockTitle
@@ -24,9 +25,6 @@ import com.muses.player.feature.shell.platform.rememberShellPlatformActions
 
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class SettingsViewModel constructor(
     private val errorLogStore: ErrorLogStore,
@@ -36,11 +34,7 @@ class SettingsViewModel constructor(
      * 复制用日志全文：文件头（版本 + 导出时间）+ 缓冲正文（含上次会话崩溃段）。
      * 无任何日志时返回 null，由 UI 层提示「暂无可复制的日志」。
      */
-    suspend fun dumpLogs(): String? {
-        val body = errorLogStore.dump() ?: return null
-        val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
-        return "[Muses 错误日志] v${versionName()} @ $time\n$body"
-    }
+    suspend fun dumpLogs(): String? = errorLogStore.dumpWithVersion(versionName())
 
     /** 版本号经 Koin [AppVersionProvider] 注入（原 BuildConfig 仅安卓可读） */
     private fun versionName(): String =
