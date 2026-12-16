@@ -1,0 +1,72 @@
+package main
+
+import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+const songRowHeight = 66
+
+var (
+	playerMotion = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(0, 0, 0.58, 1)}
+	pressMotion  = ui.Animate(&ui.Transition{Pose: true, Colors: true, Animation: ui.Animation{Duration: 140 * time.Millisecond}})
+	lyricMotion  = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}})
+	coverMotion  = ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}, ExitDuration: 140 * time.Millisecond})
+	dockShadow   = s.Shadow(s.BoxShadow{Blur: 10, Color: s.RGBA(0, 0, 0, 0.2)})
+	playerShade  = ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+		{At: 0, Color: s.Hex("#1a1e2e")}, {At: 0.5, Color: s.Hex("#0d0f1a")}, {At: 1, Color: s.Hex("#05070d")},
+	}})
+	artworkShade = ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+		{At: 0, Color: s.RGBA(0, 0, 0, 0.22)}, {At: 0.5, Color: s.RGBA(5, 7, 13, 0.55)}, {At: 1, Color: s.RGBA(5, 7, 13, 0.92)},
+	}})
+)
+
+// 对应原 KMP 使用的 Miuix 0.9.4 默认明暗主题。
+func musesTheme(base *ui.Theme) *ui.Theme {
+	theme := base.WithAccent(s.Hex("#3482ff"))
+	theme.Background = s.Hex("#f7f7f7")
+	theme.Surface = s.Hex("#ffffff")
+	theme.SurfaceHover = s.Hex("#f0f0f0")
+	theme.SurfacePressed = s.Hex("#e8e8e8")
+	theme.Text = s.Hex("#000000")
+	theme.TextMuted = s.Hex("#8c93b0")
+	theme.Border = s.Hex("#d9d9d9")
+	if base.Dark {
+		theme = theme.WithAccent(s.Hex("#277af7"))
+		theme.Background = s.Hex("#000000")
+		theme.Surface = s.Hex("#242424")
+		theme.SurfaceHover = s.Hex("#2d2d2d")
+		theme.SurfacePressed = s.Hex("#434343")
+		theme.Text = s.Hex("#f2f2f2")
+		theme.TextMuted = s.Hex("#787e96")
+		theme.Border = s.Hex("#404040")
+	}
+	theme.AccentText = s.Hex("#ffffff")
+	theme.Radius = 12
+	return theme
+}
+
+func flatControl() s.Attr {
+	return s.Of(s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.Scale(0.96)), pressMotion)
+}
+
+var (
+	playIcon     = playbackIcon("M6 4 Q6 2.8 7.2 3.5 L20.5 11.1 Q22 12 20.5 12.9 L7.2 20.5 Q6 21.2 6 20Z")
+	pauseIcon    = playbackIcon("M6 4H9Q10 4 10 5V19Q10 20 9 20H6Q5 20 5 19V5Q5 4 6 4Z M15 4H18Q19 4 19 5V19Q19 20 18 20H15Q14 20 14 19V5Q14 4 15 4Z")
+	previousIcon = playbackIcon("M5 4H7Q8 4 8 5V19Q8 20 7 20H5Q4 20 4 19V5Q4 4 5 4Z M20 5V19Q20 20.5 18.5 19.6L9.5 12.8Q8.4 12 9.5 11.2L18.5 4.4Q20 3.5 20 5Z")
+	nextIcon     = playbackIcon("M17 4H19Q20 4 20 5V19Q20 20 19 20H17Q16 20 16 19V5Q16 4 17 4Z M4 5Q4 3.5 5.5 4.4L14.5 11.2Q15.6 12 14.5 12.8L5.5 19.6Q4 20.5 4 19Z")
+)
+
+func playbackIcon(path string) *ui.SVG {
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="` + path + `"/></svg>`))
+}
+
+func mediaButton(label func() string, icon func() *ui.SVG, size, glyph float32, disabled func() bool, click func()) {
+	ui.Button("").Label(label).Disabled(disabled).Style(flatControl(), s.Size(size), s.MinWidth(size),
+		s.Padding(0), s.Radius(size/2), s.Align(s.Center), s.Justify(s.Center)).OnClick(click).Children(func() {
+		ui.Icon(icon).Style(s.FontSize(glyph), s.TextColor(s.Palette.Text))
+	})
+}

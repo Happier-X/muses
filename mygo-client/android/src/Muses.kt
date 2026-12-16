@@ -62,14 +62,18 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private suspend fun collections(method: String): JSONObject {
         val rows = JSONArray()
         if (method == "/library/albums") {
+            val covers = albumDao.coverSongs().associate { it.collectionId to it.songId }
             for (album in albumDao.observeAll().first()) {
                 rows.put(JSONObject().put("id", album.id).put("title", album.title)
-                    .put("artist", album.artist).put("songCount", album.songCount))
+                    .put("artist", album.artist).put("year", album.year).put("songCount", album.songCount)
+                    .put("coverSongId", covers[album.id]))
             }
             return JSONObject().put("albums", rows)
         }
+        val covers = artistDao.coverSongs().associate { it.collectionId to it.songId }
         for (artist in artistDao.observeAll().first()) {
-            rows.put(JSONObject().put("id", artist.id).put("name", artist.name).put("songCount", artist.songCount))
+            rows.put(JSONObject().put("id", artist.id).put("name", artist.name).put("songCount", artist.songCount)
+                .put("coverSongId", covers[artist.id]))
         }
         return JSONObject().put("artists", rows)
     }
@@ -132,7 +136,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         for (song in list) {
                             rows.put(JSONObject().put("id", song.id).put("title", song.title)
                                 .put("artist", song.artist).put("album", song.album)
-                                .put("durationMs", song.durationMs))
+                                .put("durationMs", song.durationMs).put("hasCover", !song.coverUri.isNullOrBlank()))
                         }
                         list to JSONObject().put("songs", rows)
                     }

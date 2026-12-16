@@ -7,6 +7,7 @@ import androidx.room.Upsert
 import com.muses.player.core.data.db.AlbumCoverProjection
 import com.muses.player.core.data.db.AlbumEntity
 import com.muses.player.core.data.db.AlbumWithSongs
+import com.muses.player.core.data.db.CollectionCoverSong
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -39,4 +40,11 @@ interface AlbumDao {
             "WHERE s.coverUri IS NOT NULL",
     )
     fun observeAlbumCovers(): Flow<List<AlbumCoverProjection>>
+
+    @Query(
+        "SELECT ref.albumId AS collectionId, MIN(s.id) AS songId " +
+            "FROM song_album_cross_ref ref INNER JOIN songs s ON s.id = ref.songId " +
+            "WHERE s.coverUri IS NOT NULL AND s.coverUri != '' AND s.missing = 0 GROUP BY ref.albumId",
+    )
+    suspend fun coverSongs(): List<CollectionCoverSong>
 }

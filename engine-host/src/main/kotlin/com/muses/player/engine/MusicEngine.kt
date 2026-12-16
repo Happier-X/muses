@@ -58,6 +58,7 @@ class MusicEngine(private val online: OnlineTrackResolver) {
 
     suspend fun albums(): JsonObject {
         val list = albumDao.observeAll().first()
+        val covers = albumDao.coverSongs().associate { it.collectionId to it.songId }
         return buildJsonObject {
             putJsonArray("albums") {
                 list.forEach { album ->
@@ -66,7 +67,9 @@ class MusicEngine(private val online: OnlineTrackResolver) {
                             put("id", album.id)
                             put("title", album.title)
                             put("artist", album.artist)
+                            put("year", album.year)
                             put("songCount", album.songCount)
+                            put("coverSongId", covers[album.id])
                         },
                     )
                 }
@@ -76,6 +79,7 @@ class MusicEngine(private val online: OnlineTrackResolver) {
 
     suspend fun artists(): JsonObject {
         val list = artistDao.observeAll().first()
+        val covers = artistDao.coverSongs().associate { it.collectionId to it.songId }
         return buildJsonObject {
             putJsonArray("artists") {
                 list.forEach { artist ->
@@ -84,6 +88,7 @@ class MusicEngine(private val online: OnlineTrackResolver) {
                             put("id", artist.id)
                             put("name", artist.name)
                             put("songCount", artist.songCount)
+                            put("coverSongId", covers[artist.id])
                         },
                     )
                 }

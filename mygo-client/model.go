@@ -8,6 +8,7 @@ import (
 type song struct {
 	ID, Title, Artist, Album string
 	DurationMs               int64
+	HasCover                 bool
 }
 
 type library struct{ Songs []song }
@@ -48,6 +49,16 @@ func (s song) label() string {
 		title += " · " + s.Artist
 	}
 	return title
+}
+
+func (s song) subtitle() string {
+	if s.Artist == "" {
+		return s.Album
+	}
+	if s.Album == "" {
+		return s.Artist
+	}
+	return s.Artist + " - " + s.Album
 }
 
 type command struct {
