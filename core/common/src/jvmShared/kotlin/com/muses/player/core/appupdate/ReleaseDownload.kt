@@ -68,7 +68,8 @@ suspend fun downloadReleaseFile(
                     }
                 }
             }
-            if (expectedSize > 0 && part.length() != expectedSize) {
+            ensureActive()
+            if (downloaded == 0L || (expectedSize > 0 && downloaded != expectedSize) || (total > 0 && downloaded != total)) {
                 part.delete()
                 return@withContext Result.failure(IllegalStateException("安装包不完整，请重试"))
             }

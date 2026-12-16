@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -73,6 +74,7 @@ func appUpdateForm(initial appUpdateInfo) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8)).Children(func() {
 			ui.Text("发现新版本 " + result.Tag).Style(s.FontWeight(s.Semibold))
 			appUpdateDetails(result)
+			appUpdateDownloadControls(result.Tag)
 			ui.Button("打开发布页").Style(flatControl()).OnClick(func() {
 				if err := mygo.Shell.OpenExternal(result.ReleasePage); err != nil {
 					status.Set("无法打开发布页")
@@ -110,6 +112,7 @@ func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
 			status := ui.NewSignal("")
 			ui.Text(title).Style(s.FontSize(18), s.FontWeight(s.Semibold))
 			appUpdateDetails(*info)
+			appUpdateDownloadControls(info.Tag)
 			ui.Dynamic(func() { chartMessage(status.Get()) })
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 				ui.Button("稍后").OnClick(func() { update.Set(nil) })
@@ -123,4 +126,97 @@ func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
 			})
 		})
 	})
+}
+
+type updateDownloadProgress struct {
+	Tag, Phase   string
+	Bytes, Total int64
+}
+
+func appUpdateDownloadControls(tag string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	progress := ui.NewSignal(updateDownloadProgress{})
+	status := ui.NewSignal("")
+	busy := ui.NewSignal(true)
+	actions := make(chan string, 1)
+	send := func(action string) {
+		if busy.Get() {
+			return
+		}
+		select {
+		case actions <- action:
+			busy.Set(true)
+		default:
+		}
+	}
+	go func() {
+		ticker := time.NewTicker(750 * time.Millisecond)
+		defer ticker.Stop()
+		action := "status"
+		var ticks <-chan time.Time
+		for {
+			request, stop := context.WithTimeout(ctx, 5*time.Second)
+			var result updateDownloadProgress
+			err := call(request, appUpdatePath, map[string]string{"action": action, "tag": tag}, &result)
+			stop()
+			mygo.RunOnMain(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				busy.Set(false)
+				status.Set(message(err))
+				if err == nil {
+					progress.Set(result)
+				}
+			})
+			if err == nil {
+				ticks = nil
+				if result.Phase == "downloading" {
+					ticks = ticker.C
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case action = <-actions:
+			case <-ticks:
+				action = "status"
+			}
+		}
+	}()
+	ui.DynamicOn(func() updateDownloadProgress {
+		state := progress.Get()
+		return updateDownloadProgress{Tag: state.Tag, Phase: state.Phase}
+	}, func(state updateDownloadProgress) {
+		if state.Phase == "downloading" {
+			if state.Tag != tag {
+				ui.Text("正在下载 " + state.Tag)
+				return
+			}
+			ui.Text(func() string {
+				state := progress.Get()
+				label := fmt.Sprintf("正在下载 %.1f MB", float64(state.Bytes)/(1024*1024))
+				if state.Total > 0 {
+					label += fmt.Sprintf("（%.0f%%）", 100*float64(state.Bytes)/float64(state.Total))
+				}
+				return label
+			})
+			ui.Button("取消下载").Style(flatControl()).Disabled(busy.Get).OnClick(func() { send("cancel") })
+			return
+		}
+		if state.Tag == tag {
+			switch state.Phase {
+			case "ready":
+				ui.Text("更新包已下载")
+				return
+			case "failed":
+				ui.Text("下载失败，请重试")
+			case "cancelled":
+				ui.Text("已取消下载")
+			}
+		}
+		ui.Button("下载更新").Style(flatControl()).Disabled(busy.Get).OnClick(func() { send("download") })
+	})
+	ui.Dynamic(func() { chartMessage(status.Get()) })
 }

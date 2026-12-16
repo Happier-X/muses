@@ -2,6 +2,8 @@ package com.muses.player.engine
 
 import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.appupdate.myGoAppUpdate
+import com.muses.player.core.appupdate.myGoUpdateDownload
+import com.muses.player.core.appupdate.windowsUpdateDir
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
@@ -128,6 +130,9 @@ class RpcServer(
             engine.playbackSource(songId)
         }
         route("/settings/app-update") { ex, body ->
+            if (ex.requestMethod == "POST") body.stringOrNull("action")?.let { action ->
+                return@route myGoUpdateDownload(action, body.stringOrNull("tag").orEmpty(), windowsUpdateDir())
+            }
             val check = ex.requestMethod == "POST" && body["check"]?.jsonPrimitive?.booleanOrNull == true
             val startupSettings = settings.takeIf { body["startup"]?.jsonPrimitive?.booleanOrNull == true }
             myGoAppUpdate(EngineHost.version, check, startupSettings) { tag -> "Muses-$tag-setup.exe" }

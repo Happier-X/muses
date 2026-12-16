@@ -11,6 +11,7 @@ import androidx.lifecycle.lifecycleScope
 import com.muses.player.BuildConfig
 import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.appupdate.myGoAppUpdate
+import com.muses.player.core.appupdate.myGoUpdateDownload
 import com.muses.player.core.data.dao.AlbumDao
 import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
@@ -184,7 +185,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/settings/app-update") {
                     val channel = if (host.packageName == "com.miui.player") "-mi" else ""
                     val startupSettings = settings.takeIf { args.optBoolean("startup") }
-                    val result = myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check"), startupSettings) { tag ->
+                    val action = args.optString("action")
+                    val result = if (action.isNotEmpty()) {
+                        myGoUpdateDownload(action, args.optString("tag"), File(host.filesDir, "updates"))
+                    } else myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check"), startupSettings) { tag ->
                         "muses-$tag$channel.apk"
                     }
                     reply.success(JSONObject(result.toString()))
