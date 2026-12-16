@@ -27,6 +27,7 @@ type screen struct {
 	libraryError, playerError, commandError *ui.Signal[string]
 	busy                                    *ui.Signal[bool]
 	requests                                chan command
+	reload                                  chan struct{}
 }
 
 func (v *screen) send(cmd command) {
@@ -49,11 +50,14 @@ func (v *screen) run(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	cmd := command{path: "/library/songs"}
+	backgroundRefresh := false
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		current := cmd
+		background := backgroundRefresh
+		backgroundRefresh = false
 		timeout := 15 * time.Second
 		if current.path == "/library/songs" {
 			timeout = 35 * time.Second
@@ -70,7 +74,9 @@ func (v *screen) run(ctx context.Context) {
 				if err == nil {
 					v.songs.Set(&data)
 				}
-				v.busy.Set(false)
+				if !background {
+					v.busy.Set(false)
+				}
 			})
 		} else {
 			var data state
@@ -101,6 +107,9 @@ func (v *screen) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case cmd = <-v.requests:
+		case <-v.reload:
+			cmd = command{path: "/library/songs"}
+			backgroundRefresh = true
 		case <-tick.C:
 			cmd = command{path: "/player/state"}
 		}
@@ -109,6 +118,7 @@ func (v *screen) run(ctx context.Context) {
 
 func view() {
 	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignal(state{}), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
+	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	go v.run(ctx)
@@ -128,6 +138,7 @@ func (v *screen) content() {
 
 func (v *screen) libraryShell() {
 	query := ui.NewSignal("")
+	localMusic := v.localMusicControls()
 	results := ui.NewMemoFunc(func() []song {
 		if data := v.songs.Get(); data != nil {
 			return filter(data.Songs, query.Get())
@@ -180,6 +191,7 @@ func (v *screen) libraryShell() {
 					ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill), s.Height(40),
 						s.Background(s.Palette.Surface), s.BorderWidth(0), s.Radius(20), s.FontSize(16))
 				})
+				localMusic()
 				ui.Dynamic(func() {
 					if err := v.libraryError.Get(); err != "" {
 						ui.Text(err).Style(s.MaxLines(2))

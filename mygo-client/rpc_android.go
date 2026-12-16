@@ -6,6 +6,8 @@ import (
 	"github.com/egoist/mygo"
 )
 
+func (v *screen) localMusicControls() func() { return func() {} }
+
 func media(ctx context.Context, path, id string, out any) error {
 	return call(ctx, path, map[string]string{"songId": id}, out)
 }

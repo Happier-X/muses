@@ -1,5 +1,6 @@
 package com.muses.player.engine
 
+import com.muses.player.desktop.di.DesktopContainer
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
@@ -40,6 +41,7 @@ class RpcServer(private val engine: MusicEngine) {
     val port: Int get() = server.address.port
     private val playback = lazy { RustPlayback(port, token) }
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
+    private val localFolders by lazy { LocalFolderLibrary(DesktopContainer.database()) }
 
     fun start() {
         server.executor = executor
@@ -64,6 +66,15 @@ class RpcServer(private val engine: MusicEngine) {
         route("/library/albums") { _, _ -> engine.albums() }
         route("/library/artists") { _, _ -> engine.artists() }
         route("/library/refresh") { _, _ -> emptyJson() }
+        route("/library/import-local") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请通过安装的 Muses 添加目录")
+            val folder = body.stringOrNull("path") ?: return@route error("缺少音乐文件夹")
+            buildJsonObject { put("message", localFolders.add(folder)) }
+        }
+        route("/library/scan-local") { ex, _ ->
+            if (ex.requestMethod != "POST") return@route error("请通过安装的 Muses 扫描目录")
+            buildJsonObject { put("message", localFolders.rescan()) }
+        }
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
