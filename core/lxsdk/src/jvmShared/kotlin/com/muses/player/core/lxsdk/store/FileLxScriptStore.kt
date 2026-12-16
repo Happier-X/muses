@@ -3,6 +3,9 @@ package com.muses.player.core.lxsdk.store
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.lxsdk.LxScriptMetaParser
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * [LxScriptStore] 的文件实现（JVM / Android）。
@@ -89,7 +92,18 @@ class FileLxScriptStore(
 
     @Synchronized override fun save(id: String, source: String, enabled: Boolean, sourceUrl: String?): LxStoredScript {
         ensureRoot()
-        scriptFile(id).writeText(source, Charsets.UTF_8)
+        val target = scriptFile(id).toPath()
+        val staged = File.createTempFile("lx-script-", ".tmp", rootDir)
+        try {
+            staged.writeText(source, Charsets.UTF_8)
+            try {
+                Files.move(staged.toPath(), target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(staged.toPath(), target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            staged.delete()
+        }
         if (enabled) disabledMarker(id).delete() else disabledMarker(id).writeText("", Charsets.UTF_8)
         val persistedUrl = sourceUrl ?: runCatching { sourceUrlFile(id).readText(Charsets.UTF_8) }.getOrNull()
         if (persistedUrl.isNullOrBlank()) sourceUrlFile(id).delete()
@@ -114,7 +128,9 @@ class FileLxScriptStore(
     }
 
     @Synchronized override fun delete(id: String): Boolean {
-        val removed = scriptFile(id).delete()
+        val file = scriptFile(id)
+        val removed = file.delete()
+        if (!removed && file.exists()) return false
         disabledMarker(id).delete()
         sourceUrlFile(id).delete()
         return removed

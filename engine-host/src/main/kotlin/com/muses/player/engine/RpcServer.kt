@@ -137,6 +137,18 @@ class RpcServer(
             if (ex.requestMethod != "POST") return@route error("请从在线音源页校验脚本")
             online.validate(body.stringOrNull("script").orEmpty())
         }
+        route("/sources/lx-validate-url") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从在线音源页下载脚本")
+            online.validateUrl(body.stringOrNull("url").orEmpty())
+        }
+        route("/sources/lx-check-update") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从在线音源页检查更新")
+            online.validateUpdate(body.stringOrNull("id").orEmpty())
+        }
+        route("/sources/lx-delete") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从在线音源页删除脚本")
+            online.delete(body.stringOrNull("id").orEmpty())
+        }
         route("/sources/lx-import") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页导入脚本")
             online.confirmImport(body.stringOrNull("token").orEmpty(), body.stringOrNull("name").orEmpty())
