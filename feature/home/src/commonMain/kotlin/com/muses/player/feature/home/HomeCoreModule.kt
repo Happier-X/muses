@@ -13,7 +13,6 @@ import org.koin.dsl.module
  * 设置仓储（AI 配置 + 在线音质）、凭据仓储（AI Key，密文）、脚本仓库（播放前校验）、播放端口。
  */
 val homeCoreModule = module {
-    single { OnlineChartCacheStore(get<DataStore<Preferences>>()) }
     single { FeaturedPlaylistCacheStore(get<DataStore<Preferences>>()) }
     viewModel {
         val port: PlaybackPort = get()

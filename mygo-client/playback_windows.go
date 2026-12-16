@@ -154,9 +154,13 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		if err := call(ctx, "/library/playback-queue", cmd.body, &scope); err != nil {
 			return err
 		}
-		id := cmd.body.(map[string]string)["songId"]
+		args := cmd.body.(map[string]string)
+		id := args["songId"]
 		if !slices.Contains(scope.Queue, id) {
 			return errors.New("曲目已不在当前列表")
+		}
+		if shuffle, ok := args["shuffle"]; ok {
+			p.current.ShuffleEnabled = shuffle == "true"
 		}
 		p.switchTo(ctx, id, false)
 		p.original = scope.Queue

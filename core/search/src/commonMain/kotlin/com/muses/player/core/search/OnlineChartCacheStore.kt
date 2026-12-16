@@ -1,11 +1,10 @@
-package com.muses.player.feature.home
+package com.muses.player.core.search
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.muses.player.core.search.OnlineChart
-import com.muses.player.core.search.OnlineSearchResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -52,7 +51,10 @@ class OnlineChartCacheStore(private val dataStore: DataStore<Preferences>) {
             }
             platform to CachedChartCatalog(charts, record?.long("updatedAt") ?: 0L)
         }.toMap()
-    }.getOrDefault(emptyMap())
+    }.getOrElse { error ->
+        if (error is CancellationException) throw error
+        emptyMap()
+    }
 
     suspend fun saveCatalogs(catalogs: Map<String, CachedChartCatalog>) {
         val root = buildJsonObject {
@@ -88,7 +90,10 @@ class OnlineChartCacheStore(private val dataStore: DataStore<Preferences>) {
             hasMore = item.boolean("hasMore") ?: false,
             updatedAt = item.long("updatedAt") ?: 0L,
         )
-    }.getOrNull()
+    }.getOrElse { error ->
+        if (error is CancellationException) throw error
+        null
+    }
 
     suspend fun saveSongs(platform: String, chartId: String, cache: CachedChartSongs) {
         val key = cacheId(platform, chartId)

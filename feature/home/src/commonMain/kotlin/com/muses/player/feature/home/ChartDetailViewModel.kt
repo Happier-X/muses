@@ -9,6 +9,8 @@ import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.core.search.OnlineChartService
+import com.muses.player.core.search.CachedChartSongs
+import com.muses.player.core.search.OnlineChartCacheStore
 import com.muses.player.core.search.OnlineSearchResult
 import com.muses.player.core.ui.components.MusesSnackbar
 import kotlinx.coroutines.Job

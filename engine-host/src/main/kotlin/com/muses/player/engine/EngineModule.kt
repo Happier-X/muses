@@ -9,6 +9,7 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 
 val engineModule: Module = module {
+    single { DesktopContainer.settingsStore }
     single<SettingsRepository> { DataStoreSettingsRepository(DesktopContainer.settingsStore) }
 }
 

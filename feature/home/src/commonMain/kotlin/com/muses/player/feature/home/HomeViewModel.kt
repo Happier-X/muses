@@ -23,6 +23,8 @@ import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.core.search.OnlineChart
 import com.muses.player.core.search.OnlineChartService
 import com.muses.player.core.search.OnlineSearchResult
+import com.muses.player.core.search.CachedChartCatalog
+import com.muses.player.core.search.OnlineChartCacheStore
 import com.muses.player.core.search.PlatformChartsOutcome
 import com.muses.player.core.search.OnlinePlaylist
 import com.muses.player.core.search.OnlinePlaylistService

@@ -156,6 +156,7 @@ func (v *screen) libraryShell() {
 		router.Transition = ui.PageMatch
 		artwork := v.playingArtwork()
 		selected := ui.NewSignal(collectionSelection{})
+		selectedChart := ui.NewSignal(chart{})
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
 		router.View(func(route *ui.Route) {
@@ -191,7 +192,15 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/explore") {
-					v.exploreScreen(router)
+					chartCatalog(router, selectedChart)
+					return
+				}
+				if route.Match("/search") {
+					v.onlineSearchScreen(router)
+					return
+				}
+				if route.Match("/chart") {
+					v.chartScreen(router, selectedChart)
 					return
 				}
 				if route.Match("/favorites") {

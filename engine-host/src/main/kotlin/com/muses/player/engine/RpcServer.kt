@@ -115,6 +115,13 @@ class RpcServer(private val engine: MusicEngine) {
             )
         }
         route("/explore/platforms") { _, _ -> engine.search.platforms() }
+        route("/explore/charts") { _, body ->
+            engine.charts.catalog(body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
+        }
+        route("/explore/chart-songs") { _, body ->
+            val chartId = body.stringOrNull("chartId") ?: return@route error("缺少榜单编号")
+            engine.charts.songs(chartId, body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
+        }
         route("/explore/search") { _, body ->
             engine.search.search(
                 body.stringOrNull("keyword").orEmpty(), body.stringOrNull("platform").orEmpty(),

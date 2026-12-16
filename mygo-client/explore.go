@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -24,14 +23,15 @@ type searchPage struct {
 	Messages []struct{ Text string }
 }
 
-func (v *screen) exploreScreen(router *ui.Router) {
+func (v *screen) onlineSearchScreen(router *ui.Router) {
 	query := ui.NewSignal("")
 	platform := ui.NewSignal("全部平台")
 	submitted := ui.NewSignal(onlineSearch{})
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-		ui.Text("探索").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Button("返回探索").Style(flatControl()).OnClick(router.Back)
+		ui.Text("在线搜索").Style(s.FontSize(18), s.FontWeight(s.Semibold))
 	})
-	ui.DynamicOn(func() bool { return router.Path() == "/explore" }, func(visible bool) {
+	ui.DynamicOn(func() bool { return router.Path() == "/search" }, func(visible bool) {
 		if !visible {
 			return
 		}
@@ -62,23 +62,13 @@ func (v *screen) exploreScreen(router *ui.Router) {
 			if request.Keyword == "" {
 				return
 			}
-			ui.Errored(func(err error, retry func()) {
-				ui.Text(err.Error()).Style(s.Padding(0, 16), s.MaxLines(4))
-				ui.Button("重试").Style(flatControl()).OnClick(retry)
-			}, func() {
-				ui.Loading(func() {
-					ui.Text("正在搜索…").Style(s.Padding(0, 16))
-				}, func() {
-					result := ui.NewAsync(func() onlineSearch { return request }, func(ctx context.Context, params onlineSearch) (searchPage, error) {
-						ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-						defer cancel()
-						var data searchPage
-						args := map[string]any{"keyword": params.Keyword, "platform": params.Platform, "page": params.Page}
-						err := call(ctx, "/explore/search", args, &data)
-						return data, err
-					})
-					ui.Dynamic(func() { v.searchResults(submitted, request, result.Get()) })
-				})
+			loadExplorePart(request, func(ctx context.Context, params onlineSearch) (searchPage, error) {
+				var data searchPage
+				args := map[string]any{"keyword": params.Keyword, "platform": params.Platform, "page": params.Page}
+				err := call(ctx, "/explore/search", args, &data)
+				return data, err
+			}, func(page searchPage) {
+				v.searchResults(submitted, request, page)
 			})
 		})
 	})

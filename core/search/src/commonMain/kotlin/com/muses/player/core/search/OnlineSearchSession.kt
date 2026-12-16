@@ -11,7 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
-/** 为客户端保留近期搜索页，使点击曲目时使用当时显示的结果建立队列。 */
+/** 保留近期搜索和榜单结果，按用户看到的顺序建立队列。 */
 class OnlineSearchSession(
     private val service: OnlineSearchService,
     private val settings: SettingsRepository,
@@ -42,9 +42,20 @@ class OnlineSearchSession(
         check(successful.isNotEmpty()) {
             failures.joinToString("；") { "${it.displayName}：${it.message}" }.ifEmpty { "搜索失败，请重试" }
         }
+        return publish(
+            successful.flatMap { it.page.results },
+            successful.any { it.page.hasMore ?: (it.page.results.size >= pageSize) },
+            failures.map { "${it.displayName}：${it.message}" },
+        )
+    }
+
+    internal suspend fun publish(
+        results: List<OnlineSearchResult>,
+        hasMore: Boolean = false,
+        messages: List<String> = emptyList(),
+    ): JsonObject {
         val quality = settings.onlinePreferredQuality.first().takeIf { it.isNotBlank() }
-        val songs = successful.flatMap { result -> result.page.results.map { it.toSong("online", quality) } }
-            .distinctBy { it.id }
+        val songs = results.map { it.toSong("online", quality) }.distinctBy { it.id }
         val pageId = mutex.withLock {
             val id = (++nextPageId).toString()
             pages[id] = songs
@@ -53,9 +64,9 @@ class OnlineSearchSession(
         }
         return buildJsonObject {
             put("pageId", pageId)
-            put("hasMore", successful.any { it.page.hasMore ?: (it.page.results.size >= pageSize) })
+            put("hasMore", hasMore)
             putJsonArray("messages") {
-                failures.forEach { add(buildJsonObject { put("text", "${it.displayName}：${it.message}") }) }
+                messages.forEach { add(buildJsonObject { put("text", it) }) }
             }
             putJsonArray("songs") {
                 for (song in songs) add(buildJsonObject {
@@ -71,8 +82,8 @@ class OnlineSearchSession(
     }
 
     suspend fun queue(pageId: String, songId: String): List<Song> = mutex.withLock {
-        val songs = requireNotNull(pages[pageId]) { "搜索结果已失效，请重新搜索" }
-        require(songs.any { it.id == songId }) { "曲目已不在搜索结果中" }
+        val songs = requireNotNull(pages[pageId]) { "曲目列表已失效，请刷新页面" }
+        require(songs.any { it.id == songId }) { "曲目已不在当前列表中" }
         songs
     }
 
