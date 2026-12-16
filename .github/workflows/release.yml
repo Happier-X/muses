@@ -127,11 +127,19 @@ jobs:
       - name: Set up NSH and Inno Setup
         shell: pwsh
         run: |
-          $env:NSH_VERSION = '0.7.2'
-          $installer = Join-Path $env:RUNNER_TEMP 'install-nsh.ps1'
-          Invoke-WebRequest https://nsh.dev/install.ps1 -OutFile $installer
-          & $installer
-          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
+          $archive = Join-Path $env:RUNNER_TEMP 'nsh-windows-x86_64.zip'
+          $nshDirectory = Join-Path $env:RUNNER_TEMP 'nsh'
+          $download = 'https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-windows-x86_64.zip'
+          Invoke-WebRequest -Uri $download -OutFile $archive
+          $expectedHash = 'f22684757c75e744a3ede334ee0f3c395970f81e975349f33295d61734b7d640'
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHash) {
+            throw 'NSH 下载文件校验失败'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $nshDirectory
+          $nsh = Get-ChildItem -LiteralPath $nshDirectory -Filter nsh.exe -Recurse -File |
+            Select-Object -First 1
+          if (-not $nsh) { throw 'NSH 压缩包中缺少 nsh.exe' }
+          $nsh.DirectoryName >> $env:GITHUB_PATH
           choco install innosetup --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
