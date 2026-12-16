@@ -13,6 +13,40 @@ func queueButton(size float32, open func()) {
 		func() bool { return false }, open)
 }
 
+func (v *screen) librarySongRow(track song, playAction command) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
+		ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() { v.songRow(track, playAction) })
+		ui.Button("⋯").Label("更多操作："+track.label()).Style(flatControl(), s.Width(42), s.Height(42)).
+			OnClick(func() { v.queueSong.Set(&track) })
+	})
+}
+
+func (v *screen) queueSongActions() {
+	ui.DialogFor(v.queueSong, func(track *song, panel ui.Element) {
+		queued := func() bool { return slices.Contains(v.player.Get().Queue, track.ID) }
+		requested := ui.NewSignal(false)
+		panel.Label("歌曲操作").Children(func() {
+			ui.Text(track.label()).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+			ui.Button(func() string {
+				if queued() {
+					return "已在播放队列中"
+				}
+				return "添加到播放队列"
+			}).Style(flatControl()).Disabled(func() bool { return queued() || v.busy.Get() }).OnClick(func() {
+				v.commandError.Set("")
+				requested.Set(true)
+				v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
+			})
+			ui.Dynamic(func() {
+				if requested.Get() && !queued() {
+					chartMessage(v.commandError.Get())
+				}
+			})
+			ui.Button("关闭").Style(flatControl()).OnClick(func() { v.queueSong.Set(nil) })
+		})
+	})
+}
+
 func (v *screen) playerControls(id string, position func() int64, openQueue func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		v.seekBar(id, position)

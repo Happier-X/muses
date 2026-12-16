@@ -63,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -505,6 +506,17 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         if (args.has("shuffle")) player.setShuffleEnabled(args.getBoolean("shuffle"))
                     }
                     "/player/toggle" -> player.playPause()
+                    "/player/queue-add" -> {
+                        val id = args.getString("songId")
+                        if (id !in player.queueSongIds.value) {
+                            val track = withContext(Dispatchers.IO) {
+                                dao.getById(id)?.takeUnless { it.missing }?.toDomain()
+                            } ?: error("曲目已不在曲库中")
+                            player.addToQueue(listOf(track))
+                            val queued = withTimeoutOrNull(2_000) { player.queueSongIds.first { id in it } }
+                            check(queued != null) { "添加到播放队列失败，请重试" }
+                        }
+                    }
                     "/player/queue-play", "/player/queue-remove" -> {
                         val index = args.getInt("index")
                         require(player.queueSongIds.value.getOrNull(index) == args.getString("songId")) {

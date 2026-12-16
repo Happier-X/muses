@@ -38,6 +38,7 @@ type screen struct {
 	settingsBusy                            *ui.Signal[bool]
 	settingsError                           *ui.Signal[string]
 	startupUpdate                           *ui.Signal[*appUpdateInfo]
+	queueSong                               *ui.Signal[*song]
 	viewContext                             context.Context
 	lastSyncSeen                            int64
 	libraryError, playerError, commandError *ui.Signal[string]
@@ -159,6 +160,7 @@ func view() <-chan struct{} {
 	v.settingsBusy = ui.NewSignal(false)
 	v.settingsError = ui.NewSignal("")
 	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
+	v.queueSong = ui.NewSignal[*song](nil)
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	v.viewContext = ctx
@@ -332,7 +334,7 @@ func (v *screen) libraryShell() {
 					}
 				})
 				ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
-					v.songRow(t, play(t.ID))
+					v.librarySongRow(t, play(t.ID))
 				}).RowHeight(songRowHeight).Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12))
 			})
 		}).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
@@ -352,6 +354,7 @@ func (v *screen) libraryShell() {
 		bottomNavigation(router)
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))
 		v.queueSheet(queueOpen)
+		v.queueSongActions()
 	})
 }
 

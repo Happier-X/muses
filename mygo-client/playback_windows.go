@@ -204,6 +204,24 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		p.switchTo(ctx, id, false)
 		p.original = scope.Queue
 		p.reorder()
+	case "/player/queue-add":
+		args := cmd.body.(map[string]string)
+		id := args["songId"]
+		if !slices.Contains(p.queue, id) {
+			var track song
+			if err := call(ctx, "/library/queue-track", args, &track); err != nil {
+				return err
+			}
+			if track.ID != id {
+				return errors.New("曲目已不在曲库中")
+			}
+			wasEmpty := len(p.queue) == 0
+			p.original = append(p.original, id)
+			p.queue = append(p.queue, id)
+			if wasEmpty {
+				p.switchTo(ctx, id, false)
+			}
+		}
 	case "/player/next", "/player/previous":
 		if index >= 0 {
 			step := 1

@@ -205,6 +205,9 @@ class RpcServer(
             val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的开关状态")
             online.setBuiltins(enabled)
         }
+        route("/library/queue-track") { _, body ->
+            engine.queueTrack(body.stringOrNull("songId") ?: error("缺少曲目编号"))
+        }
         route("/library/playback-queue") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackQueue(

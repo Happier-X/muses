@@ -135,7 +135,7 @@ func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collect
 			}
 			ui.List(data.Songs, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
 				action := command{"/player/play", map[string]string{"songId": t.ID, selection.field: selection.id}}
-				v.songRow(t, action)
+				v.librarySongRow(t, action)
 			}).RowHeight(songRowHeight).Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12))
 		})
 	})
