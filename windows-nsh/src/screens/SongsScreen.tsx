@@ -27,19 +27,31 @@ export function SongsScreen(props: {
           }}
         />
       </View>
-      <Scroll style={{ flex: 1 }}>
-        <View>
-          {props.songs().map((song) => (
-            <SongRow
-              song={song}
-              isCurrent={() => props.currentId() === song.id}
-              onPlay={() => props.onPlay(song.id)}
-            />
-          ))}
-          <View style={{ height: 12 }} />
-        </View>
-      </Scroll>
+      <SongList songs={props.songs} currentId={props.currentId} onPlay={props.onPlay} />
     </View>
+  );
+}
+
+export function SongList(props: {
+  songs: () => Song[];
+  currentId: () => string | null;
+  onPlay: (songId: string) => void;
+}) {
+  return (
+    <Scroll style={{ flex: 1 }}>
+      <View>
+        <Each of={props.songs()} key={(song) => song.id}>
+          {(song) => (
+            <SongRow
+              song={song()}
+              isCurrent={() => props.currentId() === song().id}
+              onPlay={() => props.onPlay(song().id)}
+            />
+          )}
+        </Each>
+        <View style={{ height: 12 }} />
+      </View>
+    </Scroll>
   );
 }
 

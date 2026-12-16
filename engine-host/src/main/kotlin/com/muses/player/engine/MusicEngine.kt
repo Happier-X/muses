@@ -1,6 +1,10 @@
 package com.muses.player.engine
 
 import com.muses.player.core.data.db.SongEntity
+import com.muses.player.core.lyrics.model.NeteaseLyricParser
+import com.muses.player.core.lyrics.parser.LrcLyricsParser
+import com.muses.player.core.lyrics.parser.QQMusicQrcLyricsParser
+import com.muses.player.core.lyrics.parser.TtmlLyricsParser
 import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.online.OnlineTrackRef
@@ -27,13 +31,29 @@ class MusicEngine(private val online: OnlineTrackResolver) {
     private val albumDao get() = DesktopContainer.database().albumDao()
     private val artistDao get() = DesktopContainer.database().artistDao()
 
-    suspend fun songs(query: String, offset: Int, limit: Int): JsonObject {
-        val matched = songDao.getAll().filter { query.isBlank() || it.matches(query) }
+    suspend fun songs(
+        query: String,
+        offset: Int,
+        limit: Int,
+        albumId: String?,
+        artistId: String?,
+    ): JsonObject {
+        val matched = librarySongs(albumId, artistId).filter { query.isBlank() || it.matches(query) }
         val page = matched.drop(offset).take(if (limit > 0) limit else matched.size)
         return buildJsonObject {
             put("total", matched.size)
             putJsonArray("songs") { page.forEach { add(it.toJson()) } }
         }
+    }
+
+    private suspend fun librarySongs(albumId: String?, artistId: String?): List<SongEntity> {
+        val related = when {
+            albumId != null -> albumDao.getAlbumWithSongs(albumId)?.songs.orEmpty()
+            artistId != null -> artistDao.getArtistWithSongs(artistId)?.songs.orEmpty()
+            else -> return songDao.getAll()
+        }
+        return related.filterNot { it.missing }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { song: SongEntity -> song.title }.thenBy { it.id })
     }
 
     suspend fun albums(): JsonObject {
@@ -81,10 +101,26 @@ class MusicEngine(private val online: OnlineTrackResolver) {
 
     suspend fun lyrics(songId: String): JsonObject {
         val song = songDao.getById(songId) ?: return buildJsonObject { put("text", null as String?) }
+        val lines = song.lyrics?.takeIf { it.isNotBlank() }?.let { text ->
+            when (song.lyricsFormat) {
+                "ttml" -> TtmlLyricsParser.parse(text).lines
+                "qrc" -> QQMusicQrcLyricsParser.parse(text).lines
+                "yrc" -> NeteaseLyricParser.parseYrc(text)
+                else -> LrcLyricsParser.parse(text).lines
+            }
+        }.orEmpty()
         return buildJsonObject {
             put("text", song.lyrics)
             put("format", song.lyricsFormat)
             put("source", song.lyricsSource)
+            putJsonArray("lines") {
+                lines.forEach { line ->
+                    add(buildJsonObject {
+                        put("timeMs", line.timeMs)
+                        put("text", line.text)
+                    })
+                }
+            }
         }
     }
 
@@ -94,10 +130,14 @@ class MusicEngine(private val online: OnlineTrackResolver) {
         return if (file.isFile) file.readBytes() else null
     }
 
-    suspend fun playbackQueue(songId: String): JsonObject = buildJsonObject {
-        put("id", songId)
-        putJsonArray("queue") {
-            songDao.getAll().forEach { add(JsonPrimitive(it.id)) }
+    suspend fun playbackQueue(songId: String, albumId: String?, artistId: String?): JsonObject {
+        val songs = librarySongs(albumId, artistId)
+        require(songs.any { it.id == songId }) { "曲目已不在当前列表" }
+        return buildJsonObject {
+            put("id", songId)
+            putJsonArray("queue") {
+                songs.forEach { add(JsonPrimitive(it.id)) }
+            }
         }
     }
 

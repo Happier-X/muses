@@ -3,16 +3,21 @@ import { Slider } from "nsh/base";
 import { coverUrl, formatDuration, PlayerState } from "../api";
 import { palette } from "../theme";
 
-/** 底部迷你播放条：当前曲 + 三个控制 + 进度。点封面色块开播放页留给后续阶段。 */
+/** 底部迷你播放条。 */
 export function MiniPlayer(props: {
   player: () => PlayerState | null;
+  onLyrics: () => void;
   onToggle: () => void;
   onNext: () => void;
   onPrevious: () => void;
   onSeek: (positionMs: number) => void;
+  onVolume: (value: number) => void;
 }) {
   const song = () => props.player()?.song;
-  const hasSong = () => !!song();
+  const coverSongId = () => {
+    const current = song();
+    return current?.hasCover ? current.id : null;
+  };
   return (
     <View
       style={{
@@ -37,9 +42,14 @@ export function MiniPlayer(props: {
           justifyContent: "center",
         }}
       >
-        <If when={hasSong()} else={<Text style={{ color: palette.muted }}>♪</Text>}>
-          <Image src={coverUrl(song()!.id)} style={{ width: 52, height: 52, objectFit: "cover" }} />
-        </If>
+        <Each of={[coverSongId()]}>
+          {(coverId) => {
+            const id = coverId();
+            return id
+              ? <Image src={coverUrl(id)} style={{ width: 52, height: 52, objectFit: "cover" }} />
+              : <Text style={{ color: palette.muted }}>♪</Text>;
+          }}
+        </Each>
       </View>
 
       <View style={{ flex: 1, gap: 3 }}>
@@ -71,6 +81,24 @@ export function MiniPlayer(props: {
       <Control label="⏮" onPress={props.onPrevious} />
       <Control label={props.player()?.isPlaying ? "⏸" : "▶"} onPress={props.onToggle} primary />
       <Control label="⏭" onPress={props.onNext} />
+      <If when={props.player()?.songId}>
+        <Control label="歌词" onPress={props.onLyrics} />
+      </If>
+      <View style={{ width: 88, gap: 4 }}>
+        <Slider
+          accessibilityLabel="音量"
+          value={props.player()?.volume ?? 100}
+          disabled={!props.player()}
+          trackStyle={{ height: 16, justifyContent: "center" }}
+          indicatorStyle={{ height: 3, borderRadius: 2, backgroundColor: palette.border }}
+          rangeStyle={{ height: 3, borderRadius: 2, backgroundColor: palette.accent }}
+          thumbStyle={{ width: 10, height: 10, borderRadius: 5, backgroundColor: palette.accent }}
+          onChangeEnd={({ value }) => { if (typeof value === "number") props.onVolume(value); }}
+        />
+        <Text style={{ fontSize: 12, color: palette.muted }}>
+          {`音量 ${props.player()?.volume ?? 100}%`}
+        </Text>
+      </View>
     </View>
   );
 }

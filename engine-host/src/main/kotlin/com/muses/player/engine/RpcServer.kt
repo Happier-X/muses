@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.URLDecoder
 import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
@@ -51,10 +52,13 @@ class RpcServer(private val engine: MusicEngine) {
             }
         }
         route("/library/songs") { ex, _ ->
+            val query = ex.queryParams
             engine.songs(
-                ex.queryParams["query"].orEmpty(),
-                ex.queryParams["offset"]?.toIntOrNull() ?: 0,
-                ex.queryParams["limit"]?.toIntOrNull() ?: 0,
+                query["query"].orEmpty(),
+                query["offset"]?.toIntOrNull() ?: 0,
+                query["limit"]?.toIntOrNull() ?: 0,
+                query["albumId"],
+                query["artistId"],
             )
         }
         route("/library/albums") { _, _ -> engine.albums() }
@@ -67,7 +71,7 @@ class RpcServer(private val engine: MusicEngine) {
         route("/player/state") { _, _ -> player("state") }
         route("/player/play") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
-            player("play", engine.playbackQueue(songId))
+            player("play", engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId")))
         }
         route("/player/toggle") { _, _ -> player("toggle") }
         route("/player/next") { _, _ -> player("next") }
@@ -167,7 +171,7 @@ class RpcServer(private val engine: MusicEngine) {
         get() = requestURI.rawQuery.orEmpty()
             .split('&')
             .filter { it.contains('=') }
-            .associate { it.substringBefore('=') to it.substringAfter('=') }
+            .associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
 
     private fun reply(ex: HttpExchange, status: Int, body: String) {
         val bytes = body.toByteArray()

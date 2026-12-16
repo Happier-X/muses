@@ -24,6 +24,7 @@ export type Song = {
 
 export type Album = { id: string; title: string; artist: string | null; songCount: number };
 export type Artist = { id: string; name: string; songCount: number };
+export type SongScope = { albumId: string } | { artistId: string };
 
 export type PlayerState = {
   songId: string | null;
@@ -53,20 +54,24 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const engine = {
-  songs: (query = "") =>
-    call<{ total: number; songs: Song[] }>(`/library/songs?query=${encodeURIComponent(query)}`),
+  songs: (query = "", scope?: SongScope) => {
+    const params = Object.entries({ query, ...scope })
+      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+      .join("&");
+    return call<{ total: number; songs: Song[] }>(`/library/songs?${params}`);
+  },
   albums: () => call<{ albums: Album[] }>("/library/albums"),
   artists: () => call<{ artists: Artist[] }>("/library/artists"),
   refresh: () => call<Record<string, never>>("/library/refresh", {}),
   state: () => call<PlayerState>("/player/state"),
-  play: (songId: string) => call<PlayerState>("/player/play", { songId }),
+  play: (songId: string, scope?: SongScope) => call<PlayerState>("/player/play", { songId, ...scope }),
   toggle: () => call<PlayerState>("/player/toggle", {}),
   next: () => call<PlayerState>("/player/next", {}),
   previous: () => call<PlayerState>("/player/previous", {}),
   seek: (positionMs: number) => call<PlayerState>("/player/seek", { positionMs }),
   volume: (value: number) => call<PlayerState>("/player/volume", { value }),
   lyrics: (songId: string) =>
-    call<{ text: string | null; format: string | null; source: string | null }>(
+    call<{ text: string | null; lines?: { timeMs: number; text: string }[] }>(
       `/lyrics?songId=${encodeURIComponent(songId)}`,
     ),
 };

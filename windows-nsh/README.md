@@ -45,6 +45,8 @@ pwsh -File scripts/package-windows.ps1 -Version 0.9.8
 
 安装包输出到 `windows-nsh/.nsh/release/0.9.8/Muses-v0.9.8-setup.exe`。从旧 Windows 版升级时，退出旧版后手动运行此安装包，按系统提示卸载旧 MSI，再继续安装。
 
+正式发版前，可以在 GitHub Actions 手动运行 `Release`，选择 `main` 并输入版本号（例如 `0.9.9`）。流程会生成 Windows 安装包和两个签名 APK 供下载验收。验收通过后，对同一提交推送对应的 `v` 标签，触发正式发布。
+
 ## 现在的样子
 
 - 侧栏：歌曲 / 专辑 / 艺术家 / 设置
@@ -55,7 +57,6 @@ pwsh -File scripts/package-windows.ps1 -Version 0.9.8
 ## 还没有的
 
 - 托盘、系统媒体控制（SMTC）、桌面歌词独立窗口 —— 原来都在 Compose 桌面里，待 Rust 侧补
-- 封面在切歌时不会自动刷新（`Image` 的 `src` 只在节点创建时绑定）
 - NSH 界面尚未接入应用内更新。
 
 ## 目录
