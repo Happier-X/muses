@@ -1,5 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod queue;
+
+use queue::{Queue, Removal, Repeat};
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,13 +19,37 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Command {
-    Play { id: String, queue: Vec<String> },
-    PlayAt { id: String, index: usize },
+    Play {
+        id: String,
+        queue: Vec<String>,
+    },
+    PlayAt {
+        id: String,
+        index: usize,
+    },
+    RemoveAt {
+        id: String,
+        index: usize,
+    },
+    ClearQueue {
+        expected: Vec<String>,
+    },
+    Shuffle {
+        enabled: bool,
+    },
+    Repeat {
+        mode: Repeat,
+    },
     Toggle,
     Previous,
     Next,
-    Seek { milliseconds: u64, id: Option<String> },
-    Volume { value: u8 },
+    Seek {
+        milliseconds: u64,
+        id: Option<String>,
+    },
+    Volume {
+        value: u8,
+    },
     State,
 }
 
@@ -47,8 +74,7 @@ struct Player {
     client: reqwest::Client,
     output: Option<OutputStream>,
     sink: Option<Sink>,
-    queue: Vec<String>,
-    index: Option<usize>,
+    queue: Queue,
     duration_ms: u64,
     volume: u8,
     error: Option<String>,
@@ -56,14 +82,19 @@ struct Player {
 
 impl Player {
     fn load(&mut self, index: usize) -> Result<()> {
+        self.load_with_pause(index, false)
+    }
+
+    fn load_with_pause(&mut self, index: usize, paused: bool) -> Result<()> {
+        let id = self.queue.id_at(index).ok_or("曲目不在队列中")?.to_owned();
+        self.queue.current = Some(index);
         self.sink = None;
-        self.index = Some(index);
         self.duration_ms = 0;
         let track = self.runtime.block_on(async {
             self.client
                 .post(&self.endpoint)
                 .bearer_auth(&self.token)
-                .json(&json!({ "songId": self.queue[index] }))
+                .json(&json!({ "songId": id }))
                 .send()
                 .await?
                 .error_for_status()?
@@ -75,6 +106,9 @@ impl Player {
         }
         let sink = Sink::connect_new(self.output.as_ref().unwrap().mixer());
         sink.set_volume(f32::from(self.volume) / 100.0);
+        if paused {
+            sink.pause();
+        }
         self.duration_ms = match track.location {
             Location::File { path } => {
                 let decoder = Decoder::try_from(File::open(path)?)?;
@@ -107,19 +141,31 @@ impl Player {
     fn dispatch(&mut self, command: Command) -> Result<()> {
         match command {
             Command::Play { id, queue } => {
-                let index = queue
-                    .iter()
-                    .position(|item| item == &id)
-                    .ok_or("曲目不在队列中")?;
-                self.queue = queue;
+                let index = self.queue.replace(queue, &id)?;
                 self.load(index)?;
             }
             Command::PlayAt { id, index } => {
-                if self.queue.get(index) != Some(&id) {
-                    return Err("播放队列已变化，请重新选择".into());
-                }
+                self.queue.require_item(index, &id)?;
                 self.load(index)?;
             }
+            Command::RemoveAt { id, index } => match self.queue.remove(index, &id)? {
+                Removal::KeepPlaying => {}
+                Removal::PlayAt(next) => {
+                    let paused = self.sink.as_ref().is_some_and(Sink::is_paused);
+                    self.load_with_pause(next, paused)?;
+                }
+                Removal::Stop => {
+                    self.sink = None;
+                    self.duration_ms = 0;
+                }
+            },
+            Command::ClearQueue { expected } => {
+                self.queue.clear(&expected)?;
+                self.sink = None;
+                self.duration_ms = 0;
+            }
+            Command::Shuffle { enabled } => self.queue.set_shuffle(enabled),
+            Command::Repeat { mode } => self.queue.repeat = mode,
             Command::Toggle => {
                 if let Some(sink) = self.sink.as_ref().filter(|sink| !sink.empty()) {
                     if sink.is_paused() {
@@ -127,23 +173,24 @@ impl Player {
                     } else {
                         sink.pause();
                     }
-                } else if let Some(index) = self.index {
+                } else if let Some(index) = self.queue.current {
                     self.load(index)?;
                 }
             }
             Command::Previous => {
-                if let Some(index) = self.index.filter(|index| *index > 0) {
-                    self.load(index - 1)?;
+                if let Some(index) = self.queue.previous() {
+                    self.load(index)?;
                 }
             }
             Command::Next => {
-                if let Some(index) = self.index.filter(|index| index + 1 < self.queue.len()) {
-                    self.load(index + 1)?;
+                if let Some(index) = self.queue.next(false) {
+                    self.load(index)?;
                 }
             }
             Command::Seek { milliseconds, id } => {
                 if id.as_ref().is_some_and(|id| {
-                    self.index.and_then(|index| self.queue.get(index)) != Some(id)
+                    self.queue.current.and_then(|index| self.queue.id_at(index))
+                        != Some(id.as_str())
                 }) {
                     return Err("歌曲已切换，请重新调整进度".into());
                 }
@@ -163,9 +210,9 @@ impl Player {
             }
             Command::State => {
                 if self.sink.as_ref().is_some_and(Sink::empty)
-                    && let Some(index) = self.index.filter(|index| index + 1 < self.queue.len())
+                    && let Some(index) = self.queue.next(true)
                 {
-                    self.load(index + 1)?;
+                    self.load(index)?;
                 }
             }
         }
@@ -174,7 +221,7 @@ impl Player {
 
     fn state(&self) -> Value {
         json!({
-            "songId": self.index.map(|index| &self.queue[index]),
+            "songId": self.queue.current.and_then(|index| self.queue.id_at(index)),
             "isPlaying": self.sink.as_ref().is_some_and(|sink| !sink.empty() && !sink.is_paused()),
             "positionMs": self.sink.as_ref().map_or(0, |sink| {
                 if sink.empty() { self.duration_ms } else { sink.get_pos().as_millis() as u64 }
@@ -183,8 +230,10 @@ impl Player {
             "volume": self.volume,
             "status": "",
             "playbackError": self.error,
-            "queue": self.queue,
-            "queueIndex": self.index,
+            "queue": self.queue.ids().collect::<Vec<_>>(),
+            "queueIndex": self.queue.current,
+            "shuffleEnabled": self.queue.shuffle,
+            "repeatMode": self.queue.repeat.name(),
         })
     }
 }
@@ -200,8 +249,7 @@ fn main() -> Result<()> {
             .build()?,
         output: None,
         sink: None,
-        queue: Vec::new(),
-        index: None,
+        queue: Queue::default(),
         duration_ms: 0,
         volume: 100,
         error: None,

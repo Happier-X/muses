@@ -19,6 +19,8 @@ type state struct {
 	Song                   *song
 	Queue                  []string
 	QueueIndex             *int
+	ShuffleEnabled         bool
+	RepeatMode             string
 	IsPlaying              bool
 	PositionMs, DurationMs int64
 	PlaybackError          string

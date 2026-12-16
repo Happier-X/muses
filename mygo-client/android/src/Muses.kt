@@ -15,6 +15,7 @@ import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJsonText
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.sources.LibraryRefreshScanner
@@ -156,12 +157,26 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         check(player.currentSongId.value == id) { "正在连接播放服务，请重试" }
                     }
                     "/player/toggle" -> player.playPause()
-                    "/player/queue-play" -> {
+                    "/player/queue-play", "/player/queue-remove" -> {
                         val index = args.getInt("index")
                         require(player.queueSongIds.value.getOrNull(index) == args.getString("songId")) {
                             "播放队列已变化，请重新选择"
                         }
-                        player.playAtIndex(index)
+                        if (method == "/player/queue-play") player.playAtIndex(index)
+                        else player.removeQueueItemAt(index)
+                    }
+                    "/player/queue-clear" -> {
+                        val snapshot = args.getJSONArray("expected")
+                        require(player.queueSongIds.value == List(snapshot.length()) { snapshot.getString(it) }) {
+                            "播放队列已变化，请重新确认"
+                        }
+                        player.clearQueueItems()
+                    }
+                    "/player/shuffle" -> player.setShuffleEnabled(args.getBoolean("enabled"))
+                    "/player/repeat" -> {
+                        val requested = args.getString("mode")
+                        val mode = requireNotNull(RepeatMode.entries.firstOrNull { it.wire == requested }) { "无效的循环模式" }
+                        player.setRepeatMode(mode)
                     }
                     "/player/seek" -> {
                         require(player.currentSongId.value == args.getString("songId")) { "歌曲已切换，请重新调整进度" }
@@ -175,6 +190,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     else -> error("未知操作")
                 }
                 val id = player.currentSongId.value
+                val config = player.playerConfig.value
                 val meta = player.currentMeta.value
                 val track = id?.let {
                     JSONObject().put("id", it).put("title", meta?.title).put("artist", meta?.artist)
@@ -182,6 +198,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 reply.success(JSONObject().put("songId", id).put("song", track)
                     .put("queue", JSONArray(player.queueSongIds.value))
+                    .put("shuffleEnabled", config.shuffleEnabled)
+                    .put("repeatMode", config.repeatMode.wire)
                     .put("isPlaying", player.isPlaying.value)
                     .put("positionMs", player.currentPosition()).put("durationMs", player.duration.value)
                     .put("playbackError", player.playbackError.value))

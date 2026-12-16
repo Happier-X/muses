@@ -10,8 +10,11 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -86,13 +89,21 @@ class RpcServer(private val engine: MusicEngine) {
             player("play", engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId")))
         }
         route("/player/toggle") { _, _ -> player("toggle") }
-        route("/player/queue-play") { _, body ->
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少曲目")
-            val index = body["index"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 } ?: return@route error("无效的队列位置")
-            player("playAt", buildJsonObject {
-                put("id", songId)
-                put("index", index)
-            })
+        queueAction("/player/queue-play", "playAt")
+        queueAction("/player/queue-remove", "removeAt")
+        route("/player/queue-clear") { _, body ->
+            val expected = body["expected"] as? JsonArray ?: return@route error("缺少队列快照")
+            if (expected.any { it !is JsonPrimitive || !it.isString }) return@route error("无效的队列快照")
+            player("clearQueue", buildJsonObject { put("expected", expected) })
+        }
+        route("/player/shuffle") { _, body ->
+            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的随机播放状态")
+            player("shuffle", buildJsonObject { put("enabled", enabled) })
+        }
+        route("/player/repeat") { _, body ->
+            val mode = body.stringOrNull("mode") ?: return@route error("缺少循环模式")
+            if (mode != "all" && mode != "one") return@route error("无效的循环模式")
+            player("repeat", buildJsonObject { put("mode", mode) })
         }
         route("/player/next") { _, _ -> player("next") }
         route("/player/previous") { _, _ -> player("previous") }
@@ -157,6 +168,15 @@ class RpcServer(private val engine: MusicEngine) {
 
     private suspend fun player(action: String, fields: JsonObject = emptyJson()): JsonObject =
         engine.state(playback.value.request(action, fields))
+
+    private fun queueAction(path: String, action: String) = route(path) { _, body ->
+        val songId = body.stringOrNull("songId") ?: return@route error("缺少曲目")
+        val index = body["index"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 } ?: return@route error("无效的队列位置")
+        player(action, buildJsonObject {
+            put("id", songId)
+            put("index", index)
+        })
+    }
 
     private fun route(path: String, handler: suspend (HttpExchange, JsonObject) -> JsonObject) {
         server.createContext(path) { ex ->
