@@ -18,6 +18,8 @@ func mineScreen(router *ui.Router) {
 			OnClick(func() { router.Push("/favorites") })
 		ui.Button("历史记录").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
 			OnClick(func() { router.Push("/history") })
+		ui.Button("设置").Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Background(s.Palette.Surface), s.Radius(12)).
+			OnClick(func() { router.Push("/settings") })
 	})
 }
 

@@ -20,9 +20,13 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJsonText
 import com.muses.player.core.lxsdk.store.LxSourceManager
+import com.muses.player.core.lxsdk.PlaybackPreferences
+import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.online.OnlineTrackSession
+import com.muses.player.core.model.online.OnlineTrackMetadataResolver
+import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
@@ -38,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 import org.json.JSONArray
 import org.json.JSONObject
 import org.koin.core.component.KoinComponent
@@ -61,6 +66,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val albumDao: AlbumDao by inject()
     private val artistDao: ArtistDao by inject()
     private val player: PlaybackPort by inject()
+    private val playbackPreferences: PlaybackPreferences by inject()
+    private val onlineMetadata: OnlineTrackMetadataResolver by inject()
     private val recommendations: OnlineRecommendationSession by inject()
     private val search: OnlineSearchSession by inject()
     private val charts: OnlineChartSession by inject()
@@ -142,6 +149,18 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/settings/playback") {
+                    val result = if (args.has("key")) {
+                        val value = when (val raw = args.opt("value")) {
+                            is Boolean -> JsonPrimitive(raw)
+                            is String -> JsonPrimitive(raw)
+                            else -> null
+                        }
+                        playbackPreferences.update(args.getString("key"), value, android = true)
+                    } else playbackPreferences.snapshot(android = true)
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/sources/lx-pick") {
                     val uri = host.awaitResult(ActivityResultContracts.OpenDocument(), arrayOf("*/*"))
                     val script = if (uri == null) "" else withContext(Dispatchers.IO) {
@@ -223,7 +242,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         } else {
                             val raw = song?.lyrics
                             val format = song?.lyricsFormat
-                            val lines = storedLyricLines(raw, format)
+                            val stored = storedLyricLines(raw, format)
+                            val lines = if (stored.isEmpty() && id.startsWith("online:")) {
+                                val path = OnlineTrackSession.find(id)?.path ?: song?.path
+                                path?.let { OnlineTrackRef.parse(it) }?.let { onlineMetadata.lyricLines(it) }.orEmpty()
+                            } else stored
                             JSONObject().put("text", raw).put("format", format)
                                 .put("lines", JSONArray(timedLyricsJsonText(lines)))
                         }
@@ -341,12 +364,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                 favorites.snapshot().playableSongs
                             }
                             args.optString("scope") == "search" -> search.queue(args.getString("pageId"), id)
-                                .also(OnlineTrackSession::remember)
                             isScoped(args) -> withContext(Dispatchers.IO) { librarySongs(args).map { it.toDomain() } }
                             else -> songs
                         }
                         require(queue.any { it.id == id }) { "歌曲已不在曲库中" }
-                        player.play(id, queue)
+                        val preferred = playbackPreferences.applyQuality(queue)
+                        player.play(id, preferred)
                         check(player.currentSongId.value == id) { "正在连接播放服务，请重试" }
                         if (args.has("shuffle")) player.setShuffleEnabled(args.getBoolean("shuffle"))
                     }

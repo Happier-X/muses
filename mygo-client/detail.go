@@ -106,7 +106,7 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitma
 					}))
 				})
 			}, func() {
-				loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, position) })
+				loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, position, v.preferences.Get) })
 			})
 			v.playerControls(id, position, openQueue)
 		})
@@ -166,12 +166,53 @@ func (v *screen) miniPlayer(router *ui.Router, artwork func(string) *ui.Bitmap, 
 								}
 								return "空空如也~"
 							}).Style(s.FontSize(15), s.LineHeight(1.25), s.SingleLine(true), s.FontWeight(s.Semibold))
-							ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(1.3), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+							v.miniPlayerSubtitle()
 						})
 					})
 				})
 			mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
 			queueButton(36, openQueue)
+		})
+	})
+}
+
+func (v *screen) miniPlayerSubtitle() {
+	style := s.Of(s.FontSize(13), s.LineHeight(1.3), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+	artist := func() string { return v.currentTrack().Artist }
+	fallback := func() { ui.Text(artist).Style(style) }
+	ui.DynamicOn(func() string {
+		if v.preferences.Get().MiniLyrics {
+			return v.player.Get().SongID
+		}
+		return ""
+	}, func(id string) {
+		if id == "" {
+			fallback()
+			return
+		}
+		ui.Errored(func(error, func()) { fallback() }, func() {
+			ui.Loading(fallback, func() {
+				result := ui.NewAsync(func() string { return id }, func(ctx context.Context, id string) ([]lyricLine, error) {
+					ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+					defer cancel()
+					return loadLyrics(ctx, id)
+				})
+				ui.Dynamic(func() {
+					lines := result.Get()
+					if len(lines) == 0 || lines[0].MS < 0 {
+						fallback()
+						return
+					}
+					position := v.lyricPosition(id)
+					current := ui.NewMemo(func() int { return activeLine(lines, position()) })
+					ui.Text(func() string {
+						if idx := current.Get(); idx >= 0 && lines[idx].Text != "" {
+							return lines[idx].Text
+						}
+						return artist()
+					}).Style(style)
+				})
+			})
 		})
 	})
 }
@@ -246,7 +287,7 @@ func artworkTile(bitmap func() *ui.Bitmap, placeholder string, radius float32, f
 	})
 }
 
-func lyricsView(lines []lyricLine, position func() int64) {
+func lyricsView(lines []lyricLine, position func() int64, preferences func() playbackSettings) {
 	if len(lines) == 0 {
 		ui.Text("暂无歌词").Style(s.TextColor(s.Palette.TextMuted))
 		return
@@ -276,11 +317,15 @@ func lyricsView(lines []lyricLine, position func() int64) {
 					return sungSpans(line, position())
 				}).Label(line.Text).Style(lineStyle)
 			}
-			for _, text := range []string{line.Romanization, line.Translation} {
-				if text != "" {
-					ui.Text(text).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(unsungText))
+			ui.Dynamic(func() {
+				prefs := preferences()
+				if prefs.Romanization && line.Romanization != "" {
+					ui.Text(line.Romanization).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(unsungText))
 				}
-			}
+				if prefs.Translation && line.Translation != "" {
+					ui.Text(line.Translation).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(unsungText))
+				}
+			})
 		})
 	}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
 	ui.Effect(func() {

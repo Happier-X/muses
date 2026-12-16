@@ -24,6 +24,7 @@ func main() {
 type screen struct {
 	songs                                   *ui.Signal[*library]
 	player                                  *ui.Signal[state]
+	preferences                             *ui.Signal[playbackSettings]
 	libraryError, playerError, commandError *ui.Signal[string]
 	busy                                    *ui.Signal[bool]
 	requests                                chan command
@@ -53,6 +54,7 @@ func (v *screen) run(ctx context.Context) {
 	defer tick.Stop()
 	cmd := command{path: "/library/songs"}
 	backgroundRefresh := false
+	loadedPreferences := false
 	for {
 		if ctx.Err() != nil {
 			return
@@ -68,6 +70,16 @@ func (v *screen) run(ctx context.Context) {
 		if current.path == "/library/songs" {
 			var data library
 			err := call(request, current.path, nil, &data)
+			var preferences *playbackSettings
+			if err == nil && !loadedPreferences {
+				var prefs playbackSettings
+				preferenceRequest, stop := context.WithTimeout(ctx, 4*time.Second)
+				if call(preferenceRequest, "/settings/playback", nil, &prefs) == nil {
+					preferences = &prefs
+					loadedPreferences = true
+				}
+				stop()
+			}
 			mygo.RunOnMain(func() {
 				if ctx.Err() != nil {
 					return
@@ -75,6 +87,9 @@ func (v *screen) run(ctx context.Context) {
 				v.libraryError.Set(message(err))
 				if err == nil {
 					v.songs.Set(&data)
+				}
+				if preferences != nil && v.preferences.Get().Quality == "" {
+					v.preferences.Set(*preferences)
 				}
 				if !background {
 					v.busy.Set(false)
@@ -120,6 +135,7 @@ func (v *screen) run(ctx context.Context) {
 
 func view() {
 	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignal(state{}), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
+	v.preferences = ui.NewSignal(playbackSettings{Translation: true, Romanization: true})
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
@@ -193,6 +209,10 @@ func (v *screen) libraryShell() {
 				}
 				if route.Match("/mine") {
 					mineScreen(router)
+					return
+				}
+				if route.Match("/settings") {
+					v.settingsScreen(router)
 					return
 				}
 				if route.Match("/explore") {

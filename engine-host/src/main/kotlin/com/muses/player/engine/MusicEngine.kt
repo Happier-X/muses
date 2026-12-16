@@ -12,6 +12,9 @@ import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackResolver
+import com.muses.player.core.lxsdk.PlaybackPreferences
+import com.muses.player.core.lxsdk.lyricLines
+import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.model.playback.toRecentPlayEntry
@@ -44,6 +47,8 @@ class MusicEngine(
     val charts: OnlineChartSession,
     val playlists: OnlinePlaylistSession,
     private val history: RecentPlaysRepository,
+    val playbackPreferences: PlaybackPreferences,
+    private val metadata: OnlineTrackMetadataResolver,
 ) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -121,12 +126,17 @@ class MusicEngine(
     }
 
     suspend fun lyrics(songId: String): JsonObject {
-        val song = songDao.getById(songId) ?: return buildJsonObject { put("text", null as String?) }
-        val lines = storedLyricLines(song.lyrics, song.lyricsFormat)
+        val song = songDao.getById(songId)
+        val stored = storedLyricLines(song?.lyrics, song?.lyricsFormat)
+        val lines = if (stored.isEmpty() && songId.startsWith("online:")) {
+            val track = OnlineTrackSession.find(songId) ?: findPlaybackSong(songId)
+            val reference = track?.path?.let { OnlineTrackRef.parse(it) }
+            reference?.let { metadata.lyricLines(it) }.orEmpty()
+        } else stored
         return buildJsonObject {
-            put("text", song.lyrics)
-            put("format", song.lyricsFormat)
-            put("source", song.lyricsSource)
+            put("text", song?.lyrics)
+            put("format", song?.lyricsFormat)
+            put("source", song?.lyricsSource)
             put("lines", timedLyricsJson(lines))
         }
     }
@@ -197,12 +207,13 @@ class MusicEngine(
         }
     }
 
-    private suspend fun playbackSong(songId: String): Song =
+    private suspend fun playbackSong(songId: String): Song = findPlaybackSong(songId) ?: error("曲目不存在")
+
+    private suspend fun findPlaybackSong(songId: String): Song? =
         songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
             ?: OnlineTrackSession.find(songId)
             ?: favorites.snapshot().savedOnlineSong(songId)
             ?: history.load().firstOrNull { it.songId == songId }?.onlineSong()
-            ?: error("曲目不存在")
 
     suspend fun favoritesList(): JsonObject {
         val songs = favorites.snapshot().playableSongs
@@ -224,7 +235,9 @@ class MusicEngine(
         val (kind, target) = when (song.sourceType) {
             SourceType.ONLINE -> {
                 val reference = requireNotNull(OnlineTrackRef.parse(song.path)) { "在线曲目地址无效" }
-                "http" to online.resolve(reference).url
+                val preferred = reference.copy(quality = playbackPreferences.preferredQuality())
+                OnlineTrackSession.remember(listOf(song.copy(path = preferred.encode())))
+                "http" to online.resolve(preferred).url
             }
             SourceType.WEBDAV -> {
                 val source = DesktopContainer.database().sourceDao().getById(song.sourceId)

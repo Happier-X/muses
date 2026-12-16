@@ -125,7 +125,9 @@ func TestLyricsFollowProgress(t *testing.T) {
 		lines = append(lines, lyricLine{MS: int64(i * 1000), Text: fmt.Sprintf("歌词 %d", i)})
 	}
 	p := ui.NewSignal[int64](0)
-	tt := ui.NewTester(func() { lyricsView(lines, p.Get) }, 300, 180)
+	tt := ui.NewTester(func() {
+		lyricsView(lines, p.Get, func() playbackSettings { return playbackSettings{Translation: true, Romanization: true} })
+	}, 300, 180)
 	defer tt.Close()
 	for _, i := range []int{0, 78, 3} {
 		p.Set(int64(i * 1000))

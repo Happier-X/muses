@@ -78,6 +78,7 @@ dependencies {
     if (providers.gradleProperty("musesMyGo").orNull == "true") {
         debugImplementation("androidx.webkit:webkit:1.14.0")
         debugImplementation("com.google.android.material:material:1.13.0")
+        debugImplementation(libs.kotlinx.serialization.json)
     }
     // 模块依赖：app 聚合全部 core/feature
     implementation(project(":core:common"))

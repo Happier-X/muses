@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -115,6 +116,12 @@ class RpcServer(
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
+        }
+        route("/settings/playback") { ex, body ->
+            if (ex.requestMethod == "POST") {
+                val key = body.stringOrNull("key") ?: return@route error("缺少播放设置项")
+                engine.playbackPreferences.update(key, body["value"] as? JsonPrimitive, android = false)
+            } else engine.playbackPreferences.snapshot(android = false)
         }
         route("/sources/webdav-settings") { _, body ->
             webDav.settings(body.stringOrNull("id").orEmpty())
