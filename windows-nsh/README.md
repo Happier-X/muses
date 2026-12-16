@@ -1,5 +1,7 @@
 # windows-nsh
 
+此目录记录旧版 Windows 界面。当前正式安装包使用 [MyGo 客户端](../mygo-client/README.md)。
+
 Windows 桌面端的新前端：**NSH（Native Shell）** 应用，TSX 写界面，Win32/Direct2D 原生渲染。
 
 界面通过本机回环 HTTP 读取曲库、设置和歌词。播放指令由服务转交 Rust 进程，由它管理队列、解码和音频输出。
@@ -34,18 +36,6 @@ pwsh -File scripts/package-engine.ps1 -Version 0.9.7
 
 产出 `windows-nsh/engine/MusesEngine/`（启动器、曲库服务、精简 JRE 和 Rust 播放进程），
 它就是要随 NSH 应用一起发出去的那份引擎。
-
-## 生成 Windows 安装包
-
-准备 NSH 0.7.2、Rust 工具链、JDK 21 和 Inno Setup 6。在仓库根目录执行：
-
-```powershell
-pwsh -File scripts/package-windows.ps1 -Version 0.9.8
-```
-
-安装包输出到 `windows-nsh/.nsh/release/0.9.8/Muses-v0.9.8-setup.exe`。从旧 Windows 版升级时，退出旧版后手动运行此安装包，按系统提示卸载旧 MSI，再继续安装。
-
-正式发版前，可以在 GitHub Actions 手动运行 `Release`，选择 `main` 并输入版本号（例如 `0.9.9`）。流程会生成 Windows 安装包和两个签名 APK 供下载验收。验收通过后，对同一提交推送对应的 `v` 标签，触发正式发布。
 
 ## 现在的样子
 

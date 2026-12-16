@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	mygo.App.SetName("Muses MyGo")
+	mygo.App.SetName("Muses")
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{Title: "Muses · 曲库", Width: 760, Height: 680, MinWidth: 340, MinHeight: 400, Content: ui.View(view)})
 	})
@@ -53,8 +53,12 @@ func (v *screen) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		request, cancel := context.WithTimeout(ctx, 15*time.Second)
 		current := cmd
+		timeout := 15 * time.Second
+		if current.path == "/library/songs" {
+			timeout = 35 * time.Second
+		}
+		request, cancel := context.WithTimeout(ctx, timeout)
 		if current.path == "/library/songs" {
 			var data library
 			err := call(request, current.path, nil, &data)

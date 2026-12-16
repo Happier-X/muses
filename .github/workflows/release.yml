@@ -124,22 +124,15 @@ jobs:
           distribution: temurin
           cache: gradle
 
-      - name: Set up NSH and Inno Setup
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: mygo-client/go.mod
+          cache-dependency-path: mygo-client/go.sum
+
+      - name: Set up Inno Setup
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'nsh-windows-x86_64.zip'
-          $nshDirectory = Join-Path $env:RUNNER_TEMP 'nsh'
-          $download = 'https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-windows-x86_64.zip'
-          Invoke-WebRequest -Uri $download -OutFile $archive
-          $expectedHash = 'f22684757c75e744a3ede334ee0f3c395970f81e975349f33295d61734b7d640'
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHash) {
-            throw 'NSH 下载文件校验失败'
-          }
-          Expand-Archive -LiteralPath $archive -DestinationPath $nshDirectory
-          $nsh = Get-ChildItem -LiteralPath $nshDirectory -Filter nsh.exe -Recurse -File |
-            Select-Object -First 1
-          if (-not $nsh) { throw 'NSH 压缩包中缺少 nsh.exe' }
-          $nsh.DirectoryName >> $env:GITHUB_PATH
           choco install innosetup --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -153,8 +146,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: muses-windows
-          path: windows-nsh/.nsh/release/**/Muses-v*-setup.exe
-          include-hidden-files: true
+          path: mygo-client/build/release/**/Muses-v*-setup.exe
           if-no-files-found: error
 
   # 汇总发版：两端构建都成功后创建同一个 Release。

@@ -42,23 +42,32 @@ func media(ctx context.Context, path, id string, out any) error {
 }
 
 func call(ctx context.Context, path string, body any, out any) error {
+	if path == "/library/songs" {
+		if err := ensureEngine(ctx); err != nil {
+			return err
+		}
+	}
+	e, err := readEndpoint()
+	if err != nil {
+		return err
+	}
+	return e.request(ctx, local, path, body, out)
+}
+
+func readEndpoint() (endpoint, error) {
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		var err error
 		base, err = os.UserHomeDir()
 		if err != nil {
-			return err
+			return endpoint{}, err
 		}
 	}
 	data, err := os.ReadFile(filepath.Join(base, "Muses", "engine.json"))
 	if err != nil {
-		return errors.New("无法读取握手文件，请先启动 Muses 引擎")
+		return endpoint{}, errors.New("无法读取 Muses 引擎握手文件")
 	}
-	e, err := handshake(data)
-	if err != nil {
-		return err
-	}
-	return e.request(ctx, local, path, body, out)
+	return handshake(data)
 }
 
 func (e endpoint) request(ctx context.Context, c *http.Client, path string, body, out any) error {

@@ -2,11 +2,25 @@
 
 首批迁移曲库列表、曲名 / 歌手 / 专辑搜索、选曲播放、上一首、暂停或继续、下一首和播放进度。两端都由 `main.go` 中的 MyGo 原生控件绘制，共用 `model.go`。锁定 [MyGo v1.0.0-beta.8](https://github.com/egoist/mygo/tree/v1.0.0-beta.8)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
 
-先用原应用授权和导入歌曲。客户端在启动和点击“刷新”时读取已入库歌曲，刷新不会扫描磁盘。首版用虚拟列表展示全量快照，在本地筛选，避免旧引擎直接读取未解码的查询参数。搜索不改变播放队列，点播放按全库顺序建队。大曲库的传输和搜索成本随歌曲数增加。播放状态每秒读取，单次请求超时 15 秒。
+客户端在启动和点击“刷新”时读取已入库歌曲。搜索在本地筛选列表，点播放按全库顺序建队。大曲库的传输和搜索成本随歌曲数增加。播放状态每秒读取，普通请求超时 15 秒，曲库加载为引擎冷启动预留 35 秒。导入和扫描入口尚未迁移。
 
 ## Windows
 
-已有服务运行时跳过第一组命令。否则先配置 JDK 21 和 Rust 工具链，在单独终端启动仓库已有的无界面服务。
+正式安装包自带曲库服务、精简 JRE 和 Rust 播放进程。打开 Muses 时连接已有服务，或从安装目录启动服务。应用退出时，Windows 回收本次启动的服务及其音频子进程。从旧 MSI 版升级时，先退出旧版，再运行安装包并按提示迁移。
+
+### 打包和发布预检
+
+安装 Go 1.27.3、JDK 21、Rust 和 Inno Setup 6，在仓库根目录执行以下命令。
+
+```powershell
+pwsh -File scripts/package-windows.ps1 -Version 0.9.9
+```
+
+安装包在 `mygo-client/build/release/0.9.9/Muses-v0.9.9-setup.exe`。也可以在 GitHub Actions 手动运行 `Release`，选择 `main` 并输入 `0.9.9`，下载 Windows 安装包和两个签名 APK。装机验收通过后，对同一提交推送 `v0.9.9` 标签以正式发布。
+
+### 从源码开发
+
+已有服务运行时直接启动 Go 客户端。否则先配置 JDK 21 和 Rust 工具链，在单独终端启动无界面服务。
 
 ```powershell
 cargo build --release --locked --manifest-path windows-nsh/audio-engine/Cargo.toml
@@ -23,7 +37,7 @@ go run .
 
 `rpc_windows.go` 每次请求都读取 `%LOCALAPPDATA%\Muses\engine.json`，仅访问回环地址，携带握手中的 Bearer 令牌。兼容开发模式 47821 空令牌。曲库使用 GET /library/songs，状态使用 GET /player/state，播放使用 POST /player/play 和 songId，其他控制发送空对象。服务重启后点刷新。若能看到曲库但不能播放，请检查 Rust 可执行文件和服务日志。
 
-回退时关闭 MyGo 窗口，照旧运行 `nsh run windows-nsh`。客户端不会启动或结束服务。若自行启动了服务且不再使用，可在对应终端按 Ctrl+C。
+自行启动的开发服务可在对应终端按 Ctrl+C 结束。
 
 ## Android
 
