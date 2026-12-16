@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -85,11 +86,22 @@ class RpcServer(private val engine: MusicEngine) {
             player("play", engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId")))
         }
         route("/player/toggle") { _, _ -> player("toggle") }
+        route("/player/queue-play") { _, body ->
+            val songId = body.stringOrNull("songId") ?: return@route error("缺少曲目")
+            val index = body["index"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 } ?: return@route error("无效的队列位置")
+            player("playAt", buildJsonObject {
+                put("id", songId)
+                put("index", index)
+            })
+        }
         route("/player/next") { _, _ -> player("next") }
         route("/player/previous") { _, _ -> player("previous") }
         route("/player/seek") { _, body ->
             val position = body["positionMs"]?.jsonPrimitive?.longOrNull ?: return@route error("缺少播放位置")
-            player("seek", buildJsonObject { put("milliseconds", position.coerceAtLeast(0)) })
+            player("seek", buildJsonObject {
+                put("milliseconds", position.coerceAtLeast(0))
+                body.stringOrNull("songId")?.let { put("id", it) }
+            })
         }
         route("/player/volume") { _, body ->
             val value = body.stringOrNull("value")?.toIntOrNull() ?: return@route error("缺少音量")

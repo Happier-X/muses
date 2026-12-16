@@ -17,10 +17,11 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Command {
     Play { id: String, queue: Vec<String> },
+    PlayAt { id: String, index: usize },
     Toggle,
     Previous,
     Next,
-    Seek { milliseconds: u64 },
+    Seek { milliseconds: u64, id: Option<String> },
     Volume { value: u8 },
     State,
 }
@@ -113,6 +114,12 @@ impl Player {
                 self.queue = queue;
                 self.load(index)?;
             }
+            Command::PlayAt { id, index } => {
+                if self.queue.get(index) != Some(&id) {
+                    return Err("播放队列已变化，请重新选择".into());
+                }
+                self.load(index)?;
+            }
             Command::Toggle => {
                 if let Some(sink) = self.sink.as_ref().filter(|sink| !sink.empty()) {
                     if sink.is_paused() {
@@ -134,10 +141,19 @@ impl Player {
                     self.load(index + 1)?;
                 }
             }
-            Command::Seek { milliseconds } => {
-                if let Some(sink) = &self.sink {
-                    sink.try_seek(Duration::from_millis(milliseconds))?;
+            Command::Seek { milliseconds, id } => {
+                if id.as_ref().is_some_and(|id| {
+                    self.index.and_then(|index| self.queue.get(index)) != Some(id)
+                }) {
+                    return Err("歌曲已切换，请重新调整进度".into());
                 }
+                let sink = self.sink.as_ref().ok_or("当前歌曲尚未就绪")?;
+                let target = if self.duration_ms > 0 {
+                    milliseconds.min(self.duration_ms)
+                } else {
+                    milliseconds
+                };
+                sink.try_seek(Duration::from_millis(target))?;
             }
             Command::Volume { value } => {
                 self.volume = value.min(100);
@@ -168,6 +184,7 @@ impl Player {
             "status": "",
             "playbackError": self.error,
             "queue": self.queue,
+            "queueIndex": self.index,
         })
     }
 }

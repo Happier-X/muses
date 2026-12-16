@@ -154,10 +154,12 @@ func (v *screen) libraryShell() {
 		router.Transition = ui.PageMatch
 		artwork := v.playingArtwork()
 		selected := ui.NewSignal(collectionSelection{})
+		queueOpen := ui.NewSignal(false)
+		openQueue := func() { queueOpen.Set(true) }
 		router.View(func(route *ui.Route) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
 				if route.Match("/player") {
-					v.detail(router, artwork)
+					v.detail(router, artwork, openQueue)
 					return
 				}
 				if route.Match("/albums") {
@@ -212,41 +214,11 @@ func (v *screen) libraryShell() {
 		})
 		ui.DynamicOn(func() bool { return router.Path() != "/player" }, func(visible bool) {
 			if visible {
-				v.miniPlayer(router, artwork)
+				v.miniPlayer(router, artwork, openQueue)
 			}
 		})
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))
-	})
-}
-
-func (v *screen) playerControls() {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-		ui.ProgressBar(func() float64 {
-			p := v.player.Get()
-			if p.DurationMs <= 0 {
-				return 0
-			}
-			return min(1, max(0, float64(p.PositionMs)/float64(p.DurationMs)))
-		}).Style(s.Width(s.Fill), s.Height(4), s.Radius(2), s.Background(s.RGBA(255, 255, 255, 0.22)), s.TextColor(s.Hex("#ffffff")))
-		ui.Text(func() string {
-			p := v.player.Get()
-			if v.playerError.Get() != "" {
-				return "播放状态不可用"
-			}
-			if p.SongID == "" {
-				return "—"
-			}
-			status := "已暂停"
-			if p.IsPlaying {
-				status = "播放中"
-			}
-			return status + "   " + clock(p.PositionMs) + " / " + clock(p.DurationMs)
-		}).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(24), s.Justify(s.Center)).Children(func() {
-			mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon }, 48, 28, v.busy.Get, func() { v.send(control("previous")) })
-			mediaButton(v.playPauseLabel, v.playPauseIcon, 48, 28, v.busy.Get, func() { v.send(control("toggle")) })
-			mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon }, 48, 28, v.busy.Get, func() { v.send(control("next")) })
-		})
+		v.queueSheet(queueOpen)
 	})
 }
 
@@ -265,6 +237,10 @@ func (v *screen) playPauseIcon() *ui.SVG {
 }
 
 func (v *screen) songRow(track song, action command) {
+	v.songRowWithHighlight(track, action, func() bool { return v.player.Get().SongID == track.ID })
+}
+
+func (v *screen) songRowWithHighlight(track song, action command, current func() bool) {
 	ui.Button("").Label(track.label()).Disabled(v.busy.Get).OnClick(func() { v.send(action) }).
 		Style(flatControl(), s.Width(s.Fill), s.Height(64), s.Padding(10, 12), s.Radius(8)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
@@ -275,7 +251,7 @@ func (v *screen) songRow(track song, action command) {
 				coverTile(coverID, 44, 8, "♪")
 				colorFor := func(color s.Color) func() s.Color {
 					return func() s.Color {
-						if v.player.Get().SongID == track.ID {
+						if current() {
 							return s.Palette.Accent
 						}
 						return color

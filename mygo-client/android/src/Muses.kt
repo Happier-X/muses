@@ -156,6 +156,19 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         check(player.currentSongId.value == id) { "正在连接播放服务，请重试" }
                     }
                     "/player/toggle" -> player.playPause()
+                    "/player/queue-play" -> {
+                        val index = args.getInt("index")
+                        require(player.queueSongIds.value.getOrNull(index) == args.getString("songId")) {
+                            "播放队列已变化，请重新选择"
+                        }
+                        player.playAtIndex(index)
+                    }
+                    "/player/seek" -> {
+                        require(player.currentSongId.value == args.getString("songId")) { "歌曲已切换，请重新调整进度" }
+                        val duration = player.duration.value
+                        require(duration > 0) { "当前歌曲尚未就绪" }
+                        player.seekTo(args.getLong("positionMs").coerceIn(0, duration))
+                    }
                     "/player/previous" -> player.skipToPrevious()
                     "/player/next" -> player.skipToNext()
                     "/player/state" -> Unit
@@ -168,6 +181,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         .put("album", meta?.album)
                 }
                 reply.success(JSONObject().put("songId", id).put("song", track)
+                    .put("queue", JSONArray(player.queueSongIds.value))
                     .put("isPlaying", player.isPlaying.value)
                     .put("positionMs", player.currentPosition()).put("durationMs", player.duration.value)
                     .put("playbackError", player.playbackError.value))

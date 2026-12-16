@@ -17,6 +17,8 @@ type library struct{ Songs []song }
 type state struct {
 	SongID                 string
 	Song                   *song
+	Queue                  []string
+	QueueIndex             *int
 	IsPlaying              bool
 	PositionMs, DurationMs int64
 	PlaybackError          string

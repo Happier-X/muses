@@ -33,7 +33,7 @@ func loadPart[T any](id string, fetch func(context.Context, string) (T, error), 
 	})
 }
 
-func (v *screen) detail(router *ui.Router, artwork func(string) *ui.Bitmap) {
+func (v *screen) detail(router *ui.Router, artwork func(string) *ui.Bitmap, openQueue func()) {
 	playerTheme := ui.DarkTheme()
 	playerTheme.Background = s.Hex("#05070d")
 	playerTheme.Surface = s.Hex("#1a1e2e")
@@ -42,11 +42,11 @@ func (v *screen) detail(router *ui.Router, artwork func(string) *ui.Bitmap) {
 	playerTheme.Text = s.RGBA(255, 255, 255, 0.95)
 	playerTheme.TextMuted = s.RGBA(255, 255, 255, 0.60)
 	ui.Themed(playerTheme).Style(s.Width(s.Fill), s.Height(s.Fill), playerShade).Children(func() {
-		v.detailContent(router, artwork)
+		v.detailContent(router, artwork, openQueue)
 	})
 }
 
-func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitmap) {
+func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitmap, openQueue func()) {
 	lyrics := ui.NewSignal(false)
 	ui.DynamicOn(func() string {
 		if router.Path() != "/player" {
@@ -59,6 +59,7 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitma
 			return
 		}
 		cover := func() *ui.Bitmap { return artwork(id) }
+		position := v.lyricPosition(id)
 		page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8, 24, 16, 24), s.Gap(8))
 		attachPlayerDismiss(page, router)
 		page.Children(func() {
@@ -104,9 +105,9 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitma
 					}))
 				})
 			}, func() {
-				loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, v.lyricPosition(id)) })
+				loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, position) })
 			})
-			v.playerControls()
+			v.playerControls(id, position, openQueue)
 		})
 	})
 }
@@ -147,7 +148,7 @@ func (v *screen) currentTrack() song {
 	return song{ID: p.SongID, Title: p.SongID}
 }
 
-func (v *screen) miniPlayer(router *ui.Router, artwork func(string) *ui.Bitmap) {
+func (v *screen) miniPlayer(router *ui.Router, artwork func(string) *ui.Bitmap, openQueue func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 18), coverMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
 		noTrack := func() bool { return v.player.Get().SongID == "" }
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(2), s.Radius(28), s.Background(s.Palette.Surface), dockShadow).Children(func() {
@@ -169,6 +170,7 @@ func (v *screen) miniPlayer(router *ui.Router, artwork func(string) *ui.Bitmap) 
 					})
 				})
 			mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
+			queueButton(36, openQueue)
 		})
 	})
 }
