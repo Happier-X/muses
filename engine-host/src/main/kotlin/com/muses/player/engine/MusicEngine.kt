@@ -12,9 +12,13 @@ import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackResolver
+import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.model.playback.toRecentPlayEntry
+import com.muses.player.core.search.OnlineSearchSession
+import com.muses.player.core.search.http.SearchHttp
 import com.muses.player.desktop.playback.DesktopWebDavStreamProxy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,7 +35,11 @@ import kotlinx.serialization.json.putJsonObject
 /**
  * 为 MyGo 客户端提供曲库、播放地址和历史记录。
  */
-class MusicEngine(private val online: OnlineTrackResolver) {
+class MusicEngine(
+    private val online: OnlineTrackResolver,
+    val search: OnlineSearchSession,
+    private val searchHttp: SearchHttp,
+) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
     private val history by lazy { RecentPlaysRepository(DesktopContainer.settingsStore) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -121,9 +129,20 @@ class MusicEngine(private val online: OnlineTrackResolver) {
 
     suspend fun cover(songId: String): ByteArray? {
         val cover = songDao.getById(songId)?.coverUri
+            ?: OnlineTrackSession.find(songId)?.coverUri
+            ?: search.find(songId)?.coverUri
             ?: favorites.state.value.savedOnlineSong(songId)?.coverUri
             ?: history.load().firstOrNull { it.songId == songId }?.coverUri
             ?: return null
+        if (cover.startsWith("https://") || cover.startsWith("http://")) {
+            return try {
+                searchHttp.getImage(cover)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
         val file = java.io.File(cover)
         return if (file.isFile) file.readBytes() else null
     }
@@ -158,10 +177,11 @@ class MusicEngine(private val online: OnlineTrackResolver) {
         return entries.filter { it.songId in available || it.onlineSong() != null }.map { it.songId }
     }
 
-    suspend fun playbackQueue(songId: String, albumId: String?, artistId: String?, scope: String?): JsonObject {
+    suspend fun playbackQueue(songId: String, albumId: String?, artistId: String?, scope: String?, pageId: String?): JsonObject {
         val queue = when (scope) {
             "history" -> historyQueue()
             "favorites" -> favorites.snapshot().playableSongs.map { it.id }
+            "search" -> search.queue(pageId.orEmpty(), songId).also(OnlineTrackSession::remember).map { it.id }
             else -> librarySongs(albumId, artistId).map { it.id }
         }
         require(songId in queue) { "歌曲已不在当前列表" }
@@ -175,6 +195,7 @@ class MusicEngine(private val online: OnlineTrackResolver) {
 
     private suspend fun playbackSong(songId: String): Song =
         songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
+            ?: OnlineTrackSession.find(songId)
             ?: favorites.snapshot().savedOnlineSong(songId)
             ?: history.load().firstOrNull { it.songId == songId }?.onlineSong()
             ?: error("曲目不存在")

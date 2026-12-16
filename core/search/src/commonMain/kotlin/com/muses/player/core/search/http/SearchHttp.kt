@@ -60,6 +60,25 @@ class SearchHttp(
         }
     }
 
+    suspend fun getImage(url: String): ByteArray? = client.prepareGet(url) {
+        header(HttpHeaders.UserAgent, desktopUa)
+    }.execute { response ->
+        if (!response.status.isSuccess() || response.contentType()?.contentType != "image") return@execute null
+        val channel = response.bodyAsChannel()
+        try {
+            val bytes = ByteArray(2 * 1024 * 1024 + 1)
+            var size = 0
+            while (size < bytes.size) {
+                val count = channel.readAvailable(bytes, size, bytes.size - size)
+                if (count < 0) return@execute bytes.copyOf(size)
+                size += count
+            }
+            null
+        } finally {
+            channel.cancel(null)
+        }
+    }
+
     /** 桌面 UA：多数平台对移动 UA 返回的字段结构不同，统一桌面口径 */
     private val desktopUa: String = DEFAULT_UA
 

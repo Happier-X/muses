@@ -52,7 +52,6 @@ func libraryHeader(router *ui.Router, category string) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text("曲库").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.Grow(1))
 		ui.Select(selected, []string{"歌曲", "专辑", "艺术家"}).Style(flatControl(), s.Height(40), s.MinWidth(0), s.FontSize(16))
-		ui.Button("我的").Style(flatControl()).OnClick(func() { router.Push("/mine") })
 	})
 	ui.Effect(func() {
 		name := selected.Get()

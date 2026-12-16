@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -108,7 +109,17 @@ class RpcServer(private val engine: MusicEngine) {
         }
         route("/library/playback-queue") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
-            engine.playbackQueue(songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"), body.stringOrNull("scope"))
+            engine.playbackQueue(
+                songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"),
+                body.stringOrNull("scope"), body.stringOrNull("pageId"),
+            )
+        }
+        route("/explore/platforms") { _, _ -> engine.search.platforms() }
+        route("/explore/search") { _, body ->
+            engine.search.search(
+                body.stringOrNull("keyword").orEmpty(), body.stringOrNull("platform").orEmpty(),
+                body["page"]?.jsonPrimitive?.intOrNull ?: 1,
+            )
         }
         route("/library/history") { _, _ -> engine.historyEntries() }
         route("/library/favorites") { _, _ -> engine.favoritesList() }

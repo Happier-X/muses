@@ -9,7 +9,7 @@ import org.koin.core.context.startKoin
  * 引擎进程入口：无界面，只做播放与曲库。
  *
  * 启动顺序：Koin 装配 → 打开曲库 → 起 RPC → 写握手文件 → 阻塞等退出。
- * 握手文件（`%LOCALAPPDATA%\Muses\engine.json`）告诉 NSH 外壳「端口 + token + pid」，
+ * 握手文件（`%LOCALAPPDATA%\Muses\engine.json`）向 MyGo 客户端提供端口、令牌和进程编号，
  * 进程退出时删除；文件不存在就说明引擎没起来。
  */
 object EngineHost {
@@ -25,7 +25,7 @@ fun main() {
     System.setProperty("java.awt.headless", "true")
     val koin = startKoin { modules(engineModules) }.koin
 
-    val engine = MusicEngine(koin.get())
+    val engine = MusicEngine(koin.get(), koin.get(), koin.get())
     val server = RpcServer(engine)
     server.start()
 

@@ -23,6 +23,7 @@ import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
+import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.sources.LibraryRefreshScanner
 import java.io.ByteArrayOutputStream
@@ -54,6 +55,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val albumDao: AlbumDao by inject()
     private val artistDao: ArtistDao by inject()
     private val player: PlaybackPort by inject()
+    private val search: OnlineSearchSession by inject()
     private val history: RecentPlaysRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
     private val songRepository: SongRepository by inject()
@@ -158,7 +160,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val result = withContext(Dispatchers.IO) {
                         val song = dao.getById(id)
                         if (method == "/cover") {
-                            cover(song?.coverUri ?: artwork ?: recentArtwork
+                            cover(song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
                                 ?: favorites.state.value.savedOnlineSong(id)?.coverUri)
                         } else {
                             val raw = song?.lyrics
@@ -194,6 +196,17 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     }
                     historyCovers = covers
                     reply.success(JSONObject().put("entries", rows))
+                    return@launch
+                }
+                if (method == "/explore/platforms") {
+                    reply.success(JSONObject(search.platforms().toString()))
+                    return@launch
+                }
+                if (method == "/explore/search") {
+                    val result = withContext(Dispatchers.IO) {
+                        search.search(args.getString("keyword"), args.optString("platform"), args.optInt("page", 1))
+                    }
+                    reply.success(JSONObject(result.toString()))
                     return@launch
                 }
                 if (method == "/library/favorite") {
@@ -238,6 +251,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             args.optString("scope") == "favorites" -> withContext(Dispatchers.IO) {
                                 favorites.snapshot().playableSongs
                             }
+                            args.optString("scope") == "search" -> search.queue(args.getString("pageId"), id)
+                                .also(OnlineTrackSession::remember)
                             isScoped(args) -> withContext(Dispatchers.IO) { librarySongs(args).map { it.toDomain() } }
                             else -> songs
                         }

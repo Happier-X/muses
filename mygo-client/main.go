@@ -190,6 +190,10 @@ func (v *screen) libraryShell() {
 					mineScreen(router)
 					return
 				}
+				if route.Match("/explore") {
+					v.exploreScreen(router)
+					return
+				}
 				if route.Match("/favorites") {
 					v.favoritesScreen(router)
 					return
@@ -237,6 +241,7 @@ func (v *screen) libraryShell() {
 				v.miniPlayer(router, artwork, openQueue)
 			}
 		})
+		bottomNavigation(router)
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))
 		v.queueSheet(queueOpen)
 	})
