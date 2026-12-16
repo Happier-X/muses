@@ -128,10 +128,23 @@ func (v *screen) content() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(14), s.Gap(10)).Children(func() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
 		router := ui.NewRouter("/")
+		selected := ui.NewSignal(collectionSelection{})
 		router.View(func(route *ui.Route) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
 				if route.Match("/player") {
 					v.detail(router)
+					return
+				}
+				if route.Match("/albums") {
+					browseCollections(router, selected, "/albums", "专辑", "albumId")
+					return
+				}
+				if route.Match("/artists") {
+					browseCollections(router, selected, "/artists", "歌手", "artistId")
+					return
+				}
+				if route.Match("/collection") {
+					v.collectionDetail(router, selected)
 					return
 				}
 				ui.Row().Style(row).Children(func() {
@@ -147,6 +160,10 @@ func (v *screen) content() {
 					}).Style(line)
 					ui.Button("刷新").Disabled(v.busy.Get).OnClick(func() { v.send(command{path: "/library/songs"}) })
 				})
+				ui.Row().Style(row).Children(func() {
+					ui.Button("专辑").OnClick(func() { router.Push("/albums") })
+					ui.Button("歌手").OnClick(func() { router.Push("/artists") })
+				})
 				ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill))
 				ui.Dynamic(func() {
 					if err := v.libraryError.Get(); err != "" {
@@ -154,14 +171,7 @@ func (v *screen) content() {
 					}
 				})
 				ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
-					ui.Row().Style(row, s.Height(60)).Children(func() {
-						ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
-							ui.Text(t.label()).Style(s.SingleLine(true), s.FontWeight(s.Bold))
-							ui.Text(t.Album).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
-						})
-						ui.Text(clock(t.DurationMs))
-						ui.Button("播放").Disabled(v.busy.Get).OnClick(func() { v.send(play(t.ID)) })
-					})
+					v.songRow(t, play(t.ID))
 				}).RowHeight(60).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
 				ui.Row().Style(row).Children(func() {
 					ui.Text(func() string {
@@ -218,5 +228,16 @@ func (v *screen) content() {
 			ui.Button("下一首").Disabled(v.busy.Get).OnClick(func() { v.send(control("next")) })
 		})
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom }))
+	})
+}
+
+func (v *screen) songRow(track song, action command) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Height(60)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
+			ui.Text(track.label()).Style(s.SingleLine(true), s.FontWeight(s.Bold))
+			ui.Text(track.Album).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.Text(clock(track.DurationMs))
+		ui.Button("播放").Disabled(v.busy.Get).OnClick(func() { v.send(action) })
 	})
 }

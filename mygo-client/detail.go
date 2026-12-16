@@ -16,8 +16,8 @@ func loadCover(ctx context.Context, id string) (*ui.Bitmap, error) {
 	return ui.DecodeBitmapScaled(data, 384)
 }
 
-// 每次切歌都创建新的组件作用域，避免异步刷新期间沿用上一首的结果。
-func trackPart[T any](id string, fetch func(context.Context, string) (T, error), show func(T)) {
+// 调用方在可见路由或条目变化时重建作用域，取消旧请求。
+func loadPart[T any](id string, fetch func(context.Context, string) (T, error), show func(T)) {
 	ui.Errored(func(err error, retry func()) { ui.Button("重试").OnClick(retry) }, func() {
 		ui.Loading(func() { ui.Text("加载中…") }, func() {
 			result := ui.NewAsync(func() string { return id }, func(ctx context.Context, id string) (T, error) {
@@ -47,7 +47,7 @@ func (v *screen) detail(router *ui.Router) {
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
 			ui.Box().Style(s.Width(96), s.Height(96), s.Radius(10), s.Background(s.Palette.Surface), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				trackPart(id, loadCover, func(bitmap *ui.Bitmap) {
+				loadPart(id, loadCover, func(bitmap *ui.Bitmap) {
 					if bitmap == nil {
 						ui.Text("无封面")
 						return
@@ -69,7 +69,7 @@ func (v *screen) detail(router *ui.Router) {
 			})
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Justify(s.Center)).Children(func() {
-			trackPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, func() int64 { return v.player.Get().PositionMs }) })
+			loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, func() int64 { return v.player.Get().PositionMs }) })
 		})
 	})
 }

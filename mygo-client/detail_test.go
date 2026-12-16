@@ -60,7 +60,7 @@ func TestTrackChangeDropsLateReply(t *testing.T) {
 	}
 	tt := ui.NewTester(func() {
 		ui.DynamicOn(id.Get, func(key string) {
-			trackPart(key, fetch, func(value string) { ui.Text(value) })
+			loadPart(key, fetch, func(value string) { ui.Text(value) })
 		})
 	}, 320, 420)
 	defer tt.Close()
