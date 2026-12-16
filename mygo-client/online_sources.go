@@ -195,7 +195,7 @@ func lxImportDialog(panel ui.Element, target lxScript, close func(string)) {
 		displayName := ui.NewSignal("")
 		type draft struct{ script, url string }
 		validated := ui.NewSignal(draft{})
-		validation := ui.NewSignal(lxValidation{})
+		validation := ui.NewSignalFunc(lxValidation{}, nil)
 		working := ui.NewSignal(false)
 		status := ui.NewSignal("")
 		run := func(timeout time.Duration, pending string, request func(context.Context) (func(), error)) {

@@ -382,7 +382,10 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 }
 
 func sungSpans(line lyricLine, ms int64, sungText s.Color) []ui.Span {
-	unsungText := sungText.Alpha(.60)
+	return lyricSpans(line, ms, sungText, sungText.Alpha(.60))
+}
+
+func lyricSpans(line lyricLine, ms int64, sungText, unsungText s.Color) []ui.Span {
 	spans := make([]ui.Span, 0, len(line.Syllables))
 	remaining := line.Text
 	for _, word := range line.Syllables {

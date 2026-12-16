@@ -51,7 +51,7 @@ func webDavForm(initial webDavSettings, close func(string)) {
 	server := ui.NewSignal(initial.URL)
 	username := ui.NewSignal(initial.Username)
 	password := ui.NewSignal("")
-	paths := ui.NewSignal(slices.Clone(initial.Paths))
+	paths := ui.NewSignalFunc(slices.Clone(initial.Paths), slices.Equal)
 	listing := ui.NewSignal[*webDavListing](nil)
 	working := ui.NewSignal(false)
 	status := ui.NewSignal("")

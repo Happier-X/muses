@@ -65,7 +65,7 @@ func TestDetailRoundTrip(t *testing.T) {
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(raw))}, nil
 	})}
 	songA := song{ID: id, Title: "春雨", Artist: "歌手", Album: "专辑"}
-	v := screen{player: ui.NewSignal(state{SongID: id, Song: &songA, PositionMs: 1000, DurationMs: 80000}), songs: ui.NewSignal(&library{Songs: []song{songA, {ID: "b", Title: "冬雪"}}}), busy: ui.NewSignal(false), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal("")}
+	v := screen{player: ui.NewSignalFunc(state{SongID: id, Song: &songA, PositionMs: 1000, DurationMs: 80000}, nil), songs: ui.NewSignal(&library{Songs: []song{songA, {ID: "b", Title: "冬雪"}}}), busy: ui.NewSignal(false), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal("")}
 	tt := ui.NewTester(v.content, 320, 540)
 	defer tt.Close()
 	click := func(name string) {

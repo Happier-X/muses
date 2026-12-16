@@ -25,6 +25,9 @@ type screen struct {
 	songs                                   *ui.Signal[*library]
 	player                                  *ui.Signal[state]
 	preferences                             *ui.Signal[playbackSettings]
+	settingsBusy                            *ui.Signal[bool]
+	settingsError                           *ui.Signal[string]
+	viewContext                             context.Context
 	libraryError, playerError, commandError *ui.Signal[string]
 	busy                                    *ui.Signal[bool]
 	requests                                chan command
@@ -134,10 +137,13 @@ func (v *screen) run(ctx context.Context) {
 }
 
 func view() {
-	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignal(state{}), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
-	v.preferences = ui.NewSignal(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true})
+	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignalFunc(state{}, nil), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
+	v.preferences = ui.NewSignalFunc(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true}, nil)
+	v.settingsBusy = ui.NewSignal(false)
+	v.settingsError = ui.NewSignal("")
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
+	v.viewContext = ctx
 	ui.OnCleanup(cancel)
 	go v.run(ctx)
 	v.content()
@@ -171,6 +177,7 @@ func (v *screen) libraryShell() {
 		router.Animation = &playerMotion
 		router.Transition = ui.PageMatch
 		artwork := v.playingArtwork()
+		v.desktopLyrics(artwork)
 		selected := ui.NewSignal(collectionSelection{})
 		selectedSet := ui.NewSignal(exploreCollection{})
 		queueOpen := ui.NewSignal(false)

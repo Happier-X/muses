@@ -11,6 +11,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
@@ -24,6 +25,10 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
         val romanization = settings.lyricRomanizationEnabled.first()
         val audioFocus = android && settings.audioFocusEnabled.first()
         val notificationLyrics = android && settings.notificationLyricsEnabled.first()
+        val desktopLyrics = !android && settings.desktopLyricsEnabled.first()
+        val desktopLocked = !android && settings.desktopLyricsLocked.first()
+        val desktopSize = if (android) 22L else settings.desktopLyricsFontSize.first()
+        val desktopColor = if (android) 0L else settings.desktopLyricsColor.first()
         return buildJsonObject {
             put("quality", quality)
             put("miniLyrics", miniLyrics)
@@ -33,6 +38,10 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
             put("android", android)
             put("audioFocus", audioFocus)
             put("notificationLyrics", notificationLyrics)
+            put("desktopLyrics", desktopLyrics)
+            put("desktopLocked", desktopLocked)
+            put("desktopFontSize", desktopSize)
+            put("desktopColor", desktopColor)
             putJsonArray("qualities") {
                 for (item in LxQuality.ordered()) add(buildJsonObject {
                     put("key", item.key)
@@ -59,6 +68,19 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
             "notificationLyrics" -> {
                 require(android) { "此平台不支持通知栏歌词设置" }
                 settings.setNotificationLyricsEnabled(enabled())
+            }
+            "desktopLyrics", "desktopLocked", "desktopFontSize", "desktopColor" -> {
+                require(!android) { "请在 Windows 客户端配置桌面歌词" }
+                when (key) {
+                    "desktopLyrics" -> settings.setDesktopLyricsEnabled(enabled())
+                    "desktopLocked" -> settings.setDesktopLyricsLocked(enabled())
+                    "desktopFontSize" -> settings.setDesktopLyricsFontSize(
+                        requireNotNull(value?.longOrNull) { "无效的歌词字号" },
+                    )
+                    "desktopColor" -> settings.setDesktopLyricsColor(
+                        requireNotNull(value?.longOrNull?.takeIf { it in 0L..0xFFFFFFFFL }) { "无效的歌词颜色" },
+                    )
+                }
             }
             else -> error("未知的播放设置")
         }

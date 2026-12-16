@@ -17,6 +17,34 @@ type playbackSettings struct {
 	MiniLyrics, Translation, Romanization   bool
 	Android, AudioFocus, NotificationLyrics bool
 	CoverContentColor                       bool
+	DesktopLyrics, DesktopLocked            bool
+	DesktopFontSize                         int
+	DesktopColor                            uint32
+}
+
+func (v *screen) savePlaybackSetting(key string, value any) {
+	if v.settingsBusy.Get() || v.viewContext.Err() != nil {
+		return
+	}
+	v.settingsBusy.Set(true)
+	v.settingsError.Set("")
+	go func() {
+		request, cancel := context.WithTimeout(v.viewContext, 12*time.Second)
+		defer cancel()
+		var result playbackSettings
+		err := call(request, "/settings/playback", map[string]any{"key": key, "value": value}, &result)
+		mygo.RunOnMain(func() {
+			if v.viewContext.Err() != nil {
+				return
+			}
+			v.settingsBusy.Set(false)
+			if err != nil {
+				v.settingsError.Set(err.Error())
+				return
+			}
+			v.preferences.Set(result)
+		})
+	}()
 }
 
 func (v *screen) settingsScreen(router *ui.Router) {
@@ -37,36 +65,14 @@ func (v *screen) settingsScreen(router *ui.Router) {
 }
 
 func (v *screen) playbackSettingsForm(initial playbackSettings) {
-	ctx, cancel := context.WithCancel(context.Background())
-	ui.OnCleanup(cancel)
-	ui.Effect(func() { v.preferences.Set(initial) })
-	saving := ui.NewSignal(false)
-	status := ui.NewSignal("")
-	qualityDialog := ui.NewSignal[*struct{}](nil)
-	save := func(key string, value any) {
-		if saving.Get() {
-			return
+	ui.Current().Post(func() {
+		if v.viewContext.Err() == nil && v.preferences.Peek().Quality == "" {
+			v.preferences.Set(initial)
 		}
-		saving.Set(true)
-		status.Set("")
-		go func() {
-			request, cancel := context.WithTimeout(ctx, 12*time.Second)
-			defer cancel()
-			var result playbackSettings
-			err := call(request, "/settings/playback", map[string]any{"key": key, "value": value}, &result)
-			mygo.RunOnMain(func() {
-				if ctx.Err() != nil {
-					return
-				}
-				saving.Set(false)
-				if err != nil {
-					status.Set(err.Error())
-					return
-				}
-				v.preferences.Set(result)
-			})
-		}()
-	}
+	})
+	saving := v.settingsBusy
+	qualityDialog := ui.NewSignal[*struct{}](nil)
+	save := v.savePlaybackSetting
 	qualityLabel := func() string {
 		prefs := v.preferences.Get()
 		for _, quality := range prefs.Qualities {
@@ -110,6 +116,13 @@ func (v *screen) playbackSettingsForm(initial playbackSettings) {
 			switchRow("播放控件歌词", "miniLyrics", func(p playbackSettings) bool { return p.MiniLyrics })
 			if initial.Android {
 				switchRow("通知栏歌词", "notificationLyrics", func(p playbackSettings) bool { return p.NotificationLyrics })
+			} else {
+				switchRow("桌面悬浮歌词", "desktopLyrics", func(p playbackSettings) bool { return p.DesktopLyrics })
+				ui.DynamicOn(func() bool { return v.preferences.Get().DesktopLyrics }, func(visible bool) {
+					if visible {
+						switchRow("锁定桌面歌词", "desktopLocked", func(p playbackSettings) bool { return p.DesktopLocked })
+					}
+				})
 			}
 			switchRow("显示歌词翻译", "translation", func(p playbackSettings) bool { return p.Translation })
 			switchRow("显示歌词音译", "romanization", func(p playbackSettings) bool { return p.Romanization })
@@ -118,7 +131,7 @@ func (v *screen) playbackSettingsForm(initial playbackSettings) {
 		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
 			switchRow("封面强调色", "coverContentColor", func(p playbackSettings) bool { return p.CoverContentColor })
 		})
-		ui.Dynamic(func() { chartMessage(status.Get()) })
+		ui.Dynamic(func() { chartMessage(v.settingsError.Get()) })
 	})
 	ui.DialogFor(qualityDialog, func(_ *struct{}, panel ui.Element) {
 		panel.Label("在线播放音质").Children(func() {
