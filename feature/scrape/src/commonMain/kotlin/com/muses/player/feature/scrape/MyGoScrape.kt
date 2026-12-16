@@ -5,7 +5,10 @@ import com.muses.player.core.model.SourceType
 import com.muses.player.core.scrape.cover.CoverMatcher
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
 import com.muses.player.core.scrape.text.TextMetaMatcher
+import com.muses.player.core.scrape.http.ScrapeHttp
+import com.muses.player.core.scrape.writeback.CoverBytesFetcher
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
+import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +34,7 @@ class MyGoScrape(
     coverMatcher: CoverMatcher,
     private val orchestrator: WritebackOrchestrator,
     private val songs: SongRepository,
+    private val coverFetcher: CoverBytesFetcher,
 ) {
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -38,16 +42,21 @@ class MyGoScrape(
     private val actions = Mutex()
     private var previewRevision = Random.nextLong(1L shl 51)
     private var lastPreview: ScrapePageState.Preview? = null
-    private val writeableFields = setOf("title", "artist", "album", "lyrics")
+    private data class ReviewedCover(val bytes: ByteArray, val token: Long)
+
+    private val reviewedCovers = linkedMapOf<String, ReviewedCover>()
+    private val writeableFields = setOf("title", "artist", "album", "lyrics", "cover")
 
     suspend fun request(body: JsonObject): JsonObject {
         val action = body["action"]?.jsonPrimitive?.contentOrNull
         val id = body["id"]?.jsonPrimitive?.contentOrNull
         val revision = body["revision"]?.jsonPrimitive?.longOrNull
+        if (action == "reviewCover") return reviewCover(requireNotNull(id), revision)
         val fields = body["fields"]?.jsonObject?.mapValues { (_, values) ->
             values.jsonArray.map { it.jsonPrimitive.content }.toSet()
         }.orEmpty()
-        return request(action, id, revision, fields)
+        val covers = body["coverTokens"]?.jsonObject?.mapValues { (_, token) -> token.jsonPrimitive.longOrNull }.orEmpty()
+        return request(action, id, revision, fields, covers)
     }
 
     private suspend fun request(
@@ -55,6 +64,7 @@ class MyGoScrape(
         id: String?,
         revision: Long?,
         fields: Map<String, Set<String>>,
+        coverTokens: Map<String, Long?>,
     ): JsonObject = withContext(dispatcher) {
         viewModel.initialLoad.join()
         actions.withLock {
@@ -107,12 +117,19 @@ class MyGoScrape(
                                 "artist" -> song.artist == item.currentArtist
                                 "album" -> song.album == item.currentAlbum
                                 "lyrics" -> song.lyrics == item.currentLyrics
+                                "cover" -> song.coverUri == item.currentCoverUri
                                 else -> false
                             }
                         }
                     }) { "曲库中的歌曲信息已变化，请返回队列重新匹配" }
+                    val covers = fields.filterValues { "cover" in it }.keys.associateWith { songId ->
+                        val cover = reviewedCovers[songId]
+                        val title = current[songId]?.title ?: "曲目"
+                        check(cover != null && cover.token == coverTokens[songId]) { "「$title」的封面预览已失效，请重新查看并确认" }
+                        cover.bytes
+                    }
                     viewModel.setWritebackSelection(fields)
-                    viewModel.confirmWriteback()
+                    viewModel.confirmWriteback(covers)
                 }
                 "stopWriteback" -> viewModel.cancelWriteback()
                 "undo" -> {
@@ -132,12 +149,48 @@ class MyGoScrape(
         }
     }
 
-    suspend fun request(): JsonObject = request(null, null, null, emptyMap())
+    suspend fun request(): JsonObject = request(null, null, null, emptyMap(), emptyMap())
+
+    private suspend fun reviewCover(id: String, revision: Long?): JsonObject = withContext(dispatcher) {
+        val (url, cached) = actions.withLock {
+            val item = coverCandidate(id, revision)
+            requireNotNull(item.coverUrl) to reviewedCovers[id]
+        }
+        val reviewed = cached ?: run {
+            val bytes = requireNotNull(coverFetcher.fetch(url)?.takeIf { it.isNotEmpty() && it.size <= ScrapeHttp.MAX_COVER_BYTES }) {
+                "候选封面无法读取，请稍后重试"
+            }
+            ReviewedCover(bytes, Random.nextLong(1, 1L shl 51))
+        }
+        val accepted = actions.withLock {
+            coverCandidate(id, revision)
+            val current = reviewedCovers.remove(id) ?: reviewed
+            while (reviewedCovers.isNotEmpty() && reviewedCovers.values.sumOf { it.bytes.size } + current.bytes.size > 2 * ScrapeHttp.MAX_COVER_BYTES) {
+                reviewedCovers.remove(reviewedCovers.keys.first())
+            }
+            reviewedCovers[id] = current
+            current
+        }
+        buildJsonObject {
+            put("image", Base64.Default.encode(accepted.bytes))
+            put("token", accepted.token)
+        }
+    }
+
+    private fun coverCandidate(id: String, revision: Long?): PreviewCandidate {
+        val preview = viewModel.pageState.value as? ScrapePageState.Preview ?: error("匹配预览已变更，请重新查看")
+        check(revision == revisionOf(preview)) { "匹配预览已变更，请重新查看" }
+        val item = preview.items.firstOrNull { it.songId == id && "cover" in it.availableFields() }
+            ?: error("没有可替换的封面候选")
+        check(item.coverUrl?.let { it.startsWith("https://") || it.startsWith("http://") } == true) { "候选封面地址不可用" }
+        return item
+    }
 
     private fun revisionOf(preview: ScrapePageState.Preview): Long {
         if (lastPreview !== preview) {
             lastPreview = preview
             previewRevision++
+            reviewedCovers.clear()
         }
         return previewRevision
     }
@@ -148,6 +201,10 @@ class MyGoScrape(
 
     private suspend fun snapshot(): JsonObject {
         val state = viewModel.pageState.value
+        if (state !is ScrapePageState.Preview) {
+            lastPreview = null
+            reviewedCovers.clear()
+        }
         val ids = if (state == ScrapePageState.Queue) store.load().map { it.songId } else emptyList()
         val tracks = if (ids.isEmpty()) emptyMap() else songs.getSongs(ids)
         val titles = viewModel.queueTitles.value
@@ -197,6 +254,7 @@ class MyGoScrape(
                             put("matchedAlbum", item.matchedAlbum)
                             put("hasLyrics", !item.matchedLyrics.isNullOrBlank())
                             put("hasCover", !item.coverUrl.isNullOrBlank())
+                            put("hasCurrentCover", !item.currentCoverUri.isNullOrBlank())
                             putJsonArray("fields") {
                                 for (field in item.availableFields().intersect(writeableFields)) add(field)
                             }
@@ -224,6 +282,7 @@ class MyGoScrape(
                             put("status", item.status.wire)
                             put("error", item.error ?: item.fileResult.message)
                             put("libraryUpdated", item.libraryUpdated)
+                            put("coverSkipped", item.coverSkipped)
                         })
                     }
                 }

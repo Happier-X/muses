@@ -284,7 +284,9 @@ class ScrapeViewModel(
         if (_pageState.value !is ScrapePageState.Writing) return
         writebackJob?.cancel()
     }
-    fun confirmWriteback() {
+    fun confirmWriteback() = confirmWriteback(emptyMap())
+
+    fun confirmWriteback(reviewedCovers: Map<String, ByteArray>) {
         val state = _pageState.value as? ScrapePageState.Preview ?: return
         val selected = state.items.map { it.copy(checkedFields = it.checkedFields.intersect(it.availableFields())) }
             .filter { it.checkedFields.isNotEmpty() }
@@ -311,6 +313,7 @@ class ScrapeViewModel(
                 val applied = writebackOrchestrator.applyScrapeChanges(
                     candidates = songs.values.map { ScrapeCandidate(it.id, it) },
                     checkedIds = changes.keys, changesMap = changes,
+                    reviewedCovers = reviewedCovers,
                 )
                 lastJournalId = applied.journalId
                 val successful = applied.results.filter { it.status == WritebackStatus.SUCCESS }.map { it.songId }.toSet()

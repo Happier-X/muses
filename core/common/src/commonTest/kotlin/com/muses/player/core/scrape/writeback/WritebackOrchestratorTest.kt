@@ -13,6 +13,7 @@ import com.muses.player.core.model.scrape.WritebackStatus
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
@@ -278,6 +279,30 @@ class WritebackOrchestratorTest {
             mapOf(withCover.id to ScrapeChanges(coverUri = "")))
         assertEquals(WritebackStatus.SUCCESS, cleared.results.single().status)
         assertEquals(false, cleared.results.single().coverSkipped)
+    }
+
+    @Test
+    fun `封面写回使用审核时的字节而不重新下载`() = runTest {
+        val original = song("cover")
+        val reviewedCover = byteArrayOf(1, 2, 3)
+        val repo = InMemorySongRepository(listOf(original))
+        var downloads = 0
+        val writer = AudioTagFileWriter { _, _, cover ->
+            assertContentEquals(reviewedCover, cover)
+            FileWriteResult(true)
+        }
+        val orch = WritebackOrchestrator(repo, newJournalStore(), writer, coverBytesFetcher = CoverBytesFetcher {
+            downloads++
+            byteArrayOf(9)
+        })
+        val result = orch.applyScrapeChanges(
+            candidates(original), setOf(original.id),
+            mapOf(original.id to ScrapeChanges(coverRemoteUrl = "https://covers/candidate.png")),
+            reviewedCovers = mapOf(original.id to reviewedCover),
+        )
+        assertEquals(0, downloads)
+        assertEquals(WritebackStatus.SUCCESS, result.results.single().status)
+        assertEquals(false, result.results.single().coverSkipped)
     }
 
     @Test

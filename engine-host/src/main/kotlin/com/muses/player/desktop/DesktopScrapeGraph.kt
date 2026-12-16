@@ -211,13 +211,15 @@ internal object DesktopScrapeGraph {
         }
     }
 
+    val coverBytesFetcher by lazy { HttpCoverBytesFetcher(http) }
+
     val orchestrator: WritebackOrchestrator by lazy {
         WritebackOrchestrator(
             songRepository = songRepository,
             journalStore = journalStore,
             coverSnapshotStore = com.muses.player.core.scrape.writeback.CoverSnapshotStore(File(PlatformDirs.appDataDir(), "scrape-cover-snapshots")),
             fileWriter = fileWriter,
-            coverBytesFetcher = HttpCoverBytesFetcher(http),
+            coverBytesFetcher = coverBytesFetcher,
             historySink = { entries -> historyStore.append(entries) },
             nowMs = { System.currentTimeMillis() },
             // 写文件成功后失效桌面 WebDAV 播放缓存（对齐安卓 AudioTagReader.invalidate：

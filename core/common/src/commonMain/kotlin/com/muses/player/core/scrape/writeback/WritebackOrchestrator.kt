@@ -235,14 +235,16 @@ class WritebackOrchestrator(
         candidates: List<ScrapeCandidate>,
         checkedIds: Set<String>,
         changesMap: Map<String, ScrapeChanges>,
+        reviewedCovers: Map<String, ByteArray> = emptyMap(),
     ): ApplyResult = withExclusiveOperation {
-        applyChanges(candidates, checkedIds, changesMap)
+        applyChanges(candidates, checkedIds, changesMap, reviewedCovers)
     }
 
     private suspend fun applyChanges(
         candidates: List<ScrapeCandidate>,
         checkedIds: Set<String>,
         changesMap: Map<String, ScrapeChanges>,
+        reviewedCovers: Map<String, ByteArray>,
     ): ApplyResult {
         // 审核页可能停留很久：当前曲库对象决定快照、来源及文件路径。
         val checked = mutableListOf<ScrapeCandidate>()
@@ -296,7 +298,7 @@ class WritebackOrchestrator(
         suspend fun writeOne(candidate: ScrapeCandidate): WritebackResult {
             val changes = changesMap[candidate.songId] ?: ScrapeChanges()
             return try {
-                val outcome = writeSingleFile(candidate.song, changes, candidate.expectedFileRevision)
+                val outcome = writeSingleFile(candidate.song, changes, candidate.expectedFileRevision, reviewedCovers[candidate.songId])
                 val fileResult = outcome.result
                 if (fileResult.ok) coverWrites[candidate.songId] = outcome.coverWritten
 
@@ -413,10 +415,15 @@ class WritebackOrchestrator(
      * （对齐 ensureLocalCover「失败返回 null 跳过内嵌，不阻断写回」语义）；
      * 显式清空封面（coverUri = ""）不依赖封面字节，照常写入。
      */
-    private suspend fun writeSingleFile(song: Song, changes: ScrapeChanges, expectedRevision: String? = null): FileWriteOutcome {
+    private suspend fun writeSingleFile(
+        song: Song,
+        changes: ScrapeChanges,
+        expectedRevision: String? = null,
+        reviewedCover: ByteArray? = null,
+    ): FileWriteOutcome {
         val coverCleared = changes.coverUri == ""
         val coverRequested = !coverCleared && (changes.coverUri != null || changes.coverRemoteUrl != null)
-        val coverBytes = if (coverCleared) null else fetchCoverBytes(changes)
+        val coverBytes = if (!coverRequested) null else reviewedCover ?: fetchCoverBytes(changes)
         val coverEmbedded = coverRequested && coverBytes?.isNotEmpty() == true
         val coverWritten = coverCleared || !coverRequested || coverEmbedded
         val writable = if (coverRequested && !coverEmbedded) {

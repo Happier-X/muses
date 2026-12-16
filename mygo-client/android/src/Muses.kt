@@ -91,7 +91,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val downloadQueue by lazy { MyGoDownloads(downloads, favorites, settings) }
     private val scrape by lazy {
         val koin = getKoin()
-        MyGoScrape(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+        MyGoScrape(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
     }
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()

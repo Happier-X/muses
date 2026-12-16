@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +18,7 @@ const scrapePath = "/library/scrape"
 type scrapeCandidate struct {
 	ID, Title, Artist, Album                  string
 	MatchedTitle, MatchedArtist, MatchedAlbum string
-	HasLyrics, HasCover                       bool
+	HasLyrics, HasCover, HasCurrentCover      bool
 	Fields                                    []string
 }
 
@@ -30,8 +32,8 @@ type scrapeSnapshot struct {
 	Candidates                        []scrapeCandidate
 	Unmatched                         []struct{ ID, Title, Reason string }
 	Results                           []struct {
-		ID, Title, Status, Error string
-		LibraryUpdated           bool
+		ID, Title, Status, Error     string
+		LibraryUpdated, CoverSkipped bool
 	}
 }
 
@@ -44,6 +46,17 @@ type scrapeConfirmation struct {
 type scrapeReviewRequest struct {
 	id       string
 	revision int64
+}
+
+type scrapeCoverReview struct {
+	request    scrapeReviewRequest
+	hasCurrent bool
+	choose     func(int64)
+}
+
+type scrapeCoverImage struct {
+	bitmap *ui.Bitmap
+	token  int64
 }
 
 func (v *screen) scrapeScreen(router *ui.Router) {
@@ -60,6 +73,7 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 		clear := ui.NewSignal[*struct{}](nil)
 		confirm := ui.NewSignal[*scrapeConfirmation](nil)
 		review := ui.NewSignal[*scrapeReviewRequest](nil)
+		coverReview := ui.NewSignal[*scrapeCoverReview](nil)
 		result := ui.NewAsync(func() string { return scrapePath }, func(ctx context.Context, path string) (scrapeSnapshot, error) {
 			request, stop := context.WithTimeout(ctx, 8*time.Second)
 			defer stop()
@@ -167,7 +181,7 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 							ui.Button("停止匹配").Style(flatControl()).Disabled(busy.Get).OnClick(func() { act("stop", "") })
 						case "preview":
 							ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Gap(8)).Children(func() {
-								scrapePreviewContent(data, busy.Get, act, confirm.Set, review.Set)
+								scrapePreviewContent(data, busy.Get, act, confirm.Set, review.Set, coverReview.Set)
 							})
 						case "writing":
 							chartMessage(fmt.Sprintf("正在写回 %d 首歌曲…", data.Total))
@@ -216,6 +230,9 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 				})
 				ui.Button("关闭").Style(flatControl()).OnClick(func() { review.Set(nil) })
 			})
+		})
+		ui.DialogFor(coverReview, func(item *scrapeCoverReview, panel ui.Element) {
+			scrapeCoverReviewPanel(item, panel, busy.Get, func() { coverReview.Set(nil) })
 		})
 	})
 }
@@ -290,8 +307,9 @@ func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string
 	})
 }
 
-func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string, string), confirm func(*scrapeConfirmation), review func(*scrapeReviewRequest)) {
+func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string, string), confirm func(*scrapeConfirmation), review func(*scrapeReviewRequest), reviewCover func(*scrapeCoverReview)) {
 	choices := make(map[string]map[string]*ui.Signal[bool], len(data.Candidates))
+	coverTokens := make(map[string]int64)
 	selection := func() map[string][]string {
 		fields := make(map[string][]string)
 		for id, items := range choices {
@@ -327,8 +345,26 @@ func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string
 					ui.Checkbox(checked, field.label+"  "+old+" → "+field.after).Disabled(busy)
 				}
 			}
-			if candidate.HasCover {
-				ui.Text("找到封面候选").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			if slices.Contains(candidate.Fields, "cover") {
+				checked := ui.NewSignal(false)
+				flags["cover"] = checked
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Button("对比封面").Style(flatControl()).Disabled(busy).OnClick(func() {
+						reviewCover(&scrapeCoverReview{
+							request:    scrapeReviewRequest{candidate.ID, data.Revision},
+							hasCurrent: candidate.HasCurrentCover,
+							choose: func(token int64) {
+								coverTokens[candidate.ID] = token
+								checked.Set(true)
+							},
+						})
+					})
+					ui.DynamicOn(checked.Get, func(selected bool) {
+						if selected {
+							ui.Button("取消封面选择").Style(flatControl()).Disabled(busy).OnClick(func() { checked.Set(false) })
+						}
+					})
+				})
 			}
 			if candidate.HasLyrics {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -354,10 +390,16 @@ func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string
 		Disabled(func() bool { return busy() || len(selection()) == 0 }).
 		OnClick(func() {
 			fields := selection()
+			tokens := make(map[string]int64)
+			for id, selected := range fields {
+				if slices.Contains(selected, "cover") {
+					tokens[id] = coverTokens[id]
+				}
+			}
 			confirm(&scrapeConfirmation{
 				message: fmt.Sprintf("将所选字段写入 %d 首歌曲的文件标签和曲库记录。", len(fields)),
 				label:   "确认写回",
-				body:    map[string]any{"action": "apply", "revision": data.Revision, "fields": fields},
+				body:    map[string]any{"action": "apply", "revision": data.Revision, "fields": fields, "coverTokens": tokens},
 			})
 		})
 }
@@ -377,7 +419,55 @@ func scrapeWritebackResult(data scrapeSnapshot, busy func() bool, act func(strin
 			if song.Error != "" {
 				chartMessage(song.Error)
 			}
+			if song.CoverSkipped {
+				chartMessage("封面未内嵌到音频文件")
+			}
 		}
 	})
 	ui.Button("返回队列").Style(flatControl()).Disabled(busy).OnClick(func() { act("queue", "") })
+}
+
+func scrapeCoverReviewPanel(item *scrapeCoverReview, panel ui.Element, busy func() bool, close func()) {
+	panel.Label("封面对比").Children(func() {
+		ui.Text("封面对比").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+		column := s.Of(s.Width(0), s.Grow(1), s.Gap(8))
+		square := s.Of(s.Width(s.Fill), s.AspectRatio(1))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(12)).Children(func() {
+			ui.Column().Style(column).Children(func() {
+				ui.Text("当前封面")
+				if !item.hasCurrent {
+					artworkTile(func() *ui.Bitmap { return nil }, "暂无封面", 8, ui.Contain, square)
+					return
+				}
+				current := ui.NewAsync(func() string { return item.request.id }, func(ctx context.Context, id string) (*ui.Bitmap, error) {
+					artwork, err := fetchArtwork(ctx, id, false)
+					return artwork.bitmap, err
+				})
+				artworkTile(current.Get, "当前封面不可用", 8, ui.Contain, square)
+			})
+			ui.Column().Style(column).Children(func() {
+				ui.Text("候选封面")
+				loadExplorePart(item.request, func(ctx context.Context, key scrapeReviewRequest) (scrapeCoverImage, error) {
+					var reply struct {
+						Image []byte
+						Token int64
+					}
+					err := call(ctx, scrapePath, map[string]any{"action": "reviewCover", "id": key.id, "revision": key.revision}, &reply)
+					if err != nil {
+						return scrapeCoverImage{}, err
+					}
+					size, _, err := image.DecodeConfig(bytes.NewReader(reply.Image))
+					if err != nil || size.Width <= 0 || size.Height <= 0 || size.Width > 16_000_000/size.Height {
+						return scrapeCoverImage{}, fmt.Errorf("候选封面格式不受支持或尺寸过大")
+					}
+					bitmap, err := ui.DecodeBitmapScaled(reply.Image, 512)
+					return scrapeCoverImage{bitmap: bitmap, token: reply.Token}, err
+				}, func(candidate scrapeCoverImage) {
+					artworkTile(func() *ui.Bitmap { return candidate.bitmap }, "候选封面不可用", 8, ui.Contain, square)
+					ui.Button("使用此封面").Disabled(busy).OnClick(func() { item.choose(candidate.token); close() })
+				})
+			})
+		})
+		ui.Button("关闭").Style(flatControl()).OnClick(close)
+	})
 }

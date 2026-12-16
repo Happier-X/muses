@@ -42,7 +42,7 @@ val engineModule: Module = module {
     single { DownloadQueueStore(get()) }
     single {
         MyGoScrape(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.textMetaMatcher,
-            DesktopScrapeGraph.coverMatcher, DesktopScrapeGraph.orchestrator, get())
+            DesktopScrapeGraph.coverMatcher, DesktopScrapeGraph.orchestrator, get(), DesktopScrapeGraph.coverBytesFetcher)
     }
     single {
         DownloadManager(
