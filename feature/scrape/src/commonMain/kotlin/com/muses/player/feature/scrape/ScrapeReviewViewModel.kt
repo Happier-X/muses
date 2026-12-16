@@ -450,6 +450,7 @@ class ScrapeReviewViewModel constructor(
         val review = _state.value as? ScrapeReviewState.Review ?: return
         if (review.retryingFailures) return
         if ((review.text.failedSources + review.cover.failedSources + review.lyrics.failedSources).isEmpty()) return
+        _applyError.value = null
         cancelAiMatching()
         searchAbortFlag.set(true)
         searchJob?.cancel()
@@ -476,7 +477,7 @@ class ScrapeReviewViewModel constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (seq == searchSeq) MusesSnackbar.show("重试失败，已保留候选和编辑，请稍后重试")
+                if (seq == searchSeq) reportApplyError("重试失败，已保留候选和编辑，请稍后重试")
             } finally {
                 if (seq == searchSeq) {
                     val latest = _state.value as? ScrapeReviewState.Review

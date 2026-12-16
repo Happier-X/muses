@@ -7,6 +7,10 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
 import com.muses.player.core.scrape.editmeta.EditDimKey
+import com.muses.player.core.scrape.editmeta.EditCloudMetaResult
+import com.muses.player.core.scrape.editmeta.CloudPlatformId
+import com.muses.player.core.scrape.editmeta.CloudLyricsPlatformId
+import com.muses.player.core.scrape.international.LrcApiSettingsStore
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
 import com.muses.player.core.scrape.writeback.CoverBytesFetcher
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
@@ -41,6 +45,7 @@ class MyGoSingleReview(
     private val drafts: ScrapeReviewDraftStore,
     private val settings: SettingsRepository,
     private val credentials: CredentialsRepository,
+    private val lrcApiSettings: LrcApiSettingsStore,
     private val onSaved: suspend (String) -> Unit,
 ) {
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
@@ -93,6 +98,21 @@ class MyGoSingleReview(
                 }
                 "stopDiagnostics" -> vm.stopSourceDiagnostics()
                 "cancelAi" -> vm.cancelAiMatching()
+                "metadataSource", "lyricsSource" -> {
+                    check(state is ScrapeReviewState.Review || state is ScrapeReviewState.Empty) { "请等待当前操作结束" }
+                    val value = body.string("value")
+                    if (action == "metadataSource") {
+                        val source = CloudPlatformId.entries.firstOrNull { it.wire == value } ?: error("无效的歌曲信息来源")
+                        vm.updateMetadataSource(source)
+                    } else {
+                        val source = CloudLyricsPlatformId.entries.firstOrNull { it.wire == value } ?: error("无效的歌词来源")
+                        vm.updateLyricsSource(source)
+                    }
+                }
+                "lrcApi" -> {
+                    check(state is ScrapeReviewState.Review || state is ScrapeReviewState.Empty) { "请等待当前操作结束" }
+                    lrcApiSettings.setBaseUrl(body.string("value").orEmpty())
+                }
                 "clearSavedDraft" -> {
                     check(state is ScrapeReviewState.Success) { "歌曲尚未写回" }
                     drafts.clear(id)
@@ -110,6 +130,7 @@ class MyGoSingleReview(
                     check(body["revision"]?.jsonPrimitive?.longOrNull == session.revision) { "候选已经变更，请重新确认" }
                     when (action) {
                         "matchAi" -> vm.matchWithAi()
+                        "retrySources" -> vm.retryFailedSources()
                         "text" -> vm.selectTextCandidate(index)
                         "textField" -> vm.selectTextFieldCandidate(
                             ReviewTextField.entries.firstOrNull { it.key == field } ?: error("无效字段"), index,
@@ -135,6 +156,7 @@ class MyGoSingleReview(
                         }
                         "previewLyrics" -> return@withLock buildJsonObject { put("lyrics", review.selectedLyrics?.text) }
                         "apply" -> {
+                            check(!review.retryingFailures) { "请等待失败来源重试完成" }
                             check(vm.aiState.value != ScrapeAiState.Matching) { "请先等待或取消 AI 匹配" }
                             val image = if ("cover" in review.checkedFields) {
                                 val url = review.selectedCover?.remoteUrl
@@ -189,6 +211,8 @@ class MyGoSingleReview(
         val draftWriteFailed = !drafts.awaitPendingWrites(session.id)
         val state = current(session)
         val keyword = session.vm.keyword.value
+        val sources = session.vm.searchSources.value
+        val lrcApi = lrcApiSettings.readBaseUrl()
         val diagnostics = session.vm.diagnostics.value
         return buildJsonObject {
             put("revision", session.revision)
@@ -197,6 +221,23 @@ class MyGoSingleReview(
             put("albumQuery", keyword.album)
             put("error", session.vm.applyError.value)
             put("draftWriteFailed", draftWriteFailed)
+            put("lrcApi", lrcApi)
+            put("metadataSource", sources.metadata.wire)
+            put("metadataLabel", metadataSourceLabel(sources.metadata))
+            put("lyricsSource", sources.lyrics.wire)
+            put("lyricsLabel", lyricsSourceLabel(sources.lyrics))
+            putJsonArray("metadataOptions") {
+                for (source in CloudPlatformId.entries) add(buildJsonObject {
+                    put("key", source.wire)
+                    put("label", metadataSourceLabel(source))
+                })
+            }
+            putJsonArray("lyricsOptions") {
+                for (source in CloudLyricsPlatformId.entries) add(buildJsonObject {
+                    put("key", source.wire)
+                    put("label", lyricsSourceLabel(source))
+                })
+            }
             putJsonObject("ai") {
                 when (val ai = session.vm.aiState.value) {
                     ScrapeAiState.Idle -> Unit
@@ -258,6 +299,13 @@ class MyGoSingleReview(
                     put("hasCurrentCover", !state.song.coverUri.isNullOrBlank())
                     put("restoredDraft", state.restoredDraft)
                     put("draftBaselineChanged", state.draftBaselineChanged)
+                    put("sourcesChanged", state.sources != sources)
+                    put("candidateSources", "${metadataSourceLabel(state.sources.metadata)} / ${lyricsSourceLabel(state.sources.lyrics)}")
+                    put("retryingSources", state.retryingFailures)
+                    put("canRetrySources", (state.text.failedSources + state.cover.failedSources + state.lyrics.failedSources).isNotEmpty())
+                    putJsonArray("sourceFailures") {
+                        for (message in describeScrapeFailures(EditCloudMetaResult(state.text, state.cover, state.lyrics))) add(message)
+                    }
                     put("coverApproved", state.selectedCover?.remoteUrl?.let { it == session.approvedCoverUrl } == true)
                     put("selectedText", state.selectedTextIndex)
                     put("selectedCover", state.selectedCoverIndex ?: -1)

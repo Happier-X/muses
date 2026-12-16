@@ -15,8 +15,10 @@ class LrcApiSettingsStore(private val dataStore: DataStore<Preferences>) {
     suspend fun readBaseUrl() = baseUrl.first()
     suspend fun setBaseUrl(value: String) {
         val normalized = value.trim().ifBlank { DEFAULT_LRC_API_URL }.trimEnd('/')
-        val url = Url(normalized)
-        require(url.protocol.name in setOf("http", "https") && url.host.isNotBlank() &&
+        val url = if (normalized.startsWith("http://", true) || normalized.startsWith("https://", true)) {
+            runCatching { Url(normalized) }.getOrNull()
+        } else null
+        require(url != null && url.protocol.name in setOf("http", "https") && url.host.isNotBlank() &&
             url.user.isNullOrEmpty() && url.password.isNullOrEmpty() && url.parameters.isEmpty() && url.fragment.isEmpty()) {
             "请填写不含账号、密码和查询参数的 HTTP 或 HTTPS 服务地址"
         }

@@ -51,7 +51,7 @@ val engineModule: Module = module {
         val batch = get<MyGoScrape>()
         MyGoSingleReview(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.editSearch,
             DesktopScrapeGraph.orchestrator, get(), get(), DesktopScrapeGraph.coverBytesFetcher, get(), get(), get(),
-            batch::refreshAfterSingleWriteback)
+            DesktopScrapeGraph.lrcApiSettings, batch::refreshAfterSingleWriteback)
     }
     single {
         DownloadManager(

@@ -14,20 +14,28 @@ import (
 const singleReviewPath = "/library/scrape-review"
 
 type singleReviewState struct {
-	Stage, Error, Message, NextID                string
-	Title, Artist, Album                         string
-	ResolvedTitle, ResolvedArtist, ResolvedAlbum string
-	TitleQuery, ArtistQuery, AlbumQuery          string
-	Revision                                     int64
-	SelectedText, SelectedCover, SelectedLyrics  int
-	HasCurrentCover, CoverApproved               bool
-	RestoredDraft, DraftBaselineChanged          bool
-	DraftWriteFailed                             bool
-	Text                                         []struct{ Label, Source string }
-	Covers, Lyrics, Checked, Available           []string
-	AI                                           singleReviewAI
-	Diagnostics                                  singleReviewDiagnostics
+	Stage, Error, Message, NextID                    string
+	Title, Artist, Album                             string
+	ResolvedTitle, ResolvedArtist, ResolvedAlbum     string
+	TitleQuery, ArtistQuery, AlbumQuery              string
+	Revision                                         int64
+	SelectedText, SelectedCover, SelectedLyrics      int
+	HasCurrentCover, CoverApproved                   bool
+	RestoredDraft, DraftBaselineChanged              bool
+	DraftWriteFailed                                 bool
+	Text                                             []struct{ Label, Source string }
+	Covers, Lyrics, Checked, Available               []string
+	AI                                               singleReviewAI
+	Diagnostics                                      singleReviewDiagnostics
+	MetadataSource, MetadataLabel                    string
+	LyricsSource, LyricsLabel, LrcAPI                string
+	CandidateSources                                 string
+	SourcesChanged, RetryingSources, CanRetrySources bool
+	MetadataOptions, LyricsOptions                   []reviewSourceOption
+	SourceFailures                                   []string
 }
+
+type reviewSourceOption struct{ Key, Label string }
 
 type singleReviewAI struct {
 	Running, Ready, Suggested       bool
@@ -92,8 +100,13 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 						return
 					}
 					state.Set(&data)
-					if action == "saveKeywords" && !data.DraftWriteFailed {
-						view.Toast("已保存搜索词")
+					switch action {
+					case "saveKeywords":
+						if !data.DraftWriteFailed {
+							view.Toast("已保存搜索词")
+						}
+					case "lrcApi":
+						view.Toast("地址已保存，下次查询生效")
 					}
 					if data.Stage == "success" && !notified {
 						notified = true
@@ -110,7 +123,7 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 		var poll func()
 		poll = func() {
 			if data := state.Peek(); data != nil &&
-				(data.Stage == "searching" || data.Stage == "writing" || data.AI.Running || data.Diagnostics.Running) {
+				(data.Stage == "searching" || data.Stage == "writing" || data.AI.Running || data.Diagnostics.Running || data.RetryingSources) {
 				send("", nil)
 			}
 			stopPoll = view.After(2*time.Second, poll)
@@ -152,6 +165,8 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 						ui.Button("修改搜索词").Style(flatControl()).Disabled(busy.Get).
 							OnClick(func() { dialog.Set(&singleReviewDialog{kind: "search"}) })
+						ui.Button("搜索来源").Style(flatControl()).Disabled(busy.Get).
+							OnClick(func() { dialog.Set(&singleReviewDialog{kind: "sources"}) })
 						ui.Button("来源诊断").Style(flatControl()).Disabled(busy.Get).
 							OnClick(func() { dialog.Set(&singleReviewDialog{kind: "diagnostics"}) })
 					})
@@ -162,6 +177,7 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 						case data.RestoredDraft:
 							chartMessage("已恢复上次审核草稿，请核对后再写回。")
 						}
+						singleReviewSourceFailures(data, busy.Get, send)
 						singleReviewAIControls(data, busy.Get, send, func() { router.Push("/recommendation-settings") })
 						singleReviewContent(data, busy.Get, send, dialog.Set)
 					}
@@ -179,6 +195,32 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 			}
 			panel.Children(func() {
 				switch item.kind {
+				case "sources":
+					panel.Label("搜索来源")
+					singleReviewSources(data, dialog.Set)
+				case "metadataSource", "lyricsSource":
+					title, options, selected := "歌曲信息与封面来源", data.MetadataOptions, data.MetadataSource
+					if item.kind == "lyricsSource" {
+						title, options, selected = "歌词来源", data.LyricsOptions, data.LyricsSource
+					}
+					panel.Label(title)
+					ui.Text(title).Style(s.FontWeight(s.Semibold))
+					ui.List(options, func(option reviewSourceOption) string { return option.Key }, func(option reviewSourceOption, _ ui.ListRow) {
+						label := option.Label
+						if option.Key == selected {
+							label += "（已选）"
+						}
+						ui.Button(label).Style(flatControl(), s.Width(s.Fill), s.Height(40)).
+							Disabled(busy.Get).OnClick(func() { submit(item.kind, map[string]any{"value": option.Key}) })
+					}).RowHeight(40).Style(s.Width(s.Fill), s.Height(min(280, len(options)*40)))
+				case "lrcApi":
+					panel.Label("LrcApi 服务地址")
+					address := ui.NewSignal(data.LrcAPI)
+					ui.Text("LrcApi 服务地址").Style(s.FontWeight(s.Semibold))
+					ui.TextInput(address).Label("服务地址").Placeholder("留空恢复默认").Style(s.Width(s.Fill))
+					ui.Button("保存地址").Disabled(busy.Get).OnClick(func() {
+						submit("lrcApi", map[string]any{"value": address.Get()})
+					})
 				case "diagnostics":
 					panel.Label("来源诊断")
 					ui.Dynamic(func() {
@@ -227,6 +269,35 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 	})
 }
 
+func singleReviewSources(data *singleReviewState, open func(*singleReviewDialog)) {
+	ui.Text("搜索来源").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+	for _, item := range []struct{ title, value, kind string }{
+		{"歌曲信息与封面来源", data.MetadataLabel, "metadataSource"},
+		{"歌词来源", data.LyricsLabel, "lyricsSource"},
+		{"LrcApi 服务地址", data.LrcAPI, "lrcApi"},
+	} {
+		ui.Text(item.title).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.Button(item.value).Label(item.title).Style(flatControl(), s.Width(s.Fill), s.SingleLine(true)).
+			OnClick(func() { open(&singleReviewDialog{kind: item.kind}) })
+	}
+	ui.Text("歌词同时查询 AMLL。修改来源后，重新搜索会更新当前候选。").Style(s.Width(s.Fill), s.FontSize(13))
+}
+
+func singleReviewSourceFailures(data *singleReviewState, busy func() bool, send func(string, map[string]any)) {
+	if data.SourcesChanged {
+		ui.Text("当前候选来自 "+data.CandidateSources+"。重新搜索后应用新的来源设置。").
+			Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	}
+	for _, failure := range data.SourceFailures {
+		ui.Text(failure).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	}
+	if data.RetryingSources {
+		ui.Text("正在重试失败来源…").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	} else if data.CanRetrySources {
+		ui.Button("仅重试失败来源").Style(flatControl()).Disabled(busy).OnClick(func() { send("retrySources", nil) })
+	}
+}
+
 func singleReviewAIControls(data *singleReviewState, busy func() bool, send func(string, map[string]any), settings func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
@@ -240,7 +311,7 @@ func singleReviewAIControls(data *singleReviewState, busy func() bool, send func
 					label = "重新匹配"
 				}
 				ui.Button(label).Label("开始 AI 匹配").Style(flatControl()).
-					Disabled(func() bool { return busy() || len(data.Text) == 0 && len(data.Lyrics) == 0 }).
+					Disabled(func() bool { return busy() || data.RetryingSources || len(data.Text) == 0 && len(data.Lyrics) == 0 }).
 					OnClick(func() { send("matchAi", nil) })
 			}
 		})
@@ -359,7 +430,7 @@ func singleReviewContent(data *singleReviewState, busy func() bool, send func(st
 		})
 	}
 	ui.Button("应用所选字段").Disabled(func() bool {
-		return busy() || data.AI.Running || len(data.Checked) == 0 || slices.Contains(data.Checked, "cover") && !data.CoverApproved
+		return busy() || data.AI.Running || data.RetryingSources || len(data.Checked) == 0 || slices.Contains(data.Checked, "cover") && !data.CoverApproved
 	}).OnClick(func() { dialog(&singleReviewDialog{kind: "apply"}) })
 	if slices.Contains(data.Checked, "cover") && !data.CoverApproved {
 		chartMessage("写入封面前，请重新查看并确认候选图片。")
