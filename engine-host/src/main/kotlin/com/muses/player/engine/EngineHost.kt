@@ -1,7 +1,12 @@
 package com.muses.player.engine
 
-import java.io.File
+import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater
 import com.muses.player.download.MyGoDownloads
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.koin.core.context.startKoin
@@ -47,11 +52,14 @@ fun main() {
     )
     println("[muses-engine] RPC 就绪 127.0.0.1:${server.port} (握手文件 ${handshake.absolutePath})")
 
+    val updates = CoroutineScope(Dispatchers.IO)
     Runtime.getRuntime().addShutdownHook(
         Thread {
+            updates.cancel()
             handshake.delete()
             server.stop()
         },
     )
+    updates.launch { koin.get<BuiltinLxSourceUpdater>().runPeriodicChecks() }
     Thread.currentThread().join()
 }

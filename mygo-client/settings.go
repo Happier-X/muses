@@ -195,7 +195,7 @@ func builtinLxSetting(initial bool, busy *ui.Signal[bool]) {
 			ui.Text("使用内置 LX 音源")
 			ui.Text(func() string {
 				if enabled.Get() {
-					return "使用应用内置和自行导入的 LX 音源"
+					return "每周自动检查内置音源更新"
 				}
 				return "关闭后仅使用自行导入的 LX 音源"
 			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
