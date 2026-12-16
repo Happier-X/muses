@@ -44,3 +44,6 @@ suspend fun myGoAppUpdate(
 
 fun myGoUpdateDownload(action: String, tag: String, directory: File): JsonObject =
     MyGoUpdateDownload.request(action, tag, directory)
+
+suspend fun installMyGoUpdate(tag: String, directory: File, launch: suspend (File) -> String): JsonObject =
+    MyGoUpdateDownload.install(tag, directory, launch)

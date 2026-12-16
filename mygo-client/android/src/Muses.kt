@@ -3,13 +3,16 @@ package dev.mygo
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Base64
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.muses.player.BuildConfig
 import com.muses.player.core.ai.OnlineRecommendationSession
+import com.muses.player.core.appupdate.installMyGoUpdate
 import com.muses.player.core.appupdate.myGoAppUpdate
 import com.muses.player.core.appupdate.myGoUpdateDownload
 import com.muses.player.core.data.dao.AlbumDao
@@ -44,6 +47,7 @@ import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
+import com.muses.player.feature.shell.platform.submitUpdateApk
 import com.muses.player.feature.sources.LibraryRefreshScanner
 import com.muses.player.feature.sources.resolveLocalFolderPath
 import com.muses.player.download.DownloadManager
@@ -186,8 +190,19 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val channel = if (host.packageName == "com.miui.player") "-mi" else ""
                     val startupSettings = settings.takeIf { args.optBoolean("startup") }
                     val action = args.optString("action")
-                    val result = if (action.isNotEmpty()) {
-                        myGoUpdateDownload(action, args.optString("tag"), File(host.filesDir, "updates"))
+                    val directory = File(host.filesDir, "updates")
+                    val result = if (action == "install") {
+                        installMyGoUpdate(args.optString("tag"), directory) { file ->
+                            if (host.packageManager.canRequestPackageInstalls()) {
+                                withContext(Dispatchers.IO) { submitUpdateApk(host, file, myGo = true) }
+                                "已提交系统安装器，请按提示确认"
+                            } else {
+                                host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}")))
+                                "请允许 Muses 安装未知应用，返回后再次点击安装"
+                            }
+                        }
+                    } else if (action.isNotEmpty()) {
+                        myGoUpdateDownload(action, args.optString("tag"), directory)
                     } else myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check"), startupSettings) { tag ->
                         "muses-$tag$channel.apk"
                     }

@@ -28,6 +28,7 @@ data class ReleaseInfo(
     val sizeBytes: Long,
     /** Release 正文（更新日志 markdown 原文，可能为空） */
     val notes: String,
+    val digest: String? = null,
 )
 
 private const val RELEASE_BASE = "https://github.com/Happier-X/muses/releases"
@@ -55,7 +56,8 @@ fun parseRelease(body: String, assetNameForTag: (String) -> String): ReleaseInfo
         val url = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.isNotEmpty() } ?: continue
         val size = asset["size"]?.jsonPrimitive?.longOrNull ?: -1L
-        return ReleaseInfo(tag, htmlUrl, url, name, size, notes)
+        val digest = asset["digest"]?.jsonPrimitive?.contentOrNull
+        return ReleaseInfo(tag, htmlUrl, url, name, size, notes, digest)
     }
     return null
 }

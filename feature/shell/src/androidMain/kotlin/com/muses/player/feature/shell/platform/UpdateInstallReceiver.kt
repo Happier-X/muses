@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.widget.Toast
 import com.muses.player.core.ui.components.MusesSnackbar
 
 /**
@@ -15,14 +16,19 @@ import com.muses.player.core.ui.components.MusesSnackbar
 class UpdateInstallReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        fun notify(message: String) {
+            if (intent.getBooleanExtra("myGo", false)) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            else MusesSnackbar.show(message)
+        }
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                runCatching { confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(context::startActivity) }
+                runCatching { context.startActivity(requireNotNull(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    .onFailure { notify("无法打开系统安装确认，请返回应用重试") }
             }
-            PackageInstaller.STATUS_SUCCESS -> MusesSnackbar.show("安装完成")
-            else -> MusesSnackbar.show(failureMessage(status))
+            PackageInstaller.STATUS_SUCCESS -> notify("安装完成")
+            else -> notify(failureMessage(status))
         }
     }
 

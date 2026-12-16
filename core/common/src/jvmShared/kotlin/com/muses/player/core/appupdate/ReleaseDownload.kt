@@ -32,10 +32,11 @@ suspend fun downloadReleaseFile(
     url: String,
     dest: File,
     expectedSize: Long = -1L,
+    reuseExisting: Boolean = true,
     onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
 ): Result<File> = withContext(Dispatchers.IO) {
     try {
-        if (dest.isFile && expectedSize > 0 && dest.length() == expectedSize) {
+        if (reuseExisting && dest.isFile && expectedSize > 0 && dest.length() == expectedSize) {
             onProgress(expectedSize, expectedSize)
             return@withContext Result.success(dest)
         }

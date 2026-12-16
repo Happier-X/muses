@@ -129,8 +129,8 @@ func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
 }
 
 type updateDownloadProgress struct {
-	Tag, Phase   string
-	Bytes, Total int64
+	Tag, Phase, Message string
+	Bytes, Total        int64
 }
 
 func appUpdateDownloadControls(tag string) {
@@ -156,17 +156,32 @@ func appUpdateDownloadControls(tag string) {
 		action := "status"
 		var ticks <-chan time.Time
 		for {
-			request, stop := context.WithTimeout(ctx, 5*time.Second)
+			operation := action
+			timeout := 5 * time.Second
+			if operation == "install" {
+				timeout = 2 * time.Minute
+			}
+			request, stop := context.WithTimeout(ctx, timeout)
 			var result updateDownloadProgress
-			err := call(request, appUpdatePath, map[string]string{"action": action, "tag": tag}, &result)
+			err := call(request, appUpdatePath, map[string]string{"action": operation, "tag": tag}, &result)
 			stop()
+			stateLoaded := err == nil
+			if err != nil && operation == "install" {
+				request, stop := context.WithTimeout(ctx, 5*time.Second)
+				stateLoaded = call(request, appUpdatePath, map[string]string{"action": "status", "tag": tag}, &result) == nil
+				stop()
+			}
 			mygo.RunOnMain(func() {
 				if ctx.Err() != nil {
 					return
 				}
 				busy.Set(false)
-				status.Set(message(err))
-				if err == nil {
+				if err != nil {
+					status.Set(message(err))
+				} else {
+					status.Set(result.Message)
+				}
+				if stateLoaded {
 					progress.Set(result)
 				}
 			})
@@ -209,6 +224,7 @@ func appUpdateDownloadControls(tag string) {
 			switch state.Phase {
 			case "ready":
 				ui.Text("更新包已下载")
+				ui.PrimaryButton("安装更新").Disabled(busy.Get).OnClick(func() { send("install") })
 				return
 			case "failed":
 				ui.Text("下载失败，请重试")

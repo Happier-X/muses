@@ -1,6 +1,8 @@
 package com.muses.player.engine
 
 import com.muses.player.core.ai.OnlineRecommendationSession
+import com.muses.player.core.appupdate.installMyGoUpdate
+import com.muses.player.core.appupdate.launchMyGoWindowsInstaller
 import com.muses.player.core.appupdate.myGoAppUpdate
 import com.muses.player.core.appupdate.myGoUpdateDownload
 import com.muses.player.core.appupdate.windowsUpdateDir
@@ -131,7 +133,13 @@ class RpcServer(
         }
         route("/settings/app-update") { ex, body ->
             if (ex.requestMethod == "POST") body.stringOrNull("action")?.let { action ->
-                return@route myGoUpdateDownload(action, body.stringOrNull("tag").orEmpty(), windowsUpdateDir())
+                val tag = body.stringOrNull("tag").orEmpty()
+                val directory = windowsUpdateDir()
+                if (action == "install") {
+                    check(!devMode) { "请使用正式客户端安装更新" }
+                    return@route installMyGoUpdate(tag, directory) { launchMyGoWindowsInstaller(it) }
+                }
+                return@route myGoUpdateDownload(action, tag, directory)
             }
             val check = ex.requestMethod == "POST" && body["check"]?.jsonPrimitive?.booleanOrNull == true
             val startupSettings = settings.takeIf { body["startup"]?.jsonPrimitive?.booleanOrNull == true }

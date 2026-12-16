@@ -23,3 +23,17 @@ fun launchWindowsInstaller(msi: File): Boolean {
 /** 单独构造进程，回归测试无需真正安装或触发系统重启。 */
 internal fun windowsInstallerProcess(msi: File): ProcessBuilder =
     ProcessBuilder("msiexec", "/i", msi.absolutePath, "/passive", "/norestart")
+
+private var myGoInstaller: Process? = null
+
+@Synchronized
+fun launchMyGoWindowsInstaller(setup: File): String {
+    if (myGoInstaller?.isAlive != true) {
+        myGoInstaller = ProcessBuilder(setup.absolutePath, "/NORESTART")
+            .directory(setup.parentFile)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+    }
+    return "已打开安装向导，请按提示完成更新"
+}

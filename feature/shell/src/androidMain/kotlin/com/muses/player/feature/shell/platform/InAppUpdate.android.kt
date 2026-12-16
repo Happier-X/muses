@@ -47,16 +47,25 @@ private fun installApk(context: Context, file: File) {
         return
     }
     runCatching {
-        val installer = context.packageManager.packageInstaller
-        val sessionId = installer.createSession(
-            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
-        )
+        submitUpdateApk(context, file)
+        MusesSnackbar.show("已提交系统安装器，按提示确认即可")
+    }.onFailure { MusesSnackbar.show("安装失败，请前往下载页手动安装") }
+}
+
+fun submitUpdateApk(context: Context, file: File, myGo: Boolean = false) {
+    val installer = context.packageManager.packageInstaller
+    val sessionId = installer.createSession(
+        PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+        },
+    )
+    try {
         installer.openSession(sessionId).use { session ->
             session.openWrite("base.apk", 0, file.length()).use { output ->
                 file.inputStream().use { it.copyTo(output) }
                 session.fsync(output)
             }
-            val result = Intent(context, UpdateInstallReceiver::class.java)
+            val result = Intent(context, UpdateInstallReceiver::class.java).putExtra("myGo", myGo)
             val pending = android.app.PendingIntent.getBroadcast(
                 context,
                 sessionId,
@@ -65,6 +74,8 @@ private fun installApk(context: Context, file: File) {
             )
             session.commit(pending.intentSender)
         }
-        MusesSnackbar.show("已提交系统安装器，按提示确认即可")
-    }.onFailure { MusesSnackbar.show("安装失败，请前往下载页手动安装") }
+    } catch (failure: Exception) {
+        runCatching { installer.abandonSession(sessionId) }
+        throw failure
+    }
 }
