@@ -37,26 +37,55 @@ func statisticsScreen(router *ui.Router) {
 		if !visible {
 			return
 		}
-		stats := ui.NewAsync(func() string { return "/library/statistics" }, func(ctx context.Context, path string) (playStatistics, error) {
+		type statisticsResult struct {
+			data playStatistics
+			err  string
+		}
+		stats := ui.NewAsync(func() string { return "/library/statistics" }, func(ctx context.Context, path string) (statisticsResult, error) {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			var result playStatistics
 			err := call(ctx, path, nil, &result)
-			return result, err
+			return statisticsResult{data: result, err: message(err)}, nil
 		})
-		snapshot := ui.NewMemoFunc(stats.Get, func(a, b playStatistics) bool {
+		snapshot := ui.NewSignalFunc(playStatistics{}, func(a, b playStatistics) bool {
 			return a.TotalListenMS == b.TotalListenMS && a.TotalPlayCount == b.TotalPlayCount &&
 				a.EarliestMonth == b.EarliestMonth && maps.Equal(a.Days, b.Days) && slices.Equal(a.TopSongs, b.TopSongs)
 		})
+		loaded := ui.NewSignal(false)
+		refreshing := ui.NewSignal(false)
+		status := ui.NewSignal("")
+		updateMonth := func() {
+			current := statisticsMonth(time.Now())
+			if month.Get().Equal(latest.Get()) || month.Get().After(current) {
+				month.Set(current)
+			}
+			latest.Set(current)
+		}
+		ui.WatchFunc(stats.Get, func(result, _ statisticsResult) {
+			updateMonth()
+			refreshing.Set(false)
+			status.Set(result.err)
+			if result.err == "" {
+				earliest := statisticsEarliest(result.data.EarliestMonth, latest.Get())
+				if month.Get().Before(earliest) {
+					month.Set(earliest)
+				}
+				snapshot.Set(result.data)
+				loaded.Set(true)
+			}
+		}, nil)
 		refresh := func() {
-			latest.Set(statisticsMonth(time.Now()))
+			refreshing.Set(true)
 			ui.Refresh(stats)
 		}
 		ctx := ui.Current()
 		var cancelRefresh func()
 		var poll func()
 		poll = func() {
-			refresh()
+			if !refreshing.Get() {
+				ui.Refresh(stats)
+			}
 			cancelRefresh = ctx.After(20*time.Second, poll)
 		}
 		cancelRefresh = ctx.After(20*time.Second, poll)
@@ -65,16 +94,21 @@ func statisticsScreen(router *ui.Router) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 			ui.Text("统计").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.Button("刷新").Style(flatControl()).OnClick(refresh)
+			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
 		})
-		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(0, 12, 16, 12), s.Gap(12)).Children(func() {
-			ui.Errored(func(err error, retry func()) {
-				chartMessage(err.Error())
-				ui.Button("重试").Style(flatControl()).OnClick(retry)
-			}, func() {
-				ui.Loading(func() { chartMessage("正在加载…") }, func() {
-					ui.Dynamic(func() { statisticsContent(snapshot.Get(), latest, month) })
-				})
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.ScrollY), s.Padding(0, 12, 16, 12), s.Gap(12)).
+			PullToRefresh(refreshing, refresh).Children(func() {
+			ui.Dynamic(func() {
+				if status.Get() != "" {
+					chartMessage(status.Get())
+				} else if !loaded.Get() {
+					chartMessage("正在加载…")
+				}
+			})
+			ui.Dynamic(func() {
+				if loaded.Get() {
+					statisticsContent(snapshot.Get(), latest, month)
+				}
 			})
 		})
 	})
@@ -84,19 +118,23 @@ func statisticsMonth(date time.Time) time.Time {
 	return time.Date(date.Year(), date.Month(), 1, 0, 0, 0, 0, date.Location())
 }
 
+func statisticsEarliest(value string, latest time.Time) time.Time {
+	earliest, err := time.ParseInLocation("2006-01", value, latest.Location())
+	if err != nil || earliest.After(latest) {
+		return latest
+	}
+	return earliest
+}
+
 func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time]) {
 	if stats.TotalPlayCount == 0 && stats.TotalListenMS == 0 {
 		chartMessage("空空如也~")
 		return
 	}
-	earliest, err := time.ParseInLocation("2006-01", stats.EarliestMonth, time.Local)
-	if err != nil || earliest.After(latest.Peek()) {
-		earliest = latest.Peek()
-	}
 	ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Align(s.Center), s.Padding(0, 4),
 		s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
 		ui.Button("‹").Label("上个月").Style(flatControl(), s.Size(44)).
-			Disabled(func() bool { return !month.Get().After(earliest) }).
+			Disabled(func() bool { return !month.Get().After(statisticsEarliest(stats.EarliestMonth, latest.Get())) }).
 			OnClick(func() { month.Set(month.Get().AddDate(0, -1, 0)) })
 		ui.Text(func() string {
 			date := month.Get()
@@ -124,12 +162,15 @@ func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time]
 		statisticsCalendar(selected, daily)
 		statisticsCard("本月概览", func() {
 			statisticsRow("听歌天数", fmt.Sprintf("%d 天", listenDays))
+			ui.Divider()
 			statisticsRow("听歌时长", listenDuration(listenMS))
+			ui.Divider()
 			statisticsRow("播放次数", fmt.Sprintf("%d 次", playCount))
 		})
 	})
 	statisticsCard("累计数据", func() {
 		statisticsRow("听歌时长", listenDuration(stats.TotalListenMS))
+		ui.Divider()
 		statisticsRow("播放次数", fmt.Sprintf("%d 次", stats.TotalPlayCount))
 	})
 	statisticsCard("高频歌曲", func() {
@@ -137,6 +178,9 @@ func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time]
 			chartMessage("空空如也~")
 		}
 		for i, song := range stats.TopSongs {
+			if i > 0 {
+				ui.Divider()
+			}
 			statisticsSong(i+1, song)
 		}
 	})
