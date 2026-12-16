@@ -219,6 +219,15 @@ class RpcServer(
                 engine.downloadQueue.act(requireNotNull(body.stringOrNull("action")), body.stringOrNull("id"))
             } else engine.downloadQueue.snapshot()
         }
+        route("/library/download-enqueue") { ex, body ->
+            require(ex.requestMethod == "POST") { "请在曲目上添加下载" }
+            engine.enqueueDownload(requireNotNull(body.stringOrNull("songId")) { "缺少曲目编号" })
+        }
+        route("/settings/downloads") { ex, body ->
+            if (ex.requestMethod == "POST") {
+                engine.downloadQueue.preferences(requireNotNull(body.stringOrNull("action")), body.stringOrNull("value").orEmpty())
+            } else engine.downloadQueue.preferences()
+        }
         route("/library/listen-time") { ex, body ->
             require(ex.requestMethod == "POST") { "请通过播放器记录听歌时长" }
             val listenMs = requireNotNull(body["listenMs"]?.jsonPrimitive?.longOrNull) { "无效的听歌时长" }

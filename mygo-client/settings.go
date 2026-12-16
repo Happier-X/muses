@@ -50,7 +50,8 @@ func (v *screen) savePlaybackSetting(key string, value any) {
 func (v *screen) settingsScreen(router *ui.Router) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-		ui.Text("设置").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+		ui.Text("设置").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+		ui.Button("下载设置").Style(flatControl()).OnClick(func() { router.Push("/download-settings") })
 	})
 	ui.DynamicOn(func() bool { return router.Path() == "/settings" }, func(visible bool) {
 		if !visible {

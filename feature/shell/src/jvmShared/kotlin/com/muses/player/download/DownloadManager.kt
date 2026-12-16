@@ -178,7 +178,10 @@ class DownloadManager(
     private val sourceState = RefreshableState(sources.observeSources(), scope, emptyList(), SharingStarted.Eagerly)
     val availableSources = sourceState.state
     val defaultTarget = store.defaultTarget.stateIn(scope, SharingStarted.Eagerly, DownloadTarget())
-    fun setDefaultTarget(target: DownloadTarget) = scope.launch { store.setDefaultTarget(target) }
+    fun setDefaultTarget(target: DownloadTarget) = scope.launch { saveDefaultTarget(target) }
+    suspend fun saveDefaultTarget(target: DownloadTarget) = store.setDefaultTarget(target)
+    suspend fun currentDefaultTarget(): DownloadTarget = store.defaultTarget.first()
+    suspend fun currentSources() = sources.observeSources().first()
 
     /** 只重读队列和保存位置，不启动、暂停或恢复下载。 */
     suspend fun refresh() {
@@ -265,29 +268,40 @@ class DownloadManager(
     }
 
     fun enqueue(song: Song) = scope.launch {
+        MusesSnackbar.show(enqueueSong(song))
+    }
+
+    suspend fun enqueueSong(song: Song): String {
         ready.await()
-        if (OnlineTrackRef.parse(song.path) == null) { MusesSnackbar.show("仅支持下载 LX 音源歌曲"); return@launch }
+        if (OnlineTrackRef.parse(song.path) == null) return "仅支持下载 LX 音源歌曲"
         // 已经下过、且文件还在的曲子不再重复入队；文件已被删掉则替换旧记录重新下
         val existing = store.load().firstOrNull { it.track.id == song.id }
         val quality = settings.downloadPreferredQuality.first()
-        when {
+        return when {
             existing == null -> enqueueNew(song, quality)
-            existing.status != DownloadStatus.COMPLETED -> MusesSnackbar.show("歌曲已在下载队列中")
+            existing.status != DownloadStatus.COMPLETED -> "歌曲已在下载队列中"
             savedDownloadStillExists(existing) &&
                 (LxQuality.fromKey(settings.downloadPreferredQuality.first())?.rank ?: 0) <=
                 (LxQuality.fromKey(existing.quality)?.rank ?: 0) ->
-                MusesSnackbar.show("这首歌已经下载过了")
+                "这首歌已经下载过了"
             else -> {
                 // 文件已不存在或用户选择了更高档位，重新入队；是否能升级仍以实际文件音质为准。
-                store.update { list -> list.filterNot { task -> task.id == existing.id } }
-                enqueueNew(song, quality)
+                val replacement = DownloadTask(UUID.randomUUID().toString(), DownloadTrack.from(song), quality)
+                var replaced = false
+                store.update { list -> list.map { task ->
+                    if (task.id == existing.id && task.status == DownloadStatus.COMPLETED) {
+                        replaced = true
+                        replacement
+                    } else task
+                } }
+                if (replaced) "已添加到下载队列" else "下载队列已变更，请重试"
             }
         }
     }
 
-    private suspend fun enqueueNew(song: Song, quality: String) {
+    private suspend fun enqueueNew(song: Song, quality: String): String {
         val added = store.enqueue(DownloadTask(UUID.randomUUID().toString(), DownloadTrack.from(song), quality))
-        MusesSnackbar.show(if (added) "添加成功" else "歌曲已在下载队列中")
+        return if (added) "已添加到下载队列" else "歌曲已在下载队列中"
     }
 
     /** 已完成任务的产物是否还在；WebDAV 用一次 HEAD 问远端。 */

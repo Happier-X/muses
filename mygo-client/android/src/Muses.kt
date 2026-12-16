@@ -15,6 +15,7 @@ import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlayStatsRepository
+import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.clientSnapshot
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
@@ -26,6 +27,7 @@ import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
+import com.muses.player.core.model.download.DownloadTargetKind
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackRef
@@ -38,9 +40,11 @@ import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.sources.LibraryRefreshScanner
+import com.muses.player.feature.sources.resolveLocalFolderPath
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.MyGoDownloads
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -80,7 +84,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val playStats: PlayStatsRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
     private val downloads: DownloadManager by inject()
-    private val downloadQueue by lazy { MyGoDownloads(downloads, favorites) }
+    private val settings: SettingsRepository by inject()
+    private val downloadQueue by lazy { MyGoDownloads(downloads, favorites, settings) }
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
     private val webDav: WebDavSourceManager by inject()
@@ -157,6 +162,34 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/library/download-enqueue") {
+                    val id = args.getString("songId")
+                    val result = withContext(Dispatchers.IO) {
+                        val song = OnlineTrackSession.find(id) ?: search.find(id)
+                            ?: favorites.snapshot().savedOnlineSong(id)
+                            ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
+                            ?: error("曲目不存在，请刷新后重试")
+                        downloadQueue.enqueue(song)
+                    }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
+                if (method == "/settings/downloads") {
+                    var action: String? = args.optString("action").takeIf { it.isNotBlank() }
+                    var value = args.optString("value")
+                    if (action == "pickDirectory") {
+                        val path = pickWritableDownloadDirectory(host)
+                        action = if (path == null) null else "directory"
+                        value = path.orEmpty()
+                    }
+                    val result = withContext(Dispatchers.IO) {
+                        downloadQueue.preferences(action, value) { target ->
+                            target.kind != DownloadTargetKind.LOCAL || authorizeDownloadTarget(host, target.directory)
+                        }
+                    }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/library/downloads") {
                     val action = args.optString("action")
                     val id = args.optString("id").takeIf { it.isNotBlank() }
@@ -456,4 +489,26 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             }
         }
     }
+}
+
+private suspend fun pickWritableDownloadDirectory(host: MyGoActivity, requiredPath: String? = null): String? {
+    val uri = host.awaitResult(ActivityResultContracts.OpenDocumentTree(), null) ?: return null
+    val path = requireNotNull(resolveLocalFolderPath(uri)) { "请选择设备存储或存储卡中的目录" }
+    if (requiredPath != null) {
+        val root = File(path).canonicalPath.trimEnd('/')
+        require(requiredPath == root || requiredPath.startsWith("$root/")) { "请选择目标音乐文件夹或其上级目录" }
+    }
+    host.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    return path
+}
+
+private suspend fun authorizeDownloadTarget(host: MyGoActivity, directory: String): Boolean {
+    val target = File(directory).canonicalPath
+    val alreadyWritable = host.contentResolver.persistedUriPermissions.any { permission ->
+        if (!permission.isWritePermission) return@any false
+        val path = resolveLocalFolderPath(permission.uri) ?: return@any false
+        val root = File(path).canonicalPath.trimEnd('/')
+        target == root || target.startsWith("$root/")
+    }
+    return alreadyWritable || withContext(Dispatchers.Main) { pickWritableDownloadDirectory(host, target) != null }
 }

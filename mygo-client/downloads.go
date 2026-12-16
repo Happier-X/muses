@@ -92,6 +92,7 @@ func downloadsScreen(router *ui.Router) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 			ui.Text("下载").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+			ui.Button("设置").Label("下载设置").Style(flatControl()).OnClick(func() { router.Push("/download-settings") })
 			ui.Button("刷新").Style(flatControl()).Disabled(busy.Get).OnClick(refresh)
 		})
 		ui.Dynamic(func() { chartMessage(actionError.Get()) })

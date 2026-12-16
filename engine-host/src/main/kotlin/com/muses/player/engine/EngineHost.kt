@@ -1,6 +1,7 @@
 package com.muses.player.engine
 
 import java.io.File
+import com.muses.player.download.MyGoDownloads
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.koin.core.context.startKoin
@@ -27,7 +28,8 @@ fun main() {
 
     val engine = MusicEngine(
         koin.get(), koin.get(), koin.get(), koin.get(), koin.get(),
-        koin.get(), koin.get(), koin.get(), koin.get(), downloads = { koin.get() },
+        koin.get(), koin.get(), koin.get(), koin.get(),
+        downloads = { favorites -> MyGoDownloads(koin.get(), favorites, koin.get()) },
     )
     val server = RpcServer(engine, koin.get(), koin.get(), koin.get())
     server.start()

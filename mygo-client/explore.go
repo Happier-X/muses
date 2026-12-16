@@ -68,13 +68,13 @@ func (v *screen) onlineSearchScreen(router *ui.Router) {
 				err := call(ctx, "/explore/search", args, &data)
 				return data, err
 			}, func(page searchPage) {
-				v.searchResults(submitted, request, page)
+				v.searchResults(router, submitted, request, page)
 			})
 		})
 	})
 }
 
-func (v *screen) searchResults(submitted *ui.Signal[onlineSearch], request onlineSearch, page searchPage) {
+func (v *screen) searchResults(router *ui.Router, submitted *ui.Signal[onlineSearch], request onlineSearch, page searchPage) {
 	if len(page.Messages) > 0 {
 		messages := make([]string, 0, len(page.Messages))
 		for _, message := range page.Messages {
@@ -87,7 +87,12 @@ func (v *screen) searchResults(submitted *ui.Signal[onlineSearch], request onlin
 	} else {
 		ui.List(page.Songs, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
 			args := map[string]string{"songId": track.ID, "scope": "search", "pageId": page.PageID}
-			v.songRow(track, command{"/player/play", args})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Width(0), s.Grow(1)).Children(func() {
+					v.songRow(track, command{"/player/play", args})
+				})
+				downloadSongButton(router, track.ID)
+			})
 		}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12))
 	}
 	if request.Page > 1 || page.HasMore {

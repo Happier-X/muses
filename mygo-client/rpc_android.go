@@ -6,6 +6,12 @@ import (
 	"github.com/egoist/mygo"
 )
 
+func pickDownloadDirectory(ctx context.Context, _ downloadPreferences) (downloadPreferences, error) {
+	var result downloadPreferences
+	err := updateDownloadPreferences(ctx, "pickDirectory", "", &result)
+	return result, err
+}
+
 func scanLocalMusic(ctx context.Context, pickFolder bool, onScanning func()) (string, error) {
 	path := "/library/scan-local"
 	if pickFolder {
