@@ -16,14 +16,30 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
+DisableFinishedPage=no
 SetupIconFile=..\windows-nsh\muses.ico
 UninstallDisplayIcon={app}\Muses.exe
 
+[Messages]
+FinishedHeadingLabel=[name] 安装完成
+FinishedLabelNoIcons=[name] 已安装到这台电脑。
+FinishedLabel=[name] 已安装到这台电脑。你可以通过快捷方式打开应用。
+ClickFinish=点击“完成”退出安装向导。
+ButtonFinish=完成(&F)
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; Flags: unchecked
+
 [Files]
 Source: "{#PayloadPath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\windows-nsh\muses.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Muses"; Filename: "{app}\Muses.exe"; WorkingDir: "{app}"
+Name: "{autoprograms}\Muses"; Filename: "{app}\Muses.exe"; WorkingDir: "{app}"; IconFilename: "{app}\muses.ico"
+Name: "{autodesktop}\Muses"; Filename: "{app}\Muses.exe"; WorkingDir: "{app}"; IconFilename: "{app}\muses.ico"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\Muses.exe"; WorkingDir: "{app}"; Description: "启动 Muses(&L)"; Flags: postinstall nowait skipifsilent
 
 [Code]
 const
