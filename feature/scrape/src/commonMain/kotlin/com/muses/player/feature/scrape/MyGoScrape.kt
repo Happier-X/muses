@@ -11,8 +11,10 @@ import com.muses.player.core.scrape.writeback.WritebackOrchestrator
 import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,12 +48,20 @@ class MyGoScrape(
 
     private val reviewedCovers = linkedMapOf<String, ReviewedCover>()
     private val writeableFields = setOf("title", "artist", "album", "lyrics", "cover")
+    private data class HistoryReview(val token: Long, val preview: WritebackOrchestrator.HistoryPreview)
+    private var historyReview: HistoryReview? = null
+    private var historyRestoring = false
+    private var historyVersion = 0
+    private var historyMessage: String? = null
 
     suspend fun request(body: JsonObject): JsonObject {
         val action = body["action"]?.jsonPrimitive?.contentOrNull
         val id = body["id"]?.jsonPrimitive?.contentOrNull
         val revision = body["revision"]?.jsonPrimitive?.longOrNull
         if (action == "reviewCover") return reviewCover(requireNotNull(id), revision)
+        if (action in setOf("history", "historyPreview", "historyCover", "restoreHistory")) {
+            return historyRequest(requireNotNull(action), body)
+        }
         val fields = body["fields"]?.jsonObject?.mapValues { (_, values) ->
             values.jsonArray.map { it.jsonPrimitive.content }.toSet()
         }.orEmpty()
@@ -133,7 +143,7 @@ class MyGoScrape(
                 }
                 "stopWriteback" -> viewModel.cancelWriteback()
                 "undo" -> {
-                    check(!viewModel.undoing.value && viewModel.pageState.value !is ScrapePageState.Writing &&
+                    check(!historyRestoring && !viewModel.undoing.value && viewModel.pageState.value !is ScrapePageState.Writing &&
                         viewModel.pageState.value !is ScrapePageState.Matching) { "请等待当前操作结束" }
                     viewModel.reloadQueue().join()
                     val result = viewModel.pageState.value as? ScrapePageState.Result
@@ -150,6 +160,122 @@ class MyGoScrape(
     }
 
     suspend fun request(): JsonObject = request(null, null, null, emptyMap(), emptyMap())
+
+    private suspend fun historyRequest(action: String, body: JsonObject): JsonObject = withContext(dispatcher) {
+        actions.withLock {
+            if (action == "history") return@withLock historySnapshot()
+            requireQueue()
+            check(!viewModel.undoing.value) { "请等待当前恢复结束" }
+            if (action == "historyPreview") {
+                historyReview = null
+                val journal = requireNotNull(body["journalId"]?.jsonPrimitive?.contentOrNull)
+                val song = requireNotNull(body["id"]?.jsonPrimitive?.contentOrNull)
+                val review = HistoryReview(Random.nextLong(1, 1L shl 51), orchestrator.previewHistoricalEntry(journal, song))
+                historyReview = review
+                return@withLock historyPreviewSnapshot(review)
+            }
+            val token = body["token"]?.jsonPrimitive?.longOrNull
+            val review = historyReview?.takeIf { it.token == token } ?: error("恢复预览已失效，请重新核对")
+            if (action == "historyCover") {
+                val bytes = requireNotNull(orchestrator.readHistoricalCover(review.preview)) { "没有可查看的主封面快照" }
+                return@withLock buildJsonObject { put("image", Base64.Default.encode(bytes)) }
+            }
+            check(historyRestoreBlocker(review.preview) == null) { "此历史版本无法完整恢复，请重新核对" }
+            historyReview = null
+            historyMessage = null
+            historyRestoring = true
+            scope.launch {
+                try {
+                    val result = orchestrator.restoreHistoricalEntry(review.preview)
+                    if (result.reverted > 0) historyVersion++
+                    historyMessage = if (result.failed > 0 || result.reverted != 1) {
+                        "历史恢复未完成，记录已保留，请核对文件后重试"
+                    } else "已恢复标签，恢复前的状态已保存为新版本"
+                    viewModel.reloadQueue().join()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    historyMessage = e.message ?: "历史恢复失败，原记录已保留"
+                } finally {
+                    historyRestoring = false
+                }
+            }
+            historySnapshot()
+        }
+    }
+
+    private suspend fun historySnapshot(): JsonObject {
+        val restoring = historyRestoring
+        val version = historyVersion
+        val message = historyMessage
+        val batches = orchestrator.getRollbackHistory()
+        return buildJsonObject {
+            put("restoring", restoring)
+            put("version", version)
+            put("message", message)
+            putJsonArray("batches") {
+                for (batch in batches) add(buildJsonObject {
+                    put("id", batch.journalId)
+                    put("date", batch.entries.firstOrNull()?.createdAt)
+                    putJsonArray("songs") {
+                        for (entry in batch.entries) add(buildJsonObject {
+                            put("id", entry.songId)
+                            put("title", entry.songBefore.title)
+                            put("artist", entry.songBefore.artist)
+                        })
+                    }
+                })
+            }
+        }
+    }
+
+    private fun historyRestoreBlocker(preview: WritebackOrchestrator.HistoryPreview): String? {
+        val entry = preview.entry
+        return when {
+            !entry.fileSaved -> "该条文件写入尚未确认"
+            preview.revision == null -> "当前文件无法核对版本，暂不能恢复"
+            (entry.changedFields?.contains("cover") != false) && entry.coverWritten && entry.coverSnapshot == null ->
+                "没有可靠的主封面快照，暂不能完整恢复"
+            else -> null
+        }
+    }
+
+    private fun historyPreviewSnapshot(review: HistoryReview): JsonObject = buildJsonObject {
+        val preview = review.preview
+        val entry = preview.entry
+        val target = entry.songBefore
+        val current = preview.currentValues
+        val fields = entry.changedFields ?: writeableFields
+        put("token", review.token)
+        put("title", current.title)
+        put("date", entry.createdAt)
+        put("fileSnapshotKnown", entry.fileSnapshotKnown)
+        put("blocker", historyRestoreBlocker(preview))
+        putJsonArray("changes") {
+            fun change(field: String, label: String, from: String?, to: String?) {
+                if (field in fields) add(buildJsonObject {
+                    put("label", label)
+                    put("current", from)
+                    put("historical", to)
+                })
+            }
+            change("title", "歌名", current.title, target.title)
+            change("artist", "艺术家", current.artist, target.artist)
+            change("album", "专辑", current.album, target.album)
+            change("lyrics", "歌词", current.lyrics?.take(300), target.lyrics?.take(300))
+        }
+        if ("cover" in fields) {
+            val cover = entry.coverSnapshot
+            put("coverDescription", when {
+                !entry.coverWritten -> "只恢复曲库的封面显示地址"
+                cover == null -> "没有可靠的主封面快照"
+                cover.isEmpty() -> "恢复为无内嵌封面"
+                else -> "恢复保存的主封面"
+            })
+            put("hasHistoricalCover", entry.coverWritten && !cover.isNullOrEmpty())
+            put("hasCurrentCover", !current.coverUri.isNullOrBlank())
+        }
+    }
 
     suspend fun refreshAfterSingleWriteback(songId: String) = withContext(dispatcher) {
         actions.withLock { viewModel.refreshAfterExternalWriteback(songId) }
@@ -201,6 +327,7 @@ class MyGoScrape(
 
     private fun requireQueue() {
         check(viewModel.pageState.value == ScrapePageState.Queue) { "请先返回待匹配队列" }
+        check(!historyRestoring) { "请等待历史恢复完成" }
     }
 
     private suspend fun snapshot(): JsonObject {
@@ -217,7 +344,7 @@ class MyGoScrape(
             else orchestrator.getCurrentRollbackJournal()?.takeIf { it.entries.isNotEmpty() }
         return buildJsonObject {
             put("error", viewModel.errorMessage.value)
-            put("undoing", undoing)
+            put("undoing", undoing || historyRestoring)
             journal?.let {
                 put("undoId", it.journalId)
                 put("undoCount", it.entries.size)

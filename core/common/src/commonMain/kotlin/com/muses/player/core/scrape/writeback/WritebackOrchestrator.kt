@@ -544,6 +544,11 @@ class WritebackOrchestrator(
 
     suspend fun getRollbackHistory(): List<RollbackJournal> = journalStore.readHistory()
 
+    suspend fun readHistoricalCover(preview: HistoryPreview): ByteArray? {
+        val key = preview.entry.coverSnapshot?.takeIf { it.isNotEmpty() } ?: return null
+        return coverSnapshotStore?.read(key)
+    }
+
     suspend fun previewHistoricalEntry(journalId: String, songId: String): HistoryPreview {
         val entry = journalStore.readHistory().firstOrNull { it.journalId == journalId }?.entries?.singleOrNull { it.songId == songId }
             ?: error("历史记录已不存在，请刷新")

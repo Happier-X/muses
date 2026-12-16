@@ -249,6 +249,10 @@ func (v *screen) libraryShell() {
 					v.singleScrapeReview(router, selectedReview)
 					return
 				}
+				if route.Match("/scrape-history") {
+					v.scrapeHistoryScreen(router)
+					return
+				}
 				if route.Match("/download-settings") {
 					downloadSettingsScreen(router)
 					return

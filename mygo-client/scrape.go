@@ -173,6 +173,8 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(string)) {
 						}
 						switch data.Stage {
 						case "queue":
+							ui.Button("标签历史").Style(flatControl()).Disabled(busy.Get).
+								OnClick(func() { router.Push("/scrape-history") })
 							scrapeQueueContent(data.Tracks, busy.Get, act, func() { picker.Set(&struct{}{}) }, func() { clear.Set(&struct{}{}) }, openReview)
 						case "matching":
 							ui.Text(fmt.Sprintf("正在匹配 %d / %d", min(data.Current+1, data.Total), data.Total))
