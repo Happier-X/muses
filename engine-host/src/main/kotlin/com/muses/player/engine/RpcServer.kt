@@ -6,6 +6,7 @@ import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.feature.scrape.MyGoScrape
+import com.muses.player.feature.scrape.MyGoSingleReview
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
@@ -44,6 +45,7 @@ class RpcServer(
     private val webDav: WebDavSourceManager,
     private val online: LxSourceManager,
     private val scrape: () -> MyGoScrape,
+    private val singleReview: () -> MyGoSingleReview,
 ) {
 
     /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，供本机开发调试 */
@@ -220,6 +222,10 @@ class RpcServer(
             if (ex.requestMethod == "POST") {
                 scrape().request(body)
             } else scrape().request()
+        }
+        route("/library/scrape-review") { ex, body ->
+            require(ex.requestMethod == "POST") { "缺少审核曲目" }
+            singleReview().request(body)
         }
         route("/library/downloads") { ex, body ->
             if (ex.requestMethod == "POST") {

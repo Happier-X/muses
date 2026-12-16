@@ -195,6 +195,7 @@ func (v *screen) libraryShell() {
 		v.desktopLyrics(artwork)
 		selected := ui.NewSignal(collectionSelection{})
 		selectedSet := ui.NewSignal(exploreCollection{})
+		selectedReview := ui.NewSignal("")
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
 		router.View(func(route *ui.Route) {
@@ -238,7 +239,14 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/scrape") {
-					v.scrapeScreen(router)
+					v.scrapeScreen(router, func(id string) {
+						selectedReview.Set(id)
+						router.Push("/scrape-review")
+					})
+					return
+				}
+				if route.Match("/scrape-review") {
+					v.singleScrapeReview(router, selectedReview)
 					return
 				}
 				if route.Match("/download-settings") {

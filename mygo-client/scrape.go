@@ -59,7 +59,7 @@ type scrapeCoverImage struct {
 	token  int64
 }
 
-func (v *screen) scrapeScreen(router *ui.Router) {
+func (v *screen) scrapeScreen(router *ui.Router, openReview func(string)) {
 	ui.DynamicOn(func() bool { return router.Path() == "/scrape" }, func(visible bool) {
 		if !visible {
 			return
@@ -173,7 +173,7 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 						}
 						switch data.Stage {
 						case "queue":
-							scrapeQueueContent(data.Tracks, busy.Get, act, func() { picker.Set(&struct{}{}) }, func() { clear.Set(&struct{}{}) })
+							scrapeQueueContent(data.Tracks, busy.Get, act, func() { picker.Set(&struct{}{}) }, func() { clear.Set(&struct{}{}) }, openReview)
 						case "matching":
 							ui.Text(fmt.Sprintf("正在匹配 %d / %d", min(data.Current+1, data.Total), data.Total))
 							ui.Text(data.CurrentItem).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
@@ -181,7 +181,7 @@ func (v *screen) scrapeScreen(router *ui.Router) {
 							ui.Button("停止匹配").Style(flatControl()).Disabled(busy.Get).OnClick(func() { act("stop", "") })
 						case "preview":
 							ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Gap(8)).Children(func() {
-								scrapePreviewContent(data, busy.Get, act, confirm.Set, review.Set, coverReview.Set)
+								scrapePreviewContent(data, busy.Get, act, confirm.Set, review.Set, coverReview.Set, openReview)
 							})
 						case "writing":
 							chartMessage(fmt.Sprintf("正在写回 %d 首歌曲…", data.Total))
@@ -277,7 +277,7 @@ func (v *screen) scrapeSongPicker(panel ui.Element, queued []song, add func(stri
 	})
 }
 
-func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string), add, clear func()) {
+func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string), add, clear func(), openReview func(string)) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Text(fmt.Sprintf("待匹配 · %d 首", len(tracks))).Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
 		ui.Button("添加曲目").Style(flatControl()).Disabled(busy).OnClick(add)
@@ -297,6 +297,8 @@ func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string
 				ui.Text(track.Title).Style(s.SingleLine(true))
 				ui.Text(track.Artist).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			})
+			ui.Button("审核").Label("审核 " + track.Title).Style(flatControl()).Disabled(busy).
+				OnClick(func() { openReview(track.ID) })
 			ui.Button("移出").Label("移出 " + track.Title).Style(flatControl()).Disabled(busy).
 				OnClick(func() { act("remove", track.ID) })
 		})
@@ -307,7 +309,7 @@ func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string
 	})
 }
 
-func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string, string), confirm func(*scrapeConfirmation), review func(*scrapeReviewRequest), reviewCover func(*scrapeCoverReview)) {
+func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string, string), confirm func(*scrapeConfirmation), review func(*scrapeReviewRequest), reviewCover func(*scrapeCoverReview), openReview func(string)) {
 	choices := make(map[string]map[string]*ui.Signal[bool], len(data.Candidates))
 	coverTokens := make(map[string]int64)
 	selection := func() map[string][]string {
@@ -328,6 +330,7 @@ func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string
 	for _, candidate := range data.Candidates {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(4), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 			ui.Text(candidate.Title).Style(s.FontWeight(s.Semibold), s.SingleLine(true))
+			ui.Button("单曲审核").Style(flatControl()).Disabled(busy).OnClick(func() { openReview(candidate.ID) })
 			flags := make(map[string]*ui.Signal[bool], len(candidate.Fields))
 			choices[candidate.ID] = flags
 			for _, field := range []struct{ key, label, before, after string }{
@@ -384,6 +387,7 @@ func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(track.Title+" · "+track.Reason).Style(s.Grow(1), s.Width(0), s.SingleLine(true))
 			ui.Button("重试").Style(flatControl()).Disabled(busy).OnClick(func() { act("retry", track.ID) })
+			ui.Button("审核").Style(flatControl()).Disabled(busy).OnClick(func() { openReview(track.ID) })
 		})
 	}
 	ui.Button(func() string { return fmt.Sprintf("写回所选（%d 首）", len(selection())) }).
@@ -456,11 +460,7 @@ func scrapeCoverReviewPanel(item *scrapeCoverReview, panel ui.Element, busy func
 					if err != nil {
 						return scrapeCoverImage{}, err
 					}
-					size, _, err := image.DecodeConfig(bytes.NewReader(reply.Image))
-					if err != nil || size.Width <= 0 || size.Height <= 0 || size.Width > 16_000_000/size.Height {
-						return scrapeCoverImage{}, fmt.Errorf("候选封面格式不受支持或尺寸过大")
-					}
-					bitmap, err := ui.DecodeBitmapScaled(reply.Image, 512)
+					bitmap, err := decodeScrapeCover(reply.Image)
 					return scrapeCoverImage{bitmap: bitmap, token: reply.Token}, err
 				}, func(candidate scrapeCoverImage) {
 					artworkTile(func() *ui.Bitmap { return candidate.bitmap }, "候选封面不可用", 8, ui.Contain, square)
@@ -470,4 +470,12 @@ func scrapeCoverReviewPanel(item *scrapeCoverReview, panel ui.Element, busy func
 		})
 		ui.Button("关闭").Style(flatControl()).OnClick(close)
 	})
+}
+
+func decodeScrapeCover(data []byte) (*ui.Bitmap, error) {
+	size, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || size.Width <= 0 || size.Height <= 0 || size.Width > 16_000_000/size.Height {
+		return nil, fmt.Errorf("候选封面格式不受支持或尺寸过大")
+	}
+	return ui.DecodeBitmapScaled(data, 512)
 }

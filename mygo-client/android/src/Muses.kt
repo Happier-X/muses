@@ -40,6 +40,7 @@ import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.scrape.MyGoScrape
+import com.muses.player.feature.scrape.MyGoSingleReview
 import com.muses.player.feature.sources.LibraryRefreshScanner
 import com.muses.player.feature.sources.resolveLocalFolderPath
 import com.muses.player.download.DownloadManager
@@ -92,6 +93,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val scrape by lazy {
         val koin = getKoin()
         MyGoScrape(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+    }
+    private val singleReview by lazy {
+        val koin = getKoin()
+        MyGoSingleReview(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), scrape::refreshAfterSingleWriteback)
     }
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
@@ -169,6 +174,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method == "/library/scrape-review") {
+                    val result = singleReview.request(Json.parseToJsonElement(args.toString()).jsonObject)
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/library/scrape") {
                     val result = scrape.request(Json.parseToJsonElement(args.toString()).jsonObject)
                     reply.success(JSONObject(result.toString()))

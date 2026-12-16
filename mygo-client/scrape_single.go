@@ -1,0 +1,308 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+const singleReviewPath = "/library/scrape-review"
+
+type singleReviewState struct {
+	Stage, Error, Message, NextID                string
+	Title, Artist, Album                         string
+	ResolvedTitle, ResolvedArtist, ResolvedAlbum string
+	TitleQuery, ArtistQuery, AlbumQuery          string
+	Revision                                     int64
+	SelectedText, SelectedCover, SelectedLyrics  int
+	HasCurrentCover, CoverApproved               bool
+	Text                                         []struct{ Label, Source string }
+	Covers, Lyrics, Checked, Available           []string
+}
+
+type singleReviewDialog struct {
+	kind, field, label, value string
+}
+
+func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[string]) {
+	ui.DynamicOn(func() string {
+		if router.Path() == "/scrape-review" {
+			return selected.Get()
+		}
+		return ""
+	}, func(id string) {
+		if id == "" {
+			return
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		ui.OnCleanup(cancel)
+		view := ui.Current()
+		state := ui.NewSignal[*singleReviewState](nil)
+		busy := ui.NewSignal(false)
+		notified := false
+		status := ui.NewSignal("")
+		dialog := ui.NewSignal[*singleReviewDialog](nil)
+		send := func(action string, extras map[string]any) {
+			if busy.Get() || ctx.Err() != nil {
+				return
+			}
+			busy.Set(true)
+			status.Set("")
+			body := map[string]any{"id": id, "action": action}
+			if data := state.Peek(); data != nil {
+				body["revision"] = data.Revision
+			}
+			for key, value := range extras {
+				body[key] = value
+			}
+			go func() {
+				request, stop := context.WithTimeout(ctx, 12*time.Second)
+				defer stop()
+				var data singleReviewState
+				err := call(request, singleReviewPath, body, &data)
+				view.Post(func() {
+					if ctx.Err() != nil {
+						return
+					}
+					busy.Set(false)
+					if err != nil {
+						status.Set(err.Error())
+						return
+					}
+					state.Set(&data)
+					if data.Stage == "success" && !notified {
+						notified = true
+						select {
+						case v.reload <- struct{}{}:
+						default:
+						}
+					}
+				})
+			}()
+		}
+		view.Post(func() { send("open", nil) })
+		var stopPoll func()
+		var poll func()
+		poll = func() {
+			if data := state.Peek(); data != nil && (data.Stage == "searching" || data.Stage == "writing") {
+				send("", nil)
+			}
+			stopPoll = view.After(2*time.Second, poll)
+		}
+		stopPoll = view.After(2*time.Second, poll)
+		ui.OnCleanup(func() { stopPoll() })
+		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 16), s.Gap(12)).Children(func() {
+			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
+			ui.Text("单曲审核").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+		})
+		ui.Dynamic(func() { chartMessage(status.Get()) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Padding(0, 16, 16, 16), s.Gap(12)).Children(func() {
+			ui.Dynamic(func() {
+				data := state.Get()
+				if data == nil {
+					ui.Button("读取候选").Style(flatControl()).Disabled(busy.Get).OnClick(func() { send("open", nil) })
+					return
+				}
+				chartMessage(data.Error)
+				switch data.Stage {
+				case "searching":
+					chartMessage("正在搜索候选…")
+				case "writing":
+					chartMessage("正在写回歌曲标签…")
+				case "success":
+					ui.Text(data.Message).Style(s.FontWeight(s.Semibold))
+					if data.NextID != "" {
+						ui.Button("审核下一首").OnClick(func() { selected.Set(data.NextID) })
+					}
+					ui.Button("返回刮削").Style(flatControl()).OnClick(router.Back)
+				case "empty", "review":
+					ui.Button("修改搜索词").Style(flatControl()).Disabled(busy.Get).
+						OnClick(func() { dialog.Set(&singleReviewDialog{kind: "search"}) })
+					if data.Stage == "review" {
+						singleReviewContent(data, busy.Get, send, dialog.Set)
+					}
+				}
+			})
+		})
+		ui.DialogFor(dialog, func(item *singleReviewDialog, panel ui.Element) {
+			data := state.Peek()
+			if data == nil {
+				return
+			}
+			submit := func(action string, body map[string]any) {
+				dialog.Set(nil)
+				send(action, body)
+			}
+			panel.Children(func() {
+				switch item.kind {
+				case "search":
+					title := ui.NewSignal(data.TitleQuery)
+					artist := ui.NewSignal(data.ArtistQuery)
+					album := ui.NewSignal(data.AlbumQuery)
+					ui.Text("修改搜索词").Style(s.FontWeight(s.Semibold))
+					ui.TextInput(title).Label("歌名").Placeholder("歌名").Style(s.Width(s.Fill))
+					ui.TextInput(artist).Label("艺术家").Placeholder("艺术家").Style(s.Width(s.Fill))
+					ui.TextInput(album).Label("专辑").Placeholder("专辑").Style(s.Width(s.Fill))
+					ui.Button("重新搜索").Disabled(func() bool { return busy.Get() || title.Get() == "" }).OnClick(func() {
+						submit("search", map[string]any{"title": title.Get(), "artist": artist.Get(), "album": album.Get()})
+					})
+				case "edit":
+					value := ui.NewSignal(item.value)
+					ui.Text(item.label).Style(s.FontWeight(s.Semibold))
+					ui.TextInput(value).Label(item.label).Style(s.Width(s.Fill))
+					ui.Button("更新审核值").OnClick(func() { submit("edit", map[string]any{"field": item.field, "value": value.Get()}) })
+				case "text", "textField", "cover", "lyrics":
+					singleReviewOptions(data, item, submit)
+				case "apply":
+					ui.Text("将已勾选的字段写入这首歌曲的文件标签和曲库记录。").Style(s.Width(s.Fill))
+					ui.Button("确认写回").Disabled(busy.Get).OnClick(func() { submit("apply", nil) })
+				case "previewLyrics", "previewCover":
+					singleReviewPreview(id, data, item.kind, func(token int64) { submit("approveCover", map[string]any{"token": token}) })
+				}
+				ui.Button("关闭").Style(flatControl()).OnClick(func() { dialog.Set(nil) })
+			})
+		})
+	})
+}
+
+func singleReviewContent(data *singleReviewState, busy func() bool, send func(string, map[string]any), dialog func(*singleReviewDialog)) {
+	ui.Text(data.Title).Style(s.FontSize(20), s.FontWeight(s.Semibold), s.SingleLine(true))
+	if len(data.Text) > 0 {
+		ui.Button(fmt.Sprintf("切换文本候选（%d）", len(data.Text))).Style(flatControl()).Disabled(busy).
+			OnClick(func() { dialog(&singleReviewDialog{kind: "text", label: "文本候选"}) })
+	}
+	check := func(key, label string) {
+		if slices.Contains(data.Available, key) || slices.Contains(data.Checked, key) {
+			if slices.Contains(data.Checked, key) {
+				label = "已选 " + label
+			} else {
+				label = "选中 " + label
+			}
+			ui.Button(label).Style(flatControl()).Disabled(busy).OnClick(func() { send("toggle", map[string]any{"field": key}) })
+		}
+	}
+	for _, field := range []struct{ key, label, old, value string }{
+		{"title", "歌名", data.Title, data.ResolvedTitle},
+		{"artist", "艺术家", data.Artist, data.ResolvedArtist},
+		{"album", "专辑", data.Album, data.ResolvedAlbum},
+	} {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(4), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+			ui.Text(field.label).Style(s.FontWeight(s.Semibold))
+			ui.Text("当前  "+field.old).Style(s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
+			if field.value != "" {
+				ui.Text("审核值  " + field.value).Style(s.Width(s.Fill))
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+				check(field.key, field.label)
+				ui.Button("编辑").Style(flatControl()).Disabled(busy).
+					OnClick(func() {
+						dialog(&singleReviewDialog{kind: "edit", field: field.key, label: field.label, value: field.value})
+					})
+				if len(data.Text) > 0 {
+					ui.Button("选择来源").Style(flatControl()).Disabled(busy).
+						OnClick(func() {
+							dialog(&singleReviewDialog{kind: "textField", field: field.key, label: field.label + "候选"})
+						})
+				}
+			})
+		})
+	}
+	for _, item := range []struct {
+		kind, label, preview string
+		count, selected      int
+	}{
+		{"cover", "封面", "previewCover", len(data.Covers), data.SelectedCover},
+		{"lyrics", "歌词", "previewLyrics", len(data.Lyrics), data.SelectedLyrics},
+	} {
+		if item.count == 0 {
+			continue
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+			ui.Button(fmt.Sprintf("%s候选（%d）", item.label, item.count)).Style(flatControl()).Disabled(busy).
+				OnClick(func() { dialog(&singleReviewDialog{kind: item.kind, label: item.label + "候选"}) })
+			if item.selected >= 0 {
+				ui.Button("查看").Label("查看候选" + item.label).Style(flatControl()).
+					OnClick(func() { dialog(&singleReviewDialog{kind: item.preview}) })
+			}
+			if item.kind != "cover" || data.CoverApproved || slices.Contains(data.Checked, "cover") {
+				check(item.kind, item.label)
+			}
+		})
+	}
+	ui.Button("应用所选字段").Disabled(func() bool {
+		return busy() || len(data.Checked) == 0 || slices.Contains(data.Checked, "cover") && !data.CoverApproved
+	}).OnClick(func() { dialog(&singleReviewDialog{kind: "apply"}) })
+}
+
+func singleReviewOptions(data *singleReviewState, item *singleReviewDialog, submit func(string, map[string]any)) {
+	var labels []string
+	switch item.kind {
+	case "cover":
+		labels = data.Covers
+	case "lyrics":
+		labels = data.Lyrics
+	default:
+		for _, hit := range data.Text {
+			labels = append(labels, hit.Label+" · "+hit.Source)
+		}
+	}
+	indices := make([]int, len(labels))
+	for i := range indices {
+		indices[i] = i
+	}
+	ui.Text(item.label).Style(s.FontWeight(s.Semibold))
+	ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+		ui.Button(labels[i]).Style(flatControl(), s.Width(s.Fill), s.Height(40), s.SingleLine(true)).
+			OnClick(func() { submit(item.kind, map[string]any{"index": i, "field": item.field}) })
+	}).RowHeight(40).Style(s.Width(s.Fill), s.Height(min(280, len(labels)*40)))
+}
+
+type singleReviewPreviewData struct {
+	Cover  *ui.Bitmap
+	Token  int64
+	Lyrics string
+}
+
+func singleReviewPreview(id string, data *singleReviewState, action string, approve func(int64)) {
+	loadExplorePart(action, func(ctx context.Context, action string) (singleReviewPreviewData, error) {
+		var preview struct {
+			Image  []byte
+			Token  int64
+			Lyrics string
+		}
+		err := call(ctx, singleReviewPath, map[string]any{"id": id, "action": action, "revision": data.Revision}, &preview)
+		if err != nil || action == "previewLyrics" {
+			return singleReviewPreviewData{Lyrics: preview.Lyrics}, err
+		}
+		bitmap, err := decodeScrapeCover(preview.Image)
+		return singleReviewPreviewData{Cover: bitmap, Token: preview.Token}, err
+	}, func(preview singleReviewPreviewData) {
+		if action == "previewLyrics" {
+			ui.Column().Style(s.Width(s.Fill), s.Height(260), s.Overflow(s.ScrollY)).Children(func() {
+				ui.Text(preview.Lyrics).Style(s.Width(s.Fill))
+			})
+			return
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(12)).Children(func() {
+			column := s.Of(s.Width(0), s.Grow(1), s.Gap(8))
+			square := s.Of(s.Width(s.Fill), s.AspectRatio(1))
+			ui.Column().Style(column).Children(func() {
+				ui.Text("当前封面")
+				coverID := ""
+				if data.HasCurrentCover {
+					coverID = id
+				}
+				collectionArtwork(coverID, "暂无封面", 8, square)
+			})
+			ui.Column().Style(column).Children(func() {
+				ui.Text("候选封面")
+				artworkTile(func() *ui.Bitmap { return preview.Cover }, "候选封面", 8, ui.Contain, square)
+			})
+		})
+		ui.Button("使用此封面").OnClick(func() { approve(preview.Token) })
+	})
+}

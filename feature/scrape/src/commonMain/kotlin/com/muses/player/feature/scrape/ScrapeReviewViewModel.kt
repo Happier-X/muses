@@ -27,6 +27,7 @@ import com.muses.player.core.scrape.writeback.WritebackOrchestrator
 import com.muses.player.core.scrape.writeback.readLocalAudioRevision
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -153,7 +154,11 @@ class ScrapeReviewViewModel constructor(
     private val draftStore: ScrapeReviewDraftStore? = null,
     private val readDraftFileRevision: suspend (Song) -> String? = ::readLocalAudioRevision,
     private val lrcApiSettings: com.muses.player.core.scrape.international.LrcApiSettingsStore? = null,
+    private val workerScope: CoroutineScope? = null,
 ) : ViewModel() {
+    private val workflowScope get() = workerScope ?: viewModelScope
+    private val _applyError = MutableStateFlow<String?>(null)
+    val applyError = _applyError.asStateFlow()
     private val _state = MutableStateFlow<ScrapeReviewState>(ScrapeReviewState.Searching)
     val state: StateFlow<ScrapeReviewState> = _state.asStateFlow()
     private var draftFileRevision: String? = null
@@ -204,7 +209,7 @@ class ScrapeReviewViewModel constructor(
         val query = EditCloudMetaQuery(song.id, kw.title.trim(), kw.artist.trim().ifEmpty { null }, kw.album.trim().ifEmpty { null }, durationSec = song.reviewDurationSec())
         _diagnostics.value = SourceDiagnosticsState(query = query, sources = sources, running = true,
             targets = editCloudMetaSearch.diagnosticTargets(sources.searchOptions()))
-        diagnosticJob = viewModelScope.launch {
+        diagnosticJob = workflowScope.launch {
             try {
                 editCloudMetaSearch.diagnose(query, sources.searchOptions()) { row ->
                     if (seq == diagnosticSeq) _diagnostics.value = _diagnostics.value.copy(rows = _diagnostics.value.rows + row)
@@ -253,7 +258,7 @@ class ScrapeReviewViewModel constructor(
             .orEmpty()
         reviewQueue = queue
         nextSongId = songId?.let { id -> queue.dropWhile { it != id }.drop(1).firstOrNull() }
-        viewModelScope.launch {
+        workflowScope.launch {
             if (songId.isNullOrBlank()) {
                 reviewState = ScrapeReviewState.Empty("缺少歌曲参数")
                 return@launch
@@ -292,7 +297,7 @@ class ScrapeReviewViewModel constructor(
 
     val lrcApiBaseUrl = lrcApiSettings?.baseUrl ?: kotlinx.coroutines.flow.flowOf(com.muses.player.core.scrape.international.DEFAULT_LRC_API_URL)
     fun saveLrcApiBaseUrl(value: String) {
-        viewModelScope.launch {
+        workflowScope.launch {
             try {
                 lrcApiSettings?.setBaseUrl(value)
                 MusesSnackbar.show("LrcApi 地址已保存，重新搜索后生效")
@@ -330,7 +335,7 @@ class ScrapeReviewViewModel constructor(
         }
         val seq = ++aiSeq
         _aiState.value = ScrapeAiState.Matching
-        aiJob = viewModelScope.launch {
+        aiJob = workflowScope.launch {
             try {
                 val config = readAiConfig()
                 if (!config.isUsable) {
@@ -383,6 +388,7 @@ class ScrapeReviewViewModel constructor(
         val kw = _keyword.value
         val sources = _searchSources.value
         if (kw.titleBlank) return
+        _applyError.value = null
         cancelAiMatching()
 
         // 中止前次：abort 标志置位 + job 取消
@@ -394,7 +400,7 @@ class ScrapeReviewViewModel constructor(
         val signal = AbortSignal { abortFlag.get() }
 
         reviewState = ScrapeReviewState.Searching
-        searchJob = viewModelScope.launch {
+        searchJob = workflowScope.launch {
             try {
                 val freshSong = songRepository.getSong(song.id) ?: error("歌曲已不在曲库中")
                 val revision = readDraftFileRevision(freshSong)
@@ -440,7 +446,7 @@ class ScrapeReviewViewModel constructor(
         val abortFlag = AtomicBoolean(false)
         searchAbortFlag = abortFlag
         reviewState = review.copy(retryingFailures = true)
-        searchJob = viewModelScope.launch {
+        searchJob = workflowScope.launch {
             try {
                 val kw = review.keyword
                 val result = editCloudMetaSearch.retryFailed(
@@ -615,16 +621,19 @@ class ScrapeReviewViewModel constructor(
      * 写回勾选字段：Empty/无勾选时不写回（安全语义）；
      * 组装 ScrapeChanges 仅含勾选字段 → applyScrapeChanges 单曲批次（journal 可撤销）。
      */
-    fun apply() {
+    fun apply() = apply(null)
+
+    fun apply(reviewedCover: ByteArray?) {
         stopSourceDiagnostics()
         val s = _state.value as? ScrapeReviewState.Review ?: return
         if (s.retryingFailures) return
         if (_aiState.value == ScrapeAiState.Matching) return
         if (s.checkedFields.isEmpty()) return
+        _applyError.value = null
         val requiresRevision = s.song.sourceType == com.muses.player.core.model.SourceType.LOCAL && !s.song.path.startsWith("content:", true)
         if (requiresRevision && (draftFileRevision == null || s.draftBaselineChanged)) {
             reviewState = s.copy(checkedFields = emptySet(), draftBaselineChanged = true)
-            MusesSnackbar.show("无法沿用审核时的文件版本，请重新搜索并审核后保存")
+            reportApplyError("无法沿用审核时的文件版本，请重新搜索并审核后保存")
             return
         }
         cancelAiMatching()
@@ -643,23 +652,24 @@ class ScrapeReviewViewModel constructor(
                 .takeIf { lyrics != null },
         )
         if (changes == ScrapeChanges()) {
-            MusesSnackbar.show("所选内容与现有信息一致，无需保存")
+            reportApplyError("所选内容与现有信息一致，无需保存")
             return
         }
         // 立即离开审核态，阻止协程调度前的连点重复启动文件写入。
         reviewState = ScrapeReviewState.Writing
-        viewModelScope.launch {
+        workflowScope.launch {
             try {
                 val result = writebackOrchestrator.applyScrapeChanges(
                     candidates = listOf(ScrapeCandidate(songId = song.id, song = song, expectedFileRevision = draftFileRevision)),
                     checkedIds = setOf(song.id),
                     changesMap = mapOf(song.id to changes),
+                    reviewedCovers = if (reviewedCover != null) mapOf(song.id to reviewedCover) else emptyMap(),
                 )
                 val row = result.results.singleOrNull()
                 if (row?.status != com.muses.player.core.model.scrape.WritebackStatus.SUCCESS) {
                     reviewState = if (row?.fileResult?.code in setOf("review_changed", "file_changed", "review_check_unsupported"))
                         s.copy(checkedFields = emptySet(), draftBaselineChanged = true) else s
-                    MusesSnackbar.show(row?.error ?: row?.fileResult?.message ?: "文件未保存，请重试")
+                    reportApplyError(row?.error ?: row?.fileResult?.message ?: "文件未保存，请重试")
                     return@launch
                 }
                 lastWrittenSongId = song.id
@@ -676,8 +686,13 @@ class ScrapeReviewViewModel constructor(
                 throw e
             } catch (e: Exception) {
                 reviewState = s
-                MusesSnackbar.show(e.message ?: "写回失败，请重试")
+                reportApplyError(e.message ?: "写回失败，请重试")
             }
         }
+    }
+
+    private fun reportApplyError(message: String) {
+        _applyError.value = message
+        MusesSnackbar.show(message)
     }
 }

@@ -151,6 +151,10 @@ class MyGoScrape(
 
     suspend fun request(): JsonObject = request(null, null, null, emptyMap(), emptyMap())
 
+    suspend fun refreshAfterSingleWriteback(songId: String) = withContext(dispatcher) {
+        actions.withLock { viewModel.refreshAfterExternalWriteback(songId) }
+    }
+
     private suspend fun reviewCover(id: String, revision: Long?): JsonObject = withContext(dispatcher) {
         val (url, cached) = actions.withLock {
             val item = coverCandidate(id, revision)
