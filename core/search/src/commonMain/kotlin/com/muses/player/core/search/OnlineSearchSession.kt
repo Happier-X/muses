@@ -49,7 +49,7 @@ class OnlineSearchSession(
         )
     }
 
-    internal suspend fun publish(
+    suspend fun publish(
         results: List<OnlineSearchResult>,
         hasMore: Boolean = false,
         messages: List<String> = emptyList(),

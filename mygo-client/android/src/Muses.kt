@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.Base64
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.data.dao.AlbumDao
 import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
@@ -57,6 +58,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val albumDao: AlbumDao by inject()
     private val artistDao: ArtistDao by inject()
     private val player: PlaybackPort by inject()
+    private val recommendations: OnlineRecommendationSession by inject()
     private val search: OnlineSearchSession by inject()
     private val charts: OnlineChartSession by inject()
     private val playlists: OnlinePlaylistSession by inject()
@@ -218,6 +220,23 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/explore/playlists") {
                     val result = withContext(Dispatchers.IO) { playlists.recommended(args.optBoolean("refresh")) }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
+                if (method.startsWith("/explore/recommendations")) {
+                    val result = withContext(Dispatchers.IO) {
+                        when (method) {
+                            "/explore/recommendations-preview" -> recommendations.preview()
+                            "/explore/recommendations" -> recommendations.list()
+                            "/explore/recommendations-refill" -> recommendations.refill()
+                            "/explore/recommendations-dismiss" -> recommendations.dismiss(args.getString("songId"))
+                            "/explore/recommendations-settings" -> if (args.has("baseUrl")) {
+                                recommendations.saveConfiguration(args.getString("baseUrl"), args.optString("model"),
+                                    args.optString("apiKey"))
+                            } else recommendations.configuration()
+                            else -> error("未知的推荐操作")
+                        }
+                    }
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }

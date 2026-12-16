@@ -1,5 +1,6 @@
 package com.muses.player.engine
 
+import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.model.SourceType
 import com.muses.player.desktop.di.DesktopContainer
 import com.sun.net.httpserver.HttpExchange
@@ -31,7 +32,7 @@ import kotlinx.serialization.json.putJsonArray
  *
  * 用 JDK 自带 HttpServer：不引入服务端框架，依赖面与打包体积都不变。
  */
-class RpcServer(private val engine: MusicEngine) {
+class RpcServer(private val engine: MusicEngine, private val recommendations: OnlineRecommendationSession) {
 
     /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，供本机开发调试 */
     private val devMode = System.getenv("MUSES_ENGINE_DEV") == "1"
@@ -120,6 +121,23 @@ class RpcServer(private val engine: MusicEngine) {
         }
         route("/explore/playlists") { _, body ->
             engine.playlists.recommended(body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
+        }
+        route("/explore/recommendations-preview") { _, _ -> recommendations.preview() }
+        route("/explore/recommendations") { _, _ -> recommendations.list() }
+        route("/explore/recommendations-refill") { ex, _ ->
+            if (ex.requestMethod != "POST") return@route error("请从猜你喜欢补充推荐")
+            recommendations.refill()
+        }
+        route("/explore/recommendations-dismiss") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从猜你喜欢提交反馈")
+            recommendations.dismiss(body.stringOrNull("songId") ?: return@route error("缺少曲目"))
+        }
+        route("/explore/recommendations-settings") { ex, body ->
+            if (ex.requestMethod != "POST") recommendations.configuration()
+            else recommendations.saveConfiguration(
+                body.stringOrNull("baseUrl").orEmpty(), body.stringOrNull("model").orEmpty(),
+                body.stringOrNull("apiKey").orEmpty(),
+            )
         }
         route("/explore/chart-songs") { _, body ->
             val chartId = body.stringOrNull("chartId") ?: return@route error("缺少榜单编号")

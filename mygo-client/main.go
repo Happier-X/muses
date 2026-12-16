@@ -195,6 +195,14 @@ func (v *screen) libraryShell() {
 					exploreLanding(router, selectedSet)
 					return
 				}
+				if route.Match("/recommendations") {
+					v.recommendationScreen(router)
+					return
+				}
+				if route.Match("/recommendation-settings") {
+					recommendationSettings(router)
+					return
+				}
 				if route.Match("/charts") {
 					chartCatalog(router, selectedSet)
 					return

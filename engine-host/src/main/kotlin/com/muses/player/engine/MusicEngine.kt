@@ -43,9 +43,9 @@ class MusicEngine(
     private val searchHttp: SearchHttp,
     val charts: OnlineChartSession,
     val playlists: OnlinePlaylistSession,
+    private val history: RecentPlaysRepository,
 ) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
-    private val history by lazy { RecentPlaysRepository(DesktopContainer.settingsStore) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val favorites by lazy {
         FavoriteSongsStore(DesktopContainer.settingsStore, RoomSongRepository(songDao, albumDao, artistDao), scope)

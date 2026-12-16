@@ -22,6 +22,7 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 		ui.Button("在线搜索").Style(flatControl()).OnClick(func() { router.Push("/search") })
 	})
 	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Gap(12), s.Padding(0, 0, 16, 0)).Children(func() {
+		recommendationPreview(router)
 		ui.Text("推荐歌单").Style(s.Padding(0, 16), s.FontSize(19), s.FontWeight(s.Semibold))
 		recommendedPlaylists(router, selected, refresh)
 		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center)).Children(func() {

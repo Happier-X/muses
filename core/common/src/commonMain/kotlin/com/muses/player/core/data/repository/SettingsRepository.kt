@@ -99,6 +99,10 @@ interface SettingsRepository {
     suspend fun setAiBaseUrl(baseUrl: String)
 
     suspend fun setAiModel(model: String)
+    suspend fun setAiEndpoint(baseUrl: String, model: String) {
+        setAiBaseUrl(baseUrl)
+        setAiModel(model)
+    }
 
     suspend fun setAiDailyRecommend(snapshot: String)
 
@@ -222,6 +226,13 @@ class DataStoreSettingsRepository constructor(
 
     override suspend fun setAiModel(model: String) {
         dataStore.edit { prefs -> prefs[AI_MODEL] = model }
+    }
+
+    override suspend fun setAiEndpoint(baseUrl: String, model: String) {
+        dataStore.edit { prefs ->
+            prefs[AI_BASE_URL] = baseUrl
+            prefs[AI_MODEL] = model
+        }
     }
 
     override val downloadPreferredQuality: Flow<String>

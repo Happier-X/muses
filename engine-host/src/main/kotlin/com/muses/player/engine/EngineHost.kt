@@ -25,8 +25,8 @@ fun main() {
     System.setProperty("java.awt.headless", "true")
     val koin = startKoin { modules(engineModules) }.koin
 
-    val engine = MusicEngine(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
-    val server = RpcServer(engine)
+    val engine = MusicEngine(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+    val server = RpcServer(engine, koin.get())
     server.start()
 
     val handshake = EngineHost.handshakeFile()

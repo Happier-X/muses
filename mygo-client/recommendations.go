@@ -1,0 +1,217 @@
+package main
+
+import (
+	"context"
+	"math/rand/v2"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func recommendationPreview(router *ui.Router) {
+	ui.DynamicOn(func() bool { return router.Path() == "/explore" }, func(visible bool) {
+		if !visible {
+			return
+		}
+		type preview struct {
+			Titles []string
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
+			ui.Button("").Label("猜你喜欢").Style(flatControl(), s.Width(s.Fill), s.Padding(14, 16),
+				s.Radius(12), s.Background(s.Palette.Surface)).OnClick(func() {
+				router.Push("/recommendations")
+			}).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Text("猜你喜欢").Style(s.FontSize(19), s.FontWeight(s.Semibold))
+					ui.Errored(func(error, func()) {}, func() {
+						ui.Loading(func() {}, func() {
+							result := ui.NewAsync(func() string { return "/explore/recommendations-preview" }, func(ctx context.Context, path string) (preview, error) {
+								ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+								defer cancel()
+								var data preview
+								err := call(ctx, path, nil, &data)
+								return data, err
+							})
+							ui.Dynamic(func() {
+								if titles := result.Get().Titles; len(titles) > 0 {
+									ui.Text(strings.Join(titles, " · ")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+								}
+							})
+						})
+					})
+				})
+			})
+		})
+	})
+}
+
+type recommendedSongs struct {
+	PageID  string
+	Songs   []song
+	Reasons map[string]string
+}
+
+func (v *screen) recommendationScreen(router *ui.Router) {
+	ctx, stop := context.WithCancel(context.Background())
+	ui.OnCleanup(stop)
+	reload := ui.NewSignal(0)
+	working := ui.NewSignal(false)
+	status := ui.NewSignal("")
+	run := func(path string, body any, timeout time.Duration, pending string) {
+		if working.Get() {
+			return
+		}
+		working.Set(true)
+		status.Set(pending)
+		go func() {
+			request, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			var result struct{ Message string }
+			err := call(request, path, body, &result)
+			mygo.RunOnMain(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				working.Set(false)
+				if err != nil {
+					status.Set(err.Error())
+				} else {
+					status.Set(result.Message)
+				}
+				reload.Set(reload.Get() + 1)
+			})
+		}()
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
+		ui.Text("猜你喜欢").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+		ui.Button("推荐设置").Style(flatControl()).OnClick(func() { router.Push("/recommendation-settings") })
+	})
+	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
+		ui.Button("补充推荐").Style(flatControl()).Disabled(working.Get).OnClick(func() {
+			run("/explore/recommendations-refill", struct{}{}, 185*time.Second, "正在补充推荐…")
+		})
+	})
+	chartMessage("补充推荐会向已配置的服务发送曲库统计和部分歌曲、歌手名称。")
+	ui.Dynamic(func() { chartMessage(status.Get()) })
+	ui.DynamicOn(func() int {
+		if router.Path() != "/recommendations" {
+			return -1
+		}
+		return reload.Get()
+	}, func(revision int) {
+		if revision < 0 {
+			return
+		}
+		loadExplorePart("/explore/recommendations", func(ctx context.Context, path string) (recommendedSongs, error) {
+			var data recommendedSongs
+			err := call(ctx, path, nil, &data)
+			return data, err
+		}, func(data recommendedSongs) {
+			if len(data.Songs) == 0 {
+				chartMessage("暂无推荐歌曲")
+				return
+			}
+			play := func(track song, shuffle string) {
+				v.send(command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, shuffle)})
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Button("播放全部").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { play(data.Songs[0], "false") })
+				ui.Button("随机播放").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
+					play(data.Songs[rand.IntN(len(data.Songs))], "true")
+				})
+			})
+			ui.List(data.Songs, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+					subtitle := track.subtitle()
+					if reason := data.Reasons[track.ID]; reason != "" {
+						subtitle = strings.TrimPrefix(subtitle+" · "+reason, " · ")
+					}
+					ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
+						v.songRowWithSubtitle(track, subtitle, command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, "false")},
+							func() bool { return v.player.Get().SongID == track.ID })
+					})
+					ui.Button("不感兴趣").Style(flatControl()).Disabled(working.Get).OnClick(func() {
+						run("/explore/recommendations-dismiss", map[string]string{"songId": track.ID}, 12*time.Second, "正在保存反馈…")
+					})
+				})
+			}).RowHeight(songRowHeight).Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12))
+		})
+	})
+}
+
+func recommendationPlayArgs(pageID, id, shuffle string) map[string]string {
+	return map[string]string{"songId": id, "pageId": pageID, "scope": "search", "shuffle": shuffle}
+}
+
+func recommendationSettings(router *ui.Router) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
+		ui.Text("推荐设置").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+	})
+	type settings struct {
+		BaseURL, Model string
+		HasKey         bool
+	}
+	ui.DynamicOn(func() bool { return router.Path() == "/recommendation-settings" }, func(visible bool) {
+		if !visible {
+			return
+		}
+		loadExplorePart("/explore/recommendations-settings", func(ctx context.Context, path string) (settings, error) {
+			var data settings
+			err := call(ctx, path, nil, &data)
+			return data, err
+		}, func(initial settings) {
+			ctx, stop := context.WithCancel(context.Background())
+			ui.OnCleanup(stop)
+			address := ui.NewSignal(initial.BaseURL)
+			model := ui.NewSignal(initial.Model)
+			key := ui.NewSignal("")
+			saving := ui.NewSignal(false)
+			failure := ui.NewSignal("")
+			field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Surface), s.Radius(10))
+			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Padding(0, 16), s.Gap(10)).Children(func() {
+				ui.Text("服务地址")
+				ui.TextInput(address).Label("服务地址").Placeholder("https://服务地址/v1").Style(field)
+				ui.Text("模型名称")
+				ui.TextInput(model).Label("模型名称").Style(field)
+				ui.Text("API 密钥")
+				hint := "输入 API 密钥"
+				if initial.HasKey {
+					hint = "已保存，留空继续使用"
+				}
+				ui.TextInput(key).Password(true).Label("API 密钥").Placeholder(hint).Style(field)
+				ui.Dynamic(func() { chartMessage(failure.Get()) })
+				ui.Button("保存").Style(flatControl(), s.Height(42)).Disabled(func() bool {
+					return saving.Get() || strings.TrimSpace(address.Get()) == "" || strings.TrimSpace(model.Get()) == "" ||
+						(!initial.HasKey && strings.TrimSpace(key.Get()) == "")
+				}).OnClick(func() {
+					saving.Set(true)
+					failure.Set("")
+					body := map[string]string{"baseUrl": address.Get(), "model": model.Get(), "apiKey": key.Get()}
+					go func() {
+						request, cancel := context.WithTimeout(ctx, 12*time.Second)
+						defer cancel()
+						var result settings
+						err := call(request, "/explore/recommendations-settings", body, &result)
+						mygo.RunOnMain(func() {
+							if ctx.Err() != nil {
+								return
+							}
+							saving.Set(false)
+							if err != nil {
+								failure.Set(err.Error())
+								return
+							}
+							key.Set("")
+							router.Back()
+						})
+					}()
+				})
+			})
+		})
+	})
+}

@@ -6,6 +6,7 @@ import com.muses.player.core.ai.AiScrapeMatchService
 import com.muses.player.core.ai.AiRecommendService
 import com.muses.player.core.ai.AiSuggestionMatcher
 import com.muses.player.core.ai.LibraryProfileBuilder
+import com.muses.player.core.ai.OnlineRecommendationSession
 import org.koin.dsl.module
 
 /**
@@ -23,4 +24,5 @@ fun aiModule() = module {
     // 匹配器复用搜索聚合服务（含并发限流）
     single { AiSuggestionMatcher(get()) }
     single { AiRecommendService(get(), get()) }
+    single { OnlineRecommendationSession(get(), get(), get(), get(), get(), get()) }
 }
