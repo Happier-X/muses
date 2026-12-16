@@ -2,6 +2,7 @@ package com.muses.player.engine
 
 import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.model.SourceType
+import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.desktop.di.DesktopContainer
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -16,6 +17,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,7 +34,11 @@ import kotlinx.serialization.json.putJsonArray
  *
  * 用 JDK 自带 HttpServer：不引入服务端框架，依赖面与打包体积都不变。
  */
-class RpcServer(private val engine: MusicEngine, private val recommendations: OnlineRecommendationSession) {
+class RpcServer(
+    private val engine: MusicEngine,
+    private val recommendations: OnlineRecommendationSession,
+    private val webDav: WebDavSourceManager,
+) {
 
     /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，供本机开发调试 */
     private val devMode = System.getenv("MUSES_ENGINE_DEV") == "1"
@@ -107,6 +113,22 @@ class RpcServer(private val engine: MusicEngine, private val recommendations: On
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
+        }
+        route("/sources/webdav-settings") { _, body ->
+            webDav.settings(body.stringOrNull("id").orEmpty())
+        }
+        route("/sources/webdav-browse") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从音源页浏览目录")
+            webDav.browse(body.webDavConnection(), body.stringOrNull("path").orEmpty())
+        }
+        route("/sources/webdav-save") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从音源页保存配置")
+            val paths = body["paths"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+            webDav.save(body.webDavConnection(), body.stringOrNull("name").orEmpty(), paths)
+        }
+        route("/sources/webdav-scan") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从音源页开始扫描")
+            webDav.scan(body.stringOrNull("id").orEmpty())
         }
         route("/library/playback-queue") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
@@ -213,6 +235,11 @@ class RpcServer(private val engine: MusicEngine, private val recommendations: On
     }
 
     private fun emptyJson(): JsonObject = buildJsonObject { }
+
+    private fun JsonObject.webDavConnection() = WebDavSourceManager.Connection(
+        stringOrNull("id").orEmpty(), stringOrNull("url").orEmpty(),
+        stringOrNull("username").orEmpty(), stringOrNull("password").orEmpty(),
+    )
 
     private fun error(message: String): JsonObject = buildJsonObject { put("error", message) }
 

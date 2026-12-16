@@ -26,6 +26,7 @@ import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.core.search.OnlineChartSession
+import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.sources.LibraryRefreshScanner
@@ -66,6 +67,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val favorites: FavoriteSongsStore by inject()
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LibraryRefreshScanner by inject()
+    private val webDav: WebDavSourceManager by inject()
     private var songs = emptyList<Song>()
     private var historyCovers = emptyMap<String, String>()
 
@@ -137,6 +139,26 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
+                if (method.startsWith("/sources/webdav-")) {
+                    val result = withContext(Dispatchers.IO) {
+                        val id = args.optString("id")
+                        val connection = WebDavSourceManager.Connection(
+                            id, args.optString("url"), args.optString("username"), args.optString("password"),
+                        )
+                        when (method) {
+                            "/sources/webdav-settings" -> webDav.settings(id)
+                            "/sources/webdav-browse" -> webDav.browse(connection, args.optString("path"))
+                            "/sources/webdav-save" -> {
+                                val paths = args.getJSONArray("paths")
+                                webDav.save(connection, args.optString("name"), List(paths.length()) { paths.getString(it) })
+                            }
+                            "/sources/webdav-scan" -> webDav.scan(id)
+                            else -> error("未知的 WebDAV 操作")
+                        }
+                    }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
                     val message = scanLocalMusic(host, libraryScanner, pickFolder = method == "/library/import-local",
                         sourceId = if (method == "/sources/scan-local") args.getString("id") else null)

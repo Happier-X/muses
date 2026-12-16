@@ -41,13 +41,14 @@ func (v *screen) visibleSources(router *ui.Router) {
 	working := ui.NewSignal(false)
 	revision := ui.NewSignal(0)
 	selected := ui.NewSignal[*musicSource](nil)
+	webDav := ui.NewSignal[*musicSource](nil)
 	run := func(path string, args map[string]string, scan bool) {
 		if working.Get() {
 			return
 		}
 		working.Set(true)
 		if scan {
-			status.Set("正在扫描音乐文件夹…")
+			status.Set("正在扫描音源…")
 		} else {
 			status.Set("正在保存音源名称…")
 		}
@@ -78,6 +79,7 @@ func (v *screen) visibleSources(router *ui.Router) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Button("返回曲库").Style(flatControl()).OnClick(router.Back)
 		ui.Text("音源").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+		ui.Button("添加 WebDAV").Style(flatControl()).Disabled(working.Get).OnClick(func() { webDav.Set(&musicSource{}) })
 		ui.Button("刷新").Style(flatControl()).Disabled(working.Get).OnClick(func() { revision.Set(revision.Get() + 1) })
 	})
 	ui.Dynamic(func() {
@@ -108,8 +110,23 @@ func (v *screen) visibleSources(router *ui.Router) {
 							run("/sources/scan-local", map[string]string{"id": source.ID}, true)
 						})
 					}
+					if source.Type == "WEBDAV" {
+						ui.Button("编辑").Style(flatControl()).Disabled(working.Get).OnClick(func() { webDav.Set(&source) })
+						ui.Button("扫描").Style(flatControl()).Disabled(working.Get).OnClick(func() {
+							run("/sources/webdav-scan", map[string]string{"id": source.ID}, true)
+						})
+					}
 				})
 			}).RowHeight(70).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 16))
+		})
+	})
+	ui.DialogFor(webDav, func(source *musicSource, panel ui.Element) {
+		webDavEditor(panel, source.ID, func(message string) {
+			webDav.Set(nil)
+			if message != "" {
+				status.Set(message)
+				revision.Set(revision.Get() + 1)
+			}
 		})
 	})
 	ui.DialogFor(selected, func(source *musicSource, panel ui.Element) {

@@ -32,6 +32,7 @@ kotlin {
         commonMain.dependencies {
             api(project(":core:common"))
             implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.serialization.json)
             // P2a Koin（统一 4.2.0；KMP sourceSets 不支持 platform(BOM)，toml 已显式挂版本）
             implementation(libs.koin.core)
             // P2c：Ktor-client（CIO）双平台引擎；ktor-client-core 经 core:common api 透传，此处只留引擎

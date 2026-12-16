@@ -99,6 +99,17 @@ class WebDavLibraryScannerTest {
         assertEquals(0, client.getStringCalls.size)
     }
 
+    @Test
+    fun scan_skips_foreign_directories_and_repeated_urls() = runTest {
+        val foreign = WebDavItem("foreign", "http://other.local/music", true)
+        client.dirs["http://nas.local:5005/music"] = listOf(dir("sub"), dir("sub"), foreign)
+        client.dirs["http://nas.local:5005/music/sub"] = listOf(file("a.mp3", parent = "/music/sub"))
+        client.dirs["http://other.local/music"] = listOf(WebDavItem("b.mp3", "http://other.local/music/b.mp3", false))
+
+        assertEquals(listOf("a"), scanner.scan(webDavSource()).map { it.title })
+        assertEquals(listOf("http://nas.local:5005/music", "http://nas.local:5005/music/sub"), client.listCalls)
+    }
+
     // ── ③ sidecar .lrc URL 构造 ──────────────────────────
 
     @Test
@@ -149,12 +160,15 @@ class WebDavLibraryScannerTest {
         val dirs = mutableMapOf<String, List<WebDavItem>>()
         val downloadCalls = mutableListOf<String>()
         val getStringCalls = mutableListOf<String>()
+        val listCalls = mutableListOf<String>()
 
         override fun authenticate(username: String, password: String) = Unit
         override suspend fun probe(baseUrl: String): Boolean = true
 
-        override suspend fun list(url: String): List<WebDavItem> =
-            dirs[url.trimEnd('/')] ?: throw AssertionError("意外列目录: $url")
+        override suspend fun list(url: String): List<WebDavItem> {
+            listCalls += url
+            return dirs[url.trimEnd('/')] ?: throw AssertionError("意外列目录: $url")
+        }
 
         override suspend fun get(url: String, dest: java.io.File): java.io.File {
             downloadCalls.add(url)
