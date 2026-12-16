@@ -176,6 +176,10 @@ func (v *screen) libraryShell() {
 					v.collectionDetail(router, selected)
 					return
 				}
+				if route.Match("/sources") {
+					v.sourcesScreen(router)
+					return
+				}
 				libraryHeader(router, "歌曲")
 				ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
 					ui.Text(func() string {
@@ -188,6 +192,7 @@ func (v *screen) libraryShell() {
 						return fmt.Sprintf("%d 首", len(results.Get()))
 					}).Style(s.FontSize(16), s.Grow(1), s.Width(0), s.SingleLine(true))
 					ui.Button("刷新").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { v.send(command{path: "/library/songs"}) })
+					ui.Button("音源").Style(flatControl()).OnClick(func() { router.Push("/sources") })
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
 					ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill), s.Height(40),

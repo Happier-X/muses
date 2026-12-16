@@ -25,7 +25,7 @@ pwsh -File scripts/package-windows.ps1 -Version 0.9.9
 已有服务运行时直接启动 Go 客户端。否则先配置 JDK 21 和 Rust 工具链，在单独终端启动无界面服务。
 
 ```powershell
-cargo build --release --locked --manifest-path windows-nsh/audio-engine/Cargo.toml
+cargo build --release --locked --manifest-path engine-host/audio-engine/Cargo.toml --target-dir engine-host/build/rust-audio
 ./gradlew.bat :engine-host:run
 ```
 
@@ -76,6 +76,10 @@ pwsh -NoProfile -File ./mygo-client/android.ps1
 ## 专辑和歌手
 
 在曲库右上角切换“歌曲”“专辑”或“艺术家”，再选一个条目查看曲目。从详情页点播放，上一首和下一首在该组的队列内切换。从歌曲首页点播放时仍使用全库队列，搜索只筛选显示结果。两端直接读取曲库的专辑和艺术家关系，支持一首歌归属多个艺术家。
+
+## 音源
+
+从曲库的歌曲页打开“音源”，可以查看本地目录、WebDAV 和在线音源。本地目录可以改名或单独扫描。改名保留原目录、歌曲以及队列引用。WebDAV 和在线音源当前仅显示列表。
 
 ## 验收与后续迁移
 

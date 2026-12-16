@@ -11,7 +11,12 @@ import com.muses.player.feature.sources.resolveLocalFolderPath
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 
-internal suspend fun scanLocalMusic(host: MyGoActivity, scanner: LibraryRefreshScanner, pickFolder: Boolean): String {
+internal suspend fun scanLocalMusic(
+    host: MyGoActivity,
+    scanner: LibraryRefreshScanner,
+    pickFolder: Boolean,
+    sourceId: String? = null,
+): String {
     val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
@@ -21,7 +26,7 @@ internal suspend fun scanLocalMusic(host: MyGoActivity, scanner: LibraryRefreshS
         val granted = host.awaitResult(ActivityResultContracts.RequestPermission(), permission)
         check(granted) { "需要音乐和音频访问权限才能扫描本地曲库" }
     }
-    if (!pickFolder) return scanner.refreshLocal()
+    if (!pickFolder) return sourceId?.let { scanner.scanLocalFolder(it) } ?: scanner.refreshLocal()
 
     val uri = host.awaitResult(ActivityResultContracts.OpenDocumentTree(), null) ?: return ""
     val path = requireNotNull(resolveLocalFolderPath(uri)) { "请选择设备存储或存储卡中的音乐文件夹" }

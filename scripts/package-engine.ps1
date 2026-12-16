@@ -1,19 +1,11 @@
-# 打包播放引擎：:engine-host 的 installDist → jpackage app-image（自带精简 JRE）→ windows-nsh/engine
-#
-# 产物：
-#   windows-nsh/engine/MusesEngine/MusesEngine.exe   引擎启动器（无控制台窗口）
-#   windows-nsh/engine/MusesEngine/app/*.jar         引擎本身
-#   windows-nsh/engine/MusesEngine/runtime/          精简 JRE（阶段 0 还带着 JVM，纯 Rust 化后不要了）
-#   windows-nsh/engine/MusesEngine/app/muses-audio.exe  Rust 播放进程
-#
-# Rust 侧看护器按 <应用目录>/engine/MusesEngine/MusesEngine.exe 找它，所以 NSH 打包时要把
-# windows-nsh/engine 整个目录带进应用包里。
+# 构建曲库服务和 Rust 播放进程，用 jpackage 生成自带精简 JRE 的 MusesEngine。
+# MyGo 安装包把它置于 <应用目录>/engine/MusesEngine/。
 #
 # 用法：
 #   pwsh -File scripts/package-engine.ps1 -Version 0.9.7
 param(
     [string]$Version = '0.0.0',
-    [string]$Destination = 'windows-nsh/engine'
+    [string]$Destination = 'engine-host/build/engine'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,7 +14,7 @@ $engineLib = Join-Path $repoRoot 'engine-host/build/install/engine-host/lib'
 $imageDir = Join-Path $repoRoot 'engine-host/build/jpackage'
 $destDir = Join-Path $repoRoot $Destination
 $packagedEngine = Join-Path $destDir 'MusesEngine'
-$audioProject = Join-Path $repoRoot 'windows-nsh/audio-engine'
+$audioProject = Join-Path $repoRoot 'engine-host/audio-engine'
 $audioTarget = Join-Path $repoRoot 'engine-host/build/rust-audio'
 
 $jpackage = if ($env:JAVA_HOME) {

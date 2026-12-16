@@ -17,7 +17,7 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 DisableFinishedPage=no
-SetupIconFile=..\windows-nsh\muses.ico
+SetupIconFile=..\mygo-client\muses.ico
 UninstallDisplayIcon={app}\Muses.exe
 
 [Messages]
@@ -32,7 +32,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; Flags: uncheck
 
 [Files]
 Source: "{#PayloadPath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\windows-nsh\muses.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\mygo-client\muses.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Muses"; Filename: "{app}\Muses.exe"; WorkingDir: "{app}"; IconFilename: "{app}\muses.ico"

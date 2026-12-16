@@ -1,5 +1,6 @@
 package com.muses.player.engine
 
+import com.muses.player.core.model.SourceType
 import com.muses.player.desktop.di.DesktopContainer
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -21,6 +22,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.putJsonArray
 
 /**
  * 引擎 RPC：本机回环 HTTP + JSON，供 NSH 界面（TSX）调用。
@@ -78,6 +81,32 @@ class RpcServer(private val engine: MusicEngine) {
         route("/library/scan-local") { ex, _ ->
             if (ex.requestMethod != "POST") return@route error("请通过安装的 Muses 扫描目录")
             buildJsonObject { put("message", localFolders.rescan()) }
+        }
+        route("/sources/list") { _, _ ->
+            val sources = localFolders.sources()
+            buildJsonObject {
+                putJsonArray("sources") {
+                    sources.forEach { source ->
+                        add(buildJsonObject {
+                            put("id", source.id)
+                            put("name", source.name)
+                            put("type", source.type.name)
+                            if (source.type == SourceType.LOCAL) put("path", source.path)
+                        })
+                    }
+                }
+            }
+        }
+        route("/sources/rename-local") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从音源页修改名称")
+            val id = body.stringOrNull("id") ?: return@route error("缺少音源")
+            val name = body.stringOrNull("name") ?: return@route error("缺少音源名称")
+            buildJsonObject { put("message", localFolders.rename(id, name)) }
+        }
+        route("/sources/scan-local") { ex, body ->
+            if (ex.requestMethod != "POST") return@route error("请从音源页扫描目录")
+            val id = body.stringOrNull("id") ?: return@route error("缺少音源")
+            buildJsonObject { put("message", localFolders.rescanOne(id)) }
         }
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")

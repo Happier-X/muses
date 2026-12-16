@@ -15,6 +15,7 @@ import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJsonText
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
@@ -99,8 +100,25 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
             try {
-                if (method == "/library/import-local" || method == "/library/scan-local") {
-                    val message = scanLocalMusic(host, libraryScanner, pickFolder = method == "/library/import-local")
+                if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
+                    val message = scanLocalMusic(host, libraryScanner, pickFolder = method == "/library/import-local",
+                        sourceId = if (method == "/sources/scan-local") args.getString("id") else null)
+                    reply.success(JSONObject().put("message", message))
+                    return@launch
+                }
+                if (method == "/sources/list") {
+                    val rows = JSONArray()
+                    for (source in libraryScanner.listSources()) {
+                        rows.put(JSONObject().put("id", source.id).put("name", source.name)
+                            .put("type", source.type.name).apply {
+                                if (source.type == SourceType.LOCAL) put("path", source.path)
+                            })
+                    }
+                    reply.success(JSONObject().put("sources", rows))
+                    return@launch
+                }
+                if (method == "/sources/rename-local") {
+                    val message = libraryScanner.renameLocalFolder(args.getString("id"), args.getString("name"))
                     reply.success(JSONObject().put("message", message))
                     return@launch
                 }
@@ -204,7 +222,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     .put("positionMs", player.currentPosition()).put("durationMs", player.duration.value)
                     .put("playbackError", player.playbackError.value))
             } catch (e: CancellationException) {
-                if (method == "/library/import-local" || method == "/library/scan-local") {
+                if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
                     reply.failure(PluginFailure("Inactive", "音乐扫描已中断，请重试"))
                 }
                 throw e

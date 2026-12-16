@@ -8,7 +8,7 @@ import kotlinx.serialization.json.put
 
 internal class RustPlayback(port: Int, token: String) {
     private val executable = System.getProperty("muses.audio.executable")
-        ?: "windows-nsh/audio-engine/target/release/muses-audio.exe"
+        ?: "engine-host/build/rust-audio/release/muses-audio.exe"
     private val process = ProcessBuilder(
         File(executable).absolutePath,
         "http://127.0.0.1:$port/library/playback-source",

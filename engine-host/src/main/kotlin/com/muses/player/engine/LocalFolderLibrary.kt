@@ -37,6 +37,20 @@ internal class LocalFolderLibrary(database: MusesDatabase) {
     private val songRepo = RoomSongRepository(songDao, database.albumDao(), database.artistDao())
     private val scanLock = Mutex()
 
+    suspend fun sources(): List<Source> = sourceRepo.observeSources().first()
+
+    suspend fun rename(id: String, name: String): String = scanLock.withLock {
+        val source = localSource(id)
+        val title = name.trim()
+        require(title.isNotEmpty() && title.length <= 80) { "音源名称应为 1 至 80 个字符" }
+        sourceRepo.upsert(source.copy(name = title, updatedAt = System.currentTimeMillis()))
+        "已更新音源名称"
+    }
+
+    suspend fun rescanOne(id: String): String = withContext(Dispatchers.IO) {
+        scanLock.withLock { scanSource(localSource(id)) }
+    }
+
     suspend fun add(path: String): String = withContext(Dispatchers.IO) {
         scanLock.withLock {
             val root = resolveFolder(path)
@@ -70,8 +84,7 @@ internal class LocalFolderLibrary(database: MusesDatabase) {
             val messages = mutableListOf<String>()
             for (source in sources) {
                 messages += try {
-                    val root = resolveFolder(requireNotNull(source.path) { "缺少目录地址" })
-                    report(source, songRepo.replaceSourceSongs(source.id, collect(source, root)))
+                    scanSource(source)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -82,7 +95,16 @@ internal class LocalFolderLibrary(database: MusesDatabase) {
         }
     }
 
-    private suspend fun localSources() = sourceRepo.observeSources().first().filter { it.type == SourceType.LOCAL }
+    private suspend fun scanSource(source: Source): String {
+        val root = resolveFolder(requireNotNull(source.path) { "缺少目录地址" })
+        return report(source, songRepo.replaceSourceSongs(source.id, collect(source, root)))
+    }
+
+    private suspend fun localSource(id: String): Source = requireNotNull(sourceRepo.getSource(id)?.takeIf { it.type == SourceType.LOCAL }) {
+        "找不到本地音源，请刷新列表"
+    }
+
+    private suspend fun localSources() = sources().filter { it.type == SourceType.LOCAL }
 
     private fun resolveFolder(path: String): Path {
         require(path.isNotBlank()) { "缺少音乐文件夹" }

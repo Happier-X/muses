@@ -21,6 +21,26 @@ class LibraryRefreshScanner(
 ) {
     private val mutex = Mutex()
 
+    suspend fun listSources(): List<Source> = sources.observeSources().first()
+
+    suspend fun renameLocalFolder(id: String, name: String): String = mutex.withLock {
+        val source = localSource(id)
+        val title = name.trim()
+        require(title.isNotEmpty() && title.length <= 80) { "音源名称应为 1 至 80 个字符" }
+        sources.upsert(source.copy(name = title, updatedAt = platformNowMs()))
+        "已更新音源名称"
+    }
+
+    suspend fun scanLocalFolder(id: String): String = mutex.withLock {
+        val source = localSource(id)
+        val result = songs.replaceSourceSongs(source.id, port.scan(source, readTags = false))
+        localReport(source, result)
+    }
+
+    private suspend fun localSource(id: String): Source = requireNotNull(sources.getSource(id)?.takeIf { it.type == SourceType.LOCAL }) {
+        "找不到本地音源，请刷新列表"
+    }
+
     suspend fun scan(source: Source, readTags: Boolean): ScanMergeResult = mutex.withLock {
         songs.replaceSourceSongs(source.id, port.scan(source, readTags))
     }
@@ -46,11 +66,13 @@ class LibraryRefreshScanner(
         val tracks = port.scan(source, readTags = existing == null)
         if (existing == null) sources.upsert(source)
         val result = songs.replaceSourceSongs(source.id, tracks)
-        when {
-            result.skipped -> "${source.name} · 扫描结果异常，已保留原有歌曲"
-            result.scanned == 0 -> "${source.name} · 未发现支持的音频文件"
-            else -> "${source.name} · 找到 ${result.scanned} 首，新增 ${result.added} 首"
-        }
+        localReport(source, result)
+    }
+
+    private fun localReport(source: Source, result: ScanMergeResult): String = when {
+        result.skipped -> "${source.name} · 扫描结果异常，已保留原有歌曲"
+        result.scanned == 0 -> "${source.name} · 未发现支持的音频文件"
+        else -> "${source.name} · 找到 ${result.scanned} 首，新增 ${result.added} 首"
     }
 
     suspend fun refresh(): String = refreshSources { it.type != SourceType.ONLINE }
