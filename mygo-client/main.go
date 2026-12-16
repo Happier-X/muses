@@ -135,7 +135,7 @@ func (v *screen) run(ctx context.Context) {
 
 func view() {
 	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignal(state{}), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
-	v.preferences = ui.NewSignal(playbackSettings{Translation: true, Romanization: true})
+	v.preferences = ui.NewSignal(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true})
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)

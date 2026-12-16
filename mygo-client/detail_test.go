@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -126,7 +127,8 @@ func TestLyricsFollowProgress(t *testing.T) {
 	}
 	p := ui.NewSignal[int64](0)
 	tt := ui.NewTester(func() {
-		lyricsView(lines, p.Get, func() playbackSettings { return playbackSettings{Translation: true, Romanization: true} })
+		lyricsView(lines, p.Get, func() playbackSettings { return playbackSettings{Translation: true, Romanization: true} },
+			func() s.Color { return s.RGB(255, 255, 255) })
 	}, 300, 180)
 	defer tt.Close()
 	for _, i := range []int{0, 78, 3} {

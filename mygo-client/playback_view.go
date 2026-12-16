@@ -101,7 +101,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 			}
 		}).Children(func() {
 			ui.ProgressBar(value.Get).Style(s.Width(s.Fill), s.Height(4), s.Radius(2),
-				s.Background(s.RGBA(255, 255, 255, 0.22)), s.TextColor(s.Hex("#ffffff")))
+				s.Background(s.RGBA(255, 255, 255, 0.22)), s.TextColor(s.Palette.Text))
 		})
 	ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.TextColor(s.Palette.TextMuted), s.FontSize(13)).Children(func() {
 		ui.Text(func() string {

@@ -19,6 +19,7 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
     suspend fun snapshot(android: Boolean): JsonObject {
         val quality = preferredQuality()
         val miniLyrics = settings.miniPlayerLyricsEnabled.first()
+        val coverContentColor = settings.coverContentColorEnabled.first()
         val translation = settings.lyricTranslationEnabled.first()
         val romanization = settings.lyricRomanizationEnabled.first()
         val audioFocus = android && settings.audioFocusEnabled.first()
@@ -26,6 +27,7 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
         return buildJsonObject {
             put("quality", quality)
             put("miniLyrics", miniLyrics)
+            put("coverContentColor", coverContentColor)
             put("translation", translation)
             put("romanization", romanization)
             put("android", android)
@@ -47,6 +49,7 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
                 requireNotNull(value?.contentOrNull?.let(LxQuality::fromKey)) { "不支持此在线音质" }.key,
             )
             "miniLyrics" -> settings.setMiniPlayerLyricsEnabled(enabled())
+            "coverContentColor" -> settings.setCoverContentColorEnabled(enabled())
             "translation" -> settings.setLyricTranslationEnabled(enabled())
             "romanization" -> settings.setLyricRomanizationEnabled(enabled())
             "audioFocus" -> {

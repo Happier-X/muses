@@ -5,18 +5,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 var artworkRequests = make(chan struct{}, 4)
 
-func loadCover(ctx context.Context, id string) (*ui.Bitmap, error) {
-	var data []byte
-	if err := media(ctx, "/cover", id, &data); err != nil || len(data) == 0 {
-		return nil, err
-	}
-	return ui.DecodeBitmapScaled(data, 384)
+type trackArtwork struct {
+	id     string
+	bitmap *ui.Bitmap
+	tint   s.Color
 }
 
 // 调用方在可见路由或条目变化时重建作用域，取消旧请求。
@@ -33,20 +32,33 @@ func loadPart[T any](id string, fetch func(context.Context, string) (T, error), 
 	})
 }
 
-func (v *screen) detail(router *ui.Router, artwork func(string) *ui.Bitmap, openQueue func()) {
+func (v *screen) detail(router *ui.Router, artwork func(string) trackArtwork, openQueue func()) {
+	ctx := ui.Current()
 	playerTheme := ui.DarkTheme()
 	playerTheme.Background = s.Hex("#05070d")
 	playerTheme.Surface = s.Hex("#1a1e2e")
 	playerTheme.SurfaceHover = s.RGBA(255, 255, 255, 0.12)
 	playerTheme.SurfacePressed = s.RGBA(255, 255, 255, 0.18)
-	playerTheme.Text = s.RGBA(255, 255, 255, 0.95)
-	playerTheme.TextMuted = s.RGBA(255, 255, 255, 0.60)
-	ui.Themed(playerTheme).Style(s.Width(s.Fill), s.Height(s.Fill), playerShade).Children(func() {
-		v.detailContent(router, artwork, openQueue)
+	contentColor := func() s.Color {
+		if v.preferences.Get().CoverContentColor && !ctx.Preferences().HighContrast {
+			if tint := artwork(v.player.Get().SongID).tint; tint.IsSet() {
+				return tint
+			}
+		}
+		return s.RGB(255, 255, 255)
+	}
+	ui.Themed(func() *ui.Theme {
+		tint := contentColor()
+		theme := *playerTheme
+		theme.Text = tint.Alpha(.95)
+		theme.TextMuted = tint.Alpha(.60)
+		return &theme
+	}).Style(s.Width(s.Fill), s.Height(s.Fill), playerShade).Children(func() {
+		v.detailContent(router, artwork, contentColor, openQueue)
 	})
 }
 
-func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitmap, openQueue func()) {
+func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtwork, contentColor func() s.Color, openQueue func()) {
 	lyrics := ui.NewSignal(false)
 	ui.DynamicOn(func() string {
 		if router.Path() != "/player" {
@@ -58,7 +70,7 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitma
 			ui.Text("未选曲")
 			return
 		}
-		cover := func() *ui.Bitmap { return artwork(id) }
+		cover := func() *ui.Bitmap { return artwork(id).bitmap }
 		position := v.lyricPosition(id)
 		page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8, 24, 16, 24), s.Gap(8))
 		attachPlayerDismiss(page, router)
@@ -106,7 +118,7 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) *ui.Bitma
 					}))
 				})
 			}, func() {
-				loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, position, v.preferences.Get) })
+				loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, position, v.preferences.Get, contentColor) })
 			})
 			v.playerControls(id, position, openQueue)
 		})
@@ -149,7 +161,7 @@ func (v *screen) currentTrack() song {
 	return song{ID: p.SongID, Title: p.SongID}
 }
 
-func (v *screen) miniPlayer(router *ui.Router, artwork func(string) *ui.Bitmap, openQueue func()) {
+func (v *screen) miniPlayer(router *ui.Router, artwork func(string) trackArtwork, openQueue func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 18), coverMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
 		noTrack := func() bool { return v.player.Get().SongID == "" }
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(2), s.Radius(28), s.Background(s.Palette.Surface), dockShadow).Children(func() {
@@ -157,7 +169,7 @@ func (v *screen) miniPlayer(router *ui.Router, artwork func(string) *ui.Bitmap, 
 				OnClick(func() { router.Push("/player") }).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 						ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
-							artworkTile(func() *ui.Bitmap { return artwork(id) }, "♪", 8, ui.Cover, s.Size(40), matchArtwork(id))
+							artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 8, ui.Cover, s.Size(40), matchArtwork(id))
 						})
 						ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
 							ui.Text(func() string {
@@ -217,38 +229,66 @@ func (v *screen) miniPlayerSubtitle() {
 	})
 }
 
-func (v *screen) playingArtwork() func(string) *ui.Bitmap {
-	type trackArtwork struct {
-		id    string
-		image *ui.Bitmap
-	}
-	result := ui.NewAsync(func() string { return v.player.Get().SongID }, func(ctx context.Context, id string) (trackArtwork, error) {
-		image, err := fetchArtwork(ctx, id)
-		return trackArtwork{id, image}, err
+func (v *screen) playingArtwork() func(string) trackArtwork {
+	result := ui.NewSignal(trackArtwork{})
+	current := ui.NewMemo(func() string { return v.player.Get().SongID })
+	var cancel context.CancelFunc
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
 	})
-	return func(id string) *ui.Bitmap {
+	ui.Effect(func() {
+		id := current.Get()
+		if cancel != nil {
+			cancel()
+		}
+		result.Set(trackArtwork{id: id})
+		if id == "" {
+			return
+		}
+		ctx, stop := context.WithCancel(context.Background())
+		cancel = stop
+		go func() {
+			cover, _ := fetchArtwork(ctx, id, true)
+			mygo.RunOnMain(func() {
+				if ctx.Err() == nil && v.player.Get().SongID == id {
+					result.Set(cover)
+				}
+			})
+		}()
+	})
+	return func(id string) trackArtwork {
 		cover := result.Get()
 		if cover.id == id {
-			return cover.image
+			return cover
 		}
-		return nil
+		return trackArtwork{}
 	}
 }
 
-func fetchArtwork(ctx context.Context, id string) (*ui.Bitmap, error) {
+func fetchArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwork, error) {
+	cover := trackArtwork{id: id}
 	if id == "" {
-		return nil, nil
+		return cover, nil
 	}
 	select {
 	case artworkRequests <- struct{}{}:
 		defer func() { <-artworkRequests }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return cover, ctx.Err()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	bitmap, _ := loadCover(ctx, id)
-	return bitmap, nil
+	var data []byte
+	if err := media(ctx, "/cover", id, &data); err != nil || len(data) == 0 {
+		return cover, nil
+	}
+	cover.bitmap, _ = ui.DecodeBitmapScaled(data, 384)
+	if sampleColor && cover.bitmap != nil && ctx.Err() == nil {
+		cover.tint = coverColor(data)
+	}
+	return cover, nil
 }
 
 func matchArtwork(id string) s.Attr {
@@ -268,7 +308,10 @@ func collectionArtwork(id string, placeholder string, radius float32, size s.Att
 		artworkTile(func() *ui.Bitmap { return nil }, placeholder, radius, ui.Cover, size)
 		return
 	}
-	cover := ui.NewAsync(func() string { return id }, fetchArtwork)
+	cover := ui.NewAsync(func() string { return id }, func(ctx context.Context, id string) (*ui.Bitmap, error) {
+		artwork, err := fetchArtwork(ctx, id, false)
+		return artwork.bitmap, err
+	})
 	artworkTile(cover.Get, placeholder, radius, ui.Cover, size)
 }
 
@@ -287,7 +330,7 @@ func artworkTile(bitmap func() *ui.Bitmap, placeholder string, radius float32, f
 	})
 }
 
-func lyricsView(lines []lyricLine, position func() int64, preferences func() playbackSettings) {
+func lyricsView(lines []lyricLine, position func() int64, preferences func() playbackSettings, contentColor func() s.Color) {
 	if len(lines) == 0 {
 		ui.Text("暂无歌词").Style(s.TextColor(s.Palette.TextMuted))
 		return
@@ -305,25 +348,26 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 			if len(line.Syllables) == 0 {
 				ui.Text(line.Text).Style(lineStyle, lyricMotion, s.TextColor(func() s.Color {
 					if active() {
-						return sungText
+						return contentColor()
 					}
-					return unsungText
+					return contentColor().Alpha(.60)
 				}))
 			} else {
 				ui.Spans(func() []ui.Span {
+					tint := contentColor()
 					if !active() {
-						return []ui.Span{{Text: line.Text, Style: s.TextColor(unsungText)}}
+						return []ui.Span{{Text: line.Text, Style: s.TextColor(tint.Alpha(.60))}}
 					}
-					return sungSpans(line, position())
+					return sungSpans(line, position(), tint)
 				}).Label(line.Text).Style(lineStyle)
 			}
 			ui.Dynamic(func() {
 				prefs := preferences()
 				if prefs.Romanization && line.Romanization != "" {
-					ui.Text(line.Romanization).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(unsungText))
+					ui.Text(line.Romanization).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(s.Palette.TextMuted))
 				}
 				if prefs.Translation && line.Translation != "" {
-					ui.Text(line.Translation).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(unsungText))
+					ui.Text(line.Translation).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(s.Palette.TextMuted))
 				}
 			})
 		})
@@ -337,12 +381,8 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 	})
 }
 
-var (
-	sungText   = s.Hex("#ffffff")
-	unsungText = s.RGBA(255, 255, 255, 0.60)
-)
-
-func sungSpans(line lyricLine, ms int64) []ui.Span {
+func sungSpans(line lyricLine, ms int64, sungText s.Color) []ui.Span {
+	unsungText := sungText.Alpha(.60)
 	spans := make([]ui.Span, 0, len(line.Syllables))
 	remaining := line.Text
 	for _, word := range line.Syllables {

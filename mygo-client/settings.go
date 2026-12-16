@@ -16,6 +16,7 @@ type playbackSettings struct {
 	Qualities                               []playbackQuality
 	MiniLyrics, Translation, Romanization   bool
 	Android, AudioFocus, NotificationLyrics bool
+	CoverContentColor                       bool
 }
 
 func (v *screen) settingsScreen(router *ui.Router) {
@@ -112,6 +113,10 @@ func (v *screen) playbackSettingsForm(initial playbackSettings) {
 			}
 			switchRow("显示歌词翻译", "translation", func(p playbackSettings) bool { return p.Translation })
 			switchRow("显示歌词音译", "romanization", func(p playbackSettings) bool { return p.Romanization })
+		})
+		ui.Text("外观").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+			switchRow("封面强调色", "coverContentColor", func(p playbackSettings) bool { return p.CoverContentColor })
 		})
 		ui.Dynamic(func() { chartMessage(status.Get()) })
 	})
