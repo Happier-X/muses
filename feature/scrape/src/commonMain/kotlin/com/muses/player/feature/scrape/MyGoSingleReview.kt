@@ -35,6 +35,7 @@ class MyGoSingleReview(
     private val songs: SongRepository,
     private val aiMatcher: AiScrapeMatcher,
     private val coverFetcher: CoverBytesFetcher,
+    private val drafts: ScrapeReviewDraftStore,
     private val onSaved: suspend (String) -> Unit,
 ) {
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
@@ -65,7 +66,7 @@ class MyGoSingleReview(
                 active?.scope?.cancel()
                 val scope = CoroutineScope(SupervisorJob() + dispatcher)
                 val vm = ScrapeReviewViewModel(id, ids.joinToString(","), search, songs, orchestrator, queue,
-                    aiMatcher, { AiRecommendConfig() }, workerScope = scope)
+                    aiMatcher, { AiRecommendConfig() }, draftStore = drafts, workerScope = scope)
                 active = Session(id, scope, vm)
                 scope.launch {
                     vm.state.collect { state ->
@@ -80,14 +81,17 @@ class MyGoSingleReview(
             val field = body.string("field").orEmpty()
             when (action) {
                 "", "open" -> Unit
-                "search" -> {
+                "clearSavedDraft" -> {
+                    check(state is ScrapeReviewState.Success) { "歌曲尚未写回" }
+                    drafts.clear(id)
+                }
+                "search", "saveKeywords" -> {
                     check(state != ScrapeReviewState.Writing) { "写回正在进行" }
                     val title = body.string("title").orEmpty()
-                    require(title.isNotBlank()) { "请输入歌名或搜索词" }
-                    vm.updateKeywordTitle(title)
-                    vm.updateKeywordArtist(body.string("artist").orEmpty())
-                    vm.updateKeywordAlbum(body.string("album").orEmpty())
-                    vm.search()
+                    if (action == "search") require(title.isNotBlank()) { "请输入歌名或搜索词" }
+                    else check(state is ScrapeReviewState.Review) { "请先加载审核候选" }
+                    vm.updateKeywords(ReviewKeyword(title, body.string("artist").orEmpty(), body.string("album").orEmpty()))
+                    if (action == "search") vm.search()
                 }
                 else -> {
                     val review = state as? ScrapeReviewState.Review ?: error("请先等待候选加载")
@@ -167,7 +171,8 @@ class MyGoSingleReview(
         return state
     }
 
-    private fun snapshot(session: Session): JsonObject {
+    private suspend fun snapshot(session: Session): JsonObject {
+        val draftWriteFailed = !drafts.awaitPendingWrites(session.id)
         val state = current(session)
         val keyword = session.vm.keyword.value
         return buildJsonObject {
@@ -176,6 +181,7 @@ class MyGoSingleReview(
             put("artistQuery", keyword.artist)
             put("albumQuery", keyword.album)
             put("error", session.vm.applyError.value)
+            put("draftWriteFailed", draftWriteFailed)
             when (state) {
                 ScrapeReviewState.Searching -> put("stage", "searching")
                 ScrapeReviewState.Writing -> put("stage", "writing")
@@ -197,6 +203,8 @@ class MyGoSingleReview(
                     put("resolvedArtist", state.resolvedArtist())
                     put("resolvedAlbum", state.resolvedAlbum())
                     put("hasCurrentCover", !state.song.coverUri.isNullOrBlank())
+                    put("restoredDraft", state.restoredDraft)
+                    put("draftBaselineChanged", state.draftBaselineChanged)
                     put("coverApproved", state.selectedCover?.remoteUrl?.let { it == session.approvedCoverUrl } == true)
                     put("selectedText", state.selectedTextIndex)
                     put("selectedCover", state.selectedCoverIndex ?: -1)

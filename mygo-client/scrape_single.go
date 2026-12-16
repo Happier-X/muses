@@ -20,6 +20,8 @@ type singleReviewState struct {
 	Revision                                     int64
 	SelectedText, SelectedCover, SelectedLyrics  int
 	HasCurrentCover, CoverApproved               bool
+	RestoredDraft, DraftBaselineChanged          bool
+	DraftWriteFailed                             bool
 	Text                                         []struct{ Label, Source string }
 	Covers, Lyrics, Checked, Available           []string
 }
@@ -74,6 +76,9 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 						return
 					}
 					state.Set(&data)
+					if action == "saveKeywords" && !data.DraftWriteFailed {
+						view.Toast("已保存搜索词")
+					}
 					if data.Stage == "success" && !notified {
 						notified = true
 						select {
@@ -108,6 +113,9 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					return
 				}
 				chartMessage(data.Error)
+				if data.DraftWriteFailed && data.Stage != "success" {
+					chartMessage("审核草稿未能保存到设备，请重试最近一次修改。")
+				}
 				switch data.Stage {
 				case "searching":
 					chartMessage("正在搜索候选…")
@@ -115,6 +123,10 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					chartMessage("正在写回歌曲标签…")
 				case "success":
 					ui.Text(data.Message).Style(s.FontWeight(s.Semibold))
+					if data.DraftWriteFailed {
+						chartMessage("歌曲已写回，审核草稿暂未清理。")
+						ui.Button("重试清理草稿").Style(flatControl()).Disabled(busy.Get).OnClick(func() { send("clearSavedDraft", nil) })
+					}
 					if data.NextID != "" {
 						ui.Button("审核下一首").OnClick(func() { selected.Set(data.NextID) })
 					}
@@ -123,6 +135,12 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					ui.Button("修改搜索词").Style(flatControl()).Disabled(busy.Get).
 						OnClick(func() { dialog.Set(&singleReviewDialog{kind: "search"}) })
 					if data.Stage == "review" {
+						switch {
+						case data.DraftBaselineChanged:
+							chartMessage("歌曲或文件已变化，或无法核对原版本。请重新核对字段；本地文件需要重新搜索后再写回。")
+						case data.RestoredDraft:
+							chartMessage("已恢复上次审核草稿，请核对后再写回。")
+						}
 						singleReviewContent(data, busy.Get, send, dialog.Set)
 					}
 				}
@@ -147,8 +165,14 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					ui.TextInput(title).Label("歌名").Placeholder("歌名").Style(s.Width(s.Fill))
 					ui.TextInput(artist).Label("艺术家").Placeholder("艺术家").Style(s.Width(s.Fill))
 					ui.TextInput(album).Label("专辑").Placeholder("专辑").Style(s.Width(s.Fill))
+					query := func() map[string]any {
+						return map[string]any{"title": title.Get(), "artist": artist.Get(), "album": album.Get()}
+					}
+					if data.Stage == "review" {
+						ui.Button("保存搜索词").Style(flatControl()).Disabled(busy.Get).OnClick(func() { submit("saveKeywords", query()) })
+					}
 					ui.Button("重新搜索").Disabled(func() bool { return busy.Get() || title.Get() == "" }).OnClick(func() {
-						submit("search", map[string]any{"title": title.Get(), "artist": artist.Get(), "album": album.Get()})
+						submit("search", query())
 					})
 				case "edit":
 					value := ui.NewSignal(item.value)
@@ -236,6 +260,9 @@ func singleReviewContent(data *singleReviewState, busy func() bool, send func(st
 	ui.Button("应用所选字段").Disabled(func() bool {
 		return busy() || len(data.Checked) == 0 || slices.Contains(data.Checked, "cover") && !data.CoverApproved
 	}).OnClick(func() { dialog(&singleReviewDialog{kind: "apply"}) })
+	if slices.Contains(data.Checked, "cover") && !data.CoverApproved {
+		chartMessage("写入封面前，请重新查看并确认候选图片。")
+	}
 }
 
 func singleReviewOptions(data *singleReviewState, item *singleReviewDialog, submit func(string, map[string]any)) {

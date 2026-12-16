@@ -20,6 +20,7 @@ import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.desktop.DesktopScrapeGraph
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
+import com.muses.player.feature.scrape.ScrapeReviewDraftStore
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.createDownloadStorage
 import com.muses.player.core.model.online.NoOpOnlineTrackMetadataResolver
@@ -41,6 +42,7 @@ val engineModule: Module = module {
     single { RecentPlaysRepository(get()) }
     single { PlayStatsRepository(get()) }
     single { DownloadQueueStore(get()) }
+    single { ScrapeReviewDraftStore(get()) }
     single {
         MyGoScrape(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.textMetaMatcher,
             DesktopScrapeGraph.coverMatcher, DesktopScrapeGraph.orchestrator, get(), DesktopScrapeGraph.coverBytesFetcher)
@@ -48,7 +50,7 @@ val engineModule: Module = module {
     single {
         val batch = get<MyGoScrape>()
         MyGoSingleReview(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.editSearch,
-            DesktopScrapeGraph.orchestrator, get(), get(), DesktopScrapeGraph.coverBytesFetcher, batch::refreshAfterSingleWriteback)
+            DesktopScrapeGraph.orchestrator, get(), get(), DesktopScrapeGraph.coverBytesFetcher, get(), batch::refreshAfterSingleWriteback)
     }
     single {
         DownloadManager(

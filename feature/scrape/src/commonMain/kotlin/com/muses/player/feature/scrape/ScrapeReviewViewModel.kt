@@ -269,10 +269,10 @@ class ScrapeReviewViewModel constructor(
                 return@launch
             }
             currentSong = song
-            if (draftStore != null) draftFileRevision = readDraftFileRevision(song)
             val draft = draftStore?.load(songId)
             if (draft != null) {
                 try {
+                    draftFileRevision = readDraftFileRevision(song)
                     val restored = draft.restore(song, nextSongId, draftFileRevision)
                     draftFileRevision = draft.fileRevision
                     draftSongBaseline = draft.baseline
@@ -280,6 +280,8 @@ class ScrapeReviewViewModel constructor(
                     _searchSources.value = draft.inputSources.sources()
                     reviewState = restored
                     return@launch
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     draftStore?.clear(songId)
                     MusesSnackbar.show("审核草稿已不兼容，将重新搜索")
@@ -311,6 +313,12 @@ class ScrapeReviewViewModel constructor(
     fun updateKeywordTitle(v: String) { cancelAiMatching(); _keyword.value = _keyword.value.copy(title = v); saveDraft() }
     fun updateKeywordArtist(v: String) { cancelAiMatching(); _keyword.value = _keyword.value.copy(artist = v); saveDraft() }
     fun updateKeywordAlbum(v: String) { cancelAiMatching(); _keyword.value = _keyword.value.copy(album = v); saveDraft() }
+
+    internal fun updateKeywords(keyword: ReviewKeyword) {
+        cancelAiMatching()
+        _keyword.value = keyword
+        saveDraft()
+    }
 
     fun updateMetadataSource(source: CloudPlatformId) {
         cancelAiMatching()

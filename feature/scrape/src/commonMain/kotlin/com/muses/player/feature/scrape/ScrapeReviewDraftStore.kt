@@ -101,6 +101,7 @@ class ScrapeReviewDraftStore(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val operations = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val failedWrites = mutableSetOf<String>()
     init {
         scope.launch {
             for (operation in operations) {
@@ -124,7 +125,7 @@ class ScrapeReviewDraftStore(
     }
 
     internal fun save(draft: ReviewDraft) {
-        operations.trySend {
+        write(draft.songId) {
             val raw = json.encodeToString(draft)
             // 不截断歌词或丢弃候选，超出上限时明确提示。
             require(raw.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024)
@@ -132,6 +133,26 @@ class ScrapeReviewDraftStore(
         }
     }
 
-    fun clear(songId: String) { operations.trySend { dataStore.edit { it.remove(key(songId)) } } }
+    fun clear(songId: String) = write(songId) { dataStore.edit { it.remove(key(songId)) } }
+
+    internal suspend fun awaitPendingWrites(songId: String): Boolean {
+        val result = CompletableDeferred<Boolean>()
+        operations.send { result.complete(songId !in failedWrites) }
+        return result.await()
+    }
+
+    private fun write(songId: String, operation: suspend () -> Unit) {
+        operations.trySend {
+            try {
+                operation()
+                failedWrites.remove(songId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failedWrites.add(songId)
+                throw e
+            }
+        }
+    }
     private fun key(songId: String) = stringPreferencesKey("scrape_review_draft_$songId")
 }
