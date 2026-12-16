@@ -16,7 +16,7 @@ import org.koin.core.context.startKoin
  * Worker 工厂接线删除，WorkManager 回默认配置——仍经 Configuration.Provider
  * 手动初始化，manifest 保持移除默认 Initializer 不变）。
  */
-class MusesApplication : Application(), Configuration.Provider {
+open class MusesApplication : Application(), Configuration.Provider {
 
     private val errorLogCrashPersistence: ErrorLogCrashPersistence by inject()
 

@@ -2,6 +2,7 @@ package com.muses.player.core.media.playback
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -13,7 +14,10 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -155,7 +159,20 @@ class PlaybackService : MediaSessionService() {
             )
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
-        val player = ExoPlayer.Builder(this)
+        val output = (application as? PlaybackAudioOutput)?.createAudioOutput(this)
+        val playerBuilder = if (output == null) ExoPlayer.Builder(this) else {
+            ExoPlayer.Builder(this, object : DefaultRenderersFactory(this) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioOutputPlaybackParams: Boolean,
+                ): AudioSink =
+                    DefaultAudioSink.Builder(context)
+                        .setAudioOutputProvider(output)
+                        .build()
+            })
+        }
+        val player = playerBuilder
             // 默认允许混音，持久化的音频焦点设置由下方监听即时应用。
             .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(true)
@@ -170,7 +187,7 @@ class PlaybackService : MediaSessionService() {
             }
         }
         // 内部音量补偿：跟随播放器实际音频会话，统一应用，不读取用户增益配置。
-        volumeBoost.attach(player)
+        if (output == null) volumeBoost.attach(player)
         // 注：media3 1.11 无 Player.setPreloadItems（相邻预加载 API 在 1.13+），默认不会预加载整队列；
         // 真正触发 429 的是流播 Range 被 4 rps 限流饿死，已通过流播专用 client（named streamingOkHttp）剥离限流解决。
         // 若实测恢复队列（465 首）一次性 prepare 仍发全列请求，再改为「只 prepare 当前曲 + 下一首」分批加载。
@@ -903,7 +920,8 @@ class PlaybackService : MediaSessionService() {
      */
     private fun buildSessionActivity(): PendingIntent? {
         return runCatching {
-            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            val launchIntent = ((application as? PlaybackAudioOutput)?.playbackLaunchIntent(this)
+                ?: packageManager.getLaunchIntentForPackage(packageName))?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             } ?: return null
             PendingIntent.getActivity(

@@ -1,5 +1,6 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:name="dev.mygo.MusesMyGoApplication" tools:replace="android:name">
         <activity android:name="dev.mygo.MusesLauncher"
             android:exported="true" android:label="Muses MyGo"
             android:taskAffinity="${applicationId}.mygo">
