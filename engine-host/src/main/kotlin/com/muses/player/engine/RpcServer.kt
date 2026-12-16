@@ -118,6 +118,9 @@ class RpcServer(private val engine: MusicEngine) {
         route("/explore/charts") { _, body ->
             engine.charts.catalog(body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
         }
+        route("/explore/playlists") { _, body ->
+            engine.playlists.recommended(body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
+        }
         route("/explore/chart-songs") { _, body ->
             val chartId = body.stringOrNull("chartId") ?: return@route error("缺少榜单编号")
             engine.charts.songs(chartId, body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)

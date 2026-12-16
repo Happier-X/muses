@@ -9,6 +9,8 @@ import com.muses.player.core.model.online.OnlinePlayableUrlProbe
 import com.muses.player.core.search.OnlineSearchService
 import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.core.search.OnlinePlaylistService
+import com.muses.player.core.search.FeaturedPlaylistCacheStore
+import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.core.search.OnlineSongVersionService
 import com.muses.player.core.search.http.SearchHttp
 import com.muses.player.core.search.provider.KgChartProvider
@@ -34,6 +36,8 @@ import org.koin.dsl.module
 fun searchModule() = module {
     single { SearchHttp() }
     single { OnlinePlaylistService(get()) }
+    single { FeaturedPlaylistCacheStore(get()) }
+    single { OnlinePlaylistSession(get(), get()) }
     single { OnlineSongVersionService(get()) }
     single { KwSearchProvider(get()) }
     single { TxSearchProvider(get()) }

@@ -25,6 +25,7 @@ import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.core.search.OnlineChartSession
+import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.feature.player.backdrop.decodeCoverPixels
 import com.muses.player.feature.sources.LibraryRefreshScanner
 import java.io.ByteArrayOutputStream
@@ -58,6 +59,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val player: PlaybackPort by inject()
     private val search: OnlineSearchSession by inject()
     private val charts: OnlineChartSession by inject()
+    private val playlists: OnlinePlaylistSession by inject()
     private val history: RecentPlaysRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
     private val songRepository: SongRepository by inject()
@@ -162,7 +164,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val result = withContext(Dispatchers.IO) {
                         val song = dao.getById(id)
                         if (method == "/cover") {
-                            cover(charts.artwork(id) ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
+                            cover(charts.artwork(id) ?: playlists.artwork(id)
+                                ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
                                 ?: favorites.state.value.savedOnlineSong(id)?.coverUri)
                         } else {
                             val raw = song?.lyrics
@@ -210,6 +213,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         if (method == "/explore/charts") charts.catalog(refresh)
                         else charts.songs(args.getString("chartId"), refresh)
                     }
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
+                if (method == "/explore/playlists") {
+                    val result = withContext(Dispatchers.IO) { playlists.recommended(args.optBoolean("refresh")) }
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }

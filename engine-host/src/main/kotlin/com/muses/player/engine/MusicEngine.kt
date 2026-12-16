@@ -17,6 +17,7 @@ import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.core.search.OnlineChartSession
+import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.core.search.http.SearchHttp
 import com.muses.player.desktop.playback.DesktopWebDavStreamProxy
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,7 @@ class MusicEngine(
     val search: OnlineSearchSession,
     private val searchHttp: SearchHttp,
     val charts: OnlineChartSession,
+    val playlists: OnlinePlaylistSession,
 ) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
     private val history by lazy { RecentPlaysRepository(DesktopContainer.settingsStore) }
@@ -130,7 +132,7 @@ class MusicEngine(
     }
 
     suspend fun cover(songId: String): ByteArray? {
-        val cover = charts.artwork(songId) ?: songDao.getById(songId)?.coverUri
+        val cover = charts.artwork(songId) ?: playlists.artwork(songId) ?: songDao.getById(songId)?.coverUri
             ?: OnlineTrackSession.find(songId)?.coverUri
             ?: search.find(songId)?.coverUri
             ?: favorites.state.value.savedOnlineSong(songId)?.coverUri

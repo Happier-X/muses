@@ -1,6 +1,7 @@
 package com.muses.player.feature.home
 
 import com.muses.player.core.search.OnlinePlaylist
+import com.muses.player.core.search.CachedFeaturedPlaylists
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue

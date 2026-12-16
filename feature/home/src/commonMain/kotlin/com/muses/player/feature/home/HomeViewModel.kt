@@ -28,6 +28,7 @@ import com.muses.player.core.search.OnlineChartCacheStore
 import com.muses.player.core.search.PlatformChartsOutcome
 import com.muses.player.core.search.OnlinePlaylist
 import com.muses.player.core.search.OnlinePlaylistService
+import com.muses.player.core.search.FeaturedPlaylistCacheStore
 import com.muses.player.core.search.OnlineSongVersionService
 import com.muses.player.core.ui.components.MusesSnackbar
 import kotlinx.coroutines.Job

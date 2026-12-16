@@ -13,19 +13,45 @@ import (
 
 type chart struct{ ID, Name, UpdateInfo, CoverID string }
 
-func chartCatalog(router *ui.Router, selected *ui.Signal[chart]) {
+type exploreCollection struct {
+	id, title string
+	ranked    bool
+}
+
+func openChart(router *ui.Router, selected *ui.Signal[exploreCollection], item chart) {
+	selected.Set(exploreCollection{id: item.ID, title: item.Name, ranked: true})
+	router.Push("/chart")
+}
+
+func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 	refresh := ui.NewSignal(0)
-	lastRefresh := 0
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Text("探索").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-		ui.Button("在线搜索").Style(flatControl()).OnClick(func() { router.Push("/search") })
-	})
-	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-		ui.Text("排行榜").Style(s.Grow(1), s.FontSize(19), s.FontWeight(s.Semibold))
+		ui.Button("返回探索").Style(flatControl()).OnClick(router.Back)
+		ui.Text("排行榜").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
 		ui.Button("刷新").Style(flatControl()).OnClick(func() { refresh.Set(refresh.Get() + 1) })
 	})
+	loadChartCatalog(router, "/charts", refresh, func(items []chart) {
+		open := func(item chart) { openChart(router, selected, item) }
+		ui.GridView(items, func(item chart) string { return item.ID }, func(item chart, _ ui.ListRow) {
+			ui.Button("").Label(item.Name).OnClick(func() { open(item) }).Style(flatControl(),
+				s.Width(s.Fill), s.Height(s.Fill), s.Radius(12), s.Padding(10), s.Background(s.Palette.Surface)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(5)).Children(func() {
+					collectionArtwork(item.CoverID, "♪", 8, s.Of(s.Width(s.Fill), s.Grow(1), s.Height(0)))
+					ui.Text(item.Name).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+					if item.UpdateInfo != "" {
+						ui.Text(item.UpdateInfo).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					}
+				})
+			})
+		}).CellSize(134, 167).OnActivate(open).ItemLabel(func(item chart) string { return item.Name }).
+			Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(12), s.Padding(0, 16, 16, 16))
+	})
+}
+
+func loadChartCatalog(router *ui.Router, route string, refresh *ui.Signal[int], show func([]chart)) {
+	lastRefresh := refresh.Get()
 	ui.DynamicOn(func() int {
-		if router.Path() != "/explore" {
+		if router.Path() != route {
 			return -1
 		}
 		return refresh.Get()
@@ -45,23 +71,7 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[chart]) {
 				chartMessage("暂无排行榜")
 				return
 			}
-			open := func(item chart) {
-				selected.Set(item)
-				router.Push("/chart")
-			}
-			ui.GridView(result.Charts, func(item chart) string { return item.ID }, func(item chart, _ ui.ListRow) {
-				ui.Button("").Label(item.Name).OnClick(func() { open(item) }).Style(flatControl(),
-					s.Width(s.Fill), s.Height(s.Fill), s.Radius(12), s.Padding(10), s.Background(s.Palette.Surface)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(5)).Children(func() {
-						collectionArtwork(item.CoverID, "♪", 8, s.Of(s.Width(s.Fill), s.Grow(1), s.Height(0)))
-						ui.Text(item.Name).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
-						if item.UpdateInfo != "" {
-							ui.Text(item.UpdateInfo).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-						}
-					})
-				})
-			}).CellSize(134, 167).OnActivate(open).ItemLabel(func(item chart) string { return item.Name }).
-				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(12), s.Padding(0, 16, 16, 16))
+			show(result.Charts)
 		})
 	})
 }
@@ -71,61 +81,71 @@ type chartCatalogResult struct {
 	Message string
 }
 
-func (v *screen) chartScreen(router *ui.Router, selected *ui.Signal[chart]) {
+func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 	refresh := ui.NewSignal(0)
 	lastRefresh := 0
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Button("返回探索").Style(flatControl()).OnClick(router.Back)
-		ui.Text(func() string { return selected.Get().Name }).Style(s.Grow(1), s.Width(0), s.FontSize(18), s.FontWeight(s.Semibold), s.SingleLine(true))
+		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
+		ui.Text(func() string { return selected.Get().title }).Style(s.Grow(1), s.Width(0), s.FontSize(18), s.FontWeight(s.Semibold), s.SingleLine(true))
 		ui.Button("刷新").Style(flatControl()).OnClick(func() { refresh.Set(refresh.Get() + 1) })
 	})
 	type request struct {
-		id       string
+		item     exploreCollection
 		revision int
 	}
 	ui.DynamicOn(func() request {
 		if router.Path() != "/chart" {
 			return request{}
 		}
-		return request{selected.Get().ID, refresh.Get()}
+		return request{selected.Get(), refresh.Get()}
 	}, func(key request) {
-		if key.id == "" {
+		if key.item.id == "" {
 			return
 		}
 		force := key.revision != lastRefresh
 		lastRefresh = key.revision
-		loadExplorePart(key.id, func(ctx context.Context, id string) (searchPage, error) {
+		loadExplorePart(key.item.id, func(ctx context.Context, id string) (searchPage, error) {
 			var result searchPage
 			args := map[string]any{"chartId": id, "refresh": force}
 			err := call(ctx, "/explore/chart-songs", args, &result)
 			return result, err
-		}, v.chartSongs)
+		}, func(page searchPage) { v.exploreCollectionSongs(page, key.item.ranked) })
 	})
 }
 
-func (v *screen) chartSongs(page searchPage) {
+func (v *screen) exploreCollectionSongs(page searchPage, ranked bool) {
 	for _, message := range page.Messages {
 		chartMessage(message.Text)
 	}
 	if len(page.Songs) == 0 {
-		chartMessage("暂无榜单歌曲")
+		chartMessage("暂无歌曲")
 		return
 	}
 	play := func(track song, shuffle string) command {
 		return command{"/player/play", map[string]string{"songId": track.ID, "scope": "search", "pageId": page.PageID, "shuffle": shuffle}}
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+		if !ranked {
+			ui.Button("播放全部").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
+				v.send(play(page.Songs[0], "false"))
+			})
+		}
 		ui.Button("随机播放").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
 			v.send(play(page.Songs[rand.IntN(len(page.Songs))], "true"))
 		})
 		ui.Text(fmt.Sprintf("%d 首", len(page.Songs))).Style(s.TextColor(s.Palette.TextMuted))
 	})
 	ranks := make(map[string]int, len(page.Songs))
-	for i, track := range page.Songs {
-		ranks[track.ID] = i + 1
+	if ranked {
+		for i, track := range page.Songs {
+			ranks[track.ID] = i + 1
+		}
 	}
 	ui.List(page.Songs, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
-		subtitle := strings.TrimSuffix(fmt.Sprintf("第 %d 名 · %s", ranks[track.ID], track.subtitle()), " · ")
+		subtitle := track.subtitle()
+		if ranked {
+			subtitle = strings.TrimSuffix(fmt.Sprintf("第 %d 名 · %s", ranks[track.ID], subtitle), " · ")
+		}
 		v.songRowWithSubtitle(track, subtitle, play(track, "false"), func() bool { return v.player.Get().SongID == track.ID })
 	}).RowHeight(songRowHeight).Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12))
 }

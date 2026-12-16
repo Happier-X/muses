@@ -1,7 +1,5 @@
 package com.muses.player.feature.home
 
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
 import com.muses.player.core.playback.PlaybackPort
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -13,7 +11,6 @@ import org.koin.dsl.module
  * 设置仓储（AI 配置 + 在线音质）、凭据仓储（AI Key，密文）、脚本仓库（播放前校验）、播放端口。
  */
 val homeCoreModule = module {
-    single { FeaturedPlaylistCacheStore(get<DataStore<Preferences>>()) }
     viewModel {
         val port: PlaybackPort = get()
         HomeViewModel(
