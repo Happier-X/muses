@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"math"
 	"slices"
+	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -31,12 +34,19 @@ func (v *screen) songMoreButton(track song) {
 		OnClick(func() { v.queueSong.Set(&track) })
 }
 
-func (v *screen) queueSongActions() {
+func (v *screen) songActionsSheet(router *ui.Router) {
 	ui.DialogFor(v.queueSong, func(track *song, panel ui.Element) {
 		queued := func() bool { return slices.Contains(v.player.Get().Queue, track.ID) }
+		closeSheet := func() { v.queueSong.Set(nil) }
 		requested := ui.NewSignal(false)
 		panel.Label("歌曲操作").Children(func() {
 			ui.Text(track.label()).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+			if strings.HasPrefix(track.ID, "online:") {
+				v.favoriteControl(track.ID, true)
+				downloadSongAction(router, track.ID, "添加到下载队列", closeSheet)
+			} else {
+				scrapeSongAction(router, track.ID, closeSheet)
+			}
 			ui.Button(func() string {
 				if queued() {
 					return "已在播放队列中"
@@ -53,9 +63,44 @@ func (v *screen) queueSongActions() {
 					chartMessage(v.commandError.Get())
 				}
 			})
-			ui.Button("关闭").Style(flatControl()).OnClick(func() { v.queueSong.Set(nil) })
+			ui.Button("关闭").Style(flatControl()).OnClick(closeSheet)
 		})
 	})
+}
+
+func scrapeSongAction(router *ui.Router, id string, onQueued func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	view := ui.Current()
+	busy := ui.NewSignal(false)
+	status := ui.NewSignal("")
+	ui.Button("添加到刮削队列").Style(flatControl()).Disabled(busy.Get).OnClick(func() {
+		busy.Set(true)
+		status.Set("")
+		go func() {
+			request, stop := context.WithTimeout(ctx, 15*time.Second)
+			defer stop()
+			var result scrapeSnapshot
+			err := call(request, scrapePath, map[string]string{"action": "enqueue", "id": id}, &result)
+			view.Post(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				busy.Set(false)
+				if err != nil {
+					status.Set(err.Error())
+					return
+				}
+				view.ToastAction("已加入待刮削队列", "查看刮削", func() {
+					if router.Path() != "/scrape" {
+						router.Push("/scrape")
+					}
+				})
+				onQueued()
+			})
+		}()
+	})
+	ui.Dynamic(func() { chartMessage(status.Get()) })
 }
 
 func (v *screen) playerControls(id string, position func() int64, openQueue func()) {

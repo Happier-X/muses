@@ -126,6 +126,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         val id = args.getString("songId")
         val song = dao.getById(id)?.takeUnless { it.missing }?.toDomain()
             ?: OnlineTrackSession.find(id)
+            ?: search.find(id)
             ?: favorites.snapshot().savedOnlineSong(id)
             ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
             ?: error("曲目不存在")

@@ -40,6 +40,7 @@ type screen struct {
 	settingsError                           *ui.Signal[string]
 	startupUpdate                           *ui.Signal[*appUpdateInfo]
 	queueSong                               *ui.Signal[*song]
+	favoritesRevision                       *ui.Signal[int]
 	queueAdded                              map[string]song
 	viewContext                             context.Context
 	lastSyncSeen                            int64
@@ -170,6 +171,7 @@ func view() <-chan struct{} {
 	v.settingsError = ui.NewSignal("")
 	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
 	v.queueSong = ui.NewSignal[*song](nil)
+	v.favoritesRevision = ui.NewSignal(0)
 	v.queueAdded = make(map[string]song)
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -364,7 +366,7 @@ func (v *screen) libraryShell() {
 		bottomNavigation(router)
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))
 		v.queueSheet(queueOpen)
-		v.queueSongActions()
+		v.songActionsSheet(router)
 	})
 }
 

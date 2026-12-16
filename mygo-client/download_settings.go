@@ -20,6 +20,10 @@ type downloadPreferences struct {
 }
 
 func downloadSongButton(router *ui.Router, id string) {
+	downloadSongAction(router, id, "下载", nil)
+}
+
+func downloadSongAction(router *ui.Router, id, title string, onQueued func()) {
 	if !strings.HasPrefix(id, "online:") {
 		return
 	}
@@ -27,7 +31,7 @@ func downloadSongButton(router *ui.Router, id string) {
 	ui.OnCleanup(cancel)
 	view := ui.Current()
 	busy := ui.NewSignal(false)
-	ui.Button("下载").Label("加入下载队列").Style(flatControl(), s.FontSize(14)).Disabled(busy.Get).OnClick(func() {
+	ui.Button(title).Label("添加到下载队列").Style(flatControl(), s.FontSize(14)).Disabled(busy.Get).OnClick(func() {
 		busy.Set(true)
 		go func() {
 			request, stop := context.WithTimeout(ctx, 15*time.Second)
@@ -48,6 +52,9 @@ func downloadSongButton(router *ui.Router, id string) {
 						router.Push("/downloads")
 					}
 				})
+				if onQueued != nil {
+					onQueued()
+				}
 			})
 		}()
 	})

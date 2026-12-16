@@ -252,7 +252,7 @@ class MusicEngine(
     }
 
     suspend fun favorite(songId: String, liked: Boolean?): JsonObject {
-        val song = playbackSong(songId)
+        val song = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
         if (liked != null) favorites.setLiked(song, liked)
         val state = favorites.snapshot()
         return buildJsonObject {

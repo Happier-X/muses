@@ -30,7 +30,7 @@ func mineScreen(router *ui.Router) {
 }
 
 func (v *screen) favoritesScreen(router *ui.Router) {
-	refresh := ui.NewSignal(0)
+	refresh := v.favoritesRevision
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 		ui.Text("我喜欢").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
@@ -64,16 +64,27 @@ func (v *screen) favoritesScreen(router *ui.Router) {
 type favoriteState struct{ Liked, Fixed bool }
 
 func (v *screen) favoriteButton(id string) {
+	v.favoriteControl(id, false)
+}
+
+func (v *screen) favoriteControl(id string, menu bool) {
 	loadPart(id, func(ctx context.Context, id string) (favoriteState, error) {
 		var result favoriteState
 		err := call(ctx, "/library/favorite", map[string]string{"songId": id}, &result)
 		return result, err
 	}, func(initial favoriteState) {
+		if menu && initial.Fixed {
+			return
+		}
 		ctx, stop := context.WithCancel(context.Background())
 		ui.OnCleanup(stop)
 		value := ui.NewSignal(initial)
 		saving := ui.NewSignal(false)
 		failed := ui.NewSignal(false)
+		fontSize := float32(18)
+		if menu {
+			fontSize = 14
+		}
 		label := func() string {
 			if failed.Get() {
 				return "保存喜欢标记失败，点击重试"
@@ -90,11 +101,17 @@ func (v *screen) favoriteButton(id string) {
 			if failed.Get() {
 				return "重试"
 			}
+			if menu {
+				if value.Get().Liked {
+					return "取消我喜欢"
+				}
+				return "标记我喜欢"
+			}
 			if value.Get().Liked {
 				return "♥"
 			}
 			return "♡"
-		}).Label(label).Style(flatControl(), s.FontSize(18), s.Height(40), s.MinWidth(40)).
+		}).Label(label).Style(flatControl(), s.FontSize(fontSize), s.Height(40), s.MinWidth(40)).
 			Disabled(func() bool { return saving.Get() || value.Get().Fixed || v.busy.Get() }).
 			OnClick(func() {
 				saving.Set(true)
@@ -115,6 +132,7 @@ func (v *screen) favoriteButton(id string) {
 							return
 						}
 						value.Set(result)
+						v.favoritesRevision.Set(v.favoritesRevision.Get() + 1)
 					})
 				}()
 			})
