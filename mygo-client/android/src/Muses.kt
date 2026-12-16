@@ -183,7 +183,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             try {
                 if (method == "/settings/app-update") {
                     val channel = if (host.packageName == "com.miui.player") "-mi" else ""
-                    val result = myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check")) { tag ->
+                    val startupSettings = settings.takeIf { args.optBoolean("startup") }
+                    val result = myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check"), startupSettings) { tag ->
                         "muses-$tag$channel.apk"
                     }
                     reply.success(JSONObject(result.toString()))

@@ -37,6 +37,7 @@ type screen struct {
 	preferences                             *ui.Signal[playbackSettings]
 	settingsBusy                            *ui.Signal[bool]
 	settingsError                           *ui.Signal[string]
+	startupUpdate                           *ui.Signal[*appUpdateInfo]
 	viewContext                             context.Context
 	lastSyncSeen                            int64
 	libraryError, playerError, commandError *ui.Signal[string]
@@ -69,6 +70,7 @@ func (v *screen) run(ctx context.Context) {
 	cmd := command{path: "/library/songs"}
 	backgroundRefresh := false
 	loadedPreferences := false
+	startedUpdateCheck := false
 	for {
 		if ctx.Err() != nil {
 			return
@@ -84,6 +86,10 @@ func (v *screen) run(ctx context.Context) {
 		if current.path == "/library/songs" {
 			var data library
 			err := call(request, current.path, nil, &data)
+			if err == nil && !startedUpdateCheck {
+				startedUpdateCheck = true
+				go v.checkStartupUpdate(ctx)
+			}
 			var preferences *playbackSettings
 			if err == nil && !loadedPreferences {
 				var prefs playbackSettings
@@ -152,6 +158,7 @@ func view() <-chan struct{} {
 	v.preferences = ui.NewSignalFunc(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true}, nil)
 	v.settingsBusy = ui.NewSignal(false)
 	v.settingsError = ui.NewSignal("")
+	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	v.viewContext = ctx
@@ -189,6 +196,7 @@ func (v *screen) libraryShell() {
 	row := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
+		startupUpdateDialog(v.startupUpdate)
 		router := ui.NewRouter("/")
 		router.Animation = &playerMotion
 		router.Transition = ui.PageMatch

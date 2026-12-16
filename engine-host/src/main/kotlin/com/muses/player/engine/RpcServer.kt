@@ -2,6 +2,7 @@ package com.muses.player.engine
 
 import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.appupdate.myGoAppUpdate
+import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
@@ -46,6 +47,7 @@ class RpcServer(
     private val recommendations: OnlineRecommendationSession,
     private val webDav: WebDavSourceManager,
     private val online: LxSourceManager,
+    private val settings: SettingsRepository,
     private val scrape: () -> MyGoScrape,
     private val singleReview: () -> MyGoSingleReview,
     private val sync: () -> MyGoWebDavSync,
@@ -127,7 +129,8 @@ class RpcServer(
         }
         route("/settings/app-update") { ex, body ->
             val check = ex.requestMethod == "POST" && body["check"]?.jsonPrimitive?.booleanOrNull == true
-            myGoAppUpdate(EngineHost.version, check) { tag -> "Muses-$tag-setup.exe" }
+            val startupSettings = settings.takeIf { body["startup"]?.jsonPrimitive?.booleanOrNull == true }
+            myGoAppUpdate(EngineHost.version, check, startupSettings) { tag -> "Muses-$tag-setup.exe" }
         }
         route("/settings/playback") { ex, body ->
             if (ex.requestMethod == "POST") {

@@ -72,14 +72,54 @@ func appUpdateForm(initial appUpdateInfo) {
 		}
 		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8)).Children(func() {
 			ui.Text("发现新版本 " + result.Tag).Style(s.FontWeight(s.Semibold))
-			ui.Text(result.AssetName).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-			if result.Notes != "" {
-				ui.Text(result.Notes).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.MaxLines(8))
-			}
+			appUpdateDetails(result)
 			ui.Button("打开发布页").Style(flatControl()).OnClick(func() {
 				if err := mygo.Shell.OpenExternal(result.ReleasePage); err != nil {
 					status.Set("无法打开发布页")
 				}
+			})
+		})
+	})
+}
+
+func appUpdateDetails(info appUpdateInfo) {
+	ui.Text(info.AssetName).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	if info.Notes != "" {
+		ui.Text(info.Notes).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.MaxLines(8))
+	}
+}
+
+func (v *screen) checkStartupUpdate(ctx context.Context) {
+	request, stop := context.WithTimeout(ctx, 50*time.Second)
+	defer stop()
+	var info appUpdateInfo
+	if err := call(request, appUpdatePath, map[string]bool{"check": true, "startup": true}, &info); err != nil || info.Tag == "" {
+		return
+	}
+	mygo.RunOnMain(func() {
+		if ctx.Err() == nil {
+			v.startupUpdate.Set(&info)
+		}
+	})
+}
+
+func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
+	ui.DialogFor(update, func(info *appUpdateInfo, panel ui.Element) {
+		title := "发现新版本 " + info.Tag
+		panel.Label(title).Children(func() {
+			status := ui.NewSignal("")
+			ui.Text(title).Style(s.FontSize(18), s.FontWeight(s.Semibold))
+			appUpdateDetails(*info)
+			ui.Dynamic(func() { chartMessage(status.Get()) })
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+				ui.Button("稍后").OnClick(func() { update.Set(nil) })
+				ui.PrimaryButton("打开发布页").OnClick(func() {
+					if err := mygo.Shell.OpenExternal(info.ReleasePage); err != nil {
+						status.Set("无法打开发布页")
+						return
+					}
+					update.Set(nil)
+				})
 			})
 		})
 	})
