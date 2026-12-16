@@ -123,7 +123,6 @@ func (v *screen) content() {
 		return nil
 	}, func(a, b []song) bool { return false })
 	safe := ui.Current().SafeArea()
-	line := s.Of(s.Grow(1), s.Width(0), s.SingleLine(true))
 	row := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(14), s.Gap(10)).Children(func() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
@@ -136,19 +135,21 @@ func (v *screen) content() {
 					return
 				}
 				if route.Match("/albums") {
+					libraryHeader(router, "专辑")
 					browseCollections(router, selected, "/albums", "专辑", "albumId")
 					return
 				}
 				if route.Match("/artists") {
-					browseCollections(router, selected, "/artists", "歌手", "artistId")
+					libraryHeader(router, "艺术家")
+					browseCollections(router, selected, "/artists", "艺术家", "artistId")
 					return
 				}
 				if route.Match("/collection") {
 					v.collectionDetail(router, selected)
 					return
 				}
+				libraryHeader(router, "歌曲")
 				ui.Row().Style(row).Children(func() {
-					ui.Text("曲库").Style(s.FontSize(23), s.FontWeight(s.Bold))
 					ui.Text(func() string {
 						if v.songs.Get() == nil {
 							if v.busy.Get() {
@@ -157,12 +158,8 @@ func (v *screen) content() {
 							return "未加载"
 						}
 						return fmt.Sprintf("%d 首", len(results.Get()))
-					}).Style(line)
+					}).Style(s.Grow(1), s.Width(0), s.SingleLine(true))
 					ui.Button("刷新").Disabled(v.busy.Get).OnClick(func() { v.send(command{path: "/library/songs"}) })
-				})
-				ui.Row().Style(row).Children(func() {
-					ui.Button("专辑").OnClick(func() { router.Push("/albums") })
-					ui.Button("歌手").OnClick(func() { router.Push("/artists") })
 				})
 				ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill))
 				ui.Dynamic(func() {
@@ -173,19 +170,6 @@ func (v *screen) content() {
 				ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
 					v.songRow(t, play(t.ID))
 				}).RowHeight(60).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
-				ui.Row().Style(row).Children(func() {
-					ui.Text(func() string {
-						p := v.player.Get()
-						if p.Song != nil {
-							return p.Song.label()
-						}
-						if p.SongID != "" {
-							return p.SongID
-						}
-						return "未选曲"
-					}).Style(line, s.FontWeight(s.Bold))
-					ui.Button("播放详情").Disabled(func() bool { return v.player.Get().SongID == "" }).OnClick(func() { router.Push("/player") })
-				})
 			})
 		}).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
 		ui.Dynamic(func() {
@@ -196,6 +180,17 @@ func (v *screen) content() {
 				}
 			}
 		})
+		ui.DynamicOn(func() bool { return router.Path() != "/player" }, func(visible bool) {
+			if visible {
+				v.miniPlayer(router)
+			}
+		})
+		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom }))
+	})
+}
+
+func (v *screen) playerControls() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		ui.ProgressBar(func() float64 {
 			p := v.player.Get()
 			if p.DurationMs <= 0 {
@@ -217,18 +212,19 @@ func (v *screen) content() {
 			}
 			return status + "   " + clock(p.PositionMs) + " / " + clock(p.DurationMs)
 		})
-		ui.Row().Style(row, s.Justify(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Justify(s.Center)).Children(func() {
 			ui.Button("上一首").Disabled(v.busy.Get).OnClick(func() { v.send(control("previous")) })
-			ui.PrimaryButton(func() string {
-				if v.player.Get().IsPlaying {
-					return "暂停"
-				}
-				return "继续"
-			}).Disabled(v.busy.Get).OnClick(func() { v.send(control("toggle")) })
+			ui.PrimaryButton(v.playPauseLabel).Disabled(v.busy.Get).OnClick(func() { v.send(control("toggle")) })
 			ui.Button("下一首").Disabled(v.busy.Get).OnClick(func() { v.send(control("next")) })
 		})
-		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom }))
 	})
+}
+
+func (v *screen) playPauseLabel() string {
+	if v.player.Get().IsPlaying {
+		return "暂停"
+	}
+	return "继续"
 }
 
 func (v *screen) songRow(track song, action command) {

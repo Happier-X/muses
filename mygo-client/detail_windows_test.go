@@ -81,8 +81,9 @@ func TestDetailRoundTrip(t *testing.T) {
 	tt.Type("春")
 	waitText(t, tt, "1 首")
 	click("播放详情")
-	waitText(t, tt, "第一句")
 	waitText(t, tt, "无封面")
+	click("歌词")
+	waitText(t, tt, "第一句")
 	for _, s := range []string{"返回曲库", "春雨", "歌手", "专辑", "上一首", "继续", "下一首"} {
 		if _, ok := tt.Find(s); !ok {
 			t.Errorf("窄屏缺失 %q %q", s, tt.Texts())

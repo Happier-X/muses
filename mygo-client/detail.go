@@ -31,9 +31,16 @@ func loadPart[T any](id string, fetch func(context.Context, string) (T, error), 
 }
 
 func (v *screen) detail(router *ui.Router) {
+	lyrics := ui.NewSignal(false)
 	ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Button("返回曲库").OnClick(router.Back)
-		ui.Text("正在播放").Style(s.FontSize(18), s.FontWeight(s.Bold))
+		ui.Text("正在播放").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Bold))
+		ui.Button(func() string {
+			if lyrics.Get() {
+				return "封面"
+			}
+			return "歌词"
+		}).OnClick(func() { lyrics.Set(!lyrics.Get()) })
 	})
 	ui.DynamicOn(func() string {
 		if router.Path() != "/player" {
@@ -45,31 +52,76 @@ func (v *screen) detail(router *ui.Router) {
 			ui.Text("未选曲")
 			return
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-			ui.Box().Style(s.Width(96), s.Height(96), s.Radius(10), s.Background(s.Palette.Surface), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				loadPart(id, loadCover, func(bitmap *ui.Bitmap) {
-					if bitmap == nil {
-						ui.Text("无封面")
-						return
-					}
-					ui.Image(bitmap).Fit(ui.Cover).Style(s.Width(96), s.Height(96), s.Radius(10))
-				})
-			})
-			ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(5)).Children(func() {
-				track := func() song {
-					p := v.player.Get()
-					if p.Song != nil {
-						return *p.Song
-					}
-					return song{ID: id, Title: id}
-				}
-				ui.Text(func() string { return track().Title }).Style(s.FontWeight(s.Bold), s.FontSize(19), s.MaxLines(2))
-				ui.Text(func() string { return track().Artist }).Style(s.SingleLine(true))
-				ui.Text(func() string { return track().Album }).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-			})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Bold), s.FontSize(24), s.SingleLine(true))
+			ui.Text(func() string { return v.currentTrack().Artist }).Style(s.SingleLine(true))
+			ui.Text(func() string { return v.currentTrack().Album }).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Justify(s.Center)).Children(func() {
-			loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, func() int64 { return v.player.Get().PositionMs }) })
+			ui.DynamicOn(lyrics.Get, func(showLyrics bool) {
+				if showLyrics {
+					loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, func() int64 { return v.player.Get().PositionMs }) })
+					return
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					coverTile(id, 160, "无封面")
+				})
+			})
+		})
+		v.playerControls()
+	})
+}
+
+func (v *screen) currentTrack() song {
+	p := v.player.Get()
+	if p.Song != nil {
+		return *p.Song
+	}
+	return song{ID: p.SongID, Title: p.SongID}
+}
+
+func (v *screen) miniPlayer(router *ui.Router) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(8, 12), s.Gap(8), s.Radius(28), s.Background(s.Palette.Surface)).Children(func() {
+		ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
+			coverTile(id, 40, "♪")
+		})
+		ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(2)).Children(func() {
+			ui.Text(func() string {
+				if title := v.currentTrack().Title; title != "" {
+					return title
+				}
+				return "空空如也~"
+			}).Style(s.SingleLine(true), s.FontWeight(s.Bold))
+			ui.Text(func() string { return v.currentTrack().Artist }).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+		})
+		noTrack := func() bool { return v.player.Get().SongID == "" }
+		ui.Button("播放详情").Disabled(noTrack).OnClick(func() { router.Push("/player") })
+		ui.Button(v.playPauseLabel).Disabled(func() bool { return noTrack() || v.busy.Get() }).OnClick(func() { v.send(control("toggle")) })
+	})
+}
+
+func coverTile(id string, size float32, placeholder string) {
+	ui.Box().Style(s.Width(size), s.Height(size), s.Radius(10), s.Background(s.Palette.Surface), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		fallback := func() { ui.Text(placeholder) }
+		if id == "" {
+			fallback()
+			return
+		}
+		ui.Errored(func(error, func()) { fallback() }, func() {
+			ui.Loading(fallback, func() {
+				cover := ui.NewAsync(func() string { return id }, func(ctx context.Context, id string) (*ui.Bitmap, error) {
+					ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+					defer cancel()
+					return loadCover(ctx, id)
+				})
+				ui.Dynamic(func() {
+					if bitmap := cover.Get(); bitmap != nil {
+						ui.Image(bitmap).Fit(ui.Cover).Style(s.Width(size), s.Height(size), s.Radius(10))
+					} else {
+						fallback()
+					}
+				})
+			})
 		})
 	})
 }

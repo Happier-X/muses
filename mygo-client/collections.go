@@ -27,6 +27,29 @@ type collectionSelection struct {
 	field, id, title string
 }
 
+func libraryHeader(router *ui.Router, category string) {
+	selected := ui.NewSignal(category)
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text("曲库").Style(s.FontSize(23), s.FontWeight(s.Bold), s.Grow(1))
+		ui.Select(selected, []string{"歌曲", "专辑", "艺术家"})
+	})
+	ui.Effect(func() {
+		name := selected.Get()
+		if name == category {
+			return
+		}
+		path := "/"
+		switch name {
+		case "专辑":
+			path = "/albums"
+		case "艺术家":
+			path = "/artists"
+		}
+		selected.Set(category)
+		router.Replace(path)
+	})
+}
+
 func loadCollections(ctx context.Context, path string) ([]collection, error) {
 	var result struct{ Albums, Artists []collection }
 	err := call(ctx, "/library"+path, nil, &result)
@@ -37,10 +60,6 @@ func loadCollections(ctx context.Context, path string) ([]collection, error) {
 }
 
 func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string) {
-	ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Button("返回曲库").OnClick(router.Back)
-		ui.Text(title).Style(s.FontSize(18), s.FontWeight(s.Bold))
-	})
 	ui.DynamicOn(func() bool { return router.Path() == path }, func(visible bool) {
 		if !visible {
 			return
