@@ -88,17 +88,7 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 		return initial.Quality
 	}
 	switchRow := func(title, key string, read func(playbackSettings) bool) {
-		on := ui.NewSignal(read(v.preferences.Peek()))
-		type savedToggle struct{ enabled, saving bool }
-		ui.Watch(func() savedToggle { return savedToggle{read(v.preferences.Get()), saving.Get()} }, func(value, _ savedToggle) {
-			if !value.saving {
-				on.Set(value.enabled)
-			}
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
-			ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
-			ui.Switch(on, "").Label(title).Disabled(saving.Get).OnChange(func() { save(key, on.Peek()) })
-		})
+		settingSwitch(title, func() bool { return read(v.preferences.Get()) }, saving.Get, func(on bool) { save(key, on) })
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.PaddingBottom(16)).Children(func() {
 		settingsGroup("播放", func() {
@@ -154,6 +144,20 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 			}).RowHeight(40).Style(s.Width(s.Fill), s.Height(280))
 			ui.Button("取消").Style(flatControl()).OnClick(func() { qualityDialog.Set(nil) })
 		})
+	})
+}
+
+func settingSwitch(title string, enabled, blocked func() bool, change func(bool)) {
+	on := ui.NewSignal(ui.Untrack(enabled))
+	type switchState struct{ enabled, blocked bool }
+	ui.Watch(func() switchState { return switchState{enabled(), blocked()} }, func(value, _ switchState) {
+		if !value.blocked {
+			on.Set(value.enabled)
+		}
+	})
+	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
+		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
+		ui.Switch(on, "").Label(title).Disabled(blocked).OnChange(func() { change(on.Peek()) })
 	})
 }
 

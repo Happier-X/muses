@@ -97,11 +97,10 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			})
 		}()
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-		ui.Text("音源").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+	toolTopBar(router, "音源", nil, func() {
 		ui.Button("添加音源").Style(flatControl()).Disabled(busy).OnClick(func() { adding.Set(&struct{}{}) })
-		ui.Button("刷新").Style(flatControl()).Disabled(busy).OnClick(func() { revision.Set(revision.Get() + 1) })
+		mediaButton(func() string { return "刷新音源" }, func() *ui.SVG { return refreshIcon }, 40, 22, busy,
+			func() { revision.Set(revision.Get() + 1) })
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
 		ui.Button("在线音源").Style(flatControl()).Disabled(busy).OnClick(func() { router.Push("/online-sources") })
@@ -140,31 +139,31 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			}).RowHeight(70).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 16))
 		})
 	})
-	ui.DialogFor(managed, func(source *musicSource, panel ui.Element) {
-		panel.Label("管理音源").Children(func() {
-			ui.Text(source.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
-			ui.Button("编辑").Style(flatControl()).Disabled(busy).OnClick(func() {
-				managed.Set(nil)
+	toolActionSheet(managed, "管理音源", func(source *musicSource, closeSheet func()) {
+		ui.Text(source.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2), s.Padding(8, 12))
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background), s.Radius(12)).Children(func() {
+			ui.Button("编辑").Style(songActionStyle()).Disabled(busy).OnClick(func() {
+				closeSheet()
 				if source.Type == "LOCAL" {
 					selected.Set(source)
 				} else {
 					webDav.Set(source)
 				}
 			})
-			ui.Button("扫描").Style(flatControl()).Disabled(busy).OnClick(func() {
-				managed.Set(nil)
+			ui.Button("扫描").Style(songActionStyle()).Disabled(busy).OnClick(func() {
+				closeSheet()
 				path := "/sources/scan-local"
 				if source.Type == "WEBDAV" {
 					path = "/sources/webdav-scan"
 				}
 				runScan(path, source)
 			})
-			ui.Button("移除音源").Style(flatControl()).Disabled(busy).OnClick(func() {
-				managed.Set(nil)
+			ui.Button("移除音源").Style(songActionStyle(), s.TextColor(s.Palette.Danger)).Disabled(busy).OnClick(func() {
+				closeSheet()
 				removing.Set(source)
 			})
-			ui.Button("取消").OnClick(func() { managed.Set(nil) })
 		})
+		ui.Button("关闭").Style(songActionStyle()).OnClick(closeSheet)
 	})
 	ui.DialogFor(scanning, func(source *musicSource, panel ui.Element) {
 		panel.Label("扫描音源").Children(func() {
@@ -201,24 +200,24 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			})
 		})
 	})
-	ui.DialogFor(adding, func(_ *struct{}, panel ui.Element) {
-		panel.Label("添加音源").Children(func() {
-			ui.Text("添加音源").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.Button("本地音源").Style(flatControl()).Disabled(busy).OnClick(func() {
-				adding.Set(nil)
+	toolActionSheet(adding, "添加音源", func(_ *struct{}, closeSheet func()) {
+		ui.Text("添加音源").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.Padding(8, 12))
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background), s.Radius(12)).Children(func() {
+			ui.Button("本地音源").Style(songActionStyle()).Disabled(busy).OnClick(func() {
+				closeSheet()
 				showLocalStatus.Set(true)
 				localScan.start(true)
 			})
-			ui.Button("WebDAV 音源").Style(flatControl()).Disabled(busy).OnClick(func() {
-				adding.Set(nil)
+			ui.Button("WebDAV 音源").Style(songActionStyle()).Disabled(busy).OnClick(func() {
+				closeSheet()
 				webDav.Set(&musicSource{})
 			})
-			ui.Button("LX 音源").Style(flatControl()).Disabled(busy).OnClick(func() {
-				adding.Set(nil)
+			ui.Button("LX 音源").Style(songActionStyle()).Disabled(busy).OnClick(func() {
+				closeSheet()
 				importing.Set(&lxScript{})
 			})
-			ui.Button("取消").OnClick(func() { adding.Set(nil) })
 		})
+		ui.Button("取消").Style(songActionStyle()).OnClick(closeSheet)
 	})
 	ui.DialogFor(importing, func(script *lxScript, panel ui.Element) {
 		lxImportDialog(panel, *script, false, func(message string) {

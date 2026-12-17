@@ -25,10 +25,7 @@ type webdavSyncState struct {
 }
 
 func (v *screen) webdavSyncScreen(router *ui.Router) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 16), s.Gap(12)).Children(func() {
-		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-		ui.Text("WebDAV 同步").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-	})
+	toolTopBar(router, "WebDAV 同步", nil, nil)
 	ui.DynamicOn(func() bool { return router.Path() == "/webdav-sync" }, func(visible bool) {
 		if !visible {
 			return
@@ -119,27 +116,28 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 		return selection.Preferences || selection.Sources || selection.History || selection.Stats
 	}
 	field := s.Of(s.Width(s.Fill), s.Height(42))
-	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Padding(0, 16, 16, 16), s.Gap(12)).Children(func() {
-		ui.Text("连接配置").Style(s.FontWeight(s.Semibold))
-		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-			for _, item := range []struct {
-				label, hint string
-				value       *ui.Signal[string]
-			}{
-				{"WebDAV 地址", "https://example.com/dav", server},
-				{"账号", "WebDAV 账号", username},
-				{"密码", "留空沿用此账号已保存的密码", password},
-				{"同步目录", "MusesSync", directory},
-			} {
-				ui.Text(item.label).Style(s.FontSize(13))
-				ui.TextInput(item.value).Label(item.label).Placeholder(item.hint).
-					Password(item.value == password).ReadOnly(blocked).Style(field)
-			}
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				ui.Button("测试连接").Style(flatControl()).Disabled(func() bool { return blocked() || !canConnect() }).
-					OnClick(func() { run("test") })
-				ui.Button("立即同步").Disabled(func() bool { return blocked() || !canConnect() || !canSync() }).
-					OnClick(func() { run("sync") })
+	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.PaddingBottom(16)).Children(func() {
+		settingsGroup("连接配置", func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+				for _, item := range []struct {
+					label, hint string
+					value       *ui.Signal[string]
+				}{
+					{"WebDAV 地址", "https://example.com/dav", server},
+					{"账号", "WebDAV 账号", username},
+					{"密码", "留空沿用此账号已保存的密码", password},
+					{"同步目录", "MusesSync", directory},
+				} {
+					ui.Text(item.label).Style(s.FontSize(13))
+					ui.TextInput(item.value).Placeholder(item.hint).
+						Password(item.value == password).ReadOnly(blocked).Label(item.label).Style(field)
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.Button("测试连接").Style(flatControl(), s.Width(0), s.Grow(1)).Disabled(func() bool { return blocked() || !canConnect() }).
+						OnClick(func() { run("test") })
+					ui.PrimaryButton("立即同步").Style(s.Width(0), s.Grow(1)).Disabled(func() bool { return blocked() || !canConnect() || !canSync() }).
+						OnClick(func() { run("sync") })
+				})
 			})
 		})
 		ui.Dynamic(func() {
@@ -152,8 +150,7 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 				chartMessage("上次同步 " + time.UnixMilli(last).Local().Format("2006-01-02 15:04"))
 			}
 		})
-		ui.Text("同步内容").Style(s.FontWeight(s.Semibold))
-		ui.Column().Style(s.Width(s.Fill), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+		settingsGroup("同步内容", func() {
 			for _, item := range []struct {
 				label, key string
 				enabled    func(webdavSyncSelection) bool
@@ -163,16 +160,8 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 				{"播放历史", "history", func(s webdavSyncSelection) bool { return s.History }},
 				{"听歌统计", "stats", func(s webdavSyncSelection) bool { return s.Stats }},
 			} {
-				enabled := func() bool { return item.enabled(result.Get().Selection) }
-				ui.Row().Style(s.Width(s.Fill), s.Height(46), s.Align(s.Center), s.Padding(0, 12)).Children(func() {
-					ui.Text(item.label).Style(s.Grow(1))
-					ui.Button(func() string {
-						if enabled() {
-							return "开启"
-						}
-						return "关闭"
-					}).Label(item.label).Style(flatControl()).Disabled(blocked).
-						OnClick(func() { send(map[string]any{"action": "select", "content": item.key, "enabled": !enabled()}) })
+				settingSwitch(item.label, func() bool { return item.enabled(result.Get().Selection) }, blocked, func(on bool) {
+					send(map[string]any{"action": "select", "content": item.key, "enabled": on})
 				})
 			}
 		})

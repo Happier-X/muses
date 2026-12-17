@@ -53,10 +53,7 @@ func downloadSongAction(router *ui.Router, id string, onQueued func()) {
 }
 
 func downloadSettingsScreen(router *ui.Router) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-		ui.Text("下载设置").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-	})
+	toolTopBar(router, "下载设置", nil, nil)
 	ui.DynamicOn(func() bool { return router.Path() == "/download-settings" }, func(visible bool) {
 		if !visible {
 			return

@@ -89,10 +89,8 @@ func (v *screen) scrapeHistoryScreen(router *ui.Router) {
 				})
 			}()
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Gap(12), s.Padding(0, 16)).Children(func() {
-			ui.Button("返回").Style(flatControl()).Disabled(busy.Get).OnClick(router.Back)
-			ui.Text("标签历史").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.Button("刷新").Style(flatControl()).Disabled(busy.Get).OnClick(refresh)
+		toolTopBar(router, "标签历史", busy.Get, func() {
+			mediaButton(func() string { return "刷新标签历史" }, func() *ui.SVG { return refreshIcon }, 40, 22, busy.Get, refresh)
 		})
 		ui.Dynamic(func() { chartMessage(status.Get()) })
 		ui.Errored(func(err error, retry func()) {

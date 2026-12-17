@@ -61,7 +61,10 @@ func (v *screen) historyScreen(router *ui.Router) {
 		loaded := ui.NewSignal(false)
 		status := ui.NewSignal("")
 		rows := ui.NewSignalFunc([]historyRow(nil), nil)
-		requestRefresh := func() { refresh.Set(refresh.Get() + 1) }
+		requestRefresh := func() {
+			refreshing.Set(true)
+			refresh.Set(refresh.Get() + 1)
+		}
 		type historyRequest struct {
 			revision int64
 			refresh  int
@@ -89,27 +92,18 @@ func (v *screen) historyScreen(router *ui.Router) {
 				rows.Set(value.rows)
 			}
 		}, nil)
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-			ui.Text("历史记录").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(requestRefresh)
-		})
-		ui.Dynamic(func() { chartMessage(status.Get()) })
+		detailTopBar(router, "历史记录", "刷新历史记录", refreshing.Get, requestRefresh)
 		ui.DynamicOn(func() bool { return len(rows.Get()) > 0 }, func(hasHistory bool) {
 			if !hasHistory {
-				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0)).PullToRefresh(refreshing, requestRefresh).Children(func() {
-					ui.Text(func() string {
-						if !loaded.Get() {
-							return "正在加载…"
-						}
-						if status.Get() != "" {
-							return ""
-						}
-						return "暂无历史记录"
-					}).Style(s.Width(s.Fill), s.Padding(32, 16), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted))
-				})
+				refreshablePlaceholder(refreshing, requestRefresh, func() string {
+					if !loaded.Get() {
+						return "正在加载…"
+					}
+					return "暂无历史记录"
+				}, status.Get)
 				return
 			}
+			ui.Dynamic(func() { chartMessage(status.Get()) })
 			scroll := ui.NewScrollState()
 			list := ui.List(rows, func(row historyRow) string { return row.key }, func(row historyRow, _ ui.ListRow) {
 				if row.heading != "" {

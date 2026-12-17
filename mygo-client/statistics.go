@@ -91,16 +91,13 @@ func statisticsScreen(router *ui.Router) {
 		cancelRefresh = ctx.After(20*time.Second, poll)
 		ui.OnCleanup(func() { cancelRefresh() })
 
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-			ui.Text("统计").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-		})
+		detailTopBar(router, "统计", "刷新统计", refreshing.Get, refresh)
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.ScrollY), s.Padding(0, 12, 16, 12), s.Gap(12)).
 			PullToRefresh(refreshing, refresh).Children(func() {
 			ui.Dynamic(func() {
 				if status.Get() != "" {
 					chartMessage(status.Get())
+					ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
 				} else if !loaded.Get() {
 					chartMessage("正在加载…")
 				}

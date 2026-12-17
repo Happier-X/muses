@@ -68,9 +68,7 @@ func onlineSourcesScreen(router *ui.Router) {
 			})
 		}()
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-		ui.Text("在线音源").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+	toolTopBar(router, "在线音源", nil, func() {
 		ui.Button("导入脚本").Style(flatControl()).Disabled(working.Get).OnClick(func() { importing.Set(&lxScript{}) })
 	})
 	ui.Dynamic(func() { chartMessage(status.Get()) })
@@ -125,27 +123,27 @@ func onlineSourcesScreen(router *ui.Router) {
 	ui.DialogFor(editing, func(script *lxScript, panel ui.Element) {
 		lxImportDialog(panel, *script, true, finish)
 	})
-	ui.DialogFor(managing, func(script *lxScript, panel ui.Element) {
-		panel.Label("管理在线音源").Children(func() {
-			ui.Text(script.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
-			ui.Button("编辑音源").Style(flatControl()).OnClick(func() {
-				managing.Set(nil)
+	toolActionSheet(managing, "管理在线音源", func(script *lxScript, closeSheet func()) {
+		ui.Text(script.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2), s.Padding(8, 12))
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background), s.Radius(12)).Children(func() {
+			ui.Button("编辑音源").Style(songActionStyle()).OnClick(func() {
+				closeSheet()
 				editing.Set(script)
 			})
 			if script.CanUpdate {
-				ui.Button("检查更新").Style(flatControl()).OnClick(func() {
-					managing.Set(nil)
+				ui.Button("检查更新").Style(songActionStyle()).OnClick(func() {
+					closeSheet()
 					importing.Set(script)
 				})
 			} else {
 				chartMessage("该脚本没有保存更新网址")
 			}
-			ui.Button("删除音源").Style(flatControl()).OnClick(func() {
-				managing.Set(nil)
+			ui.Button("删除音源").Style(songActionStyle(), s.TextColor(s.Palette.Danger)).OnClick(func() {
+				closeSheet()
 				deleting.Set(script)
 			})
-			ui.Button("返回").Style(flatControl()).OnClick(func() { managing.Set(nil) })
 		})
+		ui.Button("关闭").Style(songActionStyle()).OnClick(closeSheet)
 	})
 	ui.DialogFor(deleting, func(script *lxScript, panel ui.Element) {
 		panel.Label("确认删除在线音源").Children(func() {

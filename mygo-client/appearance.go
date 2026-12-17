@@ -105,10 +105,50 @@ var backIcon = playbackIcon("M20 11H7.8l4.6-4.6L11 5l-7 7 7 7 1.4-1.4L7.8 13H20z
 var refreshIcon = playbackIcon("M18.3 8A7 7 0 1 0 19 14h2a9 9 0 1 1-2-7.7V3h2v7h-7V8z")
 
 func detailTopBar(router *ui.Router, title, refreshLabel string, refreshing func() bool, refresh func()) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
-		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold), s.SingleLine(true))
+	toolTopBar(router, title, nil, func() {
 		mediaButton(func() string { return refreshLabel }, func() *ui.SVG { return refreshIcon }, 40, 22, refreshing, refresh)
+	})
+}
+
+func toolTopBar(router *ui.Router, title string, backBlocked func() bool, actions func()) {
+	if backBlocked == nil {
+		backBlocked = func() bool { return false }
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, backBlocked, router.Back)
+		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold), s.SingleLine(true))
+		if actions != nil {
+			actions()
+		}
+	})
+}
+
+func toolActionSheet[T any](selected *ui.Signal[*T], label string, content func(*T, func())) {
+	safe := ui.Current().SafeArea()
+	ui.DynamicOn(selected.Get, func(item *T) {
+		if item == nil {
+			return
+		}
+		open := ui.NewSignal(true)
+		closeSheet := func() {
+			if selected.Peek() == item {
+				selected.Set(nil)
+			}
+		}
+		ui.Watch(open.Get, func(visible, _ bool) {
+			if !visible {
+				closeSheet()
+			}
+		})
+		ui.DialogBase(open, func(backdrop, panel ui.Element) {
+			backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, .4)))
+			panel.Label(label).Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.MaxHeight(s.Percent(85)),
+				s.Overflow(s.ScrollY), s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12), s.Gap(8),
+				s.PaddingBottom(func() float32 { return 16 + safe.Get().Bottom }),
+				songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
+				content(item, closeSheet)
+			})
+		})
 	})
 }
 

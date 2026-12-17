@@ -123,11 +123,7 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(string)) {
 			}()
 		}
 		act := func(action, id string) { send(map[string]any{"action": action, "id": id}) }
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Gap(12), s.Padding(0, 16)).Children(func() {
-			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-			ui.Text("刮削").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.Button("刷新").Style(flatControl()).Disabled(busy.Get).OnClick(refresh)
-		})
+		detailTopBar(router, "刮削", "刷新刮削队列", busy.Get, refresh)
 		ui.Dynamic(func() { chartMessage(status.Get()) })
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Padding(0, 16, 16, 16), s.Gap(10)).Children(func() {
 			ui.Errored(func(err error, retry func()) {

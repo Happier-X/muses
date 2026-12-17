@@ -130,10 +130,7 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 		}
 		stopPoll = view.After(2*time.Second, poll)
 		ui.OnCleanup(func() { stopPoll() })
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 16), s.Gap(12)).Children(func() {
-			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-			ui.Text("单曲审核").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-		})
+		toolTopBar(router, "单曲审核", nil, nil)
 		ui.Dynamic(func() { chartMessage(status.Get()) })
 		ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Padding(0, 16, 16, 16), s.Gap(12)).Children(func() {
 			ui.Dynamic(func() {
