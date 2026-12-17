@@ -24,6 +24,7 @@ func openChart(router *ui.Router, selected *ui.Signal[exploreCollection], item c
 }
 
 func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
+	scroll := ui.NewScrollState()
 	ui.DynamicOn(func() bool { return router.Path() == "/charts" }, func(visible bool) {
 		if !visible {
 			return
@@ -40,31 +41,21 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 				refreshing.Set(false)
 			}
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Button("返回探索").Style(flatControl()).OnClick(router.Back)
-			ui.Text("排行榜").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-		})
-		ui.Dynamic(func() { chartMessage(catalog.Get().message) })
+		chartTopBar(router, "排行榜", "刷新排行榜", refreshing.Get, refresh)
 		items := func() []chart { return catalog.Get().items }
 		ui.DynamicOn(func() bool { return len(items()) > 0 }, func(hasCharts bool) {
 			if !hasCharts {
-				ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).
-					PullToRefresh(refreshing, refresh).Children(func() {
-					ui.Dynamic(func() {
-						data := catalog.Get()
-						switch {
-						case data.revision < 0:
-							chartMessage("正在加载榜单…")
-						case data.message == "":
-							chartMessage("暂无排行榜")
-						default:
-							ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-						}
-					})
+				chartPlaceholder(refreshing, refresh, func() string {
+					if catalog.Get().revision < 0 {
+						return "正在加载榜单…"
+					}
+					return "暂无排行榜"
+				}, func() string {
+					return catalog.Get().message
 				})
 				return
 			}
+			ui.Dynamic(func() { chartMessage(catalog.Get().message) })
 			open := func(item chart) { openChart(router, selected, item) }
 			const gap, padding, columns = 12, 16, 3
 			cardWidth := ui.NewSignal[float32](100)
@@ -72,7 +63,7 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 				chartCatalogCard(item, cardWidth.Get, func() { open(item) })
 			}).CellSize(100, 141).OnActivate(open).ItemLabel(func(item chart) string { return item.Name }).
 				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(gap), s.Padding(0, padding, padding, padding))
-			grid.PullToRefresh(refreshing, refresh)
+			grid.TrackScroll(scroll).PullToRefresh(refreshing, refresh)
 			size := grid.Size()
 			width := ui.NewMemo(func() float32 { return size.Get().Width })
 			ui.Effect(func() {
@@ -85,6 +76,34 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 				// 整数最小宽度避免浮点取整把三列挤成两列。
 				grid.CellSize(float32(int(cell)), cell+41)
 			})
+		})
+	})
+}
+
+var chartBackIcon = playbackIcon("M20 11H7.8l4.6-4.6L11 5l-7 7 7 7 1.4-1.4L7.8 13H20z")
+var chartRefreshIcon = playbackIcon("M18.3 8A7 7 0 1 0 19 14h2a9 9 0 1 1-2-7.7V3h2v7h-7V8z")
+
+func chartTopBar(router *ui.Router, title, refreshLabel string, refreshing func() bool, refresh func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+		mediaButton(func() string { return "返回" }, func() *ui.SVG { return chartBackIcon }, 40, 22, func() bool { return false }, router.Back)
+		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold), s.SingleLine(true))
+		mediaButton(func() string { return refreshLabel }, func() *ui.SVG { return chartRefreshIcon }, 40, 22, refreshing, refresh)
+	})
+}
+
+func chartPlaceholder(refreshing *ui.Signal[bool], refresh func(), message, failure func() string) {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY),
+		s.Align(s.Center), s.Justify(s.Center), s.Padding(16, 24)).
+		PullToRefresh(refreshing, refresh).Children(func() {
+		ui.Dynamic(func() {
+			if err := failure(); err != "" {
+				ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+					ui.Text(err).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted), s.MaxLines(3))
+					ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
+				})
+				return
+			}
+			ui.Text(message()).Style(s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }
@@ -106,7 +125,18 @@ func chartCatalogCard(item chart, size func() float32, open func()) {
 		Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(5)).Children(func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(size), s.Radius(14), s.Padding(8), gradient,
-					s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					s.Align(s.Center), s.Justify(s.Center)).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Clip(r, 14, func() {
+						var shape ui.Path
+						shape.MoveTo(r.X, r.Y+r.H*.62).
+							LineTo(r.X+r.W*.35, r.Y+r.H*.26).
+							QuadTo(r.X+r.W*.5, r.Y+r.H*.13, r.X+r.W*.65, r.Y+r.H*.3).
+							LineTo(r.X+r.W, r.Y+r.H*.68).
+							LineTo(r.X+r.W, r.Y+r.H).
+							LineTo(r.X, r.Y+r.H).Close()
+						p.FillPath(&shape, s.RGBA(255, 255, 255, .13))
+					})
+				}).Children(func() {
 					ui.Text(item.Name).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.TextColor(s.Hex("#ffffff")),
 						s.FontSize(18), s.FontWeight(s.Bold), s.MaxLines(2))
 				})
@@ -168,24 +198,23 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 			refreshing.Set(true)
 			revision.Set(revision.Get() + 1)
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-			ui.Text(item.title).Style(s.Grow(1), s.Width(0), s.FontSize(18), s.FontWeight(s.Semibold), s.SingleLine(true))
-			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-		})
-		ui.Dynamic(func() { chartMessage(status.Get()) })
+		refreshLabel := "刷新歌单"
+		if item.ranked {
+			refreshLabel = "刷新榜单"
+		}
+		chartTopBar(router, item.title, refreshLabel, func() bool { return !loaded.Get() || refreshing.Get() }, refresh)
 		ui.Dynamic(func() {
 			data := page.Get()
 			if len(data.Songs) == 0 {
-				ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).PullToRefresh(refreshing, refresh).Children(func() {
+				chartPlaceholder(refreshing, refresh, func() string {
 					if !loaded.Get() {
-						chartMessage("正在加载…")
-					} else if status.Get() == "" {
-						chartMessage("暂无歌曲")
+						return "正在加载…"
 					}
-				})
+					return "暂无歌曲"
+				}, status.Get)
 				return
 			}
+			ui.Dynamic(func() { chartMessage(status.Get()) })
 			v.exploreCollectionSongs(data, item.ranked, scroll, refreshing, refresh)
 		})
 	})
