@@ -498,7 +498,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/explore/search") {
                     val result = withContext(Dispatchers.IO) {
-                        search.search(args.getString("keyword"), args.optString("platform"), args.optInt("page", 1))
+                        search.search(args.getString("keyword"), args.optString("platform"), args.optInt("page", 1),
+                            args.optString("appendTo").takeIf { it.isNotBlank() })
                     }
                     reply.success(JSONObject(result.toString()))
                     return@launch

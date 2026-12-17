@@ -288,6 +288,7 @@ class RpcServer(
             engine.search.search(
                 body.stringOrNull("keyword").orEmpty(), body.stringOrNull("platform").orEmpty(),
                 body["page"]?.jsonPrimitive?.intOrNull ?: 1,
+                body.stringOrNull("appendTo"),
             )
         }
         route("/library/history") { _, _ -> engine.historyEntries() }
