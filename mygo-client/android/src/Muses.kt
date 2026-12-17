@@ -1,6 +1,7 @@
 package dev.mygo
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -10,6 +11,7 @@ import android.util.Base64
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.muses.player.BuildConfig
 import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.appupdate.installMyGoUpdate
@@ -31,6 +33,9 @@ import com.muses.player.core.data.repository.clientSnapshot
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
+import com.muses.player.core.lyrics.DesktopLyricsSnapshot
+import com.muses.player.core.lyrics.DesktopLyricsState
+import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJsonText
 import com.muses.player.core.lxsdk.store.LxSourceManager
@@ -67,7 +72,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -135,6 +144,35 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private var songs = emptyList<Song>()
     private var historyCovers = emptyMap<String, String>()
     private var statisticsCovers = emptyMap<String, String>()
+    private var desktopLyricsObserver: Job? = null
+
+    private fun observeDesktopLyrics(host: MyGoActivity) {
+        if (desktopLyricsObserver?.isActive == true) return
+        desktopLyricsObserver = host.lifecycleScope.launch {
+            host.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                if (!Settings.canDrawOverlays(host) && settings.desktopLyricsEnabled.first()) {
+                    settings.setDesktopLyricsEnabled(false)
+                }
+                combine(settings.desktopLyricsEnabled, settings.desktopLyricsLocked) { enabled, locked ->
+                    enabled to locked
+                }.distinctUntilChanged().collect { (enabled, locked) ->
+                    PluginHost.emit("muses", "desktopLyricsChanged",
+                        JSONObject().put("desktopLyrics", enabled).put("desktopLocked", locked))
+                }
+            }
+        }
+    }
+
+    private suspend fun requireDesktopLyricsPermission(host: MyGoActivity) {
+        if (Settings.canDrawOverlays(host)) return
+        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${host.packageName}"))
+        try {
+            host.awaitResult(ActivityResultContracts.StartActivityForResult(), intent)
+        } catch (_: ActivityNotFoundException) {
+            error("无法打开悬浮窗授权页，请在系统设置中授权")
+        }
+        check(Settings.canDrawOverlays(host)) { "请允许显示在其他应用上层后开启桌面悬浮歌词" }
+    }
 
     private suspend fun favorite(args: JSONObject): JSONObject {
         val id = args.getString("songId")
@@ -289,13 +327,17 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/settings/playback") {
+                    observeDesktopLyrics(host)
                     val result = if (args.has("key")) {
+                        val key = args.getString("key")
                         val value = when (val raw = args.opt("value")) {
                             is Boolean -> JsonPrimitive(raw)
+                            is Number -> JsonPrimitive(raw)
                             is String -> JsonPrimitive(raw)
                             else -> null
                         }
-                        playbackPreferences.update(args.getString("key"), value, android = true)
+                        if (key == "desktopLyrics" && args.opt("value") == true) requireDesktopLyricsPermission(host)
+                        playbackPreferences.update(key, value, android = true)
                     } else playbackPreferences.snapshot(android = true)
                     reply.success(JSONObject(result.toString()))
                     return@launch
@@ -406,28 +448,38 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject().put("message", message))
                     return@launch
                 }
-                if (method == "/lyrics" || method == "/cover") {
+                if (method == "/lyrics") {
+                    val id = args.getString("songId")
+                    val (result, lines) = withContext(Dispatchers.IO) {
+                        val song = dao.getById(id)
+                        val raw = song?.lyrics
+                        val format = song?.lyricsFormat
+                        val stored = storedLyricLines(raw, format)
+                        val parsed = if (stored.isEmpty() && id.startsWith("online:")) {
+                            val path = OnlineTrackSession.find(id)?.path ?: song?.path
+                            path?.let { OnlineTrackRef.parse(it) }?.let { onlineMetadata.lyricLines(it) }.orEmpty()
+                        } else stored
+                        JSONObject().put("text", raw).put("format", format)
+                            .put("lines", JSONArray(timedLyricsJsonText(parsed))) to parsed
+                    }
+                    if (lines.isNotEmpty() && player.currentSongId.value == id) {
+                        val meta = player.currentMeta.value
+                        DesktopLyricsState.publish(DesktopLyricsSnapshot(id, meta?.title.orEmpty(), meta?.artist,
+                            LyricsDocument(lines)))
+                    }
+                    reply.success(result)
+                    return@launch
+                }
+                if (method == "/cover") {
                     val id = args.getString("songId")
                     val artwork = player.artworkUri.value.takeIf { player.currentSongId.value == id }
                     val recentArtwork = historyCovers[id]
                     val statisticsArtwork = statisticsCovers[id]
                     val result = withContext(Dispatchers.IO) {
                         val song = dao.getById(id)
-                        if (method == "/cover") {
-                            cover(charts.artwork(id) ?: playlists.artwork(id)
-                                ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
-                                ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: statisticsArtwork)
-                        } else {
-                            val raw = song?.lyrics
-                            val format = song?.lyricsFormat
-                            val stored = storedLyricLines(raw, format)
-                            val lines = if (stored.isEmpty() && id.startsWith("online:")) {
-                                val path = OnlineTrackSession.find(id)?.path ?: song?.path
-                                path?.let { OnlineTrackRef.parse(it) }?.let { onlineMetadata.lyricLines(it) }.orEmpty()
-                            } else stored
-                            JSONObject().put("text", raw).put("format", format)
-                                .put("lines", JSONArray(timedLyricsJsonText(lines)))
-                        }
+                        cover(charts.artwork(id) ?: playlists.artwork(id)
+                            ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
+                            ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: statisticsArtwork)
                     }
                     reply.success(result)
                     return@launch
@@ -676,6 +728,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             } catch (e: CancellationException) {
                 if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
                     reply.failure(PluginFailure("Inactive", "音乐扫描已中断，请重试"))
+                }
+                if (method == "/settings/playback" && args.optString("key") == "desktopLyrics") {
+                    reply.failure(PluginFailure("Inactive", "悬浮歌词设置已中断，请重试"))
                 }
                 throw e
             } catch (e: Exception) {

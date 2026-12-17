@@ -28,9 +28,14 @@ func (v *screen) savePlaybackSetting(key string, value any) {
 	}
 	v.settingsBusy.Set(true)
 	v.settingsError.Set("")
+	selectingOverlayPermission := key == "desktopLyrics" && value == true && v.preferences.Get().Android
 	go func() {
-		request, cancel := context.WithTimeout(v.viewContext, 12*time.Second)
-		defer cancel()
+		request := v.viewContext
+		if !selectingOverlayPermission {
+			var cancel context.CancelFunc
+			request, cancel = context.WithTimeout(request, 12*time.Second)
+			defer cancel()
+		}
 		var result playbackSettings
 		err := call(request, "/settings/playback", map[string]any{"key": key, "value": value}, &result)
 		mygo.RunOnMain(func() {
@@ -118,14 +123,13 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 			switchRow("播放控件歌词", "miniLyrics", func(p playbackSettings) bool { return p.MiniLyrics })
 			if initial.Android {
 				switchRow("通知栏歌词", "notificationLyrics", func(p playbackSettings) bool { return p.NotificationLyrics })
-			} else {
-				switchRow("桌面悬浮歌词", "desktopLyrics", func(p playbackSettings) bool { return p.DesktopLyrics })
-				ui.DynamicOn(func() bool { return v.preferences.Get().DesktopLyrics }, func(visible bool) {
-					if visible {
-						switchRow("锁定桌面歌词", "desktopLocked", func(p playbackSettings) bool { return p.DesktopLocked })
-					}
-				})
 			}
+			switchRow("桌面悬浮歌词", "desktopLyrics", func(p playbackSettings) bool { return p.DesktopLyrics })
+			ui.DynamicOn(func() bool { return v.preferences.Get().DesktopLyrics }, func(visible bool) {
+				if visible {
+					switchRow("锁定桌面歌词", "desktopLocked", func(p playbackSettings) bool { return p.DesktopLocked })
+				}
+			})
 			switchRow("显示歌词翻译", "translation", func(p playbackSettings) bool { return p.Translation })
 			switchRow("显示歌词音译", "romanization", func(p playbackSettings) bool { return p.Romanization })
 		})

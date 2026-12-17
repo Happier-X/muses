@@ -25,10 +25,10 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
         val romanization = settings.lyricRomanizationEnabled.first()
         val audioFocus = android && settings.audioFocusEnabled.first()
         val notificationLyrics = android && settings.notificationLyricsEnabled.first()
-        val desktopLyrics = !android && settings.desktopLyricsEnabled.first()
-        val desktopLocked = !android && settings.desktopLyricsLocked.first()
-        val desktopSize = if (android) 22L else settings.desktopLyricsFontSize.first()
-        val desktopColor = if (android) 0L else settings.desktopLyricsColor.first()
+        val desktopLyrics = settings.desktopLyricsEnabled.first()
+        val desktopLocked = settings.desktopLyricsLocked.first()
+        val desktopSize = settings.desktopLyricsFontSize.first()
+        val desktopColor = settings.desktopLyricsColor.first()
         return buildJsonObject {
             put("quality", quality)
             put("miniLyrics", miniLyrics)
@@ -69,19 +69,14 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
                 require(android) { "此平台不支持通知栏歌词设置" }
                 settings.setNotificationLyricsEnabled(enabled())
             }
-            "desktopLyrics", "desktopLocked", "desktopFontSize", "desktopColor" -> {
-                require(!android) { "请在 Windows 客户端配置桌面歌词" }
-                when (key) {
-                    "desktopLyrics" -> settings.setDesktopLyricsEnabled(enabled())
-                    "desktopLocked" -> settings.setDesktopLyricsLocked(enabled())
-                    "desktopFontSize" -> settings.setDesktopLyricsFontSize(
-                        requireNotNull(value?.longOrNull) { "无效的歌词字号" },
-                    )
-                    "desktopColor" -> settings.setDesktopLyricsColor(
-                        requireNotNull(value?.longOrNull?.takeIf { it in 0L..0xFFFFFFFFL }) { "无效的歌词颜色" },
-                    )
-                }
-            }
+            "desktopLyrics" -> settings.setDesktopLyricsEnabled(enabled())
+            "desktopLocked" -> settings.setDesktopLyricsLocked(enabled())
+            "desktopFontSize" -> settings.setDesktopLyricsFontSize(
+                requireNotNull(value?.longOrNull) { "无效的歌词字号" },
+            )
+            "desktopColor" -> settings.setDesktopLyricsColor(
+                requireNotNull(value?.longOrNull?.takeIf { it in 0L..0xFFFFFFFFL }) { "无效的歌词颜色" },
+            )
             else -> error("未知的播放设置")
         }
         return snapshot(android)
