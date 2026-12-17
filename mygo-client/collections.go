@@ -165,22 +165,54 @@ func loadCollections(ctx context.Context, path string) ([]collection, error) {
 }
 
 func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string, scan localMusicScan) {
+	scroll := ui.NewScrollState()
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Justify(s.End)).Children(func() {
 		ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(scan.busy).OnClick(scan.refresh)
 	})
 	scan.showStatus()
-	ui.DynamicOn(func() int {
-		if router.Path() != path {
-			return -1
-		}
-		return scan.revision.Get()
-	}, func(revision int) {
-		if revision < 0 {
+	ui.DynamicOn(func() bool { return router.Path() == path }, func(visible bool) {
+		if !visible {
 			return
 		}
-		loadPart(path, loadCollections, func(items []collection) {
-			if len(items) == 0 {
-				libraryRefreshPlaceholder(func() string { return "暂无" + title }, scan.bindRefresh)
+		items := ui.NewSignalFunc([]collection(nil), nil)
+		status := ui.NewSignal("")
+		loaded := ui.NewSignal(false)
+		type collectionGridResult struct {
+			items []collection
+			err   string
+		}
+		result := ui.NewAsync(scan.revision.Get, func(ctx context.Context, _ int) (collectionGridResult, error) {
+			request, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			data, err := loadCollections(request, path)
+			return collectionGridResult{items: data, err: message(err)}, nil
+		})
+		ui.WatchFunc(result.Get, func(data, _ collectionGridResult) {
+			status.Set(data.err)
+			loaded.Set(true)
+			if data.err == "" {
+				items.Set(data.items)
+			}
+		}, nil)
+		ui.DynamicOn(func() bool { return status.Get() != "" }, func(failed bool) {
+			if failed {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
+					ui.Text(status.Get).Style(s.Width(0), s.Grow(1), s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
+					ui.Button("重试").Style(flatControl()).OnClick(func() { ui.Refresh(result) })
+				})
+			}
+		})
+		ui.DynamicOn(func() bool { return len(items.Get()) > 0 }, func(hasCards bool) {
+			if !hasCards {
+				libraryRefreshPlaceholder(func() string {
+					if !loaded.Get() {
+						return "正在加载…"
+					}
+					if status.Get() != "" {
+						return ""
+					}
+					return "暂无" + title
+				}, scan.bindRefresh)
 				return
 			}
 			open := func(item collection) {
@@ -201,11 +233,13 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 				return 8
 			}
 			window := ui.Current().Size()
-			grid := ui.GridView(items, func(item collection) string { return item.ID }, func(item collection, _ ui.ListRow) {
+			grid := ui.GridView(items.Get, func(item collection) string { return item.ID }, func(item collection, cell ui.ListRow) {
+				// 卡片自带内边距，网格单元直接铺满，避免封面尺寸和卡片宽度不一致。
+				cell.Element().Style(s.Padding(0), s.Radius(0))
 				ui.Button("").Label(item.label()).OnClick(func() { open(item) }).Style(flatControl(),
 					s.Width(s.Fill), s.Height(s.Fill), s.Radius(12), s.Padding(12), s.Background(s.Palette.Surface)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(12)).Children(func() {
-						collectionArtwork(item.CoverSongID, "♪", radius, s.Of(s.Width(s.Fill), s.Height(coverSize.Get)))
+						collectionArtwork(item.CoverSongID, "♪", radius, s.Of(s.Width(s.Fill), s.Height(coverSize.Get), s.Overflow(s.Clip)))
 						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 							ui.Text(item.cardTitle()).Style(s.Width(s.Fill), s.TextAlign(alignment), s.FontSize(17), s.LineHeight(1.3), s.FontWeight(s.Semibold), s.SingleLine(true))
 							ui.Text(item.cardSubtitle()).Style(s.Width(s.Fill), s.TextAlign(alignment), s.FontSize(13), s.LineHeight(1.35), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
@@ -215,6 +249,7 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 			}).CellSize(140, 194).OnActivate(open).ItemLabel(collection.label).
 				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(gap), s.Padding(0, padding, padding, padding))
 			scan.bindRefresh(grid.Element)
+			grid.TrackScroll(scroll)
 			viewport := grid.Size()
 			gridWidth := ui.NewMemo(func() float32 { return viewport.Get().Width })
 			wide := ui.NewMemo(func() bool { return window.Get().Width >= 768 })
@@ -224,7 +259,7 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 					return
 				}
 				columns := 2
-				minWidth := float32(int((contentWidth - gap) / 2))
+				minWidth := max(1, float32(int((contentWidth-gap)/2)))
 				if wide.Get() {
 					minWidth = 180
 					columns = max(1, int((contentWidth+gap)/(minWidth+gap)))
