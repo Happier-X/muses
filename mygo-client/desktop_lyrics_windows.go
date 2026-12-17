@@ -11,23 +11,57 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type desktopLyricPanel uint8
+
+const (
+	desktopLyricClosed desktopLyricPanel = iota
+	desktopLyricControls
+	desktopLyricStyle
+)
+
+const (
+	desktopLyricWindowGap    = 6
+	desktopLyricPanelGap     = 4
+	desktopLyricPanelPadding = 8
+	desktopLyricTitleHeight  = 32
+	desktopLyricButtonHeight = 40
+	desktopLyricFontHeight   = 36
+)
+
+func (panel desktopLyricPanel) height() int {
+	if panel == desktopLyricClosed {
+		return 0
+	}
+	height := 2*desktopLyricPanelPadding + desktopLyricTitleHeight + desktopLyricButtonHeight + desktopLyricPanelGap
+	if panel == desktopLyricStyle {
+		height += desktopLyricButtonHeight + desktopLyricFontHeight + 2*desktopLyricPanelGap
+	}
+	return height
+}
+
 type lyricWindowState struct {
-	enabled, locked, expanded bool
-	font                      int
+	enabled, locked bool
+	panel           desktopLyricPanel
+	font            int
 }
 
 func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
-	expanded := ui.NewSignal(false)
+	panel := ui.NewSignal(desktopLyricClosed)
 	wanted := ui.NewMemo(func() lyricWindowState {
 		prefs := v.preferences.Get()
+		visible := panel.Get()
+		if !prefs.DesktopLyrics || prefs.DesktopLocked {
+			visible = desktopLyricClosed
+		}
 		return lyricWindowState{
-			enabled:  prefs.DesktopLyrics,
-			locked:   prefs.DesktopLocked,
-			expanded: expanded.Get() && !prefs.DesktopLocked,
-			font:     desktopLyricSize(prefs),
+			enabled: prefs.DesktopLyrics,
+			locked:  prefs.DesktopLocked,
+			panel:   visible,
+			font:    desktopLyricSize(prefs),
 		}
 	})
 	var window *mygo.Window
+	var anchor desktopLyricAnchor
 	destroy := func() {
 		if window != nil {
 			old := window
@@ -44,13 +78,11 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 			}
 			if !target.enabled {
 				destroy()
-				if expanded.Get() {
-					expanded.Set(false)
-				}
+				panel.Set(desktopLyricClosed)
 				return
 			}
-			if target.locked && expanded.Get() {
-				expanded.Set(false)
+			if target.locked {
+				panel.Set(desktopLyricClosed)
 			}
 			height := desktopLyricHeight(target)
 			if window == nil {
@@ -62,18 +94,19 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 					Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true,
 					DisableResize: true, DisableMaximize: true, DisableMinimize: true, DisableShadow: true,
 					IgnoreMouseEvents: target.locked, StateKey: "desktop-lyrics",
-					Content: ui.View(func() { v.desktopLyricView(expanded, artwork) }),
+					Content: ui.View(func() { v.desktopLyricView(panel, artwork) }),
 				})
 				window = created
+				anchor = desktopLyricAnchor{}
 				created.OnClose(func(event *mygo.CloseEvent) {
 					event.PreventDefault()
 					v.savePlaybackSetting("desktopLyrics", false)
 				})
-				resizeDesktopLyrics(created, height)
+				resizeDesktopLyrics(created, height, &anchor)
 				created.ShowInactive()
 			} else {
 				window.SetIgnoreMouseEvents(target.locked)
-				resizeDesktopLyrics(window, height)
+				resizeDesktopLyrics(window, height, &anchor)
 			}
 		})
 	})
@@ -88,25 +121,43 @@ func desktopLyricSize(prefs playbackSettings) int {
 
 func desktopLyricHeight(target lyricWindowState) int {
 	height := max(68, 2*target.font+24)
-	if target.expanded {
-		height += 118
+	if target.panel != desktopLyricClosed {
+		height += desktopLyricWindowGap + target.panel.height()
 	}
 	return height
 }
 
-func resizeDesktopLyrics(window *mygo.Window, height int) {
+type desktopLyricAnchor struct {
+	y, placed int
+	adjusted  bool
+}
+
+func (anchor *desktopLyricAnchor) place(current, height, top, bottom int) int {
+	if !anchor.adjusted || current != anchor.placed {
+		anchor.y = current
+	}
+	anchor.placed = min(max(top, bottom-height), max(top, anchor.y))
+	anchor.adjusted = anchor.placed != anchor.y
+	return anchor.placed
+}
+
+func resizeDesktopLyrics(window *mygo.Window, height int, anchor *desktopLyricAnchor) {
 	bounds := window.Bounds()
 	if bounds.Height == height || bounds.Width <= 0 {
 		return
 	}
 	area := mygo.Screen.DisplayNearestPoint(mygo.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}).WorkArea
-	if area.Height >= height && bounds.Y+height > area.Y+area.Height {
-		window.SetPosition(bounds.X, area.Y+area.Height-height)
+	y := anchor.place(bounds.Y, height, area.Y, area.Y+area.Height)
+	if y < bounds.Y {
+		window.SetPosition(bounds.X, y)
 	}
 	window.SetSize(bounds.Width, height)
+	if y > bounds.Y {
+		window.SetPosition(bounds.X, y)
+	}
 }
 
-func (v *screen) desktopLyricView(expanded *ui.Signal[bool], artwork func(string) trackArtwork) {
+func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork func(string) trackArtwork) {
 	ctx := ui.Current()
 	ctx.Root().Style(s.Background(s.Transparent))
 	background := func() s.Color {
@@ -115,16 +166,25 @@ func (v *screen) desktopLyricView(expanded *ui.Signal[bool], artwork func(string
 		}
 		return s.RGBA(0, 0, 0, .01)
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(6), s.Padding(4, 8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(desktopLyricWindowGap), s.Padding(4, 8)).Children(func() {
 		ui.Button("").Label(func() string {
-			if expanded.Get() {
+			if panel.Get() != desktopLyricClosed {
 				return "收起歌词操作"
 			}
 			return "显示歌词操作"
 		}).Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Radius(12), s.BorderWidth(0), s.Padding(0),
 			s.Background(background), s.Hover(s.Background(background)), s.Pressed(s.Background(background)),
 			s.Align(s.Center), s.Justify(s.Center)).
-			OnClick(func() { expanded.Set(!expanded.Get()) }).Children(func() {
+			OnClick(func() {
+				if v.preferences.Get().DesktopLocked {
+					return
+				}
+				if panel.Get() == desktopLyricClosed {
+					panel.Set(desktopLyricControls)
+				} else {
+					panel.Set(desktopLyricClosed)
+				}
+			}).Children(func() {
 			ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
 				show := func(lines []lyricLine) {
 					v.desktopLyricLines(id, lines, artwork, ctx.Preferences)
@@ -145,9 +205,9 @@ func (v *screen) desktopLyricView(expanded *ui.Signal[bool], artwork func(string
 				})
 			})
 		})
-		ui.DynamicOn(func() bool { return expanded.Get() && !v.preferences.Get().DesktopLocked }, func(visible bool) {
+		ui.DynamicOn(func() bool { return panel.Get() != desktopLyricClosed && !v.preferences.Get().DesktopLocked }, func(visible bool) {
 			if visible {
-				v.desktopLyricControls()
+				v.desktopLyricControls(panel)
 			}
 		})
 	})
@@ -221,43 +281,112 @@ func desktopLyricTint(argb uint32, accent s.Color) s.Color {
 	return s.RGB(vivid(r), vivid(g), vivid(b))
 }
 
-func (v *screen) desktopLyricControls() {
-	ui.Themed(ui.DarkTheme()).Style(s.Width(s.Fill), s.Height(112), s.Radius(12), s.Background(s.Hex("#202127"))).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 8), s.Gap(2)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Box().DragWindow().Style(s.Grow(1), s.Width(0), s.Height(32), s.Justify(s.Center)).Children(func() {
-					ui.Text("拖动歌词窗口").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+var (
+	desktopLyricCloseIcon = playbackIcon("M6 4l6 6 6-6 2 2-6 6 6 6-2 2-6-6-6 6-2-2 6-6-6-6z")
+	desktopLyricLockIcon  = playbackIcon("M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h1zm2 0h6V7a3 3 0 0 0-6 0v3zm2 4v3h2v-3z")
+	desktopLyricStyleIcon = playbackIcon("M3 6h5V4h2v2h11v2H10v2H8V8H3zm0 5h11V9h2v2h5v2h-5v2h-2v-2H3zm0 5h5v-2h2v2h11v2H10v2H8v-2H3z")
+)
+
+func (v *screen) desktopLyricControls(panel *ui.Signal[desktopLyricPanel]) {
+	editing := func() bool { return panel.Get() == desktopLyricStyle }
+	ui.Themed(musesTheme(ui.DarkTheme())).Style(s.Width(s.Fill), s.Radius(12), s.Background(s.Palette.Surface),
+		s.Height(func() float32 { return float32(panel.Get().height()) })).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(desktopLyricPanelPadding), s.Gap(desktopLyricPanelGap)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(desktopLyricTitleHeight), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Box().DragWindow().Style(s.Grow(1), s.Width(0), s.Height(s.Fill), s.Justify(s.Center), s.Padding(0, 8)).Children(func() {
+					ui.DynamicOn(func() string {
+						if title := v.currentTrack().Title; title != "" {
+							return title
+						}
+						return "Muses"
+					}, func(title string) {
+						repeatingText(title, 14, 22, func() s.Color { return s.Palette.Text }, func() bool { return true },
+							s.Width(s.Fill), s.Attr{})
+					})
 				})
-				ui.Button("锁定").Label("锁定歌词并允许鼠标穿透").Style(flatControl()).Disabled(v.settingsBusy.Get).
-					OnClick(func() { v.savePlaybackSetting("desktopLocked", true) })
-				ui.Button("关闭").Label("关闭桌面歌词").Style(flatControl()).Disabled(v.settingsBusy.Get).
-					OnClick(func() { v.savePlaybackSetting("desktopLyrics", false) })
+				mediaButton(func() string { return "关闭桌面歌词" }, func() *ui.SVG { return desktopLyricCloseIcon },
+					desktopLyricTitleHeight, 16, v.settingsBusy.Get, func() { v.savePlaybackSetting("desktopLyrics", false) })
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
-				mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon }, 36, 18, v.busy.Get, func() { v.send(control("previous")) })
-				mediaButton(v.playPauseLabel, v.playPauseIcon, 36, 18, v.busy.Get, func() { v.send(control("toggle")) })
-				mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon }, 36, 18, v.busy.Get, func() { v.send(control("next")) })
-				size := func() int { return desktopLyricSize(v.preferences.Get()) }
-				ui.Button("−").Label("缩小歌词").Style(flatControl()).Disabled(func() bool { return v.settingsBusy.Get() || size() <= 14 }).
-					OnClick(func() { v.savePlaybackSetting("desktopFontSize", size()-2) })
-				ui.Text(func() string { return fmt.Sprint(size()) })
-				ui.Button("+").Label("放大歌词").Style(flatControl()).Disabled(func() bool { return v.settingsBusy.Get() || size() >= 40 }).
-					OnClick(func() { v.savePlaybackSetting("desktopFontSize", size()+2) })
+			ui.Row().Style(s.Width(s.Fill), s.Height(desktopLyricButtonHeight), s.Align(s.Center), s.Justify(s.SpaceEvenly)).Children(func() {
+				mediaButton(func() string { return "锁定歌词并允许鼠标穿透" }, func() *ui.SVG { return desktopLyricLockIcon },
+					desktopLyricButtonHeight, 18, v.settingsBusy.Get, func() { v.savePlaybackSetting("desktopLocked", true) })
+				mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon },
+					desktopLyricButtonHeight, 18, v.busy.Get, func() { v.send(control("previous")) })
+				mediaButton(v.playPauseLabel, v.playPauseIcon, desktopLyricButtonHeight, 18, v.busy.Get, func() { v.send(control("toggle")) })
+				mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon },
+					desktopLyricButtonHeight, 18, v.busy.Get, func() { v.send(control("next")) })
+				ui.Button("").Label(func() string {
+					if editing() {
+						return "收起歌词样式"
+					}
+					return "调整歌词样式"
+				}).Checked(editing).
+					Style(flatControl(), s.Size(desktopLyricButtonHeight), s.Padding(0), s.Radius(20),
+						s.Align(s.Center), s.Justify(s.Center)).
+					OnClick(func() {
+						if editing() {
+							panel.Set(desktopLyricControls)
+						} else {
+							panel.Set(desktopLyricStyle)
+						}
+					}).Children(func() {
+					ui.Icon(desktopLyricStyleIcon).Style(s.FontSize(18), s.TextColor(func() s.Color {
+						if editing() {
+							return s.Palette.Accent
+						}
+						return s.Palette.Text
+					}))
+				})
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
-				for _, choice := range []struct {
-					label string
-					argb  uint32
-				}{{"自动", 0}, {"蓝色", 0xff007aff}, {"绿色", 0xff00c853}, {"红色", 0xffe53935}, {"白色", 0xffffffff}} {
-					ui.Button(choice.label).Label("歌词颜色 "+choice.label).Style(flatControl(), s.Height(26),
-						s.TextColor(func() s.Color {
-							if v.preferences.Get().DesktopColor == choice.argb {
-								return s.Palette.Accent
-							}
-							return s.Palette.Text
-						})).Disabled(v.settingsBusy.Get).OnClick(func() { v.savePlaybackSetting("desktopColor", choice.argb) })
+			ui.DynamicOn(editing, func(visible bool) {
+				if visible {
+					v.desktopLyricStyleControls()
 				}
 			})
 		})
+	})
+}
+
+func (v *screen) desktopLyricStyleControls() {
+	auto := func() bool { return v.preferences.Get().DesktopColor == 0 }
+	ui.Row().Style(s.Width(s.Fill), s.Height(desktopLyricButtonHeight), s.Align(s.Center), s.Justify(s.SpaceEvenly)).Children(func() {
+		for _, choice := range []struct {
+			label string
+			argb  uint32
+		}{{"蓝色", 0xff007aff}, {"绿色", 0xff00c853}, {"红色", 0xffe53935}, {"白色", 0xffffffff}} {
+			selected := func() bool { return v.preferences.Get().DesktopColor == choice.argb }
+			ui.Button("").Label("歌词颜色 "+choice.label).Tooltip(choice.label).Checked(selected).Disabled(v.settingsBusy.Get).
+				Style(flatControl(), s.Size(desktopLyricButtonHeight), s.Padding(0), s.Radius(20),
+					s.Align(s.Center), s.Justify(s.Center)).
+				OnClick(func() { v.savePlaybackSetting("desktopColor", choice.argb) }).Children(func() {
+				ui.Box().Style(s.Size(28), s.Padding(3), s.Radius(14), s.BorderWidth(2), s.BorderColor(func() s.Color {
+					if selected() {
+						return s.Palette.Accent
+					}
+					return s.Palette.Border
+				})).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(9), s.Background(desktopLyricTint(choice.argb, s.Color{})))
+				})
+			})
+		}
+		ui.Button("自动").Label("跟随封面自动配色").Checked(auto).Disabled(v.settingsBusy.Get).
+			Style(flatControl(), s.Height(36), s.Checked(s.TextColor(s.Palette.Accent))).
+			OnClick(func() { v.savePlaybackSetting("desktopColor", 0) })
+	})
+	size := func() int { return desktopLyricSize(v.preferences.Get()) }
+	ui.Row().Style(s.Width(s.Fill), s.Height(desktopLyricFontHeight), s.Align(s.Center), s.Padding(0, 8), s.Gap(8)).Children(func() {
+		ui.Text(func() string {
+			if auto() {
+				return "自动配色"
+			}
+			return "自选颜色"
+		}).Style(s.Grow(1), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.Button("−").Label("缩小歌词").Style(flatControl(), s.Size(desktopLyricFontHeight), s.Padding(0)).
+			Disabled(func() bool { return v.settingsBusy.Get() || size() <= 14 }).
+			OnClick(func() { v.savePlaybackSetting("desktopFontSize", max(14, size()-2)) })
+		ui.Text(func() string { return fmt.Sprint(size()) }).Style(s.FontSize(14))
+		ui.Button("+").Label("放大歌词").Style(flatControl(), s.Size(desktopLyricFontHeight), s.Padding(0)).
+			Disabled(func() bool { return v.settingsBusy.Get() || size() >= 40 }).
+			OnClick(func() { v.savePlaybackSetting("desktopFontSize", min(40, size()+2)) })
 	})
 }
