@@ -164,24 +164,26 @@ func (v *screen) miniPlayer(router *ui.Router, artwork func(string) trackArtwork
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 18), coverMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
 		noTrack := func() bool { return v.player.Get().SongID == "" }
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(2), s.Radius(28), s.Background(s.Palette.Surface), dockShadow).Children(func() {
-			ui.Button("").Label("播放详情").Disabled(noTrack).Style(flatControl(), s.Grow(1), s.Width(0), s.Height(48), s.Padding(0), s.Radius(24)).
-				OnClick(func() { router.Push("/player") }).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-					ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
-						artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 8, ui.Cover, s.Size(40), matchArtwork(id))
+			currentSong := func() string { return v.player.Get().SongID }
+			openPlayer := func() { router.Push("/player") }
+			ui.Button("").Label("打开播放详情的封面").Disabled(noTrack).OnClick(openPlayer).
+				Style(flatControl(), s.Size(48), s.Shrink(0), s.Padding(0), s.Radius(24)).Children(func() {
+				ui.DynamicOn(currentSong, func(id string) {
+					artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 8, ui.Cover, s.Size(40), matchArtwork(id))
+				})
+			})
+			miniPlayerSwipe(currentSong, openPlayer, func(direction string) { v.send(control(direction)) }, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+					ui.DynamicOn(func() string {
+						if title := v.currentTrack().Title; title != "" {
+							return title
+						}
+						return "空空如也~"
+					}, func(title string) {
+						repeatingText(title, 15, 18.75, func() s.Color { return s.Palette.Text },
+							func() bool { return !noTrack() }, s.Width(s.Fill), s.FontWeight(s.Semibold))
 					})
-					ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
-						ui.DynamicOn(func() string {
-							if title := v.currentTrack().Title; title != "" {
-								return title
-							}
-							return "空空如也~"
-						}, func(title string) {
-							repeatingText(title, 15, 18.75, func() s.Color { return s.Palette.Text },
-								func() bool { return !noTrack() }, s.Width(s.Fill), s.FontWeight(s.Semibold))
-						})
-						v.miniPlayerSubtitle()
-					})
+					v.miniPlayerSubtitle()
 				})
 			})
 			mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })

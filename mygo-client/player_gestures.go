@@ -1,9 +1,81 @@
 package main
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func miniPlayerSwipe(currentSong func() string, open func(), skip func(string), content func()) {
+	viewport := ui.Box().Style(s.Width(0), s.Grow(1), s.Height(48), s.Overflow(s.Clip))
+	size := viewport.Size()
+	offset, shown := ui.NewSignal(ui.Point{}), ui.NewSignal(ui.Point{})
+	var pressedSong string
+	var released bool
+	var releaseOffset float32
+	viewport.Children(func() {
+		ui.DynamicOn(func() int {
+			switch x := shown.Get().X; {
+			case x < 0:
+				return -1
+			case x > 0:
+				return 1
+			default:
+				return 0
+			}
+		}, func(direction int) {
+			if direction == 0 {
+				return
+			}
+			label, align := "下一曲", s.Start
+			if direction > 0 {
+				label, align = "上一曲", s.End
+			}
+			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Height(s.Fill), s.Width(s.Fill), s.Direction(s.Horizontal),
+				s.Left(func() float32 { return shown.Get().X - float32(direction)*(size.Get().Width+4) }),
+				s.Align(s.Center), s.Justify(align), s.Padding(0, 4)).Children(func() {
+				ui.Text(label).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			})
+		})
+		ui.Button("").Label("播放详情").Disabled(func() bool { return currentSong() == "" }).OnClick(open).
+			Style(flatControl(), s.Width(s.Fill), s.Height(s.Fill), s.Padding(0), s.Radius(8)).
+			Draggable(offset, ui.DraggableOptions{
+				Axis: s.Horizontal, Shown: shown,
+				Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.CubicBezier(0, 0, 0.2, 1)},
+				Snap: func(ui.Point) ui.Point {
+					released = true
+					releaseOffset = offset.Peek().X
+					return ui.Point{}
+				},
+				OnDragEnd: func(velocity ui.Point) {
+					if released && pressedSong != "" && pressedSong == currentSong() {
+						if direction := miniPlayerSwipeDirection(releaseOffset, velocity.X); direction != "" {
+							skip(direction)
+						}
+					}
+					released = false
+					offset.Set(ui.Point{})
+				},
+			}).OnPointer(func(event ui.PointerEvent) {
+			if event.Kind == ui.PointerPress && event.Button == 0 {
+				pressedSong = currentSong()
+				released = false
+			}
+		}).Children(content)
+	})
+}
+
+func miniPlayerSwipeDirection(offset, velocity float32) string {
+	switch {
+	case offset <= -48 || (offset <= -16 && velocity < -800):
+		return "next"
+	case offset >= 48 || (offset >= 16 && velocity > 800):
+		return "previous"
+	default:
+		return ""
+	}
+}
 
 func playerPager(lyrics *ui.Signal[bool], showCover, showLyrics func()) {
 	viewport := ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.Clip))
