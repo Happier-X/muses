@@ -442,7 +442,8 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 	ctx := ui.Current()
 	viewport := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 	viewportSize := viewport.Size()
-	rowElements := make(map[int]ui.Element)
+	rowElements := make(map[int]lyricFollowRow)
+	scroll := ui.NewScrollState()
 	viewport.Children(func() {
 		list := ui.List(rows, func(item lyricRow) lyricRow { return item }, func(item lyricRow, row ui.ListRow) {
 			i := item.line
@@ -460,7 +461,20 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 			if item.gap >= 0 {
 				rowIndex = gapRows[item.gap]
 			}
-			rowElements[rowIndex] = row.Element()
+			followRow := lyricFollowRow{element: row.Element()}
+			var travelStyle s.Attr
+			if timed && item.gap < 0 {
+				followRow.travel = ui.NewAnimated(0, ui.Smooth)
+				followRow.staggering = ui.NewSignal(false)
+				travelStyle = s.Y(func() float32 {
+					if !followRow.staggering.Get() || ctx.Preferences().ReduceMotion || browsing.Get() ||
+						(followRow.travel.Settled() && !scroll.Scrolling()) {
+						return 0
+					}
+					return scroll.Y() - followRow.travel.Get()
+				})
+			}
+			rowElements[rowIndex] = followRow
 			ui.OnCleanup(func() { delete(rowElements, rowIndex) })
 			if item.gap >= 0 {
 				lyricInterludeRow(gaps[item.gap], position, contentColor, func() bool { return activeGap.Get() == item.gap })
@@ -536,17 +550,18 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 					}
 				}
 			}
-			if line.MS >= 0 && seek != nil {
-				ui.Button("").Label(line.Text).Style(flatControl(), s.Width(s.Fill), s.Padding(14, 0), s.Radius(8)).
-					OnClick(func() { seek(line.MS) }).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), focusStyle).Children(showLine)
-				})
-			} else {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(14, 0), focusStyle).Children(showLine)
-			}
+			ui.Column().Style(s.Width(s.Fill), travelStyle).Children(func() {
+				if line.MS >= 0 && seek != nil {
+					ui.Button("").Label(line.Text).Style(flatControl(), s.Width(s.Fill), s.Padding(14, 0), s.Radius(8)).
+						OnClick(func() { seek(line.MS) }).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), focusStyle).Children(showLine)
+					})
+				} else {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(14, 0), focusStyle).Children(showLine)
+				}
+			})
 		}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
 		if timed {
-			scroll := ui.NewScrollState()
 			list.TrackScroll(scroll)
 			attachLyricBrowsing(viewport, scroll, browsing)
 			followLyricFocus(list.ScrollTo, viewport, scroll, rowElements, func() lyricFollowTarget {
@@ -754,6 +769,65 @@ type lyricFollowTarget struct {
 	gentle    bool
 }
 
+type lyricFollowRow struct {
+	element    ui.Element
+	travel     *ui.Animated
+	staggering *ui.Signal[bool]
+}
+
+func (row lyricFollowRow) stopStagger() {
+	if row.staggering != nil && row.staggering.Peek() {
+		row.staggering.Set(false)
+		row.travel.Stop()
+	}
+}
+
+type visibleLyricRow struct {
+	index  int
+	bottom float32
+}
+
+func lyricRowDelays(rows []visibleLyricRow, focus int, topAfterScroll float32) []time.Duration {
+	delays := make([]time.Duration, len(rows))
+	step, delay := 50*time.Millisecond, time.Duration(0)
+	for i, row := range rows {
+		delays[i] = delay
+		if row.bottom >= topAfterScroll {
+			delay += step
+			if row.index >= focus {
+				step = step * 20 / 21
+			}
+		}
+	}
+	return delays
+}
+
+func staggerLyricRows(rows map[int]lyricFollowRow, frame ui.Rect, focus int, offset, destination float32, animation ui.Animation) {
+	var visible []visibleLyricRow
+	for index, row := range rows {
+		bounds := row.element.LayoutBounds()
+		if row.travel == nil || bounds.Empty() || bounds.Y >= frame.Y+frame.H || bounds.Y+bounds.H <= frame.Y {
+			row.stopStagger()
+			continue
+		}
+		visible = append(visible, visibleLyricRow{index, bounds.Y + bounds.H})
+	}
+	slices.SortFunc(visible, func(a, b visibleLyricRow) int { return a.index - b.index })
+	for i, delay := range lyricRowDelays(visible, focus, frame.Y+destination-offset) {
+		row := rows[visible[i].index]
+		if !row.staggering.Peek() || (row.travel.Settled() && !scroll.Scrolling()) {
+			if delay == 0 {
+				row.stopStagger()
+				continue
+			}
+			row.travel.Jump(offset)
+		}
+		row.staggering.Set(true)
+		animation.Delay = delay
+		row.travel.Animate(destination, animation)
+	}
+}
+
 func lyricFollowSpring(interval int64, gentle bool) ui.Animation {
 	stiffness, damping := 90.0, 15.0
 	if interval > 0 && !gentle {
@@ -765,24 +839,30 @@ func lyricFollowSpring(interval int64, gentle bool) ui.Animation {
 }
 
 func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewport ui.Element, scroll *ui.ScrollState,
-	rowElements map[int]ui.Element, current func() lyricFollowTarget, browsing func() bool,
+	rowElements map[int]lyricFollowRow, current func() lyricFollowTarget, browsing func() bool,
 ) {
 	view := ui.Current()
 	size := viewport.Size()
 	var target, previous lyricFollowTarget
 	var attempts, corrections int
-	var placed, estimateUsed, returning, reduced, gentle bool
+	var placed, estimateUsed, returning, reduced, gentle, stagger bool
+	stopStagger := func() {
+		for _, row := range rowElements {
+			row.stopStagger()
+		}
+	}
 	loop := ui.OnFrame(func(ui.Frame) bool {
 		if browsing() {
 			return false
 		}
 		frame := viewport.LayoutBounds()
 		var row ui.Rect
-		if element, ok := rowElements[target.row]; ok {
-			row = element.LayoutBounds()
+		if focus, ok := rowElements[target.row]; ok {
+			row = focus.element.LayoutBounds()
 		}
 		if row.Empty() {
 			if !estimateUsed {
+				stopStagger()
 				scrollToRow(target.row, s.Center)
 				estimateUsed = true
 			}
@@ -791,7 +871,8 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 		}
 		delta := row.Y + row.H/2 - frame.Y - lyricFocusFraction*frame.H
 		distance := math.Abs(float64(delta))
-		destination := scroll.Y() + delta
+		offset := scroll.Y()
+		destination := offset + delta
 		animate := placed && !estimateUsed && !reduced && distance < float64(frame.H)
 		placed = true
 		previous = target
@@ -802,8 +883,14 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 			return false
 		}
 		if animate && corrections == 0 {
-			scroll.ScrollTo(0, destination, lyricFollowSpring(target.interval, gentle))
+			animation := lyricFollowSpring(target.interval, gentle)
+			if stagger {
+				destination = max(0, min(scroll.MaxY(), destination))
+				staggerLyricRows(rowElements, frame, target.row, offset, destination, animation)
+			}
+			scroll.ScrollTo(0, destination, animation)
 		} else {
+			stopStagger()
 			scroll.ScrollTo(0, destination)
 			corrections++
 			// 未测量的行定位后可能因注音或换行而变高，使用实测高度再对一次焦点。
@@ -815,6 +902,7 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 	ui.Effect(func() {
 		loop.Stop()
 		if browsing() {
+			stopStagger()
 			returning = true
 			return
 		}
@@ -824,6 +912,10 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 		target = current()
 		reduced = view.Preferences().ReduceMotion
 		gentle = target.gentle || returning || target.line < previous.line || target.line > previous.line+1
+		stagger = placed && !reduced && !gentle && target.line == previous.line+1
+		if !stagger {
+			stopStagger()
+		}
 		returning = false
 		attempts, corrections, estimateUsed = 0, 0, false
 		loop.Start()

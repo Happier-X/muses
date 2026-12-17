@@ -393,6 +393,15 @@ func TestLyricsFollowProgress(t *testing.T) {
 	}
 }
 
+func TestLyricRowDelaysSkipOutgoingRowsAndTaperPastFocus(t *testing.T) {
+	rows := []visibleLyricRow{{1, 20}, {2, 45}, {3, 70}, {4, 95}, {5, 120}}
+	step := 50 * time.Millisecond
+	want := []time.Duration{0, 0, step, 2 * step, 2*step + step*20/21}
+	if delays := lyricRowDelays(rows, 3, 40); !reflect.DeepEqual(delays, want) {
+		t.Fatalf("移出视口的歌词不应累积延迟，焦点后的间隔应逐步减少：得到 %v，预期 %v", delays, want)
+	}
+}
+
 func TestLyricFollowSpringMatchesPhrasePace(t *testing.T) {
 	fast := lyricFollowSpring(100, false).Spring
 	slow := lyricFollowSpring(800, false).Spring
