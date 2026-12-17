@@ -102,6 +102,15 @@ func songQualityBadge(label string) {
 
 var chevronRightIcon = playbackIcon("M8.7 5.4 15.3 12l-6.6 6.6 1.4 1.4 8-8-8-8z")
 var backIcon = playbackIcon("M20 11H7.8l4.6-4.6L11 5l-7 7 7 7 1.4-1.4L7.8 13H20z")
+var refreshIcon = playbackIcon("M18.3 8A7 7 0 1 0 19 14h2a9 9 0 1 1-2-7.7V3h2v7h-7V8z")
+
+func detailTopBar(router *ui.Router, title, refreshLabel string, refreshing func() bool, refresh func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
+		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold), s.SingleLine(true))
+		mediaButton(func() string { return refreshLabel }, func() *ui.SVG { return refreshIcon }, 40, 22, refreshing, refresh)
+	})
+}
 
 var (
 	playIcon      = playbackIcon("M6 4 Q6 2.8 7.2 3.5 L20.5 11.1 Q22 12 20.5 12.9 L7.2 20.5 Q6 21.2 6 20Z")

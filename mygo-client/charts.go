@@ -41,7 +41,7 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 				refreshing.Set(false)
 			}
 		})
-		chartTopBar(router, "排行榜", "刷新排行榜", refreshing.Get, refresh)
+		detailTopBar(router, "排行榜", "刷新排行榜", refreshing.Get, refresh)
 		items := func() []chart { return catalog.Get().items }
 		ui.DynamicOn(func() bool { return len(items()) > 0 }, func(hasCharts bool) {
 			if !hasCharts {
@@ -77,16 +77,6 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 				grid.CellSize(float32(int(cell)), cell+41)
 			})
 		})
-	})
-}
-
-var chartRefreshIcon = playbackIcon("M18.3 8A7 7 0 1 0 19 14h2a9 9 0 1 1-2-7.7V3h2v7h-7V8z")
-
-func chartTopBar(router *ui.Router, title, refreshLabel string, refreshing func() bool, refresh func()) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
-		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold), s.SingleLine(true))
-		mediaButton(func() string { return refreshLabel }, func() *ui.SVG { return chartRefreshIcon }, 40, 22, refreshing, refresh)
 	})
 }
 
@@ -201,7 +191,7 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 		if item.ranked {
 			refreshLabel = "刷新榜单"
 		}
-		chartTopBar(router, item.title, refreshLabel, func() bool { return !loaded.Get() || refreshing.Get() }, refresh)
+		detailTopBar(router, item.title, refreshLabel, func() bool { return !loaded.Get() || refreshing.Get() }, refresh)
 		ui.Dynamic(func() {
 			data := page.Get()
 			if len(data.Songs) == 0 {

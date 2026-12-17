@@ -97,7 +97,7 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 	ui.Box().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
 		list := ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
 			row(t)
-		}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12))
+		}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12, 16))
 		list.TrackScroll(scroll)
 		if configure != nil {
 			configure(list)
@@ -110,6 +110,8 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 		currentSongJump(list, scroll, currentIndex.Get, false)
 	})
 }
+
+var currentSongIcon = playbackIcon("M11 2h2v2.1a8 8 0 0 1 6.9 6.9H22v2h-2.1a8 8 0 0 1-6.9 6.9V22h-2v-2.1a8 8 0 0 1-6.9-6.9H2v-2h2.1A8 8 0 0 1 11 4.1z M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6z")
 
 func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui.ScrollState, currentIndex func() int, centerOnOpen bool) {
 	if centerOnOpen {
@@ -148,8 +150,8 @@ func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui
 		return start+songRowHeight <= top || start >= top+height
 	}, func(visible bool) {
 		if visible {
-			ui.Button("跳转到当前播放").Style(flatControl(), s.Position(s.Absolute), s.Right(16), s.Bottom(10),
-				s.Background(s.Palette.Surface), s.Radius(22), s.Height(44), dockShadow).OnClick(func() {
+			ui.Button("").Label("跳转到当前播放").Style(flatControl(), s.Position(s.Absolute), s.Right(16), s.Bottom(16),
+				s.Background(s.Palette.Surface), s.Radius(22), s.Size(44), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), dockShadow).OnClick(func() {
 				if index := currentIndex(); index >= 0 {
 					if view.Preferences().ReduceMotion {
 						list.ScrollTo(index, s.Center)
@@ -157,6 +159,8 @@ func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui
 						list.ScrollTo(index, s.Center, ui.Smooth)
 					}
 				}
+			}).Children(func() {
+				ui.Icon(currentSongIcon).Style(s.FontSize(20), s.TextColor(s.Palette.TextMuted))
 			})
 		}
 	})
@@ -349,25 +353,25 @@ func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collect
 			loading.Set(false)
 			refreshing.Set(false)
 		}, nil)
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Button("返回列表").Style(flatControl()).OnClick(router.Back)
-			ui.Text(scope.title).Style(s.Grow(1), s.Width(0), s.FontSize(18), s.SingleLine(true), s.FontWeight(s.Semibold))
-			ui.Button("刷新").Style(flatControl()).Disabled(loading.Get).OnClick(refresh)
-		})
-		ui.Dynamic(func() { chartMessage(status.Get()) })
+		title := scope.title
+		if title == "" {
+			title = "专辑"
+			if scope.field == "artistId" {
+				title = "艺术家"
+			}
+		}
+		detailTopBar(router, title, "刷新曲目", loading.Get, refresh)
 		ui.DynamicOn(func() bool { return len(songs.Get()) > 0 }, func(hasSongs bool) {
 			if !hasSongs {
-				libraryRefreshPlaceholder(func() string {
+				refreshablePlaceholder(refreshing, refresh, func() string {
 					if loading.Get() {
 						return "正在加载…"
 					}
-					if status.Get() != "" {
-						return ""
-					}
 					return "暂无曲目"
-				}, bindRefresh)
+				}, status.Get)
 				return
 			}
+			ui.Dynamic(func() { chartMessage(status.Get()) })
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
 				v.shuffleSongsButton(songs.Get, func() string { return fmt.Sprintf("%d 首", len(songs.Get())) }, scope)
 			})
