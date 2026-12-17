@@ -46,7 +46,7 @@ func loadExploreSection[T any](revision func() int, failure string, fetch func(c
 	return section
 }
 
-func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection]) {
+func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/explore" }, func(visible bool) {
 		if !visible {
 			return
@@ -85,7 +85,7 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 			return 164
 		}
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY), s.Align(s.Center)).
-			PullToRefresh(refreshing, refresh).Children(func() {
+			TrackScroll(scroll).PullToRefresh(refreshing, refresh).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(960), s.Gap(16), s.Dynamic(func() s.Attr {
 				if wide.Get() {
 					return s.Padding(8, 24, 24, 24)

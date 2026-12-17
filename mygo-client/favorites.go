@@ -9,11 +9,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func mineScreen(router *ui.Router) {
+func mineScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Text("我的").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(8, 12, 16, 12), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(8, 12, 16, 12), s.Gap(8)).TrackScroll(scroll).Children(func() {
 		ui.Text("曲库工具").Style(s.Padding(0, 4), s.FontSize(15), s.FontWeight(s.Semibold))
 		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
 			mineLink(router, "音源", "/sources")

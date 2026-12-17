@@ -197,8 +197,7 @@ func loadCollections(ctx context.Context, path string) ([]collection, error) {
 	return result.Artists, err
 }
 
-func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string, scan localMusicScan) {
-	scroll := ui.NewScrollState()
+func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string, scan localMusicScan, scroll *ui.ScrollState) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Justify(s.End)).Children(func() {
 		ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(scan.busy).OnClick(scan.refresh)
 	})

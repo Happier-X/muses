@@ -230,42 +230,52 @@ func (v *screen) currentTrack() song {
 
 func (v *screen) miniPlayer(router *ui.Router, artwork func(string) trackArtwork, openQueue func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 18, 8), coverMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
-		noTrack := func() bool { return v.player.Get().SongID == "" }
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28), s.Background(s.Palette.Surface), dockShadow).Children(func() {
-			currentSong := func() string { return v.player.Get().SongID }
-			openPlayer := func() { router.Push("/player") }
-			ui.Button("").Label("打开播放详情的封面").Disabled(noTrack).OnClick(openPlayer).
-				Style(flatControl(), s.Size(40), s.Shrink(0), s.Padding(0), s.Radius(12)).Children(func() {
-				ui.DynamicOn(currentSong, func(id string) {
-					artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 12, ui.Cover, s.Size(40), matchArtwork(id))
-				})
+		v.miniPlayerBar(router, artwork, openQueue, false)
+	})
+}
+
+func (v *screen) miniPlayerBar(router *ui.Router, artwork func(string) trackArtwork, openQueue func(), compact bool) {
+	coverSize := float32(40)
+	if compact {
+		coverSize = 38
+	}
+	noTrack := func() bool { return v.player.Get().SongID == "" }
+	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28), s.Background(s.Palette.Surface), dockShadow).Children(func() {
+		currentSong := func() string { return v.player.Get().SongID }
+		openPlayer := func() { router.Push("/player") }
+		ui.Button("").Label("打开播放详情的封面").Disabled(noTrack).OnClick(openPlayer).
+			Style(flatControl(), s.Size(coverSize), s.Shrink(0), s.Padding(0), s.Radius(12)).Children(func() {
+			ui.DynamicOn(currentSong, func(id string) {
+				artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 12, ui.Cover, s.Size(coverSize), matchArtwork(id))
 			})
-			miniPlayerSwipe(currentSong, openPlayer, func(direction string) { v.send(control(direction)) }, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-					ui.DynamicOn(func() string {
-						if title := v.currentTrack().Title; title != "" {
-							return title
-						}
-						return "空空如也~"
-					}, func(title string) {
-						repeatingText(title, 15, 18.75, func() s.Color { return s.Palette.Text },
-							func() bool { return !noTrack() }, s.Width(s.Fill), s.FontWeight(s.Semibold))
-					})
-					v.miniPlayerSubtitle()
-				})
-			})
-			ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
-				ui.DynamicOn(v.playbackLoading, func(loading bool) {
-					if loading {
-						ui.Box().Style(s.Size(40), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							ui.Spinner().Label("正在加载歌曲").Style(s.Size(18), s.TextColor(s.Palette.Text))
-						})
-						return
+		})
+		miniPlayerSwipe(currentSong, openPlayer, func(direction string) { v.send(control(direction)) }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+				ui.DynamicOn(func() string {
+					if title := v.currentTrack().Title; title != "" {
+						return title
 					}
-					mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
+					return "空空如也~"
+				}, func(title string) {
+					repeatingText(title, 15, 18.75, func() s.Color { return s.Palette.Text },
+						func() bool { return !noTrack() }, s.Width(s.Fill), s.FontWeight(s.Semibold))
 				})
-				queueButton(40, openQueue)
+				v.miniPlayerSubtitle()
 			})
+		})
+		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
+			ui.DynamicOn(v.playbackLoading, func(loading bool) {
+				if loading {
+					ui.Box().Style(s.Size(40), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Spinner().Label("正在加载歌曲").Style(s.Size(18), s.TextColor(s.Palette.Text))
+					})
+					return
+				}
+				mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
+			})
+			if !compact {
+				queueButton(40, openQueue)
+			}
 		})
 	})
 }

@@ -272,20 +272,38 @@ func (v *screen) libraryShell() {
 		selectedReview := ui.NewSignal("")
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
+		compact := ui.NewSignal(false)
+		window := ui.Current().Size()
+		canCompact := func() bool {
+			return dockRoute(router.Path()) != "" && v.player.Get().SongID != "" && window.Get().Width >= 320
+		}
+		ui.Watch(router.Path, func(_, _ string) { compact.Set(false) })
+		ui.Watch(canCompact, func(enabled, _ bool) {
+			if !enabled {
+				compact.Set(false)
+			}
+		})
 		router.View(func(route *ui.Route) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
+				scroll := libraryScroll
+				if path := route.Path(); dockRoute(path) != "" {
+					if path != "/" {
+						scroll = ui.NewScrollState()
+					}
+					watchDockScroll(scroll, compact, func() bool { return router.Path() == path && canCompact() })
+				}
 				if route.Match("/player") {
 					v.detail(router, artwork, openQueue)
 					return
 				}
 				if route.Match("/albums") {
 					libraryHeader(router, "专辑", nil)
-					browseCollections(router, selected, "/albums", "专辑", "albumId", localMusic)
+					browseCollections(router, selected, "/albums", "专辑", "albumId", localMusic, scroll)
 					return
 				}
 				if route.Match("/artists") {
 					libraryHeader(router, "艺术家", nil)
-					browseCollections(router, selected, "/artists", "艺术家", "artistId", localMusic)
+					browseCollections(router, selected, "/artists", "艺术家", "artistId", localMusic, scroll)
 					return
 				}
 				if route.Match("/collection") {
@@ -332,7 +350,7 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/mine") {
-					mineScreen(router)
+					mineScreen(router, scroll)
 					return
 				}
 				if route.Match("/settings") {
@@ -344,7 +362,7 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/explore") {
-					exploreLanding(router, selectedSet)
+					exploreLanding(router, selectedSet, scroll)
 					return
 				}
 				if route.Match("/recommendations") {
@@ -360,7 +378,7 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/search") {
-					v.onlineSearchScreen(router, route, selected)
+					v.onlineSearchScreen(router, route, selected, scroll)
 					return
 				}
 				if route.Match("/chart") {
@@ -440,12 +458,18 @@ func (v *screen) libraryShell() {
 				}
 			}
 		})
-		ui.DynamicOn(func() bool { return router.Path() != "/player" }, func(visible bool) {
-			if visible {
-				v.miniPlayer(router, artwork, openQueue)
+		ui.DynamicOn(func() bool { return compact.Get() && canCompact() }, func(fused bool) {
+			if fused {
+				v.compactPlayerDock(router, query.Get, artwork, func() { compact.Set(false) })
+				return
 			}
+			ui.DynamicOn(func() bool { return router.Path() != "/player" }, func(visible bool) {
+				if visible {
+					v.miniPlayer(router, artwork, openQueue)
+				}
+			})
+			bottomNavigation(router, query.Get)
 		})
-		bottomNavigation(router, query.Get)
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))
 		v.queueSheet(queueOpen)
 		v.songActionsSheet(router)

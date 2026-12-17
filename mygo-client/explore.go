@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -80,7 +79,7 @@ type librarySearchResult struct {
 	err             string
 }
 
-func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected *ui.Signal[collectionSelection]) {
+func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected *ui.Signal[collectionSelection], scroll *ui.ScrollState) {
 	query := ui.NewSignal("")
 	entryKeyword := ""
 	platform := ui.NewSignal("")
@@ -94,7 +93,6 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 	lastSuccess := ui.NewSignal(onlineSearch{})
 	loading := ui.NewSignal(false)
 	status := ui.NewSignal("")
-	scroll := ui.NewScrollState()
 	filterScroll := ui.NewScrollState()
 	qualityScroll := ui.NewScrollState()
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
@@ -636,16 +634,7 @@ var dockSelectionMotion = ui.Animate(&ui.Transition{Pose: true,
 	Animation: ui.Animation{Spring: ui.SpringOptions{Stiffness: 520, Damping: 39}}})
 
 func bottomNavigation(router *ui.Router, libraryQuery func() string) {
-	active := ui.NewMemo(func() string {
-		switch path := router.Path(); path {
-		case "/", "/albums", "/artists":
-			return "/"
-		case "/explore", "/mine", "/search":
-			return path
-		default:
-			return ""
-		}
-	})
+	active := ui.NewMemo(func() string { return dockRoute(router.Path()) })
 	ui.DynamicOn(func() bool { return active.Get() != "" }, func(visible bool) {
 		if !visible {
 			return
@@ -689,34 +678,7 @@ func bottomNavigation(router *ui.Router, libraryQuery func() string) {
 					}
 				})
 			})
-			searching := func() bool { return active.Get() == "/search" }
-			ui.Button("").Label("搜索").Checked(searching).
-				Style(flatControl(), s.Size(56), s.Shrink(0), s.Padding(0), s.Radius(28), s.Align(s.Center), s.Justify(s.Center),
-					s.Background(func() s.Color {
-						if searching() {
-							theme := view.Theme()
-							return theme.Accent.Alpha(.15).Over(theme.Surface)
-						}
-						return s.Palette.Surface
-					}), dockShadow).OnClick(func() {
-				if searching() {
-					return
-				}
-				target := "/search"
-				if router.Path() == "/" {
-					if keyword := strings.TrimSpace(libraryQuery()); keyword != "" {
-						target += "?keyword=" + url.QueryEscape(keyword)
-					}
-				}
-				router.Push(target)
-			}).Children(func() {
-				ui.Icon(dockSearchIcon).Style(s.FontSize(24), s.TextColor(func() s.Color {
-					if searching() {
-						return s.Palette.Accent
-					}
-					return s.Palette.Text
-				}))
-			})
+			dockSearchButton(router, libraryQuery)
 		})
 	})
 }
