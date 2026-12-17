@@ -59,11 +59,6 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 	scanning := ui.NewSignal[*musicSource](nil)
 	scanFailed := ui.NewSignal(false)
 	busy := func() bool { return working.Get() || localScan.busy() }
-	ui.Watch(scanning.Get, func(source, last *musicSource) {
-		if source == nil && last != nil && working.Get() {
-			scanning.Set(last)
-		}
-	})
 	ui.Watch(v.sourceRemoval.Get, func(notice, _ string) {
 		if notice != "" {
 			showLocalStatus.Set(false)
@@ -71,7 +66,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			revision.Set(revision.Get() + 1)
 		}
 	})
-	runScan := func(path string, source *musicSource) {
+	runScan := func(source *musicSource) {
 		if busy() {
 			return
 		}
@@ -80,6 +75,10 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 		scanFailed.Set(false)
 		status.Set("正在扫描音源…")
 		scanning.Set(source)
+		path := "/sources/scan-local"
+		if source.Type == "WEBDAV" {
+			path = "/sources/webdav-scan"
+		}
 		go func() {
 			result, err := requestLocalScan(ctx, path, map[string]string{"id": source.ID})
 			if err == nil {
@@ -158,11 +157,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			})
 			ui.Button("扫描").Style(songActionStyle()).Disabled(busy).OnClick(func() {
 				closeSheet()
-				path := "/sources/scan-local"
-				if source.Type == "WEBDAV" {
-					path = "/sources/webdav-scan"
-				}
-				runScan(path, source)
+				runScan(source)
 			})
 			ui.Button("移除音源").Style(songActionStyle(), s.TextColor(s.Palette.Danger)).Disabled(busy).OnClick(func() {
 				closeSheet()
@@ -171,22 +166,47 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 		})
 		ui.Button("关闭").Style(songActionStyle()).OnClick(closeSheet)
 	})
-	ui.DialogFor(scanning, func(source *musicSource, panel ui.Element) {
-		panel.Label("扫描音源").Children(func() {
-			ui.Text(source.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
-			ui.DynamicOn(working.Get, func(active bool) {
-				if active {
-					sourceScanProgress(*source)
-					return
-				}
-				title := "扫描结束"
-				if scanFailed.Get() {
-					title = "扫描失败"
-				}
-				ui.Text(title).Style(s.FontWeight(s.Semibold))
-				ui.Text(status.Get()).Style(s.MaxLines(5))
-				ui.PrimaryButton("完成").OnClick(func() { scanning.Set(nil) })
-			})
+	ui.DynamicOn(scanning.Get, func(source *musicSource) {
+		if source == nil {
+			return
+		}
+		open := ui.NewSignal(true)
+		ui.Watch(open.Get, func(visible, _ bool) {
+			if visible {
+				return
+			}
+			if working.Get() {
+				open.Set(true)
+			} else {
+				scanning.Set(nil)
+			}
+		})
+		ui.Dialog(open, func(panel ui.Element) {
+			panel.Label("扫描音源").Style(s.Width(s.Fill), s.MaxWidth(440), s.Padding(24), s.Radius(24), s.Gap(12)).
+				Children(func() {
+					ui.Text(source.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+					ui.DynamicOn(working.Get, func(active bool) {
+						if active {
+							sourceScanProgress(*source)
+							return
+						}
+						title, color := "扫描完成", s.Palette.Text
+						if scanFailed.Get() {
+							title, color = "扫描失败", s.Palette.Danger
+						}
+						ui.Text(title).Style(s.FontWeight(s.Semibold), s.TextColor(color))
+						ui.Text(status.Get()).Style(s.Width(s.Fill), s.MaxLines(5), s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+							buttonSize := s.Of(s.Width(0), s.Grow(1), s.Height(44))
+							if scanFailed.Get() {
+								ui.Button("关闭").Style(buttonSize).OnClick(func() { open.Set(false) })
+								ui.PrimaryButton("重试扫描").Style(buttonSize).Disabled(busy).OnClick(func() { runScan(source) })
+							} else {
+								ui.PrimaryButton("完成").Style(buttonSize).OnClick(func() { open.Set(false) })
+							}
+						})
+					})
+				})
 		})
 	})
 	ui.DialogFor(removing, func(source *musicSource, panel ui.Element) {
@@ -268,10 +288,13 @@ func editLocalSource(panel ui.Element, source musicSource, close func(string)) {
 			})
 		}()
 	}
-	panel.Label("编辑本地音源").Children(func() {
-		ui.Text("编辑本地音源").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-		ui.TextInput(name).Label("显示名称").ReadOnly(busy.Get).Style(s.Width(s.Fill))
-		ui.TextInput(path).Label("音乐目录").ReadOnly(true).Style(s.Width(s.Fill))
+	panel.Label("编辑本地音源").Style(s.Width(s.Fill), s.MaxWidth(460), s.Padding(24), s.Radius(24), s.Gap(12)).Children(func() {
+		ui.Text("编辑本地音源").Style(s.FontSize(20), s.FontWeight(s.Semibold))
+		field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Background), s.BorderWidth(0), s.Radius(10))
+		ui.Text("显示名称").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.TextInput(name).ReadOnly(busy.Get).Label("显示名称").Style(field)
+		ui.Text("音乐目录").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.TextInput(path).ReadOnly(true).Label("音乐目录").Style(field)
 		ui.Button("选择目录").Style(flatControl()).Disabled(busy.Get).OnClick(func() {
 			run(10*time.Minute, pickLocalMusicDirectory, func(directory string) {
 				if directory != "" {
@@ -280,9 +303,12 @@ func editLocalSource(panel ui.Element, source musicSource, close func(string)) {
 			})
 		})
 		ui.Dynamic(func() { chartMessage(status.Get()) })
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button("取消").Disabled(busy.Get).OnClick(func() { close("") })
-			ui.PrimaryButton("保存").Disabled(func() bool { return busy.Get() || strings.TrimSpace(name.Get()) == "" }).OnClick(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			buttonSize := s.Of(s.Width(0), s.Grow(1), s.Height(44))
+			ui.Button("取消").Style(buttonSize).Disabled(busy.Get).OnClick(func() { close("") })
+			ui.PrimaryButton("保存修改").Style(buttonSize).Disabled(func() bool {
+				return busy.Get() || strings.TrimSpace(name.Get()) == "" || strings.TrimSpace(path.Get()) == ""
+			}).OnClick(func() {
 				args := map[string]string{"id": source.ID, "name": strings.TrimSpace(name.Get())}
 				if directory := path.Get(); directory != source.Path {
 					args["path"] = directory
