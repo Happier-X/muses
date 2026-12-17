@@ -2,10 +2,46 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
+	track := &song{ID: "track", Title: "测试曲目"}
+	v := &screen{
+		player:       ui.NewSignal(state{}),
+		queueSong:    ui.NewSignal(track),
+		busy:         ui.NewSignal(false),
+		commandError: ui.NewSignal(""),
+		queueAdded:   make(map[string]song),
+		requests:     make(chan command, 1),
+	}
+	tt := ui.NewTester(func() { v.songActionsSheet(ui.NewRouter("/")) }, 420, 600)
+	defer tt.Close()
+	tt.Advance(300 * time.Millisecond)
+	if err := tt.Click("添加到播放队列"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case request := <-v.requests:
+		if request.path != "/player/queue-add" {
+			t.Fatalf("收到意外的播放操作：%s", request.path)
+		}
+	default:
+		t.Fatal("应发送加入播放队列的请求")
+	}
+	if v.queueSong.Peek() == nil {
+		t.Fatal("收到播放队列确认前应保留菜单")
+	}
+	v.player.Set(state{Queue: []string{track.ID}})
+	v.busy.Set(false)
+	tt.Frame()
+	if v.queueSong.Peek() != nil {
+		t.Fatal("确认入队后应收起菜单")
+	}
+}
 
 func TestPlayerDismissRespectsLyricScrollAndBottomControls(t *testing.T) {
 	if !canStartPlayerDismiss(120, 600, false) || canStartPlayerDismiss(120, 600, true) ||

@@ -54,7 +54,25 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 				closeSheet()
 			}
 		})
+		view := ui.Current()
 		requested := ui.NewSignal(false)
+		queueError := ui.NewSignal("")
+		ui.Watch(v.busy.Get, func(busy, _ bool) {
+			if busy || !requested.Peek() || v.queueSong.Peek() != track {
+				return
+			}
+			requested.Set(false)
+			if err := v.commandError.Peek(); err != "" {
+				queueError.Set(err)
+				return
+			}
+			if !queued() {
+				queueError.Set("添加到播放队列失败，请重试")
+				return
+			}
+			view.Toast("已添加到播放队列")
+			closeSheet()
+		})
 		ui.DialogBase(open, func(backdrop, panel ui.Element) {
 			backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, 0.4)))
 			panel.Label("歌曲操作").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560),
@@ -73,17 +91,17 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 						}
 						return "添加到播放队列"
 					}).Style(songActionStyle()).Disabled(func() bool { return queued() || v.busy.Get() }).OnClick(func() {
+						if v.busy.Peek() || queued() {
+							return
+						}
 						v.commandError.Set("")
+						queueError.Set("")
 						requested.Set(true)
 						v.queueAdded[track.ID] = *track
 						v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
 					})
 				})
-				ui.Dynamic(func() {
-					if requested.Get() && !queued() {
-						chartMessage(v.commandError.Get())
-					}
-				})
+				ui.Dynamic(func() { chartMessage(queueError.Get()) })
 			})
 		})
 	})
