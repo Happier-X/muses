@@ -255,6 +255,7 @@ class RpcServer(
             engine.playbackQueue(
                 songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"),
                 body.stringOrNull("scope"), body.stringOrNull("pageId"),
+                body["songIds"]?.jsonArray?.map { it.jsonPrimitive.content },
             )
         }
         route("/explore/platforms") { _, _ -> engine.search.platforms() }

@@ -585,6 +585,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             args.optString("scope") == "search" -> search.queue(args.getString("pageId"), id)
                             args.optString("scope") in setOf("lyrics", "library-search") ->
                                 search.libraryQueue(args.getString("pageId"), id, dao)
+                            args.has("songIds") -> withContext(Dispatchers.IO) {
+                                val ids = args.getJSONArray("songIds")
+                                dao.getPlayableInOrder(List(ids.length()) { ids.getString(it) }).map { it.toDomain() }
+                            }
                             isScoped(args) -> withContext(Dispatchers.IO) { librarySongs(args).map { it.toDomain() } }
                             else -> songs
                         }

@@ -55,6 +55,14 @@ class SongDaoTest {
     }
 
     @Test
+    fun `播放队列跨批保留结果顺序并跳过丢失曲目`() = runTest {
+        songDao.insertAll(listOf(song("first", "甲"), song("second", "乙"), song("gone", "丢失").copy(missing = true)))
+        val requested = listOf("second") + List(899) { "未入库-$it" } + listOf("gone", "first", "second")
+
+        assertEquals(listOf("second", "first"), songDao.getPlayableInOrder(requested).map { it.id })
+    }
+
+    @Test
     fun upsert_updates_existing_row() = runTest {
         songDao.upsert(song("a", "旧标题"))
         songDao.upsert(song("a", "新标题"))

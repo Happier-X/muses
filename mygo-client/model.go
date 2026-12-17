@@ -86,5 +86,10 @@ type command struct {
 	body any
 }
 
+type filteredLibraryPlay struct {
+	SongID  string   `json:"songId"`
+	SongIDs []string `json:"songIds"`
+}
+
 func play(id string) command        { return command{"/player/play", map[string]string{"songId": id}} }
 func control(action string) command { return command{"/player/" + action, struct{}{}} }

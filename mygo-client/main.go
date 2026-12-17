@@ -222,6 +222,17 @@ func (v *screen) libraryShell() {
 		}
 		return nil
 	}, func(a, b []song) bool { return false })
+	filteredIDs := ui.NewMemoFunc(func() []string {
+		if strings.TrimSpace(query.Get()) == "" {
+			return nil
+		}
+		tracks := results.Get()
+		ids := make([]string, len(tracks))
+		for index, track := range tracks {
+			ids[index] = track.ID
+		}
+		return ids
+	}, nil)
 	safe := ui.Current().SafeArea()
 	row := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
@@ -383,7 +394,12 @@ func (v *screen) libraryShell() {
 							ui.Text("没有找到匹配的歌曲").Style(s.TextColor(s.Palette.TextMuted))
 						})
 					} else {
-						v.librarySongsList(results.Get, collectionSelection{}, libraryScroll)
+						v.librarySongsList(results.Get, func(id string) any {
+							if ids := filteredIDs.Get(); len(ids) > 0 {
+								return filteredLibraryPlay{SongID: id, SongIDs: ids}
+							}
+							return map[string]string{"songId": id}
+						}, libraryScroll)
 					}
 				})
 			})

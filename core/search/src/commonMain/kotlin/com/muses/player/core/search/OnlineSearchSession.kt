@@ -161,9 +161,7 @@ class OnlineSearchSession(
 
     suspend fun libraryQueue(pageId: String, songId: String, dao: SongDao): List<Song> {
         val ids = queue(pageId, songId, library = true).map { it.id }
-        val available = ids.chunked(900).flatMap { dao.getByIds(it) }
-            .filterNot { it.missing }.associateBy { it.id }
-        return ids.mapNotNull { available[it]?.toDomain() }
+        return dao.getPlayableInOrder(ids).map { it.toDomain() }
     }
 
     private fun OnlineSearchResult.toPublishedSong(quality: String?): PublishedSong =

@@ -78,9 +78,9 @@ func (v *screen) shuffleSongsButton(songs func() []song, count func() string, sc
 	})
 }
 
-func (v *screen) librarySongsList(results func() []song, scope collectionSelection, scroll *ui.ScrollState) {
+func (v *screen) librarySongsList(results func() []song, playArgs func(string) any, scroll *ui.ScrollState) {
 	v.songListWithJump(results, func(track song) {
-		v.librarySongRow(track, command{"/player/play", scope.playArgs(track.ID)})
+		v.librarySongRow(track, command{"/player/play", playArgs(track.ID)})
 	}, scroll, nil)
 }
 
@@ -263,7 +263,7 @@ func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collect
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
 				v.shuffleSongsButton(songs, func() string { return fmt.Sprintf("%d 首", len(data.Songs)) }, load.scope)
 			})
-			v.librarySongsList(songs, load.scope, ui.NewScrollState())
+			v.librarySongsList(songs, func(id string) any { return load.scope.playArgs(id) }, ui.NewScrollState())
 		})
 	})
 }

@@ -201,17 +201,21 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		p.historyRevision++
 		sourceNotice = result.Message
 	case "/player/play":
-		var scope struct{ Queue []string }
+		var scope struct {
+			ID    string
+			Queue []string
+		}
 		if err := call(ctx, "/library/playback-queue", cmd.body, &scope); err != nil {
 			return err
 		}
-		args := cmd.body.(map[string]string)
-		id := args["songId"]
+		id := scope.ID
 		if !slices.Contains(scope.Queue, id) {
 			return errors.New("曲目已不在当前列表")
 		}
-		if shuffle, ok := args["shuffle"]; ok {
-			p.current.ShuffleEnabled = shuffle == "true"
+		if args, ok := cmd.body.(map[string]string); ok {
+			if shuffle, ok := args["shuffle"]; ok {
+				p.current.ShuffleEnabled = shuffle == "true"
+			}
 		}
 		p.switchTo(ctx, id, false)
 		p.original = scope.Queue

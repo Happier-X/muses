@@ -222,13 +222,16 @@ class MusicEngine(
 
     suspend fun searchLibraryLyrics(keyword: String): JsonObject = search.searchLibraryLyrics(keyword, songDao)
 
-    suspend fun playbackQueue(songId: String, albumId: String?, artistId: String?, scope: String?, pageId: String?): JsonObject {
+    suspend fun playbackQueue(
+        songId: String, albumId: String?, artistId: String?, scope: String?, pageId: String?,
+        songIds: List<String>? = null,
+    ): JsonObject {
         val queue = when (scope) {
             "history" -> historyQueue()
             "favorites" -> favorites.snapshot().playableSongs.map { it.id }
             "search" -> search.queue(pageId.orEmpty(), songId).also(OnlineTrackSession::remember).map { it.id }
             "lyrics", "library-search" -> search.libraryQueue(pageId.orEmpty(), songId, songDao).map { it.id }
-            else -> librarySongs(albumId, artistId).map { it.id }
+            else -> (songIds?.let { songDao.getPlayableInOrder(it) } ?: librarySongs(albumId, artistId)).map { it.id }
         }
         require(songId in queue) { "歌曲已不在当前列表" }
         return buildJsonObject {

@@ -43,6 +43,15 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<String>): List<SongEntity>
 
+    /** 按界面传入的顺序恢复曲目，忽略已移除和丢失的条目。 */
+    @Transaction
+    suspend fun getPlayableInOrder(ids: List<String>): List<SongEntity> {
+        val ordered = ids.distinct()
+        val available = ordered.chunked(900).flatMap { getByIds(it) }
+            .filterNot { it.missing }.associateBy { it.id }
+        return ordered.mapNotNull(available::get)
+    }
+
     /** 批量存在性：恢复快照一次查全量，避免 N 次逐条查询 */
     @Query("SELECT id FROM songs WHERE id IN (:ids)")
     suspend fun getExistingIds(ids: List<String>): List<String>
