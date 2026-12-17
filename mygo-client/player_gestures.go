@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -123,16 +124,29 @@ func playerPager(lyrics *ui.Signal[bool], showCover, showLyrics func()) {
 	})
 }
 
-func attachPlayerDismiss(page ui.Element, router *ui.Router) {
+type lyricDismissRegion struct {
+	viewport ui.Element
+	scroll   *ui.ScrollState
+}
+
+func canStartPlayerDismiss(y, height float32, scrolledLyrics bool) bool {
+	return y >= 0 && y <= height-180 && !scrolledLyrics
+}
+
+func playerDismissThreshold(height float32) float32 {
+	return float32(min(160, max(96, float64(height)*.18)))
+}
+
+func attachPlayerDismiss(page ui.Element, router *ui.Router, region *lyricDismissRegion, lyricsVisible func() bool) {
 	size := page.Size()
 	limits := &ui.Rect{}
-	ui.Effect(func() { limits.H = size.Get().Height })
-	var dismiss bool
+	shown := ui.NewSignal(ui.Point{})
+	var start ui.Point
+	var allowed, decided, dismiss bool
 	page.Draggable(nil, ui.DraggableOptions{
-		Axis: s.Vertical, Bounds: limits, Rigid: true, Animation: playerMotion,
-		Snap: func(projected ui.Point) ui.Point {
-			threshold := min(160, max(96, size.Get().Height*0.18))
-			dismiss = projected.Y >= threshold
+		Axis: s.Vertical, Bounds: limits, Rigid: true, Animation: playerMotion, Shown: shown,
+		Snap: func(ui.Point) ui.Point {
+			dismiss = allowed && shown.Peek().Y >= playerDismissThreshold(size.Get().Height)
 			return ui.Point{}
 		},
 		OnDragEnd: func(ui.Point) {
@@ -141,5 +155,31 @@ func attachPlayerDismiss(page ui.Element, router *ui.Router) {
 			}
 			dismiss = false
 		},
+	}).OnPointer(func(event ui.PointerEvent) {
+		if event.Button != 0 {
+			return
+		}
+		switch event.Kind {
+		case ui.PointerPress:
+			start = event.Window
+			scrolledLyrics := lyricsVisible() && region.scroll != nil &&
+				region.viewport.Bounds().Contains(start) && region.scroll.Y() > .5
+			allowed = canStartPlayerDismiss(event.Y, size.Get().Height, scrolledLyrics)
+			decided, dismiss = false, false
+			limits.H = 0
+		case ui.PointerMove:
+			if !allowed || decided {
+				return
+			}
+			dx, dy := float64(event.Window.X-start.X), float64(event.Window.Y-start.Y)
+			if math.Hypot(dx, dy) < 6 {
+				return
+			}
+			decided = true
+			allowed = dy > math.Abs(dx)
+			if allowed {
+				limits.H = size.Get().Height
+			}
+		}
 	})
 }

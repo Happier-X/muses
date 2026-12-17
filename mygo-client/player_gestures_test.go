@@ -7,6 +7,16 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestPlayerDismissRespectsLyricScrollAndBottomControls(t *testing.T) {
+	if !canStartPlayerDismiss(120, 600, false) || canStartPlayerDismiss(120, 600, true) ||
+		canStartPlayerDismiss(421, 600, false) {
+		t.Fatal("歌词未到顶部或从底部控件起手时，不应接管为关闭手势")
+	}
+	if playerDismissThreshold(400) != 96 || playerDismissThreshold(600) != 108 || playerDismissThreshold(1000) != 160 {
+		t.Fatal("关闭距离应随页面高度调整，并限制在 96 到 160 之间")
+	}
+}
+
 func TestWidePlayerLayoutRequiresLandscapeAndMinimumWidth(t *testing.T) {
 	for _, sample := range []struct {
 		width, height float32

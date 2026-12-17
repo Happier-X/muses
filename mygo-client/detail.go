@@ -80,7 +80,8 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 		cover := func() *ui.Bitmap { return artwork(id).bitmap }
 		position := v.lyricPosition(id)
 		page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8, 24, 16, 24), s.Gap(8))
-		attachPlayerDismiss(page, router)
+		var dismissRegion lyricDismissRegion
+		attachPlayerDismiss(page, router, &dismissRegion, func() bool { return wide.Get() || lyrics.Get() })
 		page.Children(func() {
 			ui.Loading(func() {}, func() {
 				ui.Dynamic(func() {
@@ -143,7 +144,7 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 			}
 			showLyrics := func() {
 				loadPart(id, loadLyrics, func(lines []lyricLine) {
-					lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, func(ms int64) {
+					lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, &dismissRegion, func(ms int64) {
 						player := v.player.Peek()
 						if player.SongID != id || v.busy.Peek() {
 							return
@@ -434,7 +435,7 @@ func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string,
 }
 
 func lyricsView(lines []lyricLine, position func() int64, playing func() bool, preferences func() playbackSettings,
-	contentColor func() s.Color, seek func(int64),
+	contentColor func() s.Color, dismissRegion *lyricDismissRegion, seek func(int64),
 ) {
 	if len(lines) == 0 {
 		ui.Text("暂无歌词").Style(s.TextColor(s.Palette.TextMuted))
@@ -492,6 +493,14 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 	viewportSize := viewport.Size()
 	rowElements := make(map[int]lyricFollowRow)
 	scroll := ui.NewScrollState()
+	if dismissRegion != nil {
+		*dismissRegion = lyricDismissRegion{viewport, scroll}
+		ui.OnCleanup(func() {
+			if dismissRegion.scroll == scroll {
+				*dismissRegion = lyricDismissRegion{}
+			}
+		})
+	}
 	viewport.Children(func() {
 		list := ui.List(rows, func(item lyricRow) lyricRow { return item }, func(item lyricRow, row ui.ListRow) {
 			i := item.line
@@ -609,8 +618,8 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 				}
 			})
 		}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
+		list.TrackScroll(scroll)
 		if timed {
-			list.TrackScroll(scroll)
 			attachLyricBrowsing(viewport, scroll, browsing)
 			followLyricFocus(list.ScrollTo, viewport, scroll, rowElements, func() lyricFollowTarget {
 				if gap := activeGap.Get(); gap >= 0 {

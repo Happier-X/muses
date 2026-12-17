@@ -140,7 +140,7 @@ func TestDuetAgentsAndEarlyAccompaniment(t *testing.T) {
 	}
 	tt := ui.NewTester(func() {
 		lyricsView(lines, func() int64 { return 6200 }, func() bool { return true }, func() playbackSettings { return playbackSettings{} },
-			func() s.Color { return s.RGB(255, 255, 255) }, nil)
+			func() s.Color { return s.RGB(255, 255, 255) }, nil, nil)
 	}, 320, 260)
 	defer tt.Close()
 	tt.Advance(400 * time.Millisecond)
@@ -377,7 +377,7 @@ func TestLyricsFollowProgress(t *testing.T) {
 	p := ui.NewSignal[int64](0)
 	tt := ui.NewTester(func() {
 		lyricsView(lines, p.Get, func() bool { return true }, func() playbackSettings { return playbackSettings{Translation: true, Romanization: true} },
-			func() s.Color { return s.RGB(255, 255, 255) }, nil)
+			func() s.Color { return s.RGB(255, 255, 255) }, nil, nil)
 	}, 300, 180)
 	defer tt.Close()
 	for _, i := range []int{0, 1, 2, 78, 79, 99, 3} {
@@ -458,7 +458,7 @@ func TestLyricsClickSeeksToLine(t *testing.T) {
 	lines := []lyricLine{{MS: 0, Text: "第一句"}, {MS: 1400, Text: "第二句"}}
 	tt := ui.NewTester(func() {
 		lyricsView(lines, func() int64 { return 0 }, func() bool { return true }, func() playbackSettings { return playbackSettings{} },
-			func() s.Color { return s.RGB(255, 255, 255) }, func(ms int64) {
+			func() s.Color { return s.RGB(255, 255, 255) }, nil, func(ms int64) {
 				target = ms
 			})
 	}, 300, 200)
