@@ -27,7 +27,8 @@ class OnlineSearchSession(
     private val settings: SettingsRepository,
 ) {
     private data class SearchKey(val term: String, val platform: String, val page: Int)
-    private data class PublishedPage(val songs: List<Song>, val search: SearchKey?, val hasMore: Boolean)
+    private data class PublishedSong(val song: Song, val performance: String? = null, val quality: String? = null)
+    private data class PublishedPage(val songs: List<PublishedSong>, val search: SearchKey?, val hasMore: Boolean)
     private val mutex = Mutex()
     private val pages = linkedMapOf<String, PublishedPage>()
     private val libraryPages = linkedMapOf<String, PublishedPage>()
@@ -53,7 +54,7 @@ class OnlineSearchSession(
             val result = (outcome as? PlatformSearchOutcome.Success)?.page
             val published = result?.let {
                 publishSongs(
-                    it.results.map { track -> track.toSong("online", quality) },
+                    it.results.map { track -> track.toPublishedSong(quality) },
                     it.hasMore ?: (it.results.size >= pageSize),
                     messages = emptyList(),
                     search = SearchKey(term, platform, 1),
@@ -94,20 +95,25 @@ class OnlineSearchSession(
         }
         val more = successful.any { it.page.hasMore ?: (it.page.results.size >= pageSize) }
         val messages = failures.map { "${it.displayName}：${it.message}" }
-        return publishSongs(previous + toSongs(successful.flatMap { it.page.results }), more, messages, search)
+        val quality = preferredQuality()
+        val next = successful.flatMap { it.page.results }.map { it.toPublishedSong(quality) }
+        return publishSongs(previous + next, more, messages, search)
     }
 
     suspend fun publish(
         results: List<OnlineSearchResult>,
         hasMore: Boolean = false,
         messages: List<String> = emptyList(),
-    ): JsonObject = publishSongs(toSongs(results), hasMore, messages)
+    ): JsonObject {
+        val quality = preferredQuality()
+        return publishSongs(results.map { it.toPublishedSong(quality) }, hasMore, messages)
+    }
 
     suspend fun searchLibrary(keyword: String, songs: SongDao, albums: AlbumDao, artists: ArtistDao): JsonObject =
         withContext(Dispatchers.Default) {
             val term = keyword.trim()
             require(term.isNotEmpty()) { "请输入曲库搜索关键词" }
-            val tracks = songs.observeSearch(term).first().map { it.toDomain().copy(lyrics = null) }
+            val tracks = songs.observeSearch(term).first().map { PublishedSong(it.toDomain().copy(lyrics = null)) }
             val matchedAlbums = albums.observeAll().first().filter {
                 it.title.contains(term, ignoreCase = true) || it.artist.orEmpty().contains(term, ignoreCase = true)
             }
@@ -142,7 +148,7 @@ class OnlineSearchSession(
             matchLibraryLyrics(it.toDomain(), term)
         }
         publishSongs(
-            entries = matches.map { it.song.copy(lyrics = null) },
+            entries = matches.map { PublishedSong(it.song.copy(lyrics = null)) },
             hasMore = false,
             messages = emptyList(),
             library = true,
@@ -158,19 +164,17 @@ class OnlineSearchSession(
         return ids.mapNotNull { available[it]?.toDomain() }
     }
 
-    private suspend fun toSongs(results: List<OnlineSearchResult>): List<Song> {
-        val quality = preferredQuality()
-        return results.map { it.toSong("online", quality) }
-    }
+    private fun OnlineSearchResult.toPublishedSong(quality: String?): PublishedSong =
+        PublishedSong(toSong("online", quality), performanceLabel, qualityLabel)
 
     private suspend fun preferredQuality(): String? = settings.onlinePreferredQuality.first().takeIf { it.isNotBlank() }
 
     private suspend fun publishSongs(
-        entries: List<Song>, hasMore: Boolean, messages: List<String>, search: SearchKey? = null,
+        entries: List<PublishedSong>, hasMore: Boolean, messages: List<String>, search: SearchKey? = null,
         library: Boolean = false,
         lyrics: Map<String, LibraryLyricMatch>? = null, songsWithLyrics: Int = 0,
     ): JsonObject {
-        val songs = entries.distinctBy { it.id }
+        val songs = entries.distinctBy { it.song.id }
         val pageId = mutex.withLock {
             val id = (++nextPageId).toString()
             val published = if (library) libraryPages else pages
@@ -196,13 +200,15 @@ class OnlineSearchSession(
                 messages.forEach { add(buildJsonObject { put("text", it) }) }
             }
             putJsonArray("songs") {
-                for (song in songs) add(buildJsonObject {
+                for ((song, performance, quality) in songs) add(buildJsonObject {
                     put("id", song.id)
                     put("title", song.title)
                     put("artist", song.artist)
                     put("album", song.album)
                     put("durationMs", song.durationMs)
                     put("hasCover", !song.coverUri.isNullOrBlank())
+                    if (performance != null) put("performanceLabel", performance)
+                    if (quality != null) put("qualityLabel", quality)
                 })
             }
         }
@@ -210,12 +216,14 @@ class OnlineSearchSession(
 
     suspend fun queue(pageId: String, songId: String, library: Boolean = false): List<Song> = mutex.withLock {
         val published = if (library) libraryPages else pages
-        val songs = requireNotNull(published[pageId]) { "曲目列表已失效，请刷新页面" }.songs
+        val songs = requireNotNull(published[pageId]) { "曲目列表已失效，请刷新页面" }.songs.map { it.song }
         require(songs.any { it.id == songId }) { "曲目已不在当前列表中" }
         songs
     }
 
     suspend fun find(songId: String): Song? = mutex.withLock {
-        pages.values.toList().asReversed().firstNotNullOfOrNull { page -> page.songs.firstOrNull { it.id == songId } }
+        pages.values.toList().asReversed().firstNotNullOfOrNull { page ->
+            page.songs.firstOrNull { it.song.id == songId }?.song
+        }
     }
 }

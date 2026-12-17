@@ -407,32 +407,50 @@ func (v *screen) songRowWithHighlight(track song, action command, current func()
 }
 
 func (v *screen) songRowWithSubtitle(track song, subtitle string, action command, current func() bool) {
+	v.songRowWithDetails(track, subtitle, action, current, false)
+}
+
+func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult bool) {
 	ui.Button("").Label(track.label()).Disabled(v.busy.Get).OnClick(func() { v.send(action) }).
 		Style(flatControl(), s.Width(s.Fill), s.Height(64), s.Padding(10, 12), s.Radius(8)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-				coverID := ""
-				if track.HasCover {
-					coverID = track.ID
-				}
-				coverTile(coverID, 44, 8, "♪")
-				colorFor := func(color s.Color) func() s.Color {
-					return func() s.Color {
-						if current() {
-							return s.Palette.Accent
-						}
-						return color
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			coverID := ""
+			if track.HasCover {
+				coverID = track.ID
+			}
+			coverTile(coverID, 44, 8, "♪")
+			colorFor := func(color s.Color) func() s.Color {
+				return func() s.Color {
+					if current() {
+						return s.Palette.Accent
 					}
+					return color
 				}
-				ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(2)).Children(func() {
-					title := track.Title
-					if title == "" {
-						title = track.ID
-					}
+			}
+			ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(2)).Children(func() {
+				title := track.Title
+				if title == "" {
+					title = track.ID
+				}
+				if onlineResult && track.PerformanceLabel != "" {
+					searchTrackLabel(title, track.PerformanceLabel, 15, colorFor(s.Palette.Text))
+				} else {
 					ui.Text(title).Style(s.FontSize(15), s.LineHeight(20.0/15), s.SingleLine(true), s.TextColor(colorFor(s.Palette.Text)))
-					if subtitle != "" {
-						ui.Text(subtitle).Style(s.FontSize(12), s.LineHeight(16.0/12), s.SingleLine(true), s.TextColor(colorFor(s.Palette.TextMuted)))
-					}
-				})
+				}
+				if onlineResult && track.QualityLabel != "" {
+					searchTrackLabel(subtitle, track.QualityLabel, 12, colorFor(s.Palette.TextMuted))
+				} else if subtitle != "" {
+					ui.Text(subtitle).Style(s.FontSize(12), s.LineHeight(16.0/12), s.SingleLine(true), s.TextColor(colorFor(s.Palette.TextMuted)))
+				}
 			})
+			if onlineResult {
+				duration := "--:--"
+				if track.DurationMs > 0 {
+					duration = clock(track.DurationMs)
+				}
+				ui.Text(duration).Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Icon(playIcon).Style(s.Shrink(0), s.FontSize(17), s.TextColor(s.Palette.Accent))
+			}
 		})
+	})
 }

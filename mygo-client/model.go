@@ -7,9 +7,10 @@ import (
 )
 
 type song struct {
-	ID, Title, Artist, Album string
-	DurationMs               int64
-	HasCover                 bool
+	ID, Title, Artist, Album       string
+	PerformanceLabel, QualityLabel string
+	DurationMs                     int64
+	HasCover                       bool
 }
 
 type library struct{ Songs []song }

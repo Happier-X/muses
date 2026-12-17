@@ -372,18 +372,26 @@ func (v *screen) lyricSearchRows(router *ui.Router, page searchPage, loading boo
 	}}}
 	for _, track := range page.Songs {
 		rows = append(rows, searchResultRow{"lyrics-" + track.ID, func() {
-			v.searchSongRow(router, page, track, "lyrics")
+			v.searchSongRow(router, page, track, "lyrics", "")
 		}})
 	}
 	return rows
 }
 
-func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, scope string) {
+func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, scope, platform string) {
 	action := command{"/player/play", map[string]string{"songId": track.ID, "scope": scope, "pageId": page.PageID}}
 	ui.Column().Style(s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Width(0), s.Grow(1)).Children(func() {
-				v.songRow(track, action)
+				if scope == "search" {
+					subtitle := platform
+					if details := track.subtitle(); details != "" {
+						subtitle += " · " + details
+					}
+					v.songRowWithDetails(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID }, true)
+				} else {
+					v.songRow(track, action)
+				}
 			})
 			if scope == "search" {
 				downloadSongButton(router, track.ID)
@@ -401,6 +409,14 @@ func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, s
 				}).Style(s.Width(s.Fill), s.FontSize(12), s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
 			})
 		}
+	})
+}
+
+func searchTrackLabel(text, label string, size float32, color func() s.Color) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+		ui.Text(text).Style(s.MinWidth(0), s.FontSize(size), s.SingleLine(true), s.TextColor(color))
+		ui.Text(label).Style(s.Shrink(0), s.Padding(0, 4), s.FontSize(10), s.SingleLine(true),
+			s.TextColor(s.Palette.Accent), s.Background(s.Palette.Surface), s.Radius(4))
 	})
 }
 
@@ -447,7 +463,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 			addTitle("歌曲")
 			for _, track := range library.Results.Songs {
 				rows = append(rows, searchResultRow{"library-" + track.ID, func() {
-					v.searchSongRow(router, library.Results, track, "library-search")
+					v.searchSongRow(router, library.Results, track, "library-search", "")
 				}})
 			}
 		}
@@ -541,7 +557,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		}
 		for _, track := range group.Results.Songs {
 			rows = append(rows, searchResultRow{"online-" + group.ID + "-" + track.ID, func() {
-				v.searchSongRow(router, group.Results, track, "search")
+				v.searchSongRow(router, group.Results, track, "search", group.Name)
 			}})
 		}
 		if group.Results.HasMore {
