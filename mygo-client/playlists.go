@@ -58,11 +58,7 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 			err := call(ctx, "/explore/playlists", map[string]bool{"refresh": force}, &data)
 			return data.Playlists, data.Message, err
 		})
-		charts := loadExploreSection(revision.Get, "排行榜加载失败，请重试", func(ctx context.Context, force bool) ([]chart, string, error) {
-			var data chartCatalogResult
-			err := call(ctx, "/explore/charts", map[string]bool{"refresh": force}, &data)
-			return data.Charts, data.Message, err
-		})
+		charts := loadExploreSection(revision.Get, "排行榜加载失败，请重试", fetchChartCatalog)
 		refresh := func() {
 			refreshing.Set(true)
 			revision.Set(revision.Get() + 1)

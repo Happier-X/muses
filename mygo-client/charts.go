@@ -24,61 +24,109 @@ func openChart(router *ui.Router, selected *ui.Signal[exploreCollection], item c
 }
 
 func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
-	refresh := ui.NewSignal(0)
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Button("返回探索").Style(flatControl()).OnClick(router.Back)
-		ui.Text("排行榜").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-		ui.Button("刷新").Style(flatControl()).OnClick(func() { refresh.Set(refresh.Get() + 1) })
-	})
-	loadChartCatalog(router, "/charts", refresh, func(items []chart) {
-		open := func(item chart) { openChart(router, selected, item) }
-		ui.GridView(items, func(item chart) string { return item.ID }, func(item chart, _ ui.ListRow) {
-			ui.Button("").Label(item.Name).OnClick(func() { open(item) }).Style(flatControl(),
-				s.Width(s.Fill), s.Height(s.Fill), s.Radius(12), s.Padding(10), s.Background(s.Palette.Surface)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(5)).Children(func() {
-					collectionArtwork(item.CoverID, "♪", 8, s.Of(s.Width(s.Fill), s.Grow(1), s.Height(0)))
-					ui.Text(item.Name).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
-					if item.UpdateInfo != "" {
-						ui.Text(item.UpdateInfo).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-					}
+	ui.DynamicOn(func() bool { return router.Path() == "/charts" }, func(visible bool) {
+		if !visible {
+			return
+		}
+		revision := ui.NewSignal(0)
+		refreshing := ui.NewSignal(false)
+		catalog := loadExploreSection(revision.Get, "排行榜加载失败，请重试", fetchChartCatalog)
+		refresh := func() {
+			refreshing.Set(true)
+			revision.Set(revision.Get() + 1)
+		}
+		ui.Watch(func() bool { return catalog.Get().revision == revision.Get() }, func(done, _ bool) {
+			if done {
+				refreshing.Set(false)
+			}
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Button("返回探索").Style(flatControl()).OnClick(router.Back)
+			ui.Text("排行榜").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
+		})
+		ui.Dynamic(func() { chartMessage(catalog.Get().message) })
+		items := func() []chart { return catalog.Get().items }
+		ui.DynamicOn(func() bool { return len(items()) > 0 }, func(hasCharts bool) {
+			if !hasCharts {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).
+					PullToRefresh(refreshing, refresh).Children(func() {
+					ui.Dynamic(func() {
+						data := catalog.Get()
+						switch {
+						case data.revision < 0:
+							chartMessage("正在加载榜单…")
+						case data.message == "":
+							chartMessage("暂无排行榜")
+						default:
+							ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
+						}
+					})
 				})
+				return
+			}
+			open := func(item chart) { openChart(router, selected, item) }
+			const gap, padding, columns = 12, 16, 3
+			cardWidth := ui.NewSignal[float32](100)
+			grid := ui.GridView(items, func(item chart) string { return item.ID }, func(item chart, _ ui.ListRow) {
+				chartCatalogCard(item, cardWidth.Get, func() { open(item) })
+			}).CellSize(100, 141).OnActivate(open).ItemLabel(func(item chart) string { return item.Name }).
+				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(gap), s.Padding(0, padding, padding, padding))
+			grid.PullToRefresh(refreshing, refresh)
+			size := grid.Size()
+			width := ui.NewMemo(func() float32 { return size.Get().Width })
+			ui.Effect(func() {
+				usable := width.Get() - 2*padding - (columns-1)*gap
+				if usable <= columns {
+					return
+				}
+				cell := usable / columns
+				cardWidth.Set(cell)
+				// 整数最小宽度避免浮点取整把三列挤成两列。
+				grid.CellSize(float32(int(cell)), cell+41)
 			})
-		}).CellSize(134, 167).OnActivate(open).ItemLabel(func(item chart) string { return item.Name }).
-			Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(12), s.Padding(0, 16, 16, 16))
+		})
 	})
 }
 
-func loadChartCatalog(router *ui.Router, route string, refresh *ui.Signal[int], show func([]chart)) {
-	lastRefresh := refresh.Get()
-	ui.DynamicOn(func() int {
-		if router.Path() != route {
-			return -1
-		}
-		return refresh.Get()
-	}, func(revision int) {
-		if revision < 0 {
-			return
-		}
-		force := revision != lastRefresh
-		lastRefresh = revision
-		loadExplorePart(force, func(ctx context.Context, force bool) (chartCatalogResult, error) {
-			var result chartCatalogResult
-			err := call(ctx, "/explore/charts", map[string]bool{"refresh": force}, &result)
-			return result, err
-		}, func(result chartCatalogResult) {
-			chartMessage(result.Message)
-			if len(result.Charts) == 0 {
-				chartMessage("暂无排行榜")
-				return
-			}
-			show(result.Charts)
+func chartCatalogCard(item chart, size func() float32, open func()) {
+	colors := [...][2]string{
+		{"#e83967", "#ff918b"}, {"#0acb83", "#73e8aa"}, {"#5379a3", "#89a6c3"},
+		{"#5249cd", "#aa80f7"}, {"#21b6dd", "#7bd9f5"}, {"#48bd4b", "#bce5d6"},
+	}
+	var hash int32
+	for _, digit := range item.ID {
+		hash = hash*31 + digit
+	}
+	pair := colors[int(hash&0x7fffffff)%len(colors)]
+	gradient := ui.GradientFill(ui.LinearGradient{Angle: 135, Stops: []ui.GradientStop{
+		{At: 0, Color: s.Hex(pair[0])}, {At: 1, Color: s.Hex(pair[1])},
+	}})
+	ui.Button("").Label(item.Name).Style(flatControl(), s.Width(s.Fill), s.Height(s.Fill), s.Padding(0)).OnClick(open).
+		Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(5)).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(size), s.Radius(14), s.Padding(8), gradient,
+					s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(item.Name).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.TextColor(s.Hex("#ffffff")),
+						s.FontSize(18), s.FontWeight(s.Bold), s.MaxLines(2))
+				})
+				ui.Text(item.Name).Style(s.Width(s.Fill), s.FontSize(13), s.SingleLine(true))
+				if item.UpdateInfo != "" {
+					ui.Text(item.UpdateInfo).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				}
+			})
 		})
-	})
 }
 
 type chartCatalogResult struct {
 	Charts  []chart
 	Message string
+}
+
+func fetchChartCatalog(ctx context.Context, force bool) ([]chart, string, error) {
+	var result chartCatalogResult
+	err := call(ctx, "/explore/charts", map[string]bool{"refresh": force}, &result)
+	return result.Charts, result.Message, err
 }
 
 func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[exploreCollection]) {
