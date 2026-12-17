@@ -53,6 +53,56 @@ func flatControl() s.Attr {
 		s.Pressed(s.Background(s.Palette.SurfacePressed), s.Scale(0.96)), pressMotion)
 }
 
+func songTitleWithPerformance(title, performance string, color func() s.Color) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+		ui.Text(title).Style(s.MinWidth(0), s.FontSize(15), s.SingleLine(true), s.TextColor(color))
+		ui.Text(performance).Style(s.Shrink(0), s.Padding(0, 4), s.FontSize(10), s.SingleLine(true),
+			s.TextColor(s.Palette.Accent), s.Background(s.Palette.Surface), s.Radius(4))
+	})
+}
+
+func songSubtitleWithBadges(subtitle, quality string, color func() s.Color, liked bool) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {
+		if liked {
+			ui.Text("♥").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.Accent))
+		}
+		if quality != "" {
+			songQualityBadge(quality)
+		}
+		if subtitle != "" {
+			ui.Text(subtitle).Style(s.Width(0), s.Grow(1), s.FontSize(12), s.SingleLine(true), s.TextColor(color))
+		}
+	})
+}
+
+func songQualityBadge(label string) {
+	ctx := ui.Current()
+	colors := func() (s.Color, s.Color) {
+		if ctx.Preferences().HighContrast {
+			return s.Palette.Text, s.Palette.Surface
+		}
+		light, dark := s.Hex("#777c83"), s.Hex("#aeb2b8")
+		switch label {
+		case "HQ":
+			light, dark = s.Hex("#20bc78"), s.Hex("#45d99a")
+		case "SQ":
+			light, dark = s.Hex("#ff8a16"), s.Hex("#ffb15c")
+		case "Hi-Res":
+			if ctx.Theme().Dark {
+				return s.Hex("#eac66d"), s.Hex("#54421e")
+			}
+			return s.Hex("#ab812b"), s.Hex("#ffe793")
+		}
+		if ctx.Theme().Dark {
+			return dark, dark.Alpha(.22)
+		}
+		return light, light.Alpha(.13)
+	}
+	ui.Text(label).Style(s.Shrink(0), s.Padding(1, 3), s.FontSize(10), s.FontWeight(s.Semibold), s.SingleLine(true), s.Radius(2),
+		s.TextColor(func() s.Color { foreground, _ := colors(); return foreground }),
+		s.Background(func() s.Color { _, background := colors(); return background }))
+}
+
 var (
 	playIcon      = playbackIcon("M6 4 Q6 2.8 7.2 3.5 L20.5 11.1 Q22 12 20.5 12.9 L7.2 20.5 Q6 21.2 6 20Z")
 	pauseIcon     = playbackIcon("M6 4H9Q10 4 10 5V19Q10 20 9 20H6Q5 20 5 19V5Q5 4 6 4Z M15 4H18Q19 4 19 5V19Q19 20 18 20H15Q14 20 14 19V5Q14 4 15 4Z")

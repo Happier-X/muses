@@ -11,6 +11,9 @@ fun classifyAudioQuality(lossless: Boolean, bitDepth: Int, sampleRate: Int, bitr
 
 /** 尚未读取音频头时只展示已知文件格式，不能据此标为高音质。 */
 val Song.libraryQualityLabel: String?
-    get() = audioQuality ?: path.substringBefore('?').substringBefore('#').substringAfterLast('.')
+    get() = libraryQualityLabel(audioQuality, path)
+
+fun libraryQualityLabel(audioQuality: String?, path: String): String? =
+    audioQuality ?: path.substringBefore('?').substringBefore('#').substringAfterLast('.')
         .lowercase().takeIf { it in setOf("flac", "ape", "wav", "aiff", "aif", "mp3", "aac", "m4a", "ogg", "opus", "wma") }
         ?.uppercase()

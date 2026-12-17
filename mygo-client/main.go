@@ -481,12 +481,12 @@ func (v *screen) songRowWithDetails(track song, subtitle string, action command,
 					title = track.ID
 				}
 				if onlineResult && track.PerformanceLabel != "" {
-					searchTrackLabel(title, track.PerformanceLabel, 15, colorFor(s.Palette.Text), false)
+					songTitleWithPerformance(title, track.PerformanceLabel, colorFor(s.Palette.Text))
 				} else {
 					ui.Text(title).Style(s.FontSize(15), s.LineHeight(20.0/15), s.SingleLine(true), s.TextColor(colorFor(s.Palette.Text)))
 				}
-				if (onlineResult && track.QualityLabel != "") || liked {
-					searchTrackLabel(subtitle, track.QualityLabel, 12, colorFor(s.Palette.TextMuted), liked)
+				if track.QualityLabel != "" || liked {
+					songSubtitleWithBadges(subtitle, track.QualityLabel, colorFor(s.Palette.TextMuted), liked)
 				} else if subtitle != "" {
 					ui.Text(subtitle).Style(s.FontSize(12), s.LineHeight(16.0/12), s.SingleLine(true), s.TextColor(colorFor(s.Palette.TextMuted)))
 				}

@@ -13,6 +13,7 @@ import com.muses.player.core.lyrics.model.timedLyricsJson
 import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.libraryQualityLabel
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackResolver
 import com.muses.player.core.lxsdk.PlaybackPreferences
@@ -317,6 +318,7 @@ class MusicEngine(
         put("album", album)
         put("durationMs", durationMs)
         put("hasCover", !coverUri.isNullOrBlank())
+        if (sourceType != SourceType.ONLINE) put("qualityLabel", libraryQualityLabel)
     }
 
     private fun SongEntity.matches(query: String): Boolean {
@@ -334,6 +336,7 @@ class MusicEngine(
         put("durationMs", durationMs)
         put("hasCover", coverUri != null)
         put("audioQuality", audioQuality)
+        if (sourceType != SourceType.ONLINE.name) put("qualityLabel", libraryQualityLabel(audioQuality, path))
         put("sourceType", sourceType)
     }
 }

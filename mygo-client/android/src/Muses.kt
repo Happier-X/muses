@@ -40,6 +40,7 @@ import com.muses.player.core.media.scanner.toJson
 import com.muses.player.core.media.scanner.scanLibrarySources
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
+import com.muses.player.core.model.libraryQualityLabel
 import com.muses.player.core.model.download.DownloadTargetKind
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
@@ -537,7 +538,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         for (song in favorites.snapshot().playableSongs) {
                             rows.put(JSONObject().put("id", song.id).put("title", song.title)
                                 .put("artist", song.artist).put("album", song.album)
-                                .put("durationMs", song.durationMs).put("hasCover", !song.coverUri.isNullOrBlank()))
+                                .put("durationMs", song.durationMs).put("hasCover", !song.coverUri.isNullOrBlank())
+                                .put("qualityLabel", if (song.sourceType == SourceType.ONLINE) null else song.libraryQualityLabel))
                         }
                         JSONObject().put("songs", rows)
                     }
@@ -551,7 +553,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         for (song in list) {
                             rows.put(JSONObject().put("id", song.id).put("title", song.title)
                                 .put("artist", song.artist).put("album", song.album)
-                                .put("durationMs", song.durationMs).put("hasCover", !song.coverUri.isNullOrBlank()))
+                                .put("durationMs", song.durationMs).put("hasCover", !song.coverUri.isNullOrBlank())
+                                .put("qualityLabel", song.libraryQualityLabel))
                         }
                         list to JSONObject().put("songs", rows)
                     }

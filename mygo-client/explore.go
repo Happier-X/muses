@@ -462,21 +462,6 @@ func (v *screen) searchSongRow(page searchPage, track song, scope, platform stri
 	})
 }
 
-func searchTrackLabel(text, label string, size float32, color func() s.Color, liked bool) {
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
-		if text != "" {
-			ui.Text(text).Style(s.MinWidth(0), s.FontSize(size), s.SingleLine(true), s.TextColor(color))
-		}
-		if label != "" {
-			ui.Text(label).Style(s.Shrink(0), s.Padding(0, 4), s.FontSize(10), s.SingleLine(true),
-				s.TextColor(s.Palette.Accent), s.Background(s.Palette.Surface), s.Radius(4))
-		}
-		if liked {
-			ui.Text("♥").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.Accent))
-		}
-	})
-}
-
 func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[collectionSelection],
 	library librarySearchResult, localLoading bool, online groupedSearchResults, quality searchQualityControls,
 	filterScroll *ui.ScrollState, platform *ui.Signal[string], loadMore func(searchPlatform),

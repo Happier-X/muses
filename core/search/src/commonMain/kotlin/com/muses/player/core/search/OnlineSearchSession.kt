@@ -9,6 +9,7 @@ import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.lyrics.LibraryLyricMatch
 import com.muses.player.core.lyrics.matchLibraryLyrics
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.libraryQualityLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -29,7 +30,9 @@ class OnlineSearchSession(
     private val settings: SettingsRepository,
 ) {
     private data class SearchKey(val term: String, val platform: String, val page: Int)
-    private data class PublishedSong(val song: Song, val performance: String? = null, val quality: String? = null)
+    private data class PublishedSong(
+        val song: Song, val performance: String? = null, val quality: String? = song.libraryQualityLabel,
+    )
     private data class PublishedPage(val songs: List<PublishedSong>, val search: SearchKey?, val hasMore: Boolean)
     private val mutex = Mutex()
     private val pages = linkedMapOf<String, PublishedPage>()
