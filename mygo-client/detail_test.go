@@ -171,7 +171,7 @@ func TestLyricsFollowProgress(t *testing.T) {
 	p := ui.NewSignal[int64](0)
 	tt := ui.NewTester(func() {
 		lyricsView(lines, p.Get, func() playbackSettings { return playbackSettings{Translation: true, Romanization: true} },
-			func() s.Color { return s.RGB(255, 255, 255) })
+			func() s.Color { return s.RGB(255, 255, 255) }, nil)
 	}, 300, 180)
 	defer tt.Close()
 	for _, i := range []int{0, 78, 3} {
@@ -181,5 +181,23 @@ func TestLyricsFollowProgress(t *testing.T) {
 		if _, ok := tt.Find(lines[i].Text); !ok {
 			t.Fatalf("%d: %q", i, tt.Texts())
 		}
+	}
+}
+
+func TestLyricsClickSeeksToLine(t *testing.T) {
+	target := int64(-1)
+	lines := []lyricLine{{MS: 0, Text: "第一句"}, {MS: 1400, Text: "第二句"}}
+	tt := ui.NewTester(func() {
+		lyricsView(lines, func() int64 { return 0 }, func() playbackSettings { return playbackSettings{} },
+			func() s.Color { return s.RGB(255, 255, 255) }, func(ms int64) {
+				target = ms
+			})
+	}, 300, 200)
+	defer tt.Close()
+	if err := tt.Click("第二句"); err != nil {
+		t.Fatal(err)
+	}
+	if target != 1400 {
+		t.Fatalf("跳转到 %d 毫秒，预期 1400 毫秒", target)
 	}
 }

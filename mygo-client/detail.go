@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
@@ -117,7 +118,18 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 					}))
 				})
 			}, func() {
-				loadPart(id, loadLyrics, func(lines []lyricLine) { lyricsView(lines, position, v.preferences.Get, contentColor) })
+				loadPart(id, loadLyrics, func(lines []lyricLine) {
+					lyricsView(lines, position, v.preferences.Get, contentColor, func(ms int64) {
+						player := v.player.Peek()
+						if player.SongID != id || v.busy.Peek() {
+							return
+						}
+						if player.DurationMs > 0 {
+							ms = min(ms, player.DurationMs)
+						}
+						v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
+					})
+				})
 			})
 			v.playerControls(id, position, openQueue)
 		})
@@ -372,7 +384,7 @@ func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string,
 	})
 }
 
-func lyricsView(lines []lyricLine, position func() int64, preferences func() playbackSettings, contentColor func() s.Color) {
+func lyricsView(lines []lyricLine, position func() int64, preferences func() playbackSettings, contentColor func() s.Color, seek func(int64)) {
 	if len(lines) == 0 {
 		ui.Text("暂无歌词").Style(s.TextColor(s.Palette.TextMuted))
 		return
@@ -382,43 +394,97 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 	for i := range rows {
 		rows[i] = i
 	}
-	list := ui.List(rows, func(i int) int { return i }, func(i int, _ ui.ListRow) {
-		line := lines[i]
-		ui.Column().Style(s.Width(s.Fill), s.Padding(14, 0)).Children(func() {
-			active := func() bool { return current.Get() == i }
-			lineStyle := s.Of(s.Width(s.Fill), s.FontSize(24), s.LineHeight(1.2), s.FontWeight(s.Semibold))
-			if len(line.Syllables) == 0 {
-				ui.Text(line.Text).Style(lineStyle, lyricMotion, s.TextColor(func() s.Color {
-					if active() {
-						return contentColor()
-					}
-					return contentColor().Alpha(.60)
-				}))
-			} else {
-				ui.Spans(func() []ui.Span {
-					tint := contentColor()
-					if !active() {
-						return []ui.Span{{Text: line.Text, Style: s.TextColor(tint.Alpha(.60))}}
-					}
-					return sungSpans(line, position(), tint)
-				}).Label(line.Text).Style(lineStyle)
-			}
-			ui.Dynamic(func() {
-				prefs := preferences()
-				if prefs.Romanization && line.Romanization != "" {
-					ui.Text(line.Romanization).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(s.Palette.TextMuted))
+	browsing := ui.NewSignal(false)
+	viewport := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+	viewport.Children(func() {
+		list := ui.List(rows, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+			line := lines[i]
+			showLine := func() {
+				active := func() bool { return current.Get() == i }
+				lineStyle := s.Of(s.Width(s.Fill), s.FontSize(24), s.LineHeight(1.2), s.FontWeight(s.Semibold))
+				if len(line.Syllables) == 0 {
+					ui.Text(line.Text).Style(lineStyle, lyricMotion, s.TextColor(func() s.Color {
+						if active() {
+							return contentColor()
+						}
+						return contentColor().Alpha(.60)
+					}))
+				} else {
+					ui.Spans(func() []ui.Span {
+						tint := contentColor()
+						if !active() {
+							return []ui.Span{{Text: line.Text, Style: s.TextColor(tint.Alpha(.60))}}
+						}
+						return sungSpans(line, position(), tint)
+					}).Label(line.Text).Style(lineStyle)
 				}
-				if prefs.Translation && line.Translation != "" {
-					ui.Text(line.Translation).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(s.Palette.TextMuted))
+				ui.Dynamic(func() {
+					prefs := preferences()
+					if prefs.Romanization && line.Romanization != "" {
+						ui.Text(line.Romanization).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(s.Palette.TextMuted))
+					}
+					if prefs.Translation && line.Translation != "" {
+						ui.Text(line.Translation).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(s.Palette.TextMuted))
+					}
+				})
+			}
+			if line.MS >= 0 && seek != nil {
+				ui.Button("").Label(line.Text).Style(flatControl(), s.Width(s.Fill), s.Padding(14, 0), s.Radius(8)).
+					OnClick(func() { seek(line.MS) }).Children(func() {
+					ui.Column().Style(s.Width(s.Fill)).Children(showLine)
+				})
+			} else {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(14, 0)).Children(showLine)
+			}
+		}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
+		if lines[0].MS >= 0 {
+			scroll := ui.NewScrollState()
+			list.TrackScroll(scroll)
+			attachLyricBrowsing(viewport, scroll, browsing)
+			ui.Effect(func() {
+				if !browsing.Get() {
+					list.ScrollTo(max(0, current.Get()), s.Center)
 				}
 			})
-		})
-	}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
-	ui.Effect(func() {
-		if i := current.Get(); i >= 0 {
-			list.ScrollTo(i, s.Center)
-		} else if lines[0].MS >= 0 {
-			list.ScrollTo(0, s.Center)
+		}
+	})
+}
+
+func attachLyricBrowsing(viewport ui.Element, scroll *ui.ScrollState, browsing *ui.Signal[bool]) {
+	view := ui.Current()
+	cancelResume := func() {}
+	touches := make(map[uint64]bool)
+	ui.OnCleanup(func() { cancelResume() })
+	scheduleResume := func() {
+		cancelResume()
+		if browsing.Peek() && len(touches) == 0 {
+			cancelResume = view.After(500*time.Millisecond, func() { browsing.Set(false) })
+		}
+	}
+	viewport.OnScroll(func(event ui.ScrollEvent) bool {
+		if event.DY != 0 {
+			browsing.Set(true)
+			scheduleResume()
+		}
+		return false
+	}).OnTouch(func(touch ui.Touch) {
+		switch touch.Phase {
+		case ui.TouchBegan:
+			touches[touch.ID] = true
+			cancelResume()
+		case ui.TouchMoved:
+			dx, dy := math.Abs(float64(touch.X-touch.StartX)), math.Abs(float64(touch.Y-touch.StartY))
+			if dy >= 6 && dy > dx {
+				browsing.Set(true)
+			}
+		case ui.TouchEnded, ui.TouchCanceled:
+			delete(touches, touch.ID)
+			scheduleResume()
+		}
+	})
+	ui.Watch(scroll.Y, func(offset, previous float32) {
+		if offset != previous {
+			scheduleResume()
 		}
 	})
 }
