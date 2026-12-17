@@ -89,7 +89,7 @@ func timedLyricLine(line lyricLine, size float32, align s.Alignment, style s.Att
 			return
 		}
 		_, rowHeight, draw := shapeLyricFill(line, s.Of(s.Font(key.font), style),
-			ui.TextShape{Width: key.width, Align: align}, motion)
+			ui.TextShape{Width: key.width, Align: align}, lyricFillOptions{motion: motion})
 		paint = draw
 		height.Set(rowHeight)
 		row.Repaint()
@@ -154,8 +154,13 @@ type lyricStaggeredGlyph struct {
 	draw          func(*ui.Painter, ui.Rect, s.Color, s.Color)
 }
 
-func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, motion bool) (width, height float32, paint lyricFillPainter) {
-	layout := ui.ShapeRichTextWith([]ui.Span{{Text: line.Text}}, style, shape)
+type lyricFillOptions struct {
+	motion, singleLine bool
+	unsung             s.Color
+	shadow             s.Attr
+}
+
+func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options lyricFillOptions) (width, height float32, paint lyricFillPainter) {
 	type wordRange struct {
 		word       *lyricWord
 		start, end int
@@ -166,19 +171,37 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, motion boo
 		glyphs     []lyricStaggeredGlyph
 	}
 	var words []wordRange
-	wordAt := make([]*wordRange, utf8.RuneCountInString(line.Text))
+	var display strings.Builder
+	var baseSpans []ui.Span
+	var baseStarts []int
+	hasShadow := options.shadow != (s.Attr{})
 	offset := 0
 	visitLyricFragments(line, func(text string, word *lyricWord) {
+		if options.singleLine {
+			// 先匹配原文，再按实际显示的文本记录字形位置。
+			text = marqueeLineBreaks.Replace(text)
+			display.WriteString(text)
+		}
 		end := offset + utf8.RuneCountInString(text)
+		if hasShadow {
+			baseSpans = append(baseSpans, ui.Span{Text: text})
+			baseStarts = append(baseStarts, offset)
+		}
 		if word != nil {
 			timed := wordRange{word: word, start: offset, end: end}
-			if motion {
+			if options.motion {
 				timed.glow = lyricGlowStrength(*word)
 			}
 			words = append(words, timed)
 		}
 		offset = end
 	})
+	text := line.Text
+	if options.singleLine {
+		text = display.String()
+	}
+	layout := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, style, shape)
+	wordAt := make([]*wordRange, offset)
 	for i := range words {
 		word := &words[i]
 		for runeIndex := word.start; runeIndex < word.end; runeIndex++ {
@@ -210,7 +233,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, motion boo
 		}
 	}
 	em := layout.Params.Style.FontSize()
-	if motion {
+	if options.motion {
 		for index, visual := range layout.Lines {
 			for first := 0; first < len(visual.Glyphs); {
 				glyph := visual.Glyphs[first]
@@ -261,6 +284,12 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, motion boo
 	paint = func(p *ui.Painter, bounds ui.Rect, tint s.Color, active bool, ms int64) {
 		bright := p.Theme().Resolve(tint)
 		dim := bright.Alpha(.60)
+		if options.unsung.IsSet() {
+			dim = bright
+			if len(words) > 0 {
+				dim = p.Theme().Resolve(options.unsung)
+			}
+		}
 		if !active {
 			p.Text(layout, bounds.X, bounds.Y, dim)
 			return
@@ -269,7 +298,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, motion boo
 		for i := range words {
 			words[i].progress = words[i].word.progress(ms)
 		}
-		p.TextColored(layout, bounds.X, bounds.Y, dim, func(runeIndex int) (s.Color, bool) {
+		colorAt := func(runeIndex int) (s.Color, bool) {
 			if runeIndex < 0 || runeIndex >= len(wordAt) {
 				return dim, false
 			}
@@ -280,17 +309,30 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, motion boo
 				if word.progress >= 1 {
 					return bright, true
 				}
-				if motion && word.progress > 0 && len(word.pieces) > 0 {
+				if options.motion && word.progress > 0 && len(word.pieces) > 0 {
 					return s.Transparent, true
 				}
 			}
 			return dim, false
-		})
-		if reduced {
+		}
+		if hasShadow {
+			for i := range baseSpans {
+				color, _ := colorAt(baseStarts[i])
+				baseSpans[i].Style = s.Of(s.TextColor(color), options.shadow)
+			}
+			p.TextSpans(layout, baseSpans, bounds.X, bounds.Y, dim)
+		} else {
+			p.TextColored(layout, bounds.X, bounds.Y, dim, colorAt)
+		}
+		if reduced || len(words) == 0 {
 			return
 		}
 		// 叠加到暗色字形后，亮部应与唱完的词具有相同的透明度。
-		overlay := bright.Alpha(.40 / (1 - float32(dim.A)/255))
+		overlay := bright
+		if bright.A > 0 && dim.A < 255 {
+			alpha := max(0, float32(bright.A)-float32(dim.A)) / (255 - float32(dim.A))
+			overlay = bright.Alpha(alpha * 255 / float32(bright.A))
+		}
 		for i := range words {
 			word := &words[i]
 			if word.progress <= 0 || word.progress >= 1 || len(word.pieces) == 0 {
@@ -347,7 +389,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, motion boo
 					})
 				}
 				draw := func() {
-					if motion {
+					if options.motion {
 						drawWord(dim)
 					}
 					for _, part := range word.pieces[first:last] {
@@ -359,7 +401,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, motion boo
 						}
 					}
 				}
-				if motion {
+				if options.motion {
 					center := ui.Point{X: bounds.X + (left+right)/2, Y: bounds.Y + piece.bounds.Y + piece.bounds.H/2}
 					p.Transform(lyricWordPose(word.progress, em, word.glow, center), draw)
 				} else {

@@ -165,11 +165,14 @@ func TestTimedRomanizationKeepsIndependentWordTimes(t *testing.T) {
 	if annotation.Text != "xing kong" || len(annotation.Syllables) != 2 || lyricAuthoredEnd(line) != 1900 {
 		t.Fatalf("注音或时间未保留：%+v", annotation)
 	}
-	tint := s.RGB(255, 255, 255)
-	spans := lyricSpans(annotation, 1450, tint, tint.Alpha(.60))
-	if len(spans) != 2 || spans[0].Text != "xing " || spans[1].Text != "kong" ||
-		!reflect.DeepEqual(spans[0].Style, s.TextColor(tint)) || !reflect.DeepEqual(spans[1].Style, s.TextColor(tint.Alpha(.60))) {
-		t.Fatalf("注音未按自身时间高亮：%+v", spans)
+	var progress []float32
+	visitLyricFragments(annotation, func(_ string, word *lyricWord) {
+		if word != nil {
+			progress = append(progress, word.progress(1450))
+		}
+	})
+	if !reflect.DeepEqual(progress, []float32{1, 0}) {
+		t.Fatalf("注音未按自身时间高亮：%v", progress)
 	}
 }
 
@@ -285,6 +288,17 @@ func TestLyricStaggerProgressStartsClustersInOrder(t *testing.T) {
 		if current >= before || lyricStaggerProgress(1, index, clusters) != 1 {
 			t.Fatalf("字形 %d 应错峰并在音节结束时归位", index)
 		}
+	}
+}
+
+func TestSingleLineLyricFillNormalizesTimedLineBreaks(t *testing.T) {
+	const text = "星\r\n空"
+	line := lyricLine{Text: text, Syllables: []lyricWord{{Text: text, StartTimeMS: 1000, EndTimeMS: 2000}}}
+	style := s.FontSize(22)
+	width, height, _ := shapeLyricFill(line, style, ui.TextShape{}, lyricFillOptions{singleLine: true})
+	want := ui.ShapeRichText([]ui.Span{{Text: "星 空"}}, style, 0)
+	if width != want.Width || height != want.Height {
+		t.Fatalf("悬浮歌词应排成单行：得到 %f × %f，预期 %f × %f", width, height, want.Width, want.Height)
 	}
 }
 

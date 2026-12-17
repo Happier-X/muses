@@ -192,16 +192,13 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10), s.Gap(2)).Children(func() {
 		ui.DynamicOn(line.Get, func(current desktopLyricLine) {
-			desktopLyricMarquee(current.primary, font, s.FontWeight(s.Semibold), func() []ui.Span {
-				if current.line != nil && len(current.line.Syllables) > 0 {
-					return lyricSpans(*current.line, position(), tint(), s.RGBA(255, 255, 255, .45))
-				}
-				return []ui.Span{{Text: current.primary, Style: s.TextColor(tint())}}
-			})
+			primary := lyricLine{Text: current.primary}
+			if current.line != nil {
+				primary = *current.line
+			}
+			desktopLyricMarquee(primary, font, s.FontWeight(s.Semibold), tint, position)
 			if current.secondary != "" {
-				desktopLyricMarquee(current.secondary, func() float32 { return font() * .64 }, s.Attr{}, func() []ui.Span {
-					return []ui.Span{{Text: current.secondary, Style: s.TextColor(tint())}}
-				})
+				desktopLyricMarquee(lyricLine{Text: current.secondary}, func() float32 { return font() * .64 }, s.Attr{}, tint, position)
 			}
 		})
 	})

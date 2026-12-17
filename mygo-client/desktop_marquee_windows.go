@@ -5,43 +5,58 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func desktopLyricMarquee(label string, font func() float32, weight s.Attr, spans func() []ui.Span) {
-	shadow := ui.TextShadow(0, .75, 3, s.RGBA(0, 0, 0, .55))
+func desktopLyricMarquee(line lyricLine, font func() float32, weight s.Attr, tint func() s.Color, position func() int64) {
+	ctx := ui.Current()
 	fontSize := ui.NewMemo(font)
-	paintSpans := ui.NewMemoFunc(func() []ui.Span {
-		runs := spans()
-		for i := range runs {
-			runs[i].Text = marqueeLineBreaks.Replace(runs[i].Text)
-			runs[i].Style = s.Of(runs[i].Style, shadow)
+	color := ui.NewMemo(tint)
+	now := ui.NewMemo(func() int64 {
+		if len(line.Syllables) > 0 {
+			return position()
 		}
-		return runs
+		return 0
+	})
+	type desktopLyricLayout struct {
+		width, height float32
+		paint         lyricFillPainter
+	}
+	options := lyricFillOptions{
+		singleLine: true,
+		unsung:     s.RGBA(255, 255, 255, .45),
+		shadow:     ui.TextShadow(0, .75, 3, s.RGBA(0, 0, 0, .55)),
+	}
+	layout := ui.NewMemoFunc(func() desktopLyricLayout {
+		look := s.Of(s.Font(ctx.Theme().Font), s.FontSize(fontSize.Get()), weight)
+		width, height, paint := shapeLyricFill(line, look, ui.TextShape{}, options)
+		return desktopLyricLayout{width, height, paint}
 	}, nil)
 
 	var motion marqueeMotion
-	row := ui.Box().Role(ui.RoleText).Label(label).
+	row := ui.Box().Role(ui.RoleText).Label(line.Text).
 		Style(s.Width(s.Fill), s.Height(func() float32 { return fontSize.Get() + 6 })).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			if r.Empty() {
 				return
 			}
-			runs := paintSpans.Peek()
-			look := s.Of(s.Font(p.Theme().Font), s.FontSize(fontSize.Peek()), weight)
-			layout := ui.ShapeRichText(runs, look, 0)
-			y := r.Y + (r.H-layout.Height)/2
-			offset, repeat := motion.offset(p, r.W, layout.Width)
-			x := r.X - offset
-			if layout.Width <= r.W {
-				x += (r.W - layout.Width) / 2
+			shaped := layout.Peek()
+			offset, repeat := motion.offset(p, r.W, shaped.width)
+			bounds := ui.Rect{X: r.X - offset, Y: r.Y + (r.H-shaped.height)/2, W: shaped.width, H: shaped.height}
+			if shaped.width <= r.W {
+				bounds.X += (r.W - shaped.width) / 2
 			}
 			p.Clip(r, 0, func() {
-				p.TextSpans(layout, runs, x, y, s.Palette.Text)
-				if repeat > 0 && x+repeat < r.X+r.W {
-					p.TextSpans(layout, runs, x+repeat, y, s.Palette.Text)
+				tint, ms := color.Peek(), now.Peek()
+				shaped.paint(p, bounds, tint, true, ms)
+				if repeat > 0 && bounds.X+repeat < r.X+r.W {
+					bounds.X += repeat
+					shaped.paint(p, bounds, tint, true, ms)
 				}
 			})
 		})
 	ui.Effect(func() {
-		paintSpans.Get()
+		layout.Get()
+		color.Get()
+		now.Get()
+		ctx.Preferences()
 		row.Repaint()
 	})
 }

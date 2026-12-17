@@ -620,8 +620,8 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 			font := s.Font(ctx.Theme().Font)
 			base := lyricLine{Text: text, Syllables: []lyricWord{*word}}
 			ruby := lyricLine{Text: annotation.String(), Syllables: word.Ruby}
-			baseWidth, baseHeight, paintBase := shapeLyricFill(base, s.Of(font, baseText), ui.TextShape{}, true)
-			rubyWidth, rubyHeight, paintRuby := shapeLyricFill(ruby, s.Of(font, rubyText), ui.TextShape{}, false)
+			baseWidth, baseHeight, paintBase := shapeLyricFill(base, s.Of(font, baseText), ui.TextShape{}, lyricFillOptions{motion: true})
+			rubyWidth, rubyHeight, paintRuby := shapeLyricFill(ruby, s.Of(font, rubyText), ui.TextShape{}, lyricFillOptions{})
 			// 主字保留在正常布局中，整组以主字的基线与旁边文字对齐。
 			ui.Column().Style(s.Width(max(baseWidth, rubyWidth)), s.Padding(rubyHeight, 0, 0)).Children(func() {
 				paintText(text, baseText, baseWidth, baseHeight, paintBase)
@@ -771,18 +771,6 @@ func attachLyricBrowsing(viewport ui.Element, scroll *ui.ScrollState, browsing *
 			scheduleResume()
 		}
 	})
-}
-
-func lyricSpans(line lyricLine, ms int64, sungText, unsungText s.Color) []ui.Span {
-	spans := make([]ui.Span, 0, len(line.Syllables))
-	visitLyricFragments(line, func(text string, word *lyricWord) {
-		color := unsungText
-		if word != nil {
-			color = color.Mix(sungText, word.progress(ms))
-		}
-		spans = append(spans, ui.Span{Text: text, Style: s.TextColor(color)})
-	})
-	return spans
 }
 
 func visitLyricFragments(line lyricLine, visit func(string, *lyricWord)) {
