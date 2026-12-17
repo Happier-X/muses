@@ -9,10 +9,10 @@ import (
 )
 
 func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
-	track := &song{ID: "track", Title: "测试曲目"}
+	track := song{ID: "track", Title: "测试曲目"}
 	v := &screen{
 		player:       ui.NewSignal(state{}),
-		queueSong:    ui.NewSignal(track),
+		songMenu:     ui.NewSignal(&songActions{track: track}),
 		busy:         ui.NewSignal(false),
 		commandError: ui.NewSignal(""),
 		queueAdded:   make(map[string]song),
@@ -32,14 +32,43 @@ func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
 	default:
 		t.Fatal("应发送加入播放队列的请求")
 	}
-	if v.queueSong.Peek() == nil {
+	if v.songMenu.Peek() == nil {
 		t.Fatal("收到播放队列确认前应保留菜单")
 	}
 	v.player.Set(state{Queue: []string{track.ID}})
 	v.busy.Set(false)
 	tt.Frame()
-	if v.queueSong.Peek() != nil {
+	if v.songMenu.Peek() != nil {
 		t.Fatal("确认入队后应收起菜单")
+	}
+}
+
+func TestRecommendationFeedbackBelongsToItsSongMenu(t *testing.T) {
+	track := song{ID: "recommended", Title: "推荐测试曲目"}
+	clicks := 0
+	v := &screen{
+		player:       ui.NewSignal(state{}),
+		songMenu:     ui.NewSignal(&songActions{track: track}),
+		busy:         ui.NewSignal(false),
+		commandError: ui.NewSignal(""),
+	}
+	tt := ui.NewTester(func() { v.songActionsSheet(ui.NewRouter("/recommendations")) }, 420, 600)
+	defer tt.Close()
+	tt.Advance(300 * time.Millisecond)
+	if tt.HasExactText("无感") {
+		t.Fatal("普通歌曲菜单不应显示推荐反馈")
+	}
+	v.songMenu.Set(&songActions{
+		track: track, feedbackBusy: func() bool { return false },
+		dismissRecommendation: func() { clicks++ },
+	})
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	if err := tt.Click("对这首推荐歌曲不感兴趣"); err != nil {
+		t.Fatal(err)
+	}
+	if clicks != 1 || v.songMenu.Peek() != nil {
+		t.Fatal("选择无感应只发送一次反馈并关闭菜单")
 	}
 }
 

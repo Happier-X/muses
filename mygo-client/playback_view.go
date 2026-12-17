@@ -31,8 +31,18 @@ func (v *screen) songRowWithActions(track song, subtitle string, playAction comm
 }
 
 func (v *screen) songMoreButton(track song) {
-	ui.Button("").Label("更多操作："+track.label()).Style(flatControl(), s.Width(42), s.Height(42)).
-		OnClick(func() { v.queueSong.Set(&track) }).Children(func() {
+	v.songActionButton(songActions{track: track})
+}
+
+type songActions struct {
+	track                 song
+	dismissRecommendation func()
+	feedbackBusy          func() bool
+}
+
+func (v *screen) songActionButton(actions songActions) {
+	ui.Button("").Label("更多操作："+actions.track.label()).Style(flatControl(), s.Width(42), s.Height(42)).
+		OnClick(func() { v.songMenu.Set(&actions) }).Children(func() {
 		ui.Icon(moreIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Text))
 	})
 }
@@ -42,15 +52,26 @@ func songActionStyle() s.Attr {
 }
 
 func (v *screen) songActionsSheet(router *ui.Router) {
-	ui.DynamicOn(v.queueSong.Get, func(track *song) {
-		if track == nil {
+	safe := ui.Current().SafeArea()
+	ui.Watch(router.Path, func(path, previous string) {
+		if previous != "" && path != previous {
+			v.songMenu.Set(nil)
+		}
+	})
+	ui.DynamicOn(v.songMenu.Get, func(actions *songActions) {
+		if actions == nil {
 			return
 		}
+		track := actions.track
 		open := ui.NewSignal(true)
 		queued := func() bool { return slices.Contains(v.player.Get().Queue, track.ID) }
-		closeSheet := func() { v.queueSong.Set(nil) }
+		closeSheet := func() {
+			if v.songMenu.Peek() == actions {
+				v.songMenu.Set(nil)
+			}
+		}
 		ui.Watch(open.Get, func(visible, _ bool) {
-			if !visible && v.queueSong.Peek() == track {
+			if !visible {
 				closeSheet()
 			}
 		})
@@ -58,7 +79,7 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 		requested := ui.NewSignal(false)
 		queueError := ui.NewSignal("")
 		ui.Watch(v.busy.Get, func(busy, _ bool) {
-			if busy || !requested.Peek() || v.queueSong.Peek() != track {
+			if busy || !requested.Peek() || v.songMenu.Peek() != actions {
 				return
 			}
 			requested.Set(false)
@@ -76,8 +97,10 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 		ui.DialogBase(open, func(backdrop, panel ui.Element) {
 			backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, 0.4)))
 			panel.Label("歌曲操作").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560),
-				s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12, 12, 16), s.Gap(8)).Children(func() {
-				songActionHeader(*track, closeSheet)
+				s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12, 12, 16), s.Gap(8),
+				s.PaddingBottom(func() float32 { return 16 + safe.Get().Bottom }),
+				songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
+				songActionHeader(track, closeSheet)
 				ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background), s.Radius(12)).Children(func() {
 					if strings.HasPrefix(track.ID, "online:") {
 						v.favoriteSongAction(track.ID, closeSheet)
@@ -97,9 +120,16 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 						v.commandError.Set("")
 						queueError.Set("")
 						requested.Set(true)
-						v.queueAdded[track.ID] = *track
+						v.queueAdded[track.ID] = track
 						v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
 					})
+					if actions.dismissRecommendation != nil {
+						ui.Button("无感").Label("对这首推荐歌曲不感兴趣").Style(songActionStyle()).
+							Disabled(actions.feedbackBusy).OnClick(func() {
+							closeSheet()
+							actions.dismissRecommendation()
+						})
+					}
 				})
 				ui.Dynamic(func() { chartMessage(queueError.Get()) })
 			})
@@ -200,7 +230,7 @@ func (v *screen) playerControls(id string, position func() int64, openQueue func
 			queueButton(30, openQueue)
 			mediaButton(func() string { return "更多歌曲操作" }, func() *ui.SVG { return moreIcon }, 30, 19, v.busy.Get, func() {
 				if track := v.currentTrack(); track.ID == id {
-					v.queueSong.Set(&track)
+					v.songMenu.Set(&songActions{track: track})
 				}
 			})
 		})
@@ -370,7 +400,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 	})
 }
 
-var queueSheetMotion = ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: playerMotion})
+var songSheetMotion = ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: playerMotion})
 
 func (v *screen) queueSheet(open *ui.Signal[bool]) {
 	safe := ui.Current().SafeArea()
@@ -379,7 +409,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 		panel.Label("播放队列").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.Height(s.Percent(75)),
 			s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12), s.Gap(8),
 			s.PaddingBottom(func() float32 { return 12 + safe.Get().Bottom }),
-			queueSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
+			songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
 			ids := ui.NewMemoFunc(func() []string { return v.player.Get().Queue }, slices.Equal)
 			currentIndex := ui.NewMemo(func() int { return v.player.Get().currentQueueIndex() })
 			confirmClear := ui.NewSignal[*[]string](nil)

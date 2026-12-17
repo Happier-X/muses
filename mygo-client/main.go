@@ -40,7 +40,7 @@ type screen struct {
 	settingsBusy                            *ui.Signal[bool]
 	settingsError                           *ui.Signal[string]
 	startupUpdate                           *ui.Signal[*appUpdateInfo]
-	queueSong                               *ui.Signal[*song]
+	songMenu                                *ui.Signal[*songActions]
 	favoritesRevision                       *ui.Signal[int]
 	sourceRemoval                           *ui.Signal[string]
 	queueAdded                              map[string]song
@@ -204,7 +204,7 @@ func view() <-chan struct{} {
 	v.settingsBusy = ui.NewSignal(false)
 	v.settingsError = ui.NewSignal("")
 	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
-	v.queueSong = ui.NewSignal[*song](nil)
+	v.songMenu = ui.NewSignal[*songActions](nil)
 	v.favoritesRevision = ui.NewSignal(0)
 	v.trackCommandPending = ui.NewSignal(false)
 	v.nativeOpening = ui.NewSignal(false)

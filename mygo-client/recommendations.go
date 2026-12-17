@@ -218,10 +218,12 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 						v.songRowWithSubtitle(track, subtitle, command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, "false")},
 							func() bool { return v.player.Get().SongID == track.ID })
 					})
-					ui.Button("不感兴趣").Style(flatControl()).Disabled(working.Get).OnClick(func() {
-						run("/explore/recommendations-dismiss", map[string]string{"songId": track.ID}, 12*time.Second, "正在保存反馈…")
+					v.songActionButton(songActions{
+						track: track, feedbackBusy: working.Get,
+						dismissRecommendation: func() {
+							run("/explore/recommendations-dismiss", map[string]string{"songId": track.ID}, 12*time.Second, "正在保存反馈…")
+						},
 					})
-					v.songMoreButton(track)
 				})
 			}, scroll, func(list *ui.ListElement[song, string]) {
 				list.PullToRefresh(refreshing, refresh)
