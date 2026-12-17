@@ -13,6 +13,8 @@ import (
 type lyricLine struct {
 	MS, DurationMS                  int64
 	Text, Translation, Romanization string
+	AgentID                         string
+	Flipped                         bool
 	Syllables                       []lyricWord
 	RomanizationSyllables           []lyricWord
 	Accompaniment                   []lyricLine
@@ -33,9 +35,13 @@ func sourceLyricInterludes(lines []lyricLine) []lyricInterlude {
 	var gaps []lyricInterlude
 	var start int64
 	for index, line := range lines {
-		end := line.MS - 250
+		next := line.MS
+		for _, voice := range line.Accompaniment {
+			next = min(next, voice.MS)
+		}
+		end := next - 250
 		if end-start >= 4000 {
-			gaps = append(gaps, lyricInterlude{start, end, line.MS, index})
+			gaps = append(gaps, lyricInterlude{start, end, next, index})
 		}
 		start = max(start, lyricAuthoredEnd(line))
 	}
@@ -190,7 +196,8 @@ func groupLines(lines []lyricLine) []lyricLine {
 		}
 		if n := len(out); n > 0 && out[n-1].MS == l.MS {
 			previous := &out[n-1]
-			if len(previous.Accompaniment) > 0 || len(l.Accompaniment) > 0 ||
+			differentAgents := previous.AgentID != "" && l.AgentID != "" && previous.AgentID != l.AgentID
+			if differentAgents || len(previous.Accompaniment) > 0 || len(l.Accompaniment) > 0 ||
 				len(previous.RomanizationSyllables) > 0 || len(l.RomanizationSyllables) > 0 {
 				out = append(out, l)
 				continue

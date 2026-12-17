@@ -119,6 +119,39 @@ func TestOverlappingLyricsKeepTimedAccompaniment(t *testing.T) {
 	}
 }
 
+func TestDuetAgentsAndEarlyAccompaniment(t *testing.T) {
+	var doc lyrics
+	if err := json.Unmarshal([]byte(`{"lines":[
+		{"timeMs":6000,"text":"主唱","agentId":"v1","accompaniment":[
+			{"timeMs":5400,"text":"先唱","agentId":"v2","flipped":true},
+			{"timeMs":6500,"text":"后唱","agentId":"v2","flipped":true}
+		]},
+		{"timeMs":6000,"text":"对唱","agentId":"v2","flipped":true}
+	]}`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	lines := groupLines(doc.Lines)
+	if len(lines) != 2 || lines[0].Flipped || !lines[1].Flipped || !lines[0].Accompaniment[0].Flipped {
+		t.Fatalf("同一时间的对唱声部或对齐方向丢失：%+v", lines)
+	}
+	gaps := sourceLyricInterludes(lines)
+	if len(gaps) != 1 || gaps[0].nextMS != 5400 {
+		t.Fatalf("前奏提示应在伴唱开始时退出：%+v", gaps)
+	}
+	tt := ui.NewTester(func() {
+		lyricsView(lines, func() int64 { return 6200 }, func() playbackSettings { return playbackSettings{} },
+			func() s.Color { return s.RGB(255, 255, 255) }, nil)
+	}, 320, 260)
+	defer tt.Close()
+	tt.Advance(400 * time.Millisecond)
+	before, beforeOK := tt.Find("先唱")
+	lead, leadOK := tt.Find("主唱")
+	after, afterOK := tt.Find("后唱")
+	if !beforeOK || !leadOK || !afterOK || before.Y >= lead.Y || lead.Y >= after.Y {
+		t.Fatalf("伴唱应按开始时间分列主唱前后：%+v %+v %+v", before, lead, after)
+	}
+}
+
 func TestTimedRomanizationKeepsIndependentWordTimes(t *testing.T) {
 	var line lyricLine
 	if err := json.Unmarshal([]byte(`{"timeMs":1000,"text":"星空","durationMs":500,

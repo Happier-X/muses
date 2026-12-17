@@ -466,25 +466,41 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 					ms := position()
 					return line.MS <= ms && ms < lineEnds[i]
 				})
-				lyricVoiceText(line, 24, position, preferences, contentColor, active.Get)
-				for _, voice := range line.Accompaniment {
+				showVoice := func(voice lyricLine) {
 					if strings.TrimSpace(voice.Text) == "" {
-						continue
+						return
 					}
 					end := lyricAuthoredEnd(voice)
 					if end <= voice.MS {
 						end = lineEnds[i]
 					}
 					voiceActive := ui.NewMemo(func() bool {
-						if !active.Get() {
+						if activeGap.Get() >= 0 {
 							return false
 						}
 						ms := position()
 						return voice.MS <= ms && ms < end
 					})
-					ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 14)).Children(func() {
-						lyricVoiceText(voice, 18, position, preferences, contentColor, voiceActive.Get)
+					padding := s.Padding(4, 0, 4, 14)
+					if voice.Flipped {
+						padding = s.Padding(4, 14, 4, 0)
+					}
+					ui.Column().Style(s.Width(s.Fill), padding).Children(func() {
+						lyricVoiceText(voice, 18, position, preferences, func() s.Color {
+							return contentColor().Alpha(.72)
+						}, voiceActive.Get)
 					})
+				}
+				for _, voice := range line.Accompaniment {
+					if voice.MS < line.MS {
+						showVoice(voice)
+					}
+				}
+				lyricVoiceText(line, 24, position, preferences, contentColor, active.Get)
+				for _, voice := range line.Accompaniment {
+					if voice.MS >= line.MS {
+						showVoice(voice)
+					}
 				}
 			}
 			if line.MS >= 0 && seek != nil {
@@ -516,7 +532,11 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 func lyricVoiceText(line lyricLine, size float32, position func() int64, preferences func() playbackSettings,
 	contentColor func() s.Color, active func() bool,
 ) {
-	lineStyle := s.Of(s.Width(s.Fill), s.FontSize(size), s.LineHeight(1.2), s.FontWeight(s.Semibold))
+	align := s.Start
+	if line.Flipped {
+		align = s.End
+	}
+	lineStyle := s.Of(s.Width(s.Fill), s.TextAlign(align), s.FontSize(size), s.LineHeight(1.2), s.FontWeight(s.Semibold))
 	if slices.ContainsFunc(line.Syllables, func(word lyricWord) bool { return len(word.Ruby) > 0 }) {
 		ui.DynamicOn(func() bool { return preferences().Romanization }, func(showRuby bool) {
 			if showRuby {
@@ -530,7 +550,7 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 	}
 	ui.Dynamic(func() {
 		prefs := preferences()
-		style := s.Of(s.Width(s.Fill), s.FontSize(max(13, size*.65)), s.LineHeight(1.2))
+		style := s.Of(s.Width(s.Fill), s.TextAlign(align), s.FontSize(max(13, size*.65)), s.LineHeight(1.2))
 		if prefs.Romanization {
 			if romanized := romanizedLine(line); strings.TrimSpace(romanized.Text) != "" {
 				if len(romanized.Syllables) > 0 {
