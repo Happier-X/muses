@@ -154,6 +154,16 @@ class LxScriptRepository(
         return snapshot
     }
 
+    /** 汇总已启用且成功加载的脚本声明的音质档位。 */
+    suspend fun availableQualities(): List<LxQuality> {
+        val keys = loadAll().asSequence()
+            .filter { it.loadError == null }
+            .flatMap { it.sources.values.asSequence() }
+            .flatMap { it.qualitys.asSequence() }
+            .toSet()
+        return LxQuality.ordered().filter { it.key in keys }
+    }
+
     /**
      * 校验脚本源码（导入前预检）：试加载并返回源声明。
      * 临时引擎用完即关，不影响已注册脚本。

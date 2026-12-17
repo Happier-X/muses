@@ -212,6 +212,7 @@ class RpcServer(
             webDav.scan(body.stringOrNull("id").orEmpty())
         }
         route("/sources/lx-list") { _, _ -> online.list() }
+        route("/sources/lx-qualities") { _, _ -> online.qualities() }
         route("/sources/lx-validate") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页校验脚本")
             online.validate(body.stringOrNull("script").orEmpty())

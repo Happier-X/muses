@@ -3,6 +3,7 @@ package com.muses.player.core.lxsdk.store
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.lxsdk.LxScriptRepository
+import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
 import java.io.ByteArrayOutputStream
@@ -57,6 +58,21 @@ class LxSourceManager(
                     put("version", script.meta.version)
                     put("enabled", script.enabled)
                     put("canUpdate", !script.sourceUrl.isNullOrBlank())
+                })
+            }
+        }
+    }
+
+    suspend fun qualities(): JsonObject {
+        val available = runtime.availableQualities()
+        val preferred = PlaybackPreferences(settings).preferredQuality()
+        return buildJsonObject {
+            put("quality", preferred)
+            putJsonArray("qualities") {
+                for (quality in available) add(buildJsonObject {
+                    put("key", quality.key)
+                    put("label", quality.label)
+                    put("highTier", quality.isHighTier)
                 })
             }
         }

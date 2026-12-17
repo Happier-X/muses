@@ -311,6 +311,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val result = withContext(Dispatchers.IO) {
                         when (method) {
                             "/sources/lx-list" -> onlineSources.list()
+                            "/sources/lx-qualities" -> onlineSources.qualities()
                             "/sources/lx-validate" -> onlineSources.validate(args.getString("script"))
                             "/sources/lx-validate-url" -> onlineSources.validateUrl(args.getString("url"), args.optString("id").takeIf { it.isNotEmpty() })
                             "/sources/lx-rename" -> onlineSources.rename(args.getString("id"), args.getString("name"))

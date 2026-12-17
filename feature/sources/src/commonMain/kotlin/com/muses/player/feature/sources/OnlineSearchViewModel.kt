@@ -179,12 +179,7 @@ class OnlineSearchViewModel(
     fun refreshAvailableQualities() {
         viewModelScope.launch {
             _availableQualities.value = runCatching {
-                scriptRepository.loadAll()
-                    .filter { it.loadError == null }
-                    .flatMap { script -> script.sources.values.flatMap { it.qualitys } }
-                    .mapNotNull(LxQuality::fromKey)
-                    .distinct()
-                    .sortedBy { it.rank }
+                scriptRepository.availableQualities()
             }.getOrDefault(emptyList())
         }
     }

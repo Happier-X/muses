@@ -25,6 +25,25 @@ type groupedSearchResults struct {
 	paging    map[string]bool
 }
 
+type searchQualityOption struct {
+	Key, Label string
+	HighTier   bool
+}
+
+type searchQualityOptions struct {
+	Quality   string
+	Qualities []searchQualityOption
+	err       string
+}
+
+type searchQualityControls struct {
+	options   searchQualityOptions
+	scroll    *ui.ScrollState
+	retry     func()
+	save      func(string)
+	saveError string
+}
+
 type onlineSearch struct {
 	Keyword  string
 	Revision int
@@ -69,6 +88,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 	status := ui.NewSignal("")
 	scroll := ui.NewScrollState()
 	filterScroll := ui.NewScrollState()
+	qualityScroll := ui.NewScrollState()
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Button("返回探索").Style(flatControl()).OnClick(router.Back)
 		ui.Text("搜索").Style(s.FontSize(18), s.FontWeight(s.Semibold))
@@ -81,6 +101,26 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 		routeContext, stopRoute := context.WithCancel(context.Background())
 		pagesContext, stopPages := context.WithCancel(routeContext)
 		ui.OnCleanup(stopRoute)
+		qualityOptions := ui.NewSignalFunc(searchQualityOptions{}, nil)
+		qualityRevision := ui.NewSignal(0)
+		savedQualityHere := ui.NewSignal(false)
+		type qualityRequest struct {
+			active   bool
+			revision int
+		}
+		qualityRequestKey := ui.NewMemo(func() qualityRequest {
+			return qualityRequest{!lyrics.Get() && searchedKeyword.Get() != "", qualityRevision.Get()}
+		})
+		availableQualities := ui.NewAsync(qualityRequestKey.Get, func(ctx context.Context, key qualityRequest) (searchQualityOptions, error) {
+			var options searchQualityOptions
+			if key.active {
+				request, cancel := context.WithTimeout(ctx, 25*time.Second)
+				defer cancel()
+				options.err = message(call(request, "/sources/lx-qualities", nil, &options))
+			}
+			return options, nil
+		})
+		ui.WatchFunc(availableQualities.Get, func(options, _ searchQualityOptions) { qualityOptions.Set(options) }, nil)
 		paging := ui.NewSignalFunc(map[string]bool{}, nil)
 		setPaging := func(id string, loading bool) {
 			next := maps.Clone(paging.Peek())
@@ -97,6 +137,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 			paging.Set(map[string]bool{})
 			scroll.ScrollTo(0, 0)
 			filterScroll.ScrollTo(0, 0)
+			qualityScroll.ScrollTo(0, 0)
 			page.Set(searchPage{})
 			groups.Set(nil)
 			platform.Set("")
@@ -261,7 +302,22 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 			library := libraryResults.Get()
 			localLoading := library.request != libraryRequest.Get()
 			online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(), paging: paging.Get()}
-			v.combinedSearchResults(router, selected, library, localLoading, online, scroll, filterScroll, platform, loadMore)
+			quality := searchQualityControls{
+				options: qualityOptions.Get(),
+				scroll:  qualityScroll,
+				retry: func() {
+					qualityOptions.Set(searchQualityOptions{})
+					qualityRevision.Set(qualityRevision.Get() + 1)
+				},
+				save: func(key string) {
+					savedQualityHere.Set(true)
+					v.savePlaybackSetting("quality", key)
+				},
+			}
+			if savedQualityHere.Get() {
+				quality.saveError = v.settingsError.Get()
+			}
+			v.combinedSearchResults(router, selected, library, localLoading, online, quality, scroll, filterScroll, platform, loadMore)
 		})
 	})
 }
@@ -308,7 +364,7 @@ func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, s
 }
 
 func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[collectionSelection],
-	library librarySearchResult, localLoading bool, online groupedSearchResults,
+	library librarySearchResult, localLoading bool, online groupedSearchResults, quality searchQualityControls,
 	scroll, filterScroll *ui.ScrollState, platform *ui.Signal[string], loadMore func(searchPlatform),
 ) {
 	type resultRow struct {
@@ -394,6 +450,45 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 				}
 			}).TrackScroll(filterScroll)
 		}})
+	}
+	if quality.options.err != "" {
+		addMessage("online-quality-error", "读取在线音质失败 · "+quality.options.err)
+		rows = append(rows, resultRow{"online-quality-retry", func() {
+			ui.Button("重试读取音质").Style(flatControl(), s.Height(36)).OnClick(quality.retry)
+		}})
+	}
+	if len(quality.options.Qualities) > 0 {
+		activeQuality := v.preferences.Get().Quality
+		if activeQuality == "" {
+			activeQuality = quality.options.Quality
+		}
+		rows = append(rows, resultRow{"online-qualities", func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
+				ui.Text("音质").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				for _, option := range quality.options.Qualities {
+					color, background := s.Palette.Text, s.Transparent
+					if option.Key == activeQuality {
+						color, background = s.Palette.Accent, s.Palette.Surface
+					}
+					ui.Button(option.Label).Style(flatControl(), s.Shrink(0), s.Height(36), s.Radius(18),
+						s.TextColor(color), s.Background(background)).
+						Disabled(v.settingsBusy.Get).OnClick(func() {
+						if option.Key != activeQuality {
+							quality.save(option.Key)
+						}
+					})
+				}
+			}).TrackScroll(quality.scroll)
+		}})
+		for _, option := range quality.options.Qualities {
+			if option.Key == activeQuality && option.HighTier {
+				addMessage("online-quality-hint", "高音质档取决于音源脚本能力，部分加密格式或编码可能无法播放。")
+				break
+			}
+		}
+	}
+	if quality.saveError != "" {
+		addMessage("online-quality-save-error", quality.saveError)
 	}
 	for _, group := range online.platforms {
 		if active != "" && active != group.ID {
