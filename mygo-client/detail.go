@@ -516,32 +516,43 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 	contentColor func() s.Color, active func() bool,
 ) {
 	lineStyle := s.Of(s.Width(s.Fill), s.FontSize(size), s.LineHeight(1.2), s.FontWeight(s.Semibold))
-	if len(line.Syllables) == 0 {
-		ui.Text(line.Text).Style(lineStyle, lyricMotion, s.TextColor(func() s.Color {
-			if active() {
-				return contentColor()
-			}
-			return contentColor().Alpha(.60)
-		}))
-	} else {
-		ui.Spans(func() []ui.Span {
-			tint := contentColor()
-			if !active() {
-				return []ui.Span{{Text: line.Text, Style: s.TextColor(tint.Alpha(.60))}}
-			}
-			return sungSpans(line, position(), tint)
-		}).Label(line.Text).Style(lineStyle)
-	}
+	lyricText(line, lineStyle, position, contentColor, active)
 	ui.Dynamic(func() {
 		prefs := preferences()
-		style := s.Of(s.Width(s.Fill), s.FontSize(size*.65), s.TextColor(s.Palette.TextMuted))
-		if prefs.Romanization && line.Romanization != "" {
-			ui.Text(line.Romanization).Style(style)
+		style := s.Of(s.Width(s.Fill), s.FontSize(max(13, size*.65)), s.LineHeight(1.2))
+		if prefs.Romanization {
+			if romanized := romanizedLine(line); strings.TrimSpace(romanized.Text) != "" {
+				if len(romanized.Syllables) > 0 {
+					lyricText(romanized, style, position, contentColor, active)
+				} else {
+					ui.Text(romanized.Text).Style(style, s.TextColor(s.Palette.TextMuted))
+				}
+			}
 		}
 		if prefs.Translation && line.Translation != "" {
-			ui.Text(line.Translation).Style(style)
+			ui.Text(line.Translation).Style(style, s.TextColor(s.Palette.TextMuted))
 		}
 	})
+}
+
+func lyricText(line lyricLine, style s.Attr, position func() int64, contentColor func() s.Color, active func() bool) {
+	if len(line.Syllables) == 0 {
+		ui.Text(line.Text).Style(style, lyricMotion, s.TextColor(func() s.Color {
+			tint := contentColor()
+			if active() {
+				return tint
+			}
+			return tint.Alpha(.60)
+		}))
+		return
+	}
+	ui.Spans(func() []ui.Span {
+		tint := contentColor()
+		if !active() {
+			return []ui.Span{{Text: line.Text, Style: s.TextColor(tint.Alpha(.60))}}
+		}
+		return sungSpans(line, position(), tint)
+	}).Label(line.Text).Style(style)
 }
 
 const lyricFocusFraction float32 = 0.35

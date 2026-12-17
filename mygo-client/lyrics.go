@@ -14,6 +14,7 @@ type lyricLine struct {
 	MS, DurationMS                  int64
 	Text, Translation, Romanization string
 	Syllables                       []lyricWord
+	RomanizationSyllables           []lyricWord
 	Accompaniment                   []lyricLine
 }
 
@@ -43,6 +44,9 @@ func sourceLyricInterludes(lines []lyricLine) []lyricInterlude {
 func lyricAuthoredEnd(line lyricLine) int64 {
 	end := line.MS + max(0, line.DurationMS)
 	for _, word := range line.Syllables {
+		end = max(end, word.EndTimeMS)
+	}
+	for _, word := range line.RomanizationSyllables {
 		end = max(end, word.EndTimeMS)
 	}
 	for _, voice := range line.Accompaniment {
@@ -182,7 +186,8 @@ func groupLines(lines []lyricLine) []lyricLine {
 		}
 		if n := len(out); n > 0 && out[n-1].MS == l.MS {
 			previous := &out[n-1]
-			if len(previous.Accompaniment) > 0 || len(l.Accompaniment) > 0 {
+			if len(previous.Accompaniment) > 0 || len(l.Accompaniment) > 0 ||
+				len(previous.RomanizationSyllables) > 0 || len(l.RomanizationSyllables) > 0 {
 				out = append(out, l)
 				continue
 			}
@@ -210,6 +215,18 @@ func joinLyricText(first, second string) string {
 		return second
 	}
 	return first + "\n" + second
+}
+
+func romanizedLine(line lyricLine) lyricLine {
+	text := line.Romanization
+	if strings.TrimSpace(text) == "" {
+		var builder strings.Builder
+		for _, word := range line.RomanizationSyllables {
+			builder.WriteString(word.Text)
+		}
+		text = builder.String()
+	}
+	return lyricLine{Text: text, Syllables: line.RomanizationSyllables}
 }
 
 func activeLine(lines []lyricLine, ms int64) int {

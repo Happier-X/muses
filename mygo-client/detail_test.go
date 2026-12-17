@@ -119,6 +119,27 @@ func TestOverlappingLyricsKeepTimedAccompaniment(t *testing.T) {
 	}
 }
 
+func TestTimedRomanizationKeepsIndependentWordTimes(t *testing.T) {
+	var line lyricLine
+	if err := json.Unmarshal([]byte(`{"timeMs":1000,"text":"星空","durationMs":500,
+		"romanizationSyllables":[
+			{"text":"xing ","startTimeMs":1100,"endTimeMs":1400},
+			{"text":"kong","startTimeMs":1500,"endTimeMs":1900}
+		]}`), &line); err != nil {
+		t.Fatal(err)
+	}
+	annotation := romanizedLine(line)
+	if annotation.Text != "xing kong" || len(annotation.Syllables) != 2 || lyricAuthoredEnd(line) != 1900 {
+		t.Fatalf("注音或时间未保留：%+v", annotation)
+	}
+	tint := s.RGB(255, 255, 255)
+	spans := sungSpans(annotation, 1450, tint)
+	if len(spans) != 2 || spans[0].Text != "xing " || spans[1].Text != "kong" ||
+		!reflect.DeepEqual(spans[0].Style, s.TextColor(tint)) || !reflect.DeepEqual(spans[1].Style, s.TextColor(tint.Alpha(.60))) {
+		t.Fatalf("注音未按自身时间高亮：%+v", spans)
+	}
+}
+
 func TestTimedLyricMarqueeProgress(t *testing.T) {
 	const duration = 4000
 	for _, sample := range []struct {

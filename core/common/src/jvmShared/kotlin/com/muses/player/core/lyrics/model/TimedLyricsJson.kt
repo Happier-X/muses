@@ -35,7 +35,8 @@ fun timedLyricsJson(lines: List<LyricLine>): JsonArray = buildJsonArray {
             put("text", line.text)
             put("translation", line.translation)
             put("romanization", line.romanization)
-            if (line.timingKind == LyricTimingKind.Precise) putTimedSyllables(line.syllables)
+            if (line.timingKind == LyricTimingKind.Precise) putTimedSyllables("syllables", line.syllables)
+            putTimedSyllables("romanizationSyllables", line.romanizationSyllables)
             if (line.accompaniment.isNotEmpty()) {
                 putJsonArray("accompaniment") {
                     line.accompaniment.forEach { voice ->
@@ -45,7 +46,7 @@ fun timedLyricsJson(lines: List<LyricLine>): JsonArray = buildJsonArray {
                             put("text", voice.text)
                             put("translation", voice.translation)
                             put("romanization", voice.romanization)
-                            if (voice.timingKind == LyricTimingKind.Precise) putTimedSyllables(voice.syllables)
+                            if (voice.timingKind == LyricTimingKind.Precise) putTimedSyllables("syllables", voice.syllables)
                         })
                     }
                 }
@@ -54,9 +55,9 @@ fun timedLyricsJson(lines: List<LyricLine>): JsonArray = buildJsonArray {
     }
 }
 
-private fun JsonObjectBuilder.putTimedSyllables(syllables: List<LyricSyllable>) {
+private fun JsonObjectBuilder.putTimedSyllables(key: String, syllables: List<LyricSyllable>) {
     if (syllables.isEmpty()) return
-    putJsonArray("syllables") {
+    putJsonArray(key) {
         syllables.forEach { word ->
             add(buildJsonObject {
                 put("text", word.text)
