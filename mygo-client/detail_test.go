@@ -253,6 +253,27 @@ func TestLyricGlowFollowsSustainedSyllables(t *testing.T) {
 	}
 }
 
+func TestLyricWordPoseLiftsAndScalesAroundItsCenter(t *testing.T) {
+	center := ui.Point{X: 80, Y: 40}
+	if lyricWordPose(0, 20, .5, center) != ui.Identity || lyricWordPose(1, 20, .5, center) != ui.Identity {
+		t.Fatal("字形应在音节起止时回到原位")
+	}
+	ordinary := lyricWordPose(.5, 20, 0, center)
+	if ordinary != (ui.Matrix{A: 1, D: 1, Y: -1}) {
+		t.Fatalf("普通音节应仅上浮：%+v", ordinary)
+	}
+	emphasized := lyricWordPose(.5, 20, .5, center)
+	if emphasized.A <= 1 || emphasized.D != emphasized.A ||
+		!closeLyricPosition(emphasized.A*center.X+emphasized.X, center.X) ||
+		!closeLyricPosition(emphasized.D*center.Y+emphasized.Y, center.Y-1) {
+		t.Fatalf("长音应围绕上浮后的中心缩放：%+v", emphasized)
+	}
+}
+
+func closeLyricPosition(a, b float32) bool {
+	return a-b < .001 && b-a < .001
+}
+
 func TestTimedLyricMarqueeProgress(t *testing.T) {
 	const duration = 4000
 	for _, sample := range []struct {

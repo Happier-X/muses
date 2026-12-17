@@ -632,7 +632,7 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 	}).Style(style)
 }
 
-func lyricText(line lyricLine, size float32, align s.Alignment, style s.Attr, glow bool, position func() int64,
+func lyricText(line lyricLine, size float32, align s.Alignment, style s.Attr, motion bool, position func() int64,
 	contentColor func() s.Color, active func() bool,
 ) {
 	if len(line.Syllables) == 0 {
@@ -645,7 +645,7 @@ func lyricText(line lyricLine, size float32, align s.Alignment, style s.Attr, gl
 		}))
 		return
 	}
-	timedLyricLine(line, size, align, style, glow, position, contentColor, active)
+	timedLyricLine(line, size, align, style, motion, position, contentColor, active)
 }
 
 const lyricFocusFraction float32 = 0.35
