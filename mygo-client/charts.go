@@ -45,7 +45,7 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 		items := func() []chart { return catalog.Get().items }
 		ui.DynamicOn(func() bool { return len(items()) > 0 }, func(hasCharts bool) {
 			if !hasCharts {
-				chartPlaceholder(refreshing, refresh, func() string {
+				refreshablePlaceholder(refreshing, refresh, func() string {
 					if catalog.Get().revision < 0 {
 						return "正在加载榜单…"
 					}
@@ -80,18 +80,17 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 	})
 }
 
-var chartBackIcon = playbackIcon("M20 11H7.8l4.6-4.6L11 5l-7 7 7 7 1.4-1.4L7.8 13H20z")
 var chartRefreshIcon = playbackIcon("M18.3 8A7 7 0 1 0 19 14h2a9 9 0 1 1-2-7.7V3h2v7h-7V8z")
 
 func chartTopBar(router *ui.Router, title, refreshLabel string, refreshing func() bool, refresh func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		mediaButton(func() string { return "返回" }, func() *ui.SVG { return chartBackIcon }, 40, 22, func() bool { return false }, router.Back)
+		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
 		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold), s.SingleLine(true))
 		mediaButton(func() string { return refreshLabel }, func() *ui.SVG { return chartRefreshIcon }, 40, 22, refreshing, refresh)
 	})
 }
 
-func chartPlaceholder(refreshing *ui.Signal[bool], refresh func(), message, failure func() string) {
+func refreshablePlaceholder(refreshing *ui.Signal[bool], refresh func(), message, failure func() string) {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY),
 		s.Align(s.Center), s.Justify(s.Center), s.Padding(16, 24)).
 		PullToRefresh(refreshing, refresh).Children(func() {
@@ -206,7 +205,7 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 		ui.Dynamic(func() {
 			data := page.Get()
 			if len(data.Songs) == 0 {
-				chartPlaceholder(refreshing, refresh, func() string {
+				refreshablePlaceholder(refreshing, refresh, func() string {
 					if !loaded.Get() {
 						return "正在加载…"
 					}

@@ -95,9 +95,9 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 	status := ui.NewSignal("")
 	filterScroll := ui.NewScrollState()
 	qualityScroll := ui.NewScrollState()
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-		ui.Text("搜索").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
+		ui.Text("搜索").Style(s.FontSize(20), s.FontWeight(s.Semibold))
 	})
 	ui.DynamicOn(func() bool { return router.Path() == "/search" }, func(visible bool) {
 		if !visible {
@@ -233,25 +233,20 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			}
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 16)).Children(func() {
-			ui.TextInput(query).Placeholder(func() string {
+			ui.SearchField(query).Placeholder(func() string {
 				if lyrics.Get() {
 					return "输入记得的一句歌词"
 				}
 				return "搜索曲库或在线"
-			}).OnSubmit(submit).Style(s.Grow(1), s.Width(0), s.Height(40),
-				s.Background(s.Palette.Surface), s.BorderWidth(0), s.Radius(20), s.FontSize(16))
-			ui.Button("搜索").Style(flatControl()).Disabled(func() bool { return strings.TrimSpace(query.Get()) == "" }).
-				OnClick(submit)
+			}).OnSubmit(submit).Label("搜索关键词").Style(s.Grow(1), s.Width(0), s.Height(44),
+				s.Background(s.Palette.Surface), s.BorderWidth(0), s.Radius(22), s.FontSize(16))
+			mediaButton(func() string { return "搜索" }, func() *ui.SVG { return dockSearchIcon }, 40, 22,
+				func() bool { return strings.TrimSpace(query.Get()) == "" }, submit)
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 16)).Children(func() {
 			for index, label := range []string{"综合", "歌词"} {
 				isLyrics := index == 1
-				ui.Button(label).Style(flatControl(), s.Height(40), s.TextColor(func() s.Color {
-					if lyrics.Get() == isLyrics {
-						return s.Palette.Accent
-					}
-					return s.Palette.Text
-				})).OnClick(func() {
+				searchPill(label, func() bool { return lyrics.Get() == isLyrics }, func() bool { return false }, func() {
 					if lyrics.Get() == isLyrics {
 						return
 					}
@@ -356,8 +351,23 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 				})
 			}()
 		}
-		ui.DynamicOn(func() bool { return searchedKeyword.Get() != "" }, func(hasSearch bool) {
-			if !hasSearch {
+		type searchView uint8
+		const (
+			searchPrompt searchView = iota
+			searchLyricsPlaceholder
+			searchResults
+		)
+		ui.DynamicOn(func() searchView {
+			if searchedKeyword.Get() == "" {
+				return searchPrompt
+			}
+			if lyrics.Get() && (loading.Get() || status.Get() != "" || len(page.Get().Songs) == 0) {
+				return searchLyricsPlaceholder
+			}
+			return searchResults
+		}, func(mode searchView) {
+			switch mode {
+			case searchPrompt:
 				ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),
 					s.Padding(0, 16)).Children(func() {
 					ui.Text(func() string {
@@ -368,11 +378,23 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 					}).Style(s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted))
 				})
 				return
+			case searchLyricsPlaceholder:
+				refreshablePlaceholder(refreshing, refresh, func() string {
+					switch {
+					case loading.Get():
+						return "正在搜索歌词…"
+					case page.Get().SongsWithLyrics == 0:
+						return "曲库中还没有可搜索的歌词"
+					default:
+						return "没有找到匹配的歌词"
+					}
+				}, status.Get)
+				return
 			}
 			rows := func() []searchResultRow {
 				errText := status.Get()
 				if lyrics.Get() {
-					return v.lyricSearchRows(page.Get(), loading.Get(), errText)
+					return v.lyricSearchRows(page.Get())
 				}
 				library := libraryResults.Get()
 				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(),
@@ -404,19 +426,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 	})
 }
 
-func (v *screen) lyricSearchRows(page searchPage, loading bool, errText string) []searchResultRow {
-	if loading || errText != "" || len(page.Songs) == 0 {
-		status := "没有找到匹配的歌词"
-		if page.SongsWithLyrics == 0 {
-			status = "曲库中还没有可搜索的歌词"
-		}
-		if loading {
-			status = "正在搜索歌词…"
-		} else if errText != "" {
-			status = errText
-		}
-		return []searchResultRow{{"lyric-status", func() { chartMessage(status) }}}
-	}
+func (v *screen) lyricSearchRows(page searchPage) []searchResultRow {
 	rows := []searchResultRow{{"lyric-count", func() {
 		ui.Text(fmt.Sprintf("歌词 · %d 首", len(page.Songs))).
 			Style(s.Width(s.Fill), s.Padding(8, 12, 4), s.FontSize(17), s.FontWeight(s.Semibold))
@@ -427,6 +437,21 @@ func (v *screen) lyricSearchRows(page searchPage, loading bool, errText string) 
 		}})
 	}
 	return rows
+}
+
+func searchPill(label string, selected, disabled func() bool, onClick func()) {
+	ui.Button(label).Checked(selected).Disabled(disabled).Style(flatControl(), s.Height(34), s.Shrink(0),
+		s.Padding(0, 14), s.Radius(17), s.FontSize(13), s.TextColor(func() s.Color {
+			if selected() {
+				return s.Palette.AccentText
+			}
+			return s.Palette.Text
+		}), s.Background(func() s.Color {
+			if selected() {
+				return s.Palette.Accent
+			}
+			return s.Palette.Surface
+		}), s.Hover(s.Opacity(.88)), s.Pressed(s.Opacity(.78))).OnClick(onClick)
 }
 
 func (v *screen) searchSongRow(page searchPage, track song, scope, platform string, liked bool) {
@@ -522,16 +547,14 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		addMessage("online-status", "暂无可用在线音源")
 	}
 	active := platform.Get()
+	if active != "" && !slices.ContainsFunc(online.platforms, func(group searchPlatform) bool { return group.ID == active }) {
+		active = ""
+	}
 	if len(online.platforms) > 1 {
 		rows = append(rows, searchResultRow{"online-filters", func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
 				chip := func(id, label string) {
-					color, background := s.Palette.Text, s.Transparent
-					if id == active {
-						color, background = s.Palette.Accent, s.Palette.Surface
-					}
-					ui.Button(label).Style(flatControl(), s.Shrink(0), s.Height(36), s.Radius(18),
-						s.TextColor(color), s.Background(background)).OnClick(func() { platform.Set(id) })
+					searchPill(label, func() bool { return id == active }, func() bool { return false }, func() { platform.Set(id) })
 				}
 				chip("", "全部")
 				for _, group := range online.platforms {
@@ -559,13 +582,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
 				ui.Text("音质").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				for _, option := range quality.options.Qualities {
-					color, background := s.Palette.Text, s.Transparent
-					if option.Key == activeQuality {
-						color, background = s.Palette.Accent, s.Palette.Surface
-					}
-					ui.Button(option.Label).Style(flatControl(), s.Shrink(0), s.Height(36), s.Radius(18),
-						s.TextColor(color), s.Background(background)).
-						Disabled(v.settingsBusy.Get).OnClick(func() {
+					searchPill(option.Label, func() bool { return option.Key == activeQuality }, v.settingsBusy.Get, func() {
 						if option.Key != activeQuality {
 							quality.save(option.Key)
 						}
