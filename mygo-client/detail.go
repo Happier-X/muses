@@ -390,14 +390,33 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 		return
 	}
 	current := ui.NewMemo(func() int { return activeLine(lines, position()) })
-	rows := make([]int, len(lines))
+	timed := lines[0].MS >= 0
+	first, count := 0, len(lines)
+	if timed {
+		first, count = -1, count+2
+	}
+	rows := make([]int, count)
 	for i := range rows {
-		rows[i] = i
+		rows[i] = first + i
 	}
 	browsing := ui.NewSignal(false)
 	viewport := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+	viewportSize := viewport.Size()
+	rowElements := make(map[int]ui.Element)
 	viewport.Children(func() {
-		list := ui.List(rows, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+		list := ui.List(rows, func(i int) int { return i }, func(i int, row ui.ListRow) {
+			if i == -1 || i == len(lines) {
+				fraction := lyricFocusFraction
+				if i == len(lines) {
+					fraction = 1 - lyricFocusFraction
+				}
+				ui.Box().Style(s.Width(s.Fill), s.Height(func() float32 {
+					return viewportSize.Get().Height * fraction
+				}))
+				return
+			}
+			rowElements[i] = row.Element()
+			ui.OnCleanup(func() { delete(rowElements, i) })
 			line := lines[i]
 			showLine := func() {
 				active := func() bool { return current.Get() == i }
@@ -437,16 +456,57 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 				ui.Column().Style(s.Width(s.Fill), s.Padding(14, 0)).Children(showLine)
 			}
 		}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
-		if lines[0].MS >= 0 {
+		if timed {
 			scroll := ui.NewScrollState()
 			list.TrackScroll(scroll)
 			attachLyricBrowsing(viewport, scroll, browsing)
-			ui.Effect(func() {
-				if !browsing.Get() {
-					list.ScrollTo(max(0, current.Get()), s.Center)
-				}
-			})
+			followLyricFocus(list, viewport, scroll, rowElements, current.Get, browsing.Get)
 		}
+	})
+}
+
+const lyricFocusFraction float32 = 0.35
+
+func followLyricFocus(list *ui.ListElement[int, int], viewport ui.Element, scroll *ui.ScrollState,
+	rowElements map[int]ui.Element, current func() int, browsing func() bool,
+) {
+	view := ui.Current()
+	size := viewport.Size()
+	var target, attempts int
+	var placed, estimateUsed bool
+	loop := ui.OnFrame(func(ui.Frame) bool {
+		frame := viewport.LayoutBounds()
+		var row ui.Rect
+		if element, ok := rowElements[target]; ok {
+			row = element.LayoutBounds()
+		}
+		if row.Empty() {
+			if !estimateUsed {
+				list.ScrollTo(target+1, s.Center)
+				estimateUsed = true
+			}
+			attempts++
+			return attempts < 3
+		}
+		delta := row.Y + row.H/2 - frame.Y - lyricFocusFraction*frame.H
+		destination := scroll.Y() + delta
+		if placed && !estimateUsed && !view.Preferences().ReduceMotion && math.Abs(float64(delta)) < float64(frame.H) {
+			scroll.ScrollTo(0, destination, playerMotion)
+		} else {
+			scroll.ScrollTo(0, destination)
+		}
+		placed = true
+		return false
+	})
+	loop.Stop()
+	ui.Effect(func() {
+		loop.Stop()
+		if browsing() || size.Get().Height <= 0 {
+			return
+		}
+		target = max(0, current())
+		attempts, estimateUsed = 0, false
+		loop.Start()
 	})
 }
 

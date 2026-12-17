@@ -174,12 +174,15 @@ func TestLyricsFollowProgress(t *testing.T) {
 			func() s.Color { return s.RGB(255, 255, 255) }, nil)
 	}, 300, 180)
 	defer tt.Close()
-	for _, i := range []int{0, 78, 3} {
+	for _, i := range []int{0, 78, 99, 3} {
 		p.Set(int64(i * 1000))
-		tt.Frame()
-		tt.Frame()
-		if _, ok := tt.Find(lines[i].Text); !ok {
+		tt.Advance(400 * time.Millisecond)
+		bounds, ok := tt.Find(lines[i].Text)
+		if !ok {
 			t.Fatalf("%d: %q", i, tt.Texts())
+		}
+		if delta := bounds.Y + bounds.H/2 - 180*lyricFocusFraction; delta < -6 || delta > 6 {
+			t.Errorf("第 %d 行偏离歌词焦点 %.1f 像素", i, delta)
 		}
 	}
 }
