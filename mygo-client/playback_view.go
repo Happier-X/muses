@@ -150,24 +150,67 @@ func scrapeSongAction(router *ui.Router, id string, onQueued func()) {
 	ui.Dynamic(func() { chartMessage(status.Get()) })
 }
 
-func (v *screen) playerControls(id string, position func() int64, openQueue func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+func (v *screen) playerControls(id string, position func() int64, openQueue func(), wide bool) {
+	viewport := ui.Current().Size()
+	controlSize, iconSize := float32(48), float32(28)
+	if wide {
+		controlSize, iconSize = 42, 26
+	}
+	gap := func() float32 {
+		size := viewport.Get()
+		switch {
+		case wide:
+			return min(44, max(20, size.Width*.05))
+		case size.Height <= 520:
+			return min(16, max(10, size.Width*.035))
+		case size.Height <= 720:
+			return min(20, max(12, size.Width*.04))
+		default:
+			return min(44, max(24, size.Width*.1))
+		}
+	}
+	playback := func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(gap)).Children(func() {
+			mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon }, controlSize, iconSize, v.busy.Get, func() { v.send(control("previous")) })
+			mediaButton(v.playPauseLabel, v.playPauseIcon, controlSize, iconSize, v.busy.Get, func() { v.send(control("toggle")) })
+			mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon }, controlSize, iconSize, v.busy.Get, func() { v.send(control("next")) })
+		})
+	}
+	modes := func() { ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(v.playbackModeButtons) }
+	actions := func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+			queueButton(30, openQueue)
+			mediaButton(func() string { return "更多歌曲操作" }, func() *ui.SVG { return moreIcon }, 30, 19, v.busy.Get, func() {
+				if track := v.currentTrack(); track.ID == id {
+					v.queueSong.Set(&track)
+				}
+			})
+		})
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 		v.seekBar(id, position)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(v.playbackModeButtons)
-			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon }, 42, 26, v.busy.Get, func() { v.send(control("previous")) })
-				mediaButton(v.playPauseLabel, v.playPauseIcon, 42, 26, v.busy.Get, func() { v.send(control("toggle")) })
-				mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon }, 42, 26, v.busy.Get, func() { v.send(control("next")) })
+		bar := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween))
+		if wide {
+			ui.Row().Style(bar).Children(func() {
+				modes()
+				playback()
+				actions()
 			})
-			ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
-				queueButton(30, openQueue)
-				mediaButton(func() string { return "更多歌曲操作" }, func() *ui.SVG { return moreIcon }, 30, 19, v.busy.Get, func() {
-					if track := v.currentTrack(); track.ID == id {
-						v.queueSong.Set(&track)
-					}
-				})
-			})
+			return
+		}
+		playback()
+		ui.Row().Style(bar, s.MaxWidth(func() float32 {
+			switch height := viewport.Get().Height; {
+			case height <= 520:
+				return 260
+			case height <= 720:
+				return 280
+			default:
+				return 320
+			}
+		})).Children(func() {
+			modes()
+			actions()
 		})
 	})
 }
@@ -240,29 +283,29 @@ func (v *screen) seekBar(id string, position func() int64) {
 			seek(value, v.player.Get().DurationMs)
 		}
 	})
-	ui.SliderBase(value, 0.0, 1.0).Label("播放进度").
+	ui.SliderBase(value, 0.0, 1.0).Label("播放进度").DragAxis(s.Horizontal).
 		Disabled(func() bool { return v.busy.Get() || v.player.Get().DurationMs <= 0 }).
 		Style(s.Width(s.Fill), s.Height(20), s.Justify(s.Center)).OnPointer(func(event ui.PointerEvent) {
-			if event.Button != 0 {
-				return
-			}
-			switch event.Kind {
-			case ui.PointerPress:
-				dragDuration = v.player.Get().DurationMs
-				dragging.Set(true)
-			case ui.PointerRelease:
-				if dragging.Get() {
-					seek(value.Get(), dragDuration)
-					dragging.Set(false)
-				}
-			case ui.PointerCancel:
-				syncPlayer()
+		if event.Button != 0 {
+			return
+		}
+		switch event.Kind {
+		case ui.PointerPress:
+			dragDuration = v.player.Get().DurationMs
+			dragging.Set(true)
+		case ui.PointerRelease:
+			if dragging.Get() {
+				seek(value.Get(), dragDuration)
 				dragging.Set(false)
 			}
-		}).Children(func() {
-			ui.ProgressBar(value.Get).Style(s.Width(s.Fill), s.Height(4), s.Radius(2),
-				s.Background(s.RGBA(255, 255, 255, 0.22)), s.TextColor(s.Palette.Text))
-		})
+		case ui.PointerCancel:
+			syncPlayer()
+			dragging.Set(false)
+		}
+	}).Children(func() {
+		ui.ProgressBar(value.Get).Style(s.Width(s.Fill), s.Height(4), s.Radius(2),
+			s.Background(s.RGBA(255, 255, 255, 0.22)), s.TextColor(s.Palette.Text))
+	})
 	ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.TextColor(s.Palette.TextMuted), s.FontSize(13)).Children(func() {
 		ui.Text(func() string {
 			if dragging.Get() {

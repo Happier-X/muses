@@ -1,6 +1,59 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestWidePlayerLayoutRequiresLandscapeAndMinimumWidth(t *testing.T) {
+	for _, sample := range []struct {
+		width, height float32
+		wide          bool
+	}{{768, 600, true}, {1024, 768, true}, {767, 500, false}, {800, 800, false}, {800, 1000, false}, {900, 0, false}} {
+		if got := widePlayerLayout(sample.width, sample.height); got != sample.wide {
+			t.Errorf("%g × %g 的宽屏布局状态为 %t，预期 %t", sample.width, sample.height, got, sample.wide)
+		}
+	}
+}
+
+func TestCoverSeekDragDoesNotSwitchToLyrics(t *testing.T) {
+	lyrics := ui.NewSignal(false)
+	v := &screen{
+		player:   ui.NewSignal(state{SongID: "track", DurationMs: 1000}),
+		busy:     ui.NewSignal(false),
+		requests: make(chan command, 1),
+	}
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			playerPager(lyrics, func() {
+				v.seekBar("track", func() int64 { return 0 })
+			}, func() { ui.Text("歌词页面") })
+		})
+	}, 360, 600)
+	defer tt.Close()
+	bar, ok := tt.Find("播放进度")
+	if !ok || bar.Empty() {
+		t.Fatal("封面页应显示播放进度条")
+	}
+	start := ui.Point{X: bar.X + bar.W*.8, Y: bar.Y + bar.H/2}
+	end := ui.Point{X: bar.X + bar.W*.15, Y: start.Y}
+	tt.FingerDown(start)
+	tt.FingerMove(end)
+	tt.FingerUp(end)
+	if lyrics.Peek() {
+		t.Fatal("横向拖动进度条时切到了歌词页")
+	}
+	select {
+	case request := <-v.requests:
+		if request.path != "/player/seek" {
+			t.Fatalf("拖动进度条发出了错误的操作：%s", request.path)
+		}
+	default:
+		t.Fatal("释放进度条后应提交播放位置")
+	}
+}
 
 func TestMiniPlayerSwipeDirection(t *testing.T) {
 	cases := []struct {

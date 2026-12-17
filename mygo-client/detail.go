@@ -62,6 +62,11 @@ func (v *screen) detail(router *ui.Router, artwork func(string) trackArtwork, op
 
 func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtwork, contentColor func() s.Color, openQueue func()) {
 	lyrics := ui.NewSignal(false)
+	window := ui.Current().Size()
+	wide := ui.NewMemo(func() bool {
+		size := window.Get()
+		return widePlayerLayout(size.Width, size.Height)
+	})
 	ui.DynamicOn(func() string {
 		if router.Path() != "/player" {
 			return ""
@@ -88,37 +93,52 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Button("返回曲库").Style(flatControl(), s.FontSize(14)).OnClick(router.Back)
-				ui.Button(func() string {
-					if lyrics.Get() {
-						return "封面"
+				ui.DynamicOn(wide.Get, func(sideBySide bool) {
+					if !sideBySide {
+						ui.Button(func() string {
+							if lyrics.Get() {
+								return "封面"
+							}
+							return "歌词"
+						}).Style(flatControl(), s.FontSize(14)).OnClick(func() { lyrics.Set(!lyrics.Get()) })
 					}
-					return "歌词"
-				}).Style(flatControl(), s.FontSize(14)).OnClick(func() { lyrics.Set(!lyrics.Get()) })
+				})
 			})
-			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-				ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Semibold), s.FontSize(20), s.LineHeight(float32(26.0/20)), s.LetterSpacing(0.2), s.SingleLine(true))
-				ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-				ui.Text(func() string { return v.currentTrack().Album }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-			})
-			playerPager(lyrics, func() {
-				stage := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center))
+			showHeading := func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Semibold), s.FontSize(20), s.LineHeight(float32(26.0/20)), s.LetterSpacing(0.2), s.SingleLine(true))
+					ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					ui.Text(func() string { return v.currentTrack().Album }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				})
+			}
+			showCover := func() {
+				stage := ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Align(s.Center), s.Justify(s.Center))
 				size := stage.Size()
 				side := func() float32 {
 					bounds := size.Get()
-					if bounds.Width == 0 || bounds.Height == 0 {
-						return 160
+					screen := window.Get()
+					limit := float32(420)
+					if screen.Height > 0 {
+						limit = min(limit, screen.Height/2)
+						if screen.Height <= 520 {
+							limit = min(limit, 150, screen.Width*.34)
+						}
 					}
-					return min(420, bounds.Width, bounds.Height)
+					if bounds.Width == 0 || bounds.Height == 0 {
+						return min(160, limit)
+					}
+					return min(limit, bounds.Width, bounds.Height)
 				}
 				stage.Children(func() {
 					artworkTile(cover, "无封面", 12, ui.Cover, s.Width(side), s.Height(side), s.Dynamic(func() s.Attr {
-						if lyrics.Get() {
+						if !wide.Get() && lyrics.Get() {
 							return s.Attr{}
 						}
 						return matchArtwork(id)
 					}))
 				})
-			}, func() {
+			}
+			showLyrics := func() {
 				loadPart(id, loadLyrics, func(lines []lyricLine) {
 					lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, func(ms int64) {
 						player := v.player.Peek()
@@ -131,10 +151,35 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 						v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
 					})
 				})
+			}
+			ui.DynamicOn(wide.Get, func(sideBySide bool) {
+				controls := func() { v.playerControls(id, position, openQueue, sideBySide) }
+				if sideBySide {
+					ui.Row().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Gap(24)).Children(func() {
+						panel := s.Of(s.Width(0), s.Grow(1), s.Height(s.Fill))
+						ui.Column().Style(panel, s.Gap(8)).Children(func() {
+							showHeading()
+							showCover()
+						})
+						ui.Column().Style(panel, s.Align(s.Center), s.Justify(s.Center)).Children(showLyrics)
+					})
+					controls()
+					return
+				}
+				showHeading()
+				playerPager(lyrics, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+						showCover()
+						controls()
+					})
+				}, showLyrics)
 			})
-			v.playerControls(id, position, openQueue)
 		})
 	})
+}
+
+func widePlayerLayout(width, height float32) bool {
+	return width >= 768 && height > 0 && height < width
 }
 
 // 用相邻播放状态之间的单调时间推进音节，暂停、换歌或失联时停止。

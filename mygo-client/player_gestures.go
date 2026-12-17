@@ -97,7 +97,12 @@ func playerPager(lyrics *ui.Signal[bool], showCover, showLyrics func()) {
 			},
 		}).Children(func() {
 			panel := s.Of(s.Width(s.Percent(50)), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center))
-			ui.Column().Style(panel).Children(showCover)
+			ui.Column().Style(panel).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
+					width := size.Get().Width
+					return lyrics.Get() && width > 0 && shown.Get().X <= 1-width
+				}).Children(showCover)
+			})
 			ui.Column().Style(panel).Children(func() {
 				ui.DynamicOn(func() bool { return lyrics.Get() || shown.Get().X < -1 }, func(visible bool) {
 					if visible {
