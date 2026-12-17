@@ -65,6 +65,17 @@ func lyricAuthoredEnd(line lyricLine) int64 {
 	return end
 }
 
+func lyricActivationMS(line lyricLine) int64 {
+	if len(line.Syllables) == 0 {
+		return line.MS
+	}
+	start := line.Syllables[0].StartTimeMS
+	for _, word := range line.Syllables[1:] {
+		start = min(start, word.StartTimeMS)
+	}
+	return start
+}
+
 func lyricLineEnds(lines []lyricLine) (ends, maxEnds []int64) {
 	ends = make([]int64, len(lines))
 	maxEnds = make([]int64, len(lines))

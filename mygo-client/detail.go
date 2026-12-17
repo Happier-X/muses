@@ -549,11 +549,16 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 			scroll := ui.NewScrollState()
 			list.TrackScroll(scroll)
 			attachLyricBrowsing(viewport, scroll, browsing)
-			followLyricFocus(list.ScrollTo, viewport, scroll, rowElements, func() int {
+			followLyricFocus(list.ScrollTo, viewport, scroll, rowElements, func() lyricFollowTarget {
 				if gap := activeGap.Get(); gap >= 0 {
-					return gapRows[gap]
+					return lyricFollowTarget{row: gapRows[gap], line: gaps[gap].nextLine, gentle: true}
 				}
-				return lineRows[focusLine.Get()]
+				line := focusLine.Get()
+				var interval int64
+				if line > 0 {
+					interval = lyricActivationMS(lines[line]) - lyricActivationMS(lines[line-1])
+				}
+				return lyricFollowTarget{row: lineRows[line], line: line, interval: interval}
 			}, browsing.Get)
 		}
 	})
@@ -743,45 +748,84 @@ func lyricInterludeRow(gap lyricInterlude, position func() int64, color func() s
 	})
 }
 
+type lyricFollowTarget struct {
+	row, line int
+	interval  int64
+	gentle    bool
+}
+
+func lyricFollowSpring(interval int64, gentle bool) ui.Animation {
+	stiffness, damping := 90.0, 15.0
+	if interval > 0 && !gentle {
+		gap := float64(min(800, max(100, interval))-100) / 700
+		stiffness = 170 + 50*math.Pow(1-gap, .2)
+		damping = 2 * math.Sqrt(stiffness)
+	}
+	return ui.Animation{Spring: ui.SpringOptions{Stiffness: stiffness, Damping: damping, Precision: .01}}
+}
+
 func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewport ui.Element, scroll *ui.ScrollState,
-	rowElements map[int]ui.Element, current func() int, browsing func() bool,
+	rowElements map[int]ui.Element, current func() lyricFollowTarget, browsing func() bool,
 ) {
 	view := ui.Current()
 	size := viewport.Size()
-	var target, attempts int
-	var placed, estimateUsed bool
+	var target, previous lyricFollowTarget
+	var attempts, corrections int
+	var placed, estimateUsed, returning, reduced, gentle bool
 	loop := ui.OnFrame(func(ui.Frame) bool {
+		if browsing() {
+			return false
+		}
 		frame := viewport.LayoutBounds()
 		var row ui.Rect
-		if element, ok := rowElements[target]; ok {
+		if element, ok := rowElements[target.row]; ok {
 			row = element.LayoutBounds()
 		}
 		if row.Empty() {
 			if !estimateUsed {
-				scrollToRow(target, s.Center)
+				scrollToRow(target.row, s.Center)
 				estimateUsed = true
 			}
 			attempts++
-			return attempts < 3
+			return attempts < 4
 		}
 		delta := row.Y + row.H/2 - frame.Y - lyricFocusFraction*frame.H
+		distance := math.Abs(float64(delta))
 		destination := scroll.Y() + delta
-		if placed && !estimateUsed && !view.Preferences().ReduceMotion && math.Abs(float64(delta)) < float64(frame.H) {
-			scroll.ScrollTo(0, destination, playerMotion)
+		animate := placed && !estimateUsed && !reduced && distance < float64(frame.H)
+		placed = true
+		previous = target
+		if distance < .5 {
+			if reduced && scroll.Scrolling() {
+				scroll.ScrollTo(0, destination)
+			}
+			return false
+		}
+		if animate && corrections == 0 {
+			scroll.ScrollTo(0, destination, lyricFollowSpring(target.interval, gentle))
 		} else {
 			scroll.ScrollTo(0, destination)
+			corrections++
+			// 未测量的行定位后可能因注音或换行而变高，使用实测高度再对一次焦点。
+			return corrections < 3
 		}
-		placed = true
 		return false
 	})
 	loop.Stop()
 	ui.Effect(func() {
 		loop.Stop()
-		if browsing() || size.Get().Height <= 0 {
+		if browsing() {
+			returning = true
 			return
 		}
-		target = max(0, current())
-		attempts, estimateUsed = 0, false
+		if size.Get().Height <= 0 {
+			return
+		}
+		target = current()
+		reduced = view.Preferences().ReduceMotion
+		gentle = target.gentle || returning || target.line < previous.line || target.line > previous.line+1
+		returning = false
+		attempts, corrections, estimateUsed = 0, 0, false
 		loop.Start()
 	})
 }
