@@ -274,6 +274,20 @@ func closeLyricPosition(a, b float32) bool {
 	return a-b < .001 && b-a < .001
 }
 
+func TestLyricStaggerProgressStartsClustersInOrder(t *testing.T) {
+	const clusters = 4
+	if first, last := lyricStaggerProgress(.2, 0, clusters), lyricStaggerProgress(.2, clusters-1, clusters); first <= 0 || last != 0 {
+		t.Fatalf("前面的字形应先起动：首字 %f，尾字 %f", first, last)
+	}
+	for index := 1; index < clusters; index++ {
+		before := lyricStaggerProgress(.5, index-1, clusters)
+		current := lyricStaggerProgress(.5, index, clusters)
+		if current >= before || lyricStaggerProgress(1, index, clusters) != 1 {
+			t.Fatalf("字形 %d 应错峰并在音节结束时归位", index)
+		}
+	}
+}
+
 func TestTimedLyricMarqueeProgress(t *testing.T) {
 	const duration = 4000
 	for _, sample := range []struct {
