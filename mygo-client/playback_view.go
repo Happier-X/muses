@@ -370,11 +370,16 @@ func (v *screen) seekBar(id string, position func() int64) {
 	})
 }
 
+var queueSheetMotion = ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: playerMotion})
+
 func (v *screen) queueSheet(open *ui.Signal[bool]) {
+	safe := ui.Current().SafeArea()
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, 0.4)))
 		panel.Label("播放队列").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.Height(s.Percent(75)),
-			s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12), s.Gap(8)).Children(func() {
+			s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12), s.Gap(8),
+			s.PaddingBottom(func() float32 { return 12 + safe.Get().Bottom }),
+			queueSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
 			ids := ui.NewMemoFunc(func() []string { return v.player.Get().Queue }, slices.Equal)
 			currentIndex := ui.NewMemo(func() int { return v.player.Get().currentQueueIndex() })
 			confirmClear := ui.NewSignal[*[]string](nil)
@@ -386,24 +391,28 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 				ui.Text(func() string { return fmt.Sprintf("%d / %d", currentIndex.Get()+1, len(ids.Get())) }).
 					Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 				ui.Button("清除").Label("清空播放队列").Style(flatControl()).Disabled(func() bool {
-					return v.busy.Get() || len(ids.Get()) == 0 || confirmClear.Get() != nil
+					return v.busy.Get() || len(ids.Get()) == 0
 				}).OnClick(func() {
 					snapshot := slices.Clone(ids.Get())
 					confirmClear.Set(&snapshot)
 				})
 			})
-			ui.DynamicOn(confirmClear.Get, func(snapshot *[]string) {
-				if snapshot == nil {
-					return
-				}
-				ui.Text("清空队列会停止当前播放。")
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-					ui.Button("取消").Style(flatControl()).OnClick(func() { confirmClear.Set(nil) })
-					ui.PrimaryButton("确认清空").Disabled(v.busy.Get).OnClick(func() {
-						v.send(command{path: "/player/queue-clear", body: map[string][]string{"expected": *snapshot}})
-						confirmClear.Set(nil)
+			ui.DialogFor(confirmClear, func(snapshot *[]string, prompt ui.Element) {
+				prompt.Label("清空播放队列").Style(s.Width(s.Fill), s.MaxWidth(380), s.Padding(24), s.Radius(24), s.Gap(12)).
+					Children(func() {
+						ui.Text("清空播放队列").Style(s.FontSize(20), s.FontWeight(s.Semibold))
+						ui.Text("清空队列会停止当前播放。").Style(s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+							actionSize := s.Of(s.Width(0), s.Grow(1), s.Height(44))
+							ui.Button("取消").Style(actionSize).OnClick(func() { confirmClear.Set(nil) }).AutoFocus()
+							ui.PrimaryButton("确定").Label("确定清空播放队列").Style(actionSize).Disabled(func() bool {
+								return v.busy.Get() || len(ids.Get()) == 0
+							}).OnClick(func() {
+								v.send(command{path: "/player/queue-clear", body: map[string][]string{"expected": *snapshot}})
+								confirmClear.Set(nil)
+							})
+						})
 					})
-				})
 			})
 			ui.Dynamic(func() {
 				message := v.commandError.Get()
