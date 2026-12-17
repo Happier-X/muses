@@ -620,8 +620,23 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 	return rows
 }
 
+type dockTab struct {
+	path, label string
+	icon        *ui.SVG
+}
+
+var dockTabs = []dockTab{
+	{"/explore", "探索", playbackIcon("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M16.5 7.5l-2.9 6.1-6.1 2.9 2.9-6.1z")},
+	{"/", "曲库", playbackIcon("M3 4h3v16H3z M8 4h3v16H8z M14 5l3-1 5 15-3 1z")},
+	{"/mine", "我的", playbackIcon("M12 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10z M3 21a9 9 0 0 1 18 0z")},
+}
+
+var dockSearchIcon = playbackIcon("M10 3a7 7 0 1 0 4.8 12.1l5 5 1.4-1.4-5-5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z")
+var dockSelectionMotion = ui.Animate(&ui.Transition{Pose: true,
+	Animation: ui.Animation{Spring: ui.SpringOptions{Stiffness: 520, Damping: 39}}})
+
 func bottomNavigation(router *ui.Router, libraryQuery func() string) {
-	ui.DynamicOn(func() string {
+	active := ui.NewMemo(func() string {
 		switch path := router.Path(); path {
 		case "/", "/albums", "/artists":
 			return "/"
@@ -630,33 +645,61 @@ func bottomNavigation(router *ui.Router, libraryQuery func() string) {
 		default:
 			return ""
 		}
-	}, func(active string) {
-		if active == "" {
+	})
+	ui.DynamicOn(func() bool { return active.Get() != "" }, func(visible bool) {
+		if !visible {
 			return
 		}
-		tabs := []struct{ path, label string }{{"/explore", "探索"}, {"/", "曲库"}, {"/mine", "我的"}}
-		ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Padding(0, 12), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Row().Style(s.Width(0), s.Grow(1), s.Height(48), s.Align(s.Center)).Children(func() {
-				for _, tab := range tabs {
-					color := s.Palette.TextMuted
-					if tab.path == active {
-						color = s.Palette.Accent
-					}
-					ui.Button(tab.label).Style(flatControl(), s.Width(0), s.Grow(1), s.Height(44), s.TextColor(color)).
-						OnClick(func() {
-							if tab.path != active {
-								router.Replace(tab.path)
-							}
-						})
-				}
-			})
-			color := s.Palette.TextMuted
-			if active == "/search" {
-				color = s.Palette.Accent
+		view := ui.Current()
+		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 18), s.Align(s.Center), s.Gap(8)).Children(func() {
+			dock := ui.Box().Style(s.Width(0), s.Grow(1), s.Height(56), s.Padding(4),
+				s.Radius(28), s.Background(s.Palette.Surface), dockShadow)
+			selected := func() int {
+				path := active.Get()
+				return slices.IndexFunc(dockTabs, func(tab dockTab) bool { return tab.path == path })
 			}
-			ui.Button("搜索").Style(flatControl(), s.Width(64), s.Height(40), s.Radius(20),
-				s.Background(s.Palette.Surface), s.TextColor(color)).OnClick(func() {
-				if active == "/search" {
+			dock.Children(func() {
+				tabs := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(2), s.Align(s.Center))
+				width := tabs.Size()
+				itemWidth := func() float32 { return max(0, width.Get().Width-4) / 3 }
+				tabs.Children(func() {
+					ui.Box().Hidden(func() bool { return selected() < 0 }).
+						Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(itemWidth), s.Height(48), s.Radius(24),
+							s.X(func() float32 { return float32(max(0, selected())) * (itemWidth() + 2) }), dockSelectionMotion,
+							s.Background(func() s.Color { return view.Theme().Resolve(s.Palette.Accent).Alpha(.15) }))
+					for _, tab := range dockTabs {
+						onTab := func() bool { return tab.path == active.Get() }
+						color := func() s.Color {
+							if onTab() {
+								return s.Palette.Accent
+							}
+							return s.Palette.Text
+						}
+						ui.Button("").Label(tab.label).Checked(onTab).
+							Style(flatControl(), s.Width(0), s.Grow(1), s.Height(48), s.Padding(0), s.Radius(24),
+								s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(1)).
+							OnClick(func() {
+								if !onTab() {
+									router.Replace(tab.path)
+								}
+							}).Children(func() {
+							ui.Icon(tab.icon).Style(s.FontSize(24), s.TextColor(color))
+							ui.Text(tab.label).Style(s.FontSize(11), s.TextColor(color), s.SingleLine(true))
+						})
+					}
+				})
+			})
+			searching := func() bool { return active.Get() == "/search" }
+			ui.Button("").Label("搜索").Checked(searching).
+				Style(flatControl(), s.Size(56), s.Shrink(0), s.Padding(0), s.Radius(28), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(func() s.Color {
+						if searching() {
+							theme := view.Theme()
+							return theme.Accent.Alpha(.15).Over(theme.Surface)
+						}
+						return s.Palette.Surface
+					}), dockShadow).OnClick(func() {
+				if searching() {
 					return
 				}
 				target := "/search"
@@ -666,6 +709,13 @@ func bottomNavigation(router *ui.Router, libraryQuery func() string) {
 					}
 				}
 				router.Push(target)
+			}).Children(func() {
+				ui.Icon(dockSearchIcon).Style(s.FontSize(24), s.TextColor(func() s.Color {
+					if searching() {
+						return s.Palette.Accent
+					}
+					return s.Palette.Text
+				}))
 			})
 		})
 	})
