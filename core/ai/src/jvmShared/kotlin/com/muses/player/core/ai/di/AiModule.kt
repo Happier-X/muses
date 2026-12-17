@@ -24,5 +24,5 @@ fun aiModule() = module {
     // 匹配器复用搜索聚合服务（含并发限流）
     single { AiSuggestionMatcher(get()) }
     single { AiRecommendService(get(), get()) }
-    single { OnlineRecommendationSession(get(), get(), get(), get(), get(), get()) }
+    single { OnlineRecommendationSession(get(), get(), get(), get(), get(), get(), get()) }
 }

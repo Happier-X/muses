@@ -53,11 +53,9 @@ func (v *screen) savePlaybackSetting(key string, value any) {
 }
 
 func (v *screen) settingsScreen(router *ui.Router) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-		ui.Text("设置").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-		ui.Button("下载设置").Style(flatControl()).OnClick(func() { router.Push("/download-settings") })
-		ui.Button("WebDAV 同步").Style(flatControl()).OnClick(func() { router.Push("/webdav-sync") })
+	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
+		ui.Text("设置").Style(s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold))
 	})
 	ui.DynamicOn(func() bool { return router.Path() == "/settings" }, func(visible bool) {
 		if !visible {
@@ -90,25 +88,20 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 		return initial.Quality
 	}
 	switchRow := func(title, key string, read func(playbackSettings) bool) {
-		enabled := func() bool { return read(v.preferences.Get()) }
-		ui.Row().Style(s.Width(s.Fill), s.Height(46), s.Align(s.Center), s.Padding(0, 12)).Children(func() {
-			ui.Text(title).Style(s.Grow(1))
-			ui.Button(func() string {
-				if enabled() {
-					return "开启"
-				}
-				return "关闭"
-			}).Label(func() string {
-				if enabled() {
-					return title + "，点击关闭"
-				}
-				return title + "，点击开启"
-			}).Style(flatControl()).Disabled(saving.Get).OnClick(func() { save(key, !enabled()) })
+		on := ui.NewSignal(read(v.preferences.Peek()))
+		type savedToggle struct{ enabled, saving bool }
+		ui.Watch(func() savedToggle { return savedToggle{read(v.preferences.Get()), saving.Get()} }, func(value, _ savedToggle) {
+			if !value.saving {
+				on.Set(value.enabled)
+			}
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
+			ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
+			ui.Switch(on, "").Label(title).Disabled(saving.Get).OnChange(func() { save(key, on.Peek()) })
 		})
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Padding(0, 16, 16, 16), s.Gap(8)).Children(func() {
-		ui.Text("播放").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.PaddingBottom(16)).Children(func() {
+		settingsGroup("播放", func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(46), s.Align(s.Center), s.Padding(0, 12)).Children(func() {
 				ui.Text("在线播放音质").Style(s.Grow(1))
 				ui.Button(qualityLabel).Label("选择在线播放音质").Style(flatControl()).Disabled(saving.Get).
@@ -117,9 +110,6 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 			if initial.Android {
 				switchRow("音频焦点", "audioFocus", func(p playbackSettings) bool { return p.AudioFocus })
 			}
-		})
-		ui.Text("歌词").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
 			switchRow("播放控件歌词", "miniLyrics", func(p playbackSettings) bool { return p.MiniLyrics })
 			if initial.Android {
 				switchRow("通知栏歌词", "notificationLyrics", func(p playbackSettings) bool { return p.NotificationLyrics })
@@ -132,14 +122,10 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 			})
 			switchRow("显示歌词翻译", "translation", func(p playbackSettings) bool { return p.Translation })
 			switchRow("显示歌词音译", "romanization", func(p playbackSettings) bool { return p.Romanization })
-		})
-		ui.Text("外观").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
 			switchRow("封面强调色", "coverContentColor", func(p playbackSettings) bool { return p.CoverContentColor })
 		})
 		ui.Dynamic(func() { chartMessage(v.settingsError.Get()) })
-		ui.Text("音源").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+		settingsGroup("音源", func() {
 			busy := ui.NewSignal(false)
 			loadLxSources(func(data lxListing) {
 				builtinLxSetting(data.BuiltinsEnabled, busy)
@@ -147,8 +133,13 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 			ui.Button("管理在线音源").Style(flatControl(), s.Width(s.Fill), s.Height(46)).Disabled(busy.Get).
 				OnClick(func() { router.Push("/online-sources") })
 		})
-		appUpdateSettings()
-		feedbackSettings()
+		settingsGroup("下载", func() { mineLink(router, "下载设置", "/download-settings") })
+		settingsGroup("数据同步", func() { mineLink(router, "WebDAV 同步", "/webdav-sync") })
+		settingsGroup("AI 推荐", func() { mineLink(router, "推荐设置", "/recommendation-settings") })
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12, 0), s.Gap(8)).Children(func() {
+			appUpdateSettings()
+			feedbackSettings()
+		})
 	})
 	ui.DialogFor(qualityDialog, func(_ *struct{}, panel ui.Element) {
 		panel.Label("在线播放音质").Children(func() {

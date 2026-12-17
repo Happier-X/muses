@@ -1,24 +1,48 @@
-param([string]$Ndk = "$env:LOCALAPPDATA\Android\Sdk\ndk\29.0.13846066")
+param(
+    [string]$Ndk,
+    [ValidateSet('arm64', 'arm', 'amd64')]
+    [string[]]$Architectures = @('arm64')
+)
 $ErrorActionPreference = 'Stop'
+if (!$Ndk) {
+    $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT }
+    elseif ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
+    else { throw '请指定 -Ndk 或设置 ANDROID_HOME' }
+    $Ndk = Join-Path $sdk 'ndk/29.0.13846066'
+}
+$ndkHost = if ($IsWindows) { 'windows-x86_64' } elseif ($IsLinux) { 'linux-x86_64' }
+else { throw '本脚本支持 Windows 和 Linux' }
+$clangName = if ($IsWindows) { 'clang.exe' } else { 'clang' }
+$clang = Join-Path $Ndk "toolchains/llvm/prebuilt/$ndkHost/bin/$clangName"
+if (!(Test-Path -LiteralPath $clang -PathType Leaf)) { throw "找不到 NDK 编译器：$clang" }
+$targets = @{
+    arm64 = @{ ABI = 'arm64-v8a'; Triple = 'aarch64-linux-android' }
+    arm = @{ ABI = 'armeabi-v7a'; Triple = 'armv7a-linux-androideabi' }
+    amd64 = @{ ABI = 'x86_64'; Triple = 'x86_64-linux-android' }
+}
 Push-Location $PSScriptRoot
 try {
     $module = go list -m -f '{{.Dir}}' github.com/egoist/mygo
-    if (!$module) { throw '请先运行 go mod download' }
+    if ($LASTEXITCODE -ne 0 -or !$module) { throw '请先运行 go mod download' }
     $source = Join-Path $module 'internal/mobile/android/mygo/src/main/java/dev/mygo'
     $out = Join-Path $PSScriptRoot '../app/build/mygo'
-    $lib = Join-Path $out 'jniLibs/arm64-v8a'
     $hostDir = Join-Path $out 'host'
-    New-Item -ItemType Directory -Force -Path $lib,$hostDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $hostDir | Out-Null
     # 官方构建工具也会用应用自己的插件注册函数替换占位文件。
     Get-ChildItem $source -Filter '*.kt' | Where-Object Name -ne 'PluginRegistry.kt' | Copy-Item -Destination $hostDir -Force
     if (!(Test-Path "$hostDir/MyGoActivity.kt")) { throw '找不到 MyGo 安卓宿主源码' }
     $env:GOOS = 'android'
-    $env:GOARCH = 'arm64'
     $env:CGO_ENABLED = '1'
-    $env:CC = '"' + (Join-Path $Ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe') + '" --target=aarch64-linux-android29'
     $env:CGO_LDFLAGS = '-Wl,-z,max-page-size=16384'
-    go build -buildmode=c-shared -ldflags '-s -w' -o "$lib/libmygoapp.so" .
-    if ($LASTEXITCODE) { throw 'Android 原生库编译失败' }
+    foreach ($arch in $Architectures) {
+        $target = $targets[$arch]
+        $lib = Join-Path $out "jniLibs/$($target.ABI)"
+        New-Item -ItemType Directory -Force -Path $lib | Out-Null
+        $env:GOARCH = $arch
+        $env:CC = '"' + $clang + '" --target=' + $target.Triple + '29'
+        go build -buildmode=c-shared -ldflags '-s -w' -o "$lib/libmygoapp.so" .
+        if ($LASTEXITCODE -ne 0) { throw "Android $($target.ABI) 原生库编译失败" }
+    }
 } finally {
     Pop-Location
 }

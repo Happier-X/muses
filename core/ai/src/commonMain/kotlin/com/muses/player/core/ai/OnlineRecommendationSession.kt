@@ -28,6 +28,7 @@ class OnlineRecommendationSession(
     private val service: AiRecommendService,
     private val results: OnlineSearchSession,
     private val downloads: DownloadQueueStore,
+    private val chat: AiChatClient,
 ) {
     private val poolLock = Mutex()
     private val refillLock = Mutex()
@@ -77,6 +78,23 @@ class OnlineRecommendationSession(
             put("baseUrl", baseUrl)
             put("model", model)
             put("hasKey", hasKey)
+        }
+    }
+
+    suspend fun models(baseUrl: String, apiKey: String): JsonObject {
+        val url = validateAiBaseUrl(baseUrl)
+        val key = apiKey.trim().ifEmpty {
+            configLock.withLock {
+                require(url == normalizeAiBaseUrl(settings.aiBaseUrl.first())) {
+                    "服务地址已变更，请输入对应的 API 密钥"
+                }
+                credentials.getPassword(AI_API_KEY_SOURCE_ID).orEmpty()
+            }
+        }
+        require(key.isNotBlank()) { "请输入 API 密钥" }
+        val models = chat.listModels(url, key)
+        return buildJsonObject {
+            putJsonArray("models") { models.forEach { add(it) } }
         }
     }
 

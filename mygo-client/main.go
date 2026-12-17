@@ -268,7 +268,7 @@ func (v *screen) libraryShell() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
 		startupUpdateDialog(v.startupUpdate)
-		router := ui.NewRouter("/")
+		router := ui.NewRouter("/explore")
 		router.Animation = &playerMotion
 		router.Transition = ui.PageMatch
 		artwork := v.playingArtwork()

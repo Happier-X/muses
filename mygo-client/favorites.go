@@ -16,7 +16,7 @@ func mineScreen(router *ui.Router, scroll *ui.ScrollState) {
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY),
 			s.Padding(8, 0, 16)).TrackScroll(scroll).Children(func() {
-			mineGroup("曲库工具", func() {
+			settingsGroup("曲库工具", func() {
 				mineLink(router, "音源", "/sources")
 				mineLink(router, "刮削", "/scrape")
 				mineLink(router, "下载", "/downloads")
@@ -24,14 +24,14 @@ func mineScreen(router *ui.Router, scroll *ui.ScrollState) {
 				mineLink(router, "历史记录", "/history")
 				mineLink(router, "我喜欢", "/favorites")
 			})
-			mineGroup("应用", func() {
+			settingsGroup("应用", func() {
 				mineLink(router, "设置", "/settings")
 			})
 		})
 	})
 }
 
-func mineGroup(title string, rows func()) {
+func settingsGroup(title string, rows func()) {
 	ui.Text(title).Style(s.Width(s.Fill), s.Padding(8, 28), s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 	ui.Box().Style(s.Width(s.Fill), s.Padding(0, 12)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(16), s.Overflow(s.Clip)).Children(rows)

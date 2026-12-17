@@ -3,6 +3,7 @@
     <application android:name="dev.mygo.MusesMyGoApplication" tools:replace="android:name">
         <activity android:name="dev.mygo.MusesLauncher"
             android:exported="true" android:label="Muses MyGo"
+            android:enabled="${myGoDebugLauncher}"
             android:taskAffinity="${applicationId}.mygo">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

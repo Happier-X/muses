@@ -5,17 +5,28 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val myGoDebug = providers.gradleProperty("musesMyGo").orNull == "true"
+val myGoRelease = providers.gradleProperty("musesMyGoRelease").orNull == "true"
+
 android {
     namespace = "com.muses.player"
-    if (providers.gradleProperty("musesMyGo").orNull == "true") {
+    val myGoBuildTypes = listOfNotNull("debug".takeIf { myGoDebug }, "release".takeIf { myGoRelease })
+    if (myGoBuildTypes.isNotEmpty()) {
         val generated = layout.buildDirectory.dir("mygo").get().asFile
         val bridge = rootProject.file("mygo-client/android")
         check(generated.resolve("jniLibs/arm64-v8a/libmygoapp.so").isFile &&
             generated.resolve("host/MyGoActivity.kt").isFile) { "请先运行 mygo-client/android.ps1" }
-        sourceSets.getByName("debug") {
-            kotlin.srcDirs(bridge.resolve("src"), generated.resolve("host"))
-            manifest.srcFile(bridge.resolve("AndroidManifest.xml"))
-            jniLibs.srcDir(generated.resolve("jniLibs"))
+        if (myGoRelease) {
+            for (abi in listOf("armeabi-v7a", "arm64-v8a", "x86_64")) {
+                check(generated.resolve("jniLibs/$abi/libmygoapp.so").isFile) { "缺少 MyGo 正式包原生库：$abi" }
+            }
+        }
+        for (buildType in myGoBuildTypes) {
+            sourceSets.getByName(buildType) {
+                kotlin.srcDirs(bridge.resolve("src"), generated.resolve("host"))
+                manifest.srcFile(bridge.resolve("AndroidManifest.xml"))
+                jniLibs.srcDir(generated.resolve("jniLibs"))
+            }
         }
     }
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -28,6 +39,8 @@ android {
         // AGP 9 中 DSL 显式赋值会覆盖 injected 属性，故必须在此主动读取
         versionCode = (findProperty("android.injected.versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("android.injected.versionName") as String?) ?: "0.5.1"
+        buildConfigField("boolean", "MYGO_RELEASE_ENTRY", "false")
+        manifestPlaceholders["myGoDebugLauncher"] = "true"
     }
 
     // 语言资源过滤（zh-rCN/en）：AGP 9.4 趡牌 defaultConfig.resourceConfigurations，迁至 androidResources.localeFilters
@@ -52,6 +65,8 @@ android {
 
     buildTypes {
         release {
+            buildConfigField("boolean", "MYGO_RELEASE_ENTRY", myGoRelease.toString())
+            manifestPlaceholders["myGoDebugLauncher"] = "false"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -75,10 +90,10 @@ android {
 // AGP 9 内置 Kotlin 支持：jvmTarget 默认取 android.compileOptions.targetCompatibility
 
 dependencies {
-    if (providers.gradleProperty("musesMyGo").orNull == "true") {
-        debugImplementation("androidx.webkit:webkit:1.14.0")
-        debugImplementation("com.google.android.material:material:1.13.0")
-        debugImplementation(libs.kotlinx.serialization.json)
+    for (buildType in listOfNotNull("debug".takeIf { myGoDebug }, "release".takeIf { myGoRelease })) {
+        add("${buildType}Implementation", "androidx.webkit:webkit:1.14.0")
+        add("${buildType}Implementation", "com.google.android.material:material:1.13.0")
+        add("${buildType}Implementation", libs.kotlinx.serialization.json)
     }
     // 模块依赖：app 聚合全部 core/feature
     implementation(project(":core:common"))

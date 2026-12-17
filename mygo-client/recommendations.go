@@ -252,22 +252,85 @@ func recommendationSettings(router *ui.Router) {
 			model := ui.NewSignal(initial.Model)
 			key := ui.NewSignal("")
 			saving := ui.NewSignal(false)
+			fetching := ui.NewSignal(false)
 			failure := ui.NewSignal("")
+			modelChoices := ui.NewSignalFunc([]string(nil), nil)
+			modelPopup := ui.NewSignal(false)
+			type modelConnection struct{ address, key string }
+			ui.Watch(func() modelConnection { return modelConnection{strings.TrimSpace(address.Get()), key.Get()} }, func(_, _ modelConnection) {
+				modelChoices.Set(nil)
+				modelPopup.Set(false)
+			})
+			fetchModels := func() {
+				target, enteredKey := strings.TrimSpace(address.Peek()), key.Peek()
+				fetching.Set(true)
+				failure.Set("")
+				go func() {
+					request, cancel := context.WithTimeout(ctx, 15*time.Second)
+					defer cancel()
+					var result struct{ Models []string }
+					err := call(request, "/explore/recommendations-models", map[string]string{"baseUrl": target, "apiKey": enteredKey}, &result)
+					mygo.RunOnMain(func() {
+						if ctx.Err() != nil {
+							return
+						}
+						fetching.Set(false)
+						if target != strings.TrimSpace(address.Peek()) || enteredKey != key.Peek() {
+							return
+						}
+						if err != nil {
+							failure.Set(err.Error())
+							return
+						}
+						modelChoices.Set(result.Models)
+						if len(result.Models) == 0 {
+							failure.Set("该服务返回了空模型列表")
+							return
+						}
+						modelPopup.Set(true)
+					})
+				}()
+			}
 			field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Surface), s.Radius(10))
 			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Padding(0, 16), s.Gap(10)).Children(func() {
 				ui.Text("服务地址")
-				ui.TextInput(address).Label("服务地址").Placeholder("https://服务地址/v1").Style(field)
-				ui.Text("模型名称")
-				ui.TextInput(model).Label("模型名称").Style(field)
+				ui.TextInput(address).Placeholder("https://服务地址/v1").Label("服务地址").Style(field)
 				ui.Text("API 密钥")
 				hint := "输入 API 密钥"
 				if initial.HasKey {
 					hint = "已保存，留空继续使用"
 				}
-				ui.TextInput(key).Password(true).Label("API 密钥").Placeholder(hint).Style(field)
+				ui.TextInput(key).Password(true).Placeholder(hint).Label("API 密钥").Style(field)
+				ui.Text("模型名称")
+				ui.TextInput(model).Label("模型名称").Style(field)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Button(func() string {
+						if fetching.Get() {
+							return "获取中…"
+						}
+						return "获取模型"
+					}).Style(flatControl()).Disabled(func() bool {
+						return fetching.Get() || saving.Get() || strings.TrimSpace(address.Get()) == "" ||
+							(!initial.HasKey && strings.TrimSpace(key.Get()) == "")
+					}).OnClick(fetchModels)
+					ui.Button("选择模型").Style(flatControl()).Hidden(func() bool { return len(modelChoices.Get()) == 0 }).
+						OnClick(func() { modelPopup.Set(true) })
+				})
+				ui.Dialog(modelPopup, func(panel ui.Element) {
+					panel.Label("选择模型").Children(func() {
+						ui.Text("选择模型").Style(s.FontSize(20), s.FontWeight(s.Semibold))
+						ui.List(modelChoices.Get, func(name string) string { return name }, func(name string, _ ui.ListRow) {
+							ui.Button(name).Style(flatControl(), s.Width(s.Fill), s.Height(44)).OnClick(func() {
+								model.Set(name)
+								modelPopup.Set(false)
+							})
+						}).RowHeight(44).Style(s.Width(s.Fill), s.Height(func() float32 { return float32(min(264, len(modelChoices.Get())*44)) }))
+						ui.Button("取消").Style(flatControl()).OnClick(func() { modelPopup.Set(false) })
+					})
+				})
 				ui.Dynamic(func() { chartMessage(failure.Get()) })
 				ui.Button("保存").Style(flatControl(), s.Height(42)).Disabled(func() bool {
-					return saving.Get() || strings.TrimSpace(address.Get()) == "" || strings.TrimSpace(model.Get()) == "" ||
+					return saving.Get() || fetching.Get() || strings.TrimSpace(address.Get()) == "" || strings.TrimSpace(model.Get()) == "" ||
 						(!initial.HasKey && strings.TrimSpace(key.Get()) == "")
 				}).OnClick(func() {
 					saving.Set(true)

@@ -541,6 +541,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             "/explore/recommendations" -> recommendations.list()
                             "/explore/recommendations-refill" -> recommendations.refill()
                             "/explore/recommendations-dismiss" -> recommendations.dismiss(args.getString("songId"))
+                            "/explore/recommendations-models" -> recommendations.models(args.optString("baseUrl"), args.optString("apiKey"))
                             "/explore/recommendations-settings" -> if (args.has("baseUrl")) {
                                 recommendations.saveConfiguration(args.getString("baseUrl"), args.optString("model"),
                                     args.optString("apiKey"))

@@ -15,6 +15,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.MYGO_RELEASE_ENTRY) {
+            (application as MusesApplication).myGoLaunchIntent()?.let { launch ->
+                startActivity(launch)
+                finish()
+                return
+            }
+        }
         if (intent?.action == "com.muses.player.OPEN_SETTINGS") openSettingsRequest.longValue++
         enableEdgeToEdge()
         // 底部安全区（手势条 / 三键导航）默认会被系统叠一层「对比度 scrim」——

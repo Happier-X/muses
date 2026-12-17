@@ -20,6 +20,8 @@ import java.nio.ByteBuffer
 
 @UnstableApi
 class MusesMyGoApplication : MusesApplication(), PlaybackAudioOutput {
+    override fun myGoLaunchIntent(): Intent = Intent(this, MyGoActivity::class.java)
+
     override fun createAudioOutput(context: Context): AudioOutputProvider {
         HostImpl.startHeadless(this)
         return MyGoAudioOutputProvider(context)
