@@ -205,12 +205,39 @@ func TestInlineRubyAppearsAboveItsWord(t *testing.T) {
 func TestLyricFillClipFollowsTextDirection(t *testing.T) {
 	origin := ui.Rect{X: 100, Y: 200}
 	piece := lyricFillPiece{bounds: ui.Rect{X: 12, Y: 24, W: 32, H: 20}}
-	if got := piece.clip(origin, 8); got != (ui.Rect{X: 112, Y: 224, W: 8, H: 20}) {
+	if got := piece.clip(origin, 4, 12); got != (ui.Rect{X: 116, Y: 224, W: 8, H: 20}) {
 		t.Fatalf("从左到右的高亮区域为 %+v", got)
 	}
 	piece.rtl = true
-	if got := piece.clip(origin, 8); got != (ui.Rect{X: 136, Y: 224, W: 8, H: 20}) {
+	if got := piece.clip(origin, 4, 12); got != (ui.Rect{X: 132, Y: 224, W: 8, H: 20}) {
 		t.Fatalf("从右到左的高亮区域为 %+v", got)
+	}
+}
+
+func TestLyricFadeMovesAcrossWrappedPieces(t *testing.T) {
+	const width, fade = 50, 10
+	first := lyricFillPiece{bounds: ui.Rect{W: 20, H: 24}}
+	second := lyricFillPiece{bounds: ui.Rect{Y: 24, W: 30, H: 24}}
+	start := lyricFillBands(width, fade, 0)
+	if start[len(start)-1].end != 0 {
+		t.Fatalf("词刚开始时应完全未点亮：%+v", start)
+	}
+	middle := lyricFillBands(width, fade, .5)
+	if got := first.clip(ui.Rect{}, middle[0].start, middle[0].end); got.W != 20 {
+		t.Fatalf("首段应完全点亮：%+v", got)
+	}
+	band := middle[1]
+	if got := second.clip(ui.Rect{}, band.start-first.bounds.W, band.end-first.bounds.W); got != (ui.Rect{Y: 24, W: 2, H: 24}) {
+		t.Fatalf("渐变应延续到换行后的字形：%+v", got)
+	}
+	for i := 1; i < len(middle); i++ {
+		if middle[i-1].end != middle[i].start || middle[i-1].opacity <= middle[i].opacity {
+			t.Fatalf("渐变带应连续变暗：%+v", middle)
+		}
+	}
+	end := lyricFillBands(width, fade, 1)
+	if end[0].end != width {
+		t.Fatalf("词唱完时应完全点亮：%+v", end)
 	}
 }
 

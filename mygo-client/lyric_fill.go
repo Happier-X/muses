@@ -12,15 +12,42 @@ type lyricFillPiece struct {
 	rtl    bool
 }
 
-func (piece lyricFillPiece) clip(origin ui.Rect, width float32) ui.Rect {
+func (piece lyricFillPiece) clip(origin ui.Rect, start, end float32) ui.Rect {
 	clip := piece.bounds
+	start, end = max(0, start), min(clip.W, end)
+	if end <= start {
+		return ui.Rect{}
+	}
 	if piece.rtl {
-		clip.X += clip.W - width
+		clip.X += clip.W - end
+	} else {
+		clip.X += start
 	}
 	clip.X += origin.X
 	clip.Y += origin.Y
-	clip.W = width
+	clip.W = end - start
 	return clip
+}
+
+type lyricFillBand struct {
+	start, end, opacity float32
+}
+
+const lyricFadeSteps = 5
+
+func lyricFillBands(width, fade, progress float32) [1 + lyricFadeSteps]lyricFillBand {
+	// 渐变带从词前移入，从词尾移出，使首尾都能完整过渡。
+	front := (width+fade)*progress - fade
+	bands := [1 + lyricFadeSteps]lyricFillBand{{end: front, opacity: 1}}
+	step := fade / lyricFadeSteps
+	for i := range lyricFadeSteps {
+		bands[i+1] = lyricFillBand{
+			start:   front + float32(i)*step,
+			end:     front + float32(i+1)*step,
+			opacity: 1 - (float32(i)+.5)/lyricFadeSteps,
+		}
+	}
+	return bands
 }
 
 func timedLyricLine(line lyricLine, size float32, align s.Alignment, style s.Attr, position func() int64,
@@ -150,21 +177,26 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape) (width, he
 		overlay := bright.Alpha(.40 / (1 - float32(dim.A)/255))
 		for i := range words {
 			word := &words[i]
-			if word.progress <= 0 || word.progress >= 1 {
+			if word.progress <= 0 || word.progress >= 1 || len(word.pieces) == 0 {
 				continue
 			}
-			remaining := word.width * word.progress
+			fade := min(word.width, word.pieces[0].bounds.H*.5)
+			bands := lyricFillBands(word.width, fade, word.progress)
+			var offset float32
 			for _, piece := range word.pieces {
-				fill := min(remaining, piece.bounds.W)
-				if fill <= 0 {
-					break
-				}
-				p.Clip(piece.clip(bounds, fill), 0, func() {
-					p.TextColored(layout, bounds.X, bounds.Y, s.Transparent, func(runeIndex int) (s.Color, bool) {
-						return overlay, runeIndex >= 0 && runeIndex < len(wordAt) && wordAt[runeIndex] == word
+				for _, band := range bands {
+					clip := piece.clip(bounds, band.start-offset, band.end-offset)
+					if clip.Empty() {
+						continue
+					}
+					color := overlay.Alpha(band.opacity)
+					p.Clip(clip, 0, func() {
+						p.TextColored(layout, bounds.X, bounds.Y, s.Transparent, func(runeIndex int) (s.Color, bool) {
+							return color, runeIndex >= 0 && runeIndex < len(wordAt) && wordAt[runeIndex] == word
+						})
 					})
-				})
-				remaining -= fill
+				}
+				offset += piece.bounds.W
 			}
 		}
 	}
