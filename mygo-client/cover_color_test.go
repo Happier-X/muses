@@ -4,6 +4,8 @@ import (
 	"image"
 	"image/color"
 	"testing"
+
+	s "github.com/egoist/mygo/style"
 )
 
 func TestCoverColorKeepsDominantHueReadable(t *testing.T) {
@@ -16,6 +18,16 @@ func TestCoverColorKeepsDominantHueReadable(t *testing.T) {
 	tint := sampleCoverColor(pixels).tint
 	if !tint.IsSet() || tint.R <= tint.G || tint.G <= tint.B || tint.B < 199 {
 		t.Fatalf("封面强调色不符合预期：%v", tint)
+	}
+}
+
+func TestBackdropMixRetainsPreviousHueWhenFadingToFallback(t *testing.T) {
+	palette := [4]s.Color{s.RGB(220, 20, 40)}
+	cover := backdropLook(palette)
+	middle := cover.mix(backdropLook([4]s.Color{}), .5)
+	light := middle.lights[0]
+	if middle.fallback != .5 || middle.shade != .5 || light.R != 220 || light.G != 20 || light.A < 127 || light.A > 128 {
+		t.Fatalf("切换到无封面时应渐隐旧封面的颜色：%+v", middle)
 	}
 }
 
