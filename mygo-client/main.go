@@ -322,7 +322,7 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/search") {
-					v.onlineSearchScreen(router, selected)
+					v.onlineSearchScreen(router, route, selected)
 					return
 				}
 				if route.Match("/chart") {
@@ -377,7 +377,7 @@ func (v *screen) libraryShell() {
 				v.miniPlayer(router, artwork, openQueue)
 			}
 		})
-		bottomNavigation(router)
+		bottomNavigation(router, query.Get)
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))
 		v.queueSheet(queueOpen)
 		v.songActionsSheet(router)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -79,8 +80,9 @@ type librarySearchResult struct {
 	err             string
 }
 
-func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[collectionSelection]) {
+func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected *ui.Signal[collectionSelection]) {
 	query := ui.NewSignal("")
+	entryKeyword := ""
 	platform := ui.NewSignal("")
 	lyrics := ui.NewSignal(false)
 	submitted := ui.NewSignal(onlineSearch{})
@@ -96,7 +98,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 	filterScroll := ui.NewScrollState()
 	qualityScroll := ui.NewScrollState()
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Button("返回探索").Style(flatControl()).OnClick(router.Back)
+		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 		ui.Text("搜索").Style(s.FontSize(18), s.FontWeight(s.Semibold))
 	})
 	ui.DynamicOn(func() bool { return router.Path() == "/search" }, func(visible bool) {
@@ -214,6 +216,16 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 			start(keyword)
 			refreshRevision.Set(submitted.Peek().Revision)
 		}
+		ui.Watch(func() string { return strings.TrimSpace(route.Query("keyword")) }, func(keyword, _ string) {
+			if keyword == entryKeyword {
+				return
+			}
+			entryKeyword = keyword
+			lyrics.Set(false)
+			query.Set(keyword)
+			endRefresh()
+			start(keyword)
+		})
 		ui.Watch(func() bool {
 			revision := refreshRevision.Get()
 			return revision > 0 && submitted.Get().Revision == revision && !searching()
@@ -348,6 +360,15 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 		}
 		ui.DynamicOn(func() bool { return searchedKeyword.Get() != "" }, func(hasSearch bool) {
 			if !hasSearch {
+				ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),
+					s.Padding(0, 16)).Children(func() {
+					ui.Text(func() string {
+						if lyrics.Get() {
+							return "输入一句歌词，找到曲库里的歌"
+						}
+						return "输入关键词搜索曲库或在线音源"
+					}).Style(s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted))
+				})
 				return
 			}
 			rows := func() []searchResultRow {
@@ -614,12 +635,12 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 	return rows
 }
 
-func bottomNavigation(router *ui.Router) {
+func bottomNavigation(router *ui.Router, libraryQuery func() string) {
 	ui.DynamicOn(func() string {
 		switch path := router.Path(); path {
 		case "/", "/albums", "/artists":
 			return "/"
-		case "/explore", "/mine":
+		case "/explore", "/mine", "/search":
 			return path
 		default:
 			return ""
@@ -629,19 +650,38 @@ func bottomNavigation(router *ui.Router) {
 			return
 		}
 		tabs := []struct{ path, label string }{{"/explore", "探索"}, {"/", "曲库"}, {"/mine", "我的"}}
-		ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Padding(0, 12), s.Align(s.Center)).Children(func() {
-			for _, tab := range tabs {
-				color := s.Palette.TextMuted
-				if tab.path == active {
-					color = s.Palette.Accent
+		ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Padding(0, 12), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(0), s.Grow(1), s.Height(48), s.Align(s.Center)).Children(func() {
+				for _, tab := range tabs {
+					color := s.Palette.TextMuted
+					if tab.path == active {
+						color = s.Palette.Accent
+					}
+					ui.Button(tab.label).Style(flatControl(), s.Width(0), s.Grow(1), s.Height(44), s.TextColor(color)).
+						OnClick(func() {
+							if tab.path != active {
+								router.Replace(tab.path)
+							}
+						})
 				}
-				ui.Button(tab.label).Style(flatControl(), s.Width(0), s.Grow(1), s.Height(44), s.TextColor(color)).
-					OnClick(func() {
-						if tab.path != active {
-							router.Replace(tab.path)
-						}
-					})
+			})
+			color := s.Palette.TextMuted
+			if active == "/search" {
+				color = s.Palette.Accent
 			}
+			ui.Button("搜索").Style(flatControl(), s.Width(64), s.Height(40), s.Radius(20),
+				s.Background(s.Palette.Surface), s.TextColor(color)).OnClick(func() {
+				if active == "/search" {
+					return
+				}
+				target := "/search"
+				if router.Path() == "/" {
+					if keyword := strings.TrimSpace(libraryQuery()); keyword != "" {
+						target += "?keyword=" + url.QueryEscape(keyword)
+					}
+				}
+				router.Push(target)
+			})
 		})
 	})
 }
