@@ -120,7 +120,7 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 				})
 			}, func() {
 				loadPart(id, loadLyrics, func(lines []lyricLine) {
-					lyricsView(lines, position, v.preferences.Get, contentColor, func(ms int64) {
+					lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, func(ms int64) {
 						player := v.player.Peek()
 						if player.SongID != id || v.busy.Peek() {
 							return
@@ -385,7 +385,9 @@ func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string,
 	})
 }
 
-func lyricsView(lines []lyricLine, position func() int64, preferences func() playbackSettings, contentColor func() s.Color, seek func(int64)) {
+func lyricsView(lines []lyricLine, position func() int64, playing func() bool, preferences func() playbackSettings,
+	contentColor func() s.Color, seek func(int64),
+) {
 	if len(lines) == 0 {
 		ui.Text("暂无歌词").Style(s.TextColor(s.Palette.TextMuted))
 		return
@@ -403,6 +405,15 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 			return -1
 		}
 		return activeLyricInterlude(gaps, position())
+	})
+	focusLine := ui.NewMemo(func() int {
+		if gap := activeGap.Get(); gap >= 0 {
+			return gaps[gap].nextLine
+		}
+		if index := firstActive.Get(); index >= 0 {
+			return index
+		}
+		return max(0, current.Get())
 	})
 	type lyricRow struct {
 		line int
@@ -428,6 +439,7 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 		rows = append(rows, lyricRow{line: len(lines), gap: -1})
 	}
 	browsing := ui.NewSignal(false)
+	ctx := ui.Current()
 	viewport := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 	viewportSize := viewport.Size()
 	rowElements := make(map[int]ui.Element)
@@ -455,17 +467,38 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 				return
 			}
 			line := lines[i]
-			showLine := func() {
-				active := ui.NewMemo(func() bool {
-					if activeGap.Get() >= 0 {
-						return false
+			active := ui.NewMemo(func() bool {
+				if activeGap.Get() >= 0 {
+					return false
+				}
+				if firstActive.Get() < 0 {
+					return current.Get() == i
+				}
+				ms := position()
+				return line.MS <= ms && ms < lineEnds[i]
+			})
+			var focusStyle s.Attr
+			if timed {
+				origin := float32(0)
+				if line.Flipped {
+					origin = 1
+				}
+				look := ui.NewMemo(func() lyricFocusLook {
+					preferences := ctx.Preferences()
+					if preferences.HighContrast || preferences.ReduceMotion || browsing.Get() || active.Get() {
+						return lyricFocusLook{scale: 1}
 					}
-					if firstActive.Get() < 0 {
-						return current.Get() == i
+					focus := focusLine.Get()
+					last := focus
+					if activeGap.Get() < 0 {
+						last = max(focus, current.Get())
 					}
-					ms := position()
-					return line.MS <= ms && ms < lineEnds[i]
+					return inactiveLyricFocus(i, focus, last, viewportSize.Get().Width, playing())
 				})
+				focusStyle = s.Of(s.Origin(origin, .5), lyricFocusMotion,
+					s.Blur(func() float32 { return look.Get().blur }), s.Scale(func() float32 { return look.Get().scale }))
+			}
+			showLine := func() {
 				showVoice := func(voice lyricLine) {
 					if strings.TrimSpace(voice.Text) == "" {
 						return
@@ -506,10 +539,10 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 			if line.MS >= 0 && seek != nil {
 				ui.Button("").Label(line.Text).Style(flatControl(), s.Width(s.Fill), s.Padding(14, 0), s.Radius(8)).
 					OnClick(func() { seek(line.MS) }).Children(func() {
-					ui.Column().Style(s.Width(s.Fill)).Children(showLine)
+					ui.Column().Style(s.Width(s.Fill), focusStyle).Children(showLine)
 				})
 			} else {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(14, 0)).Children(showLine)
+				ui.Column().Style(s.Width(s.Fill), s.Padding(14, 0), focusStyle).Children(showLine)
 			}
 		}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
 		if timed {
@@ -520,10 +553,7 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 				if gap := activeGap.Get(); gap >= 0 {
 					return gapRows[gap]
 				}
-				if index := firstActive.Get(); index >= 0 {
-					return lineRows[index]
-				}
-				return lineRows[max(0, current.Get())]
+				return lineRows[focusLine.Get()]
 			}, browsing.Get)
 		}
 	})
@@ -649,6 +679,28 @@ func lyricText(line lyricLine, size float32, align s.Alignment, style s.Attr, mo
 }
 
 const lyricFocusFraction float32 = 0.35
+
+var lyricFocusMotion = ui.Animate(&ui.Transition{Pose: true, Animation: playerMotion})
+
+type lyricFocusLook struct {
+	blur, scale float32
+}
+
+func inactiveLyricFocus(index, first, last int, width float32, playing bool) lyricFocusLook {
+	distance := max(index-last, last-index)
+	if index < first {
+		distance = first - index + 1
+	}
+	blur := float32(1 + distance)
+	if width <= 1024 {
+		blur *= .8
+	}
+	scale := float32(1)
+	if playing {
+		scale = .97
+	}
+	return lyricFocusLook{blur: min(5, blur), scale: scale}
+}
 
 func lyricInterludeRow(gap lyricInterlude, position func() int64, color func() s.Color, active func() bool) {
 	ui.Box().Style(s.Width(s.Fill), s.Height(56)).Children(func() {

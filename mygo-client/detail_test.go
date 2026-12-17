@@ -139,7 +139,7 @@ func TestDuetAgentsAndEarlyAccompaniment(t *testing.T) {
 		t.Fatalf("前奏提示应在伴唱开始时退出：%+v", gaps)
 	}
 	tt := ui.NewTester(func() {
-		lyricsView(lines, func() int64 { return 6200 }, func() playbackSettings { return playbackSettings{} },
+		lyricsView(lines, func() int64 { return 6200 }, func() bool { return true }, func() playbackSettings { return playbackSettings{} },
 			func() s.Color { return s.RGB(255, 255, 255) }, nil)
 	}, 320, 260)
 	defer tt.Close()
@@ -376,7 +376,7 @@ func TestLyricsFollowProgress(t *testing.T) {
 	}
 	p := ui.NewSignal[int64](0)
 	tt := ui.NewTester(func() {
-		lyricsView(lines, p.Get, func() playbackSettings { return playbackSettings{Translation: true, Romanization: true} },
+		lyricsView(lines, p.Get, func() bool { return true }, func() playbackSettings { return playbackSettings{Translation: true, Romanization: true} },
 			func() s.Color { return s.RGB(255, 255, 255) }, nil)
 	}, 300, 180)
 	defer tt.Close()
@@ -417,11 +417,26 @@ func TestLyricInterludes(t *testing.T) {
 	}
 }
 
+func TestInactiveLyricFocusUsesActiveGroupDistance(t *testing.T) {
+	before := inactiveLyricFocus(2, 3, 4, 1200, true)
+	after := inactiveLyricFocus(5, 3, 4, 1200, true)
+	if before.blur != 3 || after.blur != 2 || before.scale != .97 || after.scale != .97 {
+		t.Fatalf("对唱组前后的歌词应按活跃边界计算模糊：%+v、%+v", before, after)
+	}
+	narrow := inactiveLyricFocus(5, 3, 4, 320, false)
+	if narrow.blur != 1.6 || narrow.scale != 1 {
+		t.Fatalf("窄屏应减轻模糊，暂停应恢复原字号：%+v", narrow)
+	}
+	if distant := inactiveLyricFocus(50, 3, 4, 1200, true); distant.blur != 5 {
+		t.Fatalf("远处歌词的模糊应限制在上限：%+v", distant)
+	}
+}
+
 func TestLyricsClickSeeksToLine(t *testing.T) {
 	target := int64(-1)
 	lines := []lyricLine{{MS: 0, Text: "第一句"}, {MS: 1400, Text: "第二句"}}
 	tt := ui.NewTester(func() {
-		lyricsView(lines, func() int64 { return 0 }, func() playbackSettings { return playbackSettings{} },
+		lyricsView(lines, func() int64 { return 0 }, func() bool { return true }, func() playbackSettings { return playbackSettings{} },
 			func() s.Color { return s.RGB(255, 255, 255) }, func(ms int64) {
 				target = ms
 			})
