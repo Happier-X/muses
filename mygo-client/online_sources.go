@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,8 +39,6 @@ func onlineSourcesScreen(router *ui.Router) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	revision := ui.NewSignal(0)
-	importing := ui.NewSignal[*lxScript](nil)
-	editing := ui.NewSignal[*lxScript](nil)
 	managing := ui.NewSignal[*lxScript](nil)
 	deleting := ui.NewSignal[*lxScript](nil)
 	working := ui.NewSignal(false)
@@ -69,7 +69,7 @@ func onlineSourcesScreen(router *ui.Router) {
 		}()
 	}
 	toolTopBar(router, "在线音源", nil, func() {
-		ui.Button("导入脚本").Style(flatControl()).Disabled(working.Get).OnClick(func() { importing.Set(&lxScript{}) })
+		ui.Button("导入脚本").Style(flatControl()).Disabled(working.Get).OnClick(func() { openLxSourceEditor(router, "", false) })
 	})
 	ui.Dynamic(func() { chartMessage(status.Get()) })
 	ui.DynamicOn(func() int {
@@ -109,31 +109,17 @@ func onlineSourcesScreen(router *ui.Router) {
 			}).RowHeight(70).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 16))
 		})
 	})
-	finish := func(message string) {
-		importing.Set(nil)
-		editing.Set(nil)
-		if message != "" {
-			status.Set(message)
-			revision.Set(revision.Get() + 1)
-		}
-	}
-	ui.DialogFor(importing, func(script *lxScript, panel ui.Element) {
-		lxImportDialog(panel, *script, false, finish)
-	})
-	ui.DialogFor(editing, func(script *lxScript, panel ui.Element) {
-		lxImportDialog(panel, *script, true, finish)
-	})
 	toolActionSheet(managing, "管理在线音源", func(script *lxScript, closeSheet func()) {
 		ui.Text(script.Name).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2), s.Padding(8, 12))
 		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background), s.Radius(12)).Children(func() {
 			ui.Button("编辑音源").Style(songActionStyle()).OnClick(func() {
 				closeSheet()
-				editing.Set(script)
+				openLxSourceEditor(router, script.ID, false)
 			})
 			if script.CanUpdate {
 				ui.Button("检查更新").Style(songActionStyle()).OnClick(func() {
 					closeSheet()
-					importing.Set(script)
+					openLxSourceEditor(router, script.ID, true)
 				})
 			} else {
 				chartMessage("该脚本没有保存更新网址")
@@ -200,14 +186,77 @@ func lxPlatformNames(platforms []string) string {
 	return strings.Join(labels, "、")
 }
 
-func lxImportDialog(panel ui.Element, target lxScript, editing bool, close func(string)) {
-	title, confirmLabel := "导入洛雪音源脚本", "确认导入"
-	if editing {
-		title, confirmLabel = "编辑在线音源", "保存修改"
-	} else if target.ID != "" {
-		title, confirmLabel = "更新在线音源", "确认更新"
+func openLxSourceEditor(router *ui.Router, id string, update bool) {
+	args := url.Values{}
+	if id != "" {
+		args.Set("id", id)
 	}
-	panel.Label(title).Children(func() {
+	if update {
+		args.Set("mode", "update")
+	}
+	path := "/sources/lx"
+	if query := args.Encode(); query != "" {
+		path += "?" + query
+	}
+	router.Push(path)
+}
+
+func lxSourceEditor(router *ui.Router, route *ui.Route) {
+	type editorRoute struct {
+		active, update bool
+		id             string
+	}
+	view := ui.Current()
+	ui.DynamicOn(func() editorRoute {
+		if router.Path() != "/sources/lx" {
+			return editorRoute{}
+		}
+		return editorRoute{true, route.Query("mode") == "update", route.Query("id")}
+	}, func(editor editorRoute) {
+		if !editor.active {
+			return
+		}
+		title := "添加 LX 音源"
+		if editor.update {
+			title = "更新 LX 音源"
+		} else if editor.id != "" {
+			title = "编辑 LX 音源"
+		}
+		toolTopBar(router, title, nil, nil)
+		close := func(notice string) {
+			if notice != "" {
+				view.Toast(notice)
+			}
+			router.Back()
+		}
+		if editor.id == "" {
+			lxImportForm(lxScript{}, false, close)
+			return
+		}
+		loadLxSources(func(data lxListing) {
+			index := slices.IndexFunc(data.Scripts, func(script lxScript) bool { return script.ID == editor.id })
+			if index < 0 {
+				chartMessage("该在线音源已移除，请返回列表")
+				return
+			}
+			script := data.Scripts[index]
+			if editor.update && !script.CanUpdate {
+				chartMessage("该脚本没有保存更新网址")
+				return
+			}
+			lxImportForm(script, !editor.update, close)
+		})
+	})
+}
+
+func lxImportForm(target lxScript, editing bool, close func(string)) {
+	confirmLabel := "确认导入"
+	if editing {
+		confirmLabel = "保存修改"
+	} else if target.ID != "" {
+		confirmLabel = "确认更新"
+	}
+	sourceEditorBody(func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		ui.OnCleanup(cancel)
 		script := ui.NewSignal("")
@@ -259,9 +308,9 @@ func lxImportDialog(panel ui.Element, target lxScript, editing bool, close func(
 				}, err
 			})
 		}
-		ui.Text(title).Style(s.FontSize(18), s.FontWeight(s.Semibold))
 		if editing {
-			ui.TextInput(displayName).Label("音源名称").Placeholder("音源名称").ReadOnly(working.Get).Style(s.Width(s.Fill))
+			ui.Text("音源名称")
+			ui.TextInput(displayName).Placeholder("音源名称").ReadOnly(working.Get).Label("音源名称").Style(s.Width(s.Fill))
 		} else if target.ID != "" {
 			ui.Text(target.Name).Style(s.MaxLines(2))
 			ui.Button("从原网址检查更新").Style(flatControl()).Disabled(working.Get).OnClick(func() {
@@ -279,8 +328,8 @@ func lxImportDialog(panel ui.Element, target lxScript, editing bool, close func(
 					}, err
 				})
 			})
-			ui.TextArea(script).Label("洛雪脚本内容").Placeholder("粘贴洛雪脚本内容").
-				ReadOnly(working.Get).Style(s.Width(s.Fill), s.Height(96), s.FontSize(13))
+			ui.TextArea(script).Placeholder("粘贴洛雪脚本内容").ReadOnly(working.Get).
+				Label("洛雪脚本内容").Style(s.Width(s.Fill), s.Height(96), s.FontSize(13))
 			ui.Button("校验脚本").Style(flatControl()).Disabled(func() bool { return working.Get() || strings.TrimSpace(script.Get()) == "" }).
 				OnClick(func() {
 					source := script.Get()
@@ -298,7 +347,7 @@ func lxImportDialog(panel ui.Element, target lxScript, editing bool, close func(
 				placeholder = "新脚本网址，留空仅改名"
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.TextInput(sourceURL).Label("脚本网址").Placeholder(placeholder).ReadOnly(working.Get).
+				ui.TextInput(sourceURL).Placeholder(placeholder).ReadOnly(working.Get).Label("脚本网址").
 					Style(s.Grow(1), s.Width(0), s.Height(40))
 				ui.Button("下载并校验").Style(flatControl()).Disabled(func() bool {
 					return working.Get() || strings.TrimSpace(sourceURL.Get()) == ""
@@ -326,7 +375,7 @@ func lxImportDialog(panel ui.Element, target lxScript, editing bool, close func(
 					ui.Text(text).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				}
 				if !editing {
-					ui.TextInput(displayName).Label("音源名称").Placeholder("音源名称").ReadOnly(working.Get).Style(s.Width(s.Fill))
+					ui.TextInput(displayName).Placeholder("音源名称").ReadOnly(working.Get).Label("音源名称").Style(s.Width(s.Fill))
 				}
 			}
 			chartMessage(status.Get())

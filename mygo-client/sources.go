@@ -37,6 +37,14 @@ func (v *screen) sourcesScreen(router *ui.Router, localScan localMusicScan) {
 	})
 }
 
+func sourceEditorBody(content func()) {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY), s.Align(s.Center)).
+		Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(12, 16, 16), s.Gap(10),
+				s.Radius(16), s.Background(s.Palette.Surface)).Children(content)
+		})
+}
+
 func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
@@ -44,7 +52,6 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 	working := ui.NewSignal(false)
 	revision := ui.NewSignal(0)
 	adding := ui.NewSignal[*struct{}](nil)
-	importing := ui.NewSignal[*lxScript](nil)
 	showLocalStatus := ui.NewSignal(false)
 	selected := ui.NewSignal[*musicSource](nil)
 	managed := ui.NewSignal[*musicSource](nil)
@@ -213,19 +220,10 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			})
 			ui.Button("LX 音源").Style(songActionStyle()).Disabled(busy).OnClick(func() {
 				closeSheet()
-				importing.Set(&lxScript{})
+				openLxSourceEditor(router, "", false)
 			})
 		})
 		ui.Button("取消").Style(songActionStyle()).OnClick(closeSheet)
-	})
-	ui.DialogFor(importing, func(script *lxScript, panel ui.Element) {
-		lxImportDialog(panel, *script, false, func(message string) {
-			importing.Set(nil)
-			if message != "" {
-				showLocalStatus.Set(false)
-				status.Set(message)
-			}
-		})
 	})
 	ui.DialogFor(selected, func(source *musicSource, panel ui.Element) {
 		editLocalSource(panel, *source, func(notice string) {

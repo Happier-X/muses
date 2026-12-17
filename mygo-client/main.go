@@ -334,6 +334,10 @@ func (v *screen) libraryShell() {
 					webDavEditor(router, route)
 					return
 				}
+				if route.Match("/sources/lx") {
+					lxSourceEditor(router, route)
+					return
+				}
 				if route.Match("/online-sources") {
 					onlineSourcesScreen(router)
 					return

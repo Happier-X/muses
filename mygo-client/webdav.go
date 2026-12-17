@@ -148,49 +148,45 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			}, err
 		})
 	}
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY), s.Align(s.Center)).
-		Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(8, 16, 16), s.Gap(10),
-				s.Radius(16), s.Background(s.Palette.Surface)).Children(func() {
-				field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Background), s.Radius(10))
-				ui.Text("音源名称")
-				ui.TextInput(name).ReadOnly(working.Get).Label("音源名称").Style(field)
-				ui.Text("服务器地址")
-				ui.TextInput(server).Placeholder("https://nas.example.com/dav").ReadOnly(working.Get).Label("服务器地址").Style(field)
-				ui.Text("用户名")
-				ui.TextInput(username).ReadOnly(working.Get).Label("用户名").Style(field)
-				hint := "密码"
-				if initial.ID != "" {
-					hint = "密码留空时保留原密码"
-				}
-				ui.Text("密码")
-				ui.TextInput(password).Password(true).Placeholder(hint).ReadOnly(working.Get).Label("密码").Style(field)
-				ui.Text(func() string {
-					if selected := paths.Get(); len(selected) > 0 {
-						return "已选目录：" + strings.Join(selected, "、")
-					}
-					return "请选择要扫描的目录"
-				}).Style(s.MaxLines(3), s.TextColor(s.Palette.TextMuted))
-				ui.Button("选择目录").Style(flatControl()).Disabled(func() bool { return working.Get() || !canConnect() }).
-					OnClick(func() {
-						draft.Set(slices.Clone(paths.Peek()))
-						listing.Set(nil)
-						browserOpen.Set(true)
-						browse("/")
-					})
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-					ui.Button("取消").Disabled(working.Get).OnClick(func() { close("") })
-					ui.PrimaryButton("保存").Disabled(func() bool {
-						return working.Get() || !canConnect() || len(paths.Get()) == 0
-					}).OnClick(save)
-				})
-				ui.Dynamic(func() {
-					if text := status.Get(); text != "" {
-						ui.Text(text).Style(s.MaxLines(3), s.TextColor(s.Palette.TextMuted))
-					}
-				})
+	sourceEditorBody(func() {
+		field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Background), s.Radius(10))
+		ui.Text("音源名称")
+		ui.TextInput(name).ReadOnly(working.Get).Label("音源名称").Style(field)
+		ui.Text("服务器地址")
+		ui.TextInput(server).Placeholder("https://nas.example.com/dav").ReadOnly(working.Get).Label("服务器地址").Style(field)
+		ui.Text("用户名")
+		ui.TextInput(username).ReadOnly(working.Get).Label("用户名").Style(field)
+		hint := "密码"
+		if initial.ID != "" {
+			hint = "密码留空时保留原密码"
+		}
+		ui.Text("密码")
+		ui.TextInput(password).Password(true).Placeholder(hint).ReadOnly(working.Get).Label("密码").Style(field)
+		ui.Text(func() string {
+			if selected := paths.Get(); len(selected) > 0 {
+				return "已选目录：" + strings.Join(selected, "、")
+			}
+			return "请选择要扫描的目录"
+		}).Style(s.MaxLines(3), s.TextColor(s.Palette.TextMuted))
+		ui.Button("选择目录").Style(flatControl()).Disabled(func() bool { return working.Get() || !canConnect() }).
+			OnClick(func() {
+				draft.Set(slices.Clone(paths.Peek()))
+				listing.Set(nil)
+				browserOpen.Set(true)
+				browse("/")
 			})
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button("取消").Disabled(working.Get).OnClick(func() { close("") })
+			ui.PrimaryButton("保存").Disabled(func() bool {
+				return working.Get() || !canConnect() || len(paths.Get()) == 0
+			}).OnClick(save)
 		})
+		ui.Dynamic(func() {
+			if text := status.Get(); text != "" {
+				ui.Text(text).Style(s.MaxLines(3), s.TextColor(s.Palette.TextMuted))
+			}
+		})
+	})
 	ui.DialogBase(browserOpen, func(backdrop, panel ui.Element) {
 		safe := ui.Current().SafeArea()
 		backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, .4)))
