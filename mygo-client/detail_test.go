@@ -166,7 +166,7 @@ func TestTimedRomanizationKeepsIndependentWordTimes(t *testing.T) {
 		t.Fatalf("注音或时间未保留：%+v", annotation)
 	}
 	tint := s.RGB(255, 255, 255)
-	spans := sungSpans(annotation, 1450, tint)
+	spans := lyricSpans(annotation, 1450, tint, tint.Alpha(.60))
 	if len(spans) != 2 || spans[0].Text != "xing " || spans[1].Text != "kong" ||
 		!reflect.DeepEqual(spans[0].Style, s.TextColor(tint)) || !reflect.DeepEqual(spans[1].Style, s.TextColor(tint.Alpha(.60))) {
 		t.Fatalf("注音未按自身时间高亮：%+v", spans)

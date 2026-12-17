@@ -573,13 +573,37 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 	ctx := ui.Current()
 	baseText := s.Of(s.FontSize(size), s.FontWeight(s.Semibold), s.LineHeight(1.2), s.SingleLine(true))
 	rubyText := s.Of(s.FontSize(size/2), s.FontWeight(s.Semibold), s.LineHeight(1), s.SingleLine(true))
+	tint := ui.NewMemo(contentColor)
+	playing := ui.NewMemo(active)
+	now := ui.NewMemo(func() int64 {
+		if playing.Get() {
+			return position()
+		}
+		return 0
+	})
 	wordColor := func(word *lyricWord) s.Color {
-		tint := contentColor()
-		dim := tint.Alpha(.60)
-		if word != nil && active() {
-			return dim.Mix(tint, word.progress(position()))
+		bright := ctx.Theme().Resolve(tint.Get())
+		dim := bright.Alpha(.60)
+		if word != nil && playing.Get() {
+			return dim.Mix(bright, word.progress(now.Get()))
 		}
 		return dim
+	}
+	paintText := func(text string, style s.Attr, width, height float32, paint lyricFillPainter) {
+		// 保留文字元素的原生基线和无障碍文本，以遮罩绘制字形。
+		element := ui.Text(text).Style(style, s.Width(s.Fill), s.TextAlign(s.Center), s.TextColor(s.Transparent)).
+			Draw(func(p *ui.Painter, bounds ui.Rect) {
+				bounds.X += (bounds.W - width) / 2
+				bounds.Y += (bounds.H - height) / 2
+				paint(p, bounds, tint.Peek(), playing.Peek(), now.Peek())
+			})
+		ui.Effect(func() {
+			tint.Get()
+			playing.Get()
+			now.Get()
+			ctx.Preferences()
+			element.Repaint()
+		})
 	}
 	ui.RichText(func() {
 		visitLyricFragments(line, func(text string, word *lyricWord) {
@@ -593,22 +617,16 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 				ui.Text(text).Style(s.TextColor(func() s.Color { return wordColor(word) }))
 				return
 			}
+			font := s.Font(ctx.Theme().Font)
+			base := lyricLine{Text: text, Syllables: []lyricWord{*word}}
 			ruby := lyricLine{Text: annotation.String(), Syllables: word.Ruby}
-			baseLayout := ctx.ShapeText(text, baseText, 0)
-			rubyLayout := ctx.ShapeText(ruby.Text, rubyText, 0)
-			width := max(baseLayout.Width, rubyLayout.Width)
+			baseWidth, baseHeight, paintBase := shapeLyricFill(base, s.Of(font, baseText), ui.TextShape{})
+			rubyWidth, rubyHeight, paintRuby := shapeLyricFill(ruby, s.Of(font, rubyText), ui.TextShape{})
 			// 主字保留在正常布局中，整组以主字的基线与旁边文字对齐。
-			ui.Column().Style(s.Width(width), s.Padding(rubyLayout.Height, 0, 0)).Children(func() {
-				ui.Text(text).Style(baseText, s.Width(s.Fill), s.TextAlign(s.Center), s.TextColor(func() s.Color {
-					return wordColor(word)
-				}))
-				ui.Spans(func() []ui.Span {
-					tint := contentColor()
-					if !active() {
-						return []ui.Span{{Text: ruby.Text, Style: s.TextColor(tint.Alpha(.60))}}
-					}
-					return sungSpans(ruby, position(), tint)
-				}).Label(ruby.Text).Style(rubyText, s.Width(s.Fill), s.Position(s.Absolute), s.Top(0), s.Left(0), s.TextAlign(s.Center))
+			ui.Column().Style(s.Width(max(baseWidth, rubyWidth)), s.Padding(rubyHeight, 0, 0)).Children(func() {
+				paintText(text, baseText, baseWidth, baseHeight, paintBase)
+				paintText(ruby.Text, s.Of(rubyText, s.Height(rubyHeight), s.Position(s.Absolute), s.Top(0), s.Left(0)),
+					rubyWidth, rubyHeight, paintRuby)
 			})
 		})
 	}).Style(style)
@@ -753,10 +771,6 @@ func attachLyricBrowsing(viewport ui.Element, scroll *ui.ScrollState, browsing *
 			scheduleResume()
 		}
 	})
-}
-
-func sungSpans(line lyricLine, ms int64, sungText s.Color) []ui.Span {
-	return lyricSpans(line, ms, sungText, sungText.Alpha(.60))
 }
 
 func lyricSpans(line lyricLine, ms int64, sungText, unsungText s.Color) []ui.Span {
