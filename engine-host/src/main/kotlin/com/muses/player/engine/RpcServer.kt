@@ -248,7 +248,8 @@ class RpcServer(
             online.setBuiltins(enabled)
         }
         route("/library/queue-track") { _, body ->
-            engine.queueTrack(body.stringOrNull("songId") ?: error("缺少曲目编号"))
+            val songId = body.stringOrNull("songId") ?: return@route error("缺少曲目编号")
+            engine.queueTrack(songId)
         }
         route("/library/queue-tracks") { _, body ->
             engine.search.queueTracks(body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
