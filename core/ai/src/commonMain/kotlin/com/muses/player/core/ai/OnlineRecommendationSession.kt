@@ -1,9 +1,11 @@
 package com.muses.player.core.ai
 
 import com.muses.player.core.data.repository.CredentialsRepository
+import com.muses.player.core.data.repository.FavoriteSongsState
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.download.DownloadQueueStore
 import com.muses.player.core.model.download.DownloadStatus
+import com.muses.player.core.search.OnlineSearchResult
 import com.muses.player.core.search.OnlineSearchSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -31,14 +33,28 @@ class OnlineRecommendationSession(
     private val refillLock = Mutex()
     private val configLock = Mutex()
 
-    suspend fun preview(): JsonObject {
-        val tracks = loadPool().result.tracks
+    suspend fun preview(favorites: FavoriteSongsState): JsonObject {
+        val tracks = loadPool().result.tracks.asSequence()
+            .map { it.result }
+            .filterNot { favorites.isInLibrary(it.toSong("online")) }
+            .take(3)
+            .toList()
         return buildJsonObject {
             putJsonArray("titles") {
-                tracks.take(3).forEach { add(it.result.name) }
+                tracks.forEach { add(it.name) }
+            }
+            putJsonArray("coverIds") {
+                tracks.forEach { add(if (it.coverUrl.isNullOrBlank()) "" else it.previewCoverId()) }
             }
         }
     }
+
+    suspend fun artwork(id: String): String? {
+        if (!id.startsWith("recommendation:")) return null
+        return loadPool().result.tracks.firstOrNull { it.result.previewCoverId() == id }?.result?.coverUrl
+    }
+
+    private fun OnlineSearchResult.previewCoverId(): String = "recommendation:$platform:$songId"
 
     suspend fun list(): JsonObject {
         val tracks = loadPool().result.tracks

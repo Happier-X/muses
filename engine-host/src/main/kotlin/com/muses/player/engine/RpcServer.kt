@@ -268,7 +268,7 @@ class RpcServer(
         route("/explore/playlists") { _, body ->
             engine.playlists.recommended(body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
         }
-        route("/explore/recommendations-preview") { _, _ -> recommendations.preview() }
+        route("/explore/recommendations-preview") { _, _ -> recommendations.preview(engine.favoriteSnapshot()) }
         route("/explore/recommendations") { _, _ -> recommendations.list() }
         route("/explore/recommendations-refill") { ex, _ ->
             if (ex.requestMethod != "POST") return@route error("请从猜你喜欢补充推荐")
@@ -365,7 +365,8 @@ class RpcServer(
             if (!authorized(ex) && ex.queryParams["token"] != token) {
                 return@createContext reply(ex, 401, "unauthorized")
             }
-            val bytes = runBlocking { engine.cover(ex.queryParams["songId"].orEmpty()) }
+            val id = ex.queryParams["songId"].orEmpty()
+            val bytes = runBlocking { engine.cover(id, recommendations.artwork(id)) }
             if (bytes == null) {
                 reply(ex, 404, "no cover")
             } else {

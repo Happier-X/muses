@@ -477,7 +477,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val statisticsArtwork = statisticsCovers[id]
                     val result = withContext(Dispatchers.IO) {
                         val song = dao.getById(id)
-                        cover(charts.artwork(id) ?: playlists.artwork(id)
+                        cover(recommendations.artwork(id) ?: charts.artwork(id) ?: playlists.artwork(id)
                             ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
                             ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: statisticsArtwork)
                     }
@@ -537,7 +537,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method.startsWith("/explore/recommendations")) {
                     val result = withContext(Dispatchers.IO) {
                         when (method) {
-                            "/explore/recommendations-preview" -> recommendations.preview()
+                            "/explore/recommendations-preview" -> recommendations.preview(favorites.snapshot())
                             "/explore/recommendations" -> recommendations.list()
                             "/explore/recommendations-refill" -> recommendations.refill()
                             "/explore/recommendations-dismiss" -> recommendations.dismiss(args.getString("songId"))

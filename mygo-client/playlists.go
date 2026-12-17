@@ -151,29 +151,38 @@ func exploreEmptyCard[T any](loading, unavailable string, data exploreSection[T]
 	})
 }
 
-func exploreChartCard(router *ui.Router, selected *ui.Signal[exploreCollection], item chart) {
-	cover := ui.NewAsync(func() string { return item.CoverID }, func(ctx context.Context, id string) (*ui.Bitmap, error) {
+func exploreArtwork(id func() string) *ui.Async[*ui.Bitmap] {
+	return ui.NewAsync(id, func(ctx context.Context, id string) (*ui.Bitmap, error) {
 		artwork, err := fetchArtwork(ctx, id, false)
 		return artwork.bitmap, err
 	})
+}
+
+func exploreCoverBackground(artwork func() *ui.Bitmap) {
+	view := ui.Current()
+	ui.Loading(func() {}, func() {
+		ui.Dynamic(func() {
+			if bitmap := artwork(); bitmap != nil {
+				bounds := s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill))
+				ui.Image(bitmap).Fit(ui.Cover).Style(bounds).Blur(28)
+				ui.Box().Style(bounds, s.Dynamic(func() s.Attr {
+					surface := view.Theme().Surface
+					return ui.GradientFill(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+						{At: 0, Color: surface.Alpha(.95)}, {At: 1, Color: surface.Alpha(.6)},
+					}})
+				}))
+			}
+		})
+	})
+}
+
+func exploreChartCard(router *ui.Router, selected *ui.Signal[exploreCollection], item chart) {
+	cover := exploreArtwork(func() string { return item.CoverID })
 	view := ui.Current()
 	ui.Button("").Label(item.Name).Style(flatControl(), s.Width(s.Fill), s.MinHeight(100),
 		s.Padding(12, 14, 12, 18), s.Radius(18), s.Overflow(s.Clip), s.Background(s.Palette.Surface)).
 		OnClick(func() { openChart(router, selected, item) }).Children(func() {
-		ui.Loading(func() {}, func() {
-			ui.Dynamic(func() {
-				if bitmap := cover.Get(); bitmap != nil {
-					ui.Image(bitmap).Fit(ui.Cover).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill)).Blur(28)
-					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
-						s.Dynamic(func() s.Attr {
-							surface := view.Theme().Surface
-							return ui.GradientFill(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-								{At: 0, Color: surface.Alpha(.95)}, {At: 1, Color: surface.Alpha(.6)},
-							}})
-						}))
-				}
-			})
-		})
+		exploreCoverBackground(cover.Get)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(6)).Children(func() {
 				ui.Text(item.Name).Style(s.FontSize(17), s.LineHeight(23.0/17), s.FontWeight(s.Semibold), s.MaxLines(2))

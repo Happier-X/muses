@@ -154,8 +154,10 @@ class MusicEngine(
         }
     }
 
-    suspend fun cover(songId: String): ByteArray? {
-        val cover = charts.artwork(songId) ?: playlists.artwork(songId) ?: songDao.getById(songId)?.coverUri
+    suspend fun favoriteSnapshot() = favorites.snapshot()
+
+    suspend fun cover(songId: String, previewArtwork: String? = null): ByteArray? {
+        val cover = previewArtwork ?: charts.artwork(songId) ?: playlists.artwork(songId) ?: songDao.getById(songId)?.coverUri
             ?: OnlineTrackSession.find(songId)?.coverUri
             ?: search.find(songId)?.coverUri
             ?: favorites.state.value.savedOnlineSong(songId)?.coverUri

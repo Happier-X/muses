@@ -12,45 +12,50 @@ import (
 )
 
 func recommendationPreview(router *ui.Router) {
-	ui.DynamicOn(func() bool { return router.Path() == "/explore" }, func(visible bool) {
-		if !visible {
-			return
+	result := ui.NewAsync(func() string { return "/explore/recommendations-preview" }, func(ctx context.Context, path string) ([3]string, error) {
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		var data struct{ CoverIDs []string }
+		var ids [3]string
+		if call(ctx, path, nil, &data) == nil {
+			copy(ids[:], data.CoverIDs)
 		}
-		type preview struct {
-			Titles []string
-		}
-		ui.Row().Style(s.Width(s.Fill)).Children(func() {
-			ui.Button("").Label("猜你喜欢，查看推荐").Style(flatControl(), s.Width(s.Fill), s.MinHeight(132), s.Padding(12, 12, 12, 20),
-				s.Radius(20), s.Background(s.Palette.Surface)).OnClick(func() {
-				router.Push("/recommendations")
-			}).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.Text("猜你喜欢").Style(s.FontSize(20), s.FontWeight(s.Semibold))
-					ui.Text("发现下一首喜欢的歌").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-					ui.Row().Style(s.Align(s.Center), s.PaddingTop(2)).Children(func() {
-						ui.Text("查看推荐").Style(s.FontSize(11), s.TextColor(s.Palette.Accent))
-						ui.Icon(chevronRightIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
-					})
-					ui.Errored(func(error, func()) {}, func() {
-						ui.Loading(func() {}, func() {
-							result := ui.NewAsync(func() string { return "/explore/recommendations-preview" }, func(ctx context.Context, path string) (preview, error) {
-								ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-								defer cancel()
-								var data preview
-								err := call(ctx, path, nil, &data)
-								return data, err
-							})
-							ui.Dynamic(func() {
-								if titles := result.Get().Titles; len(titles) > 0 {
-									ui.Text(strings.Join(titles, " · ")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
-								}
-							})
-						})
-					})
+		return ids, nil
+	})
+	covers := ui.NewSignal([3]string{})
+	ui.Watch(result.Get, func(ids, _ [3]string) { covers.Set(ids) })
+
+	ui.Button("").Label("猜你喜欢，查看推荐").Style(flatControl(), s.Width(s.Fill), s.MinHeight(132), s.Padding(12, 12, 12, 20),
+		s.Radius(20), s.Overflow(s.Clip), s.Background(s.Palette.Surface)).OnClick(func() {
+		router.Push("/recommendations")
+	}).Children(func() {
+		front := exploreArtwork(func() string { return covers.Get()[0] })
+		exploreCoverBackground(front.Get)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(6)).Children(func() {
+				ui.Text("猜你喜欢").Style(s.FontSize(20), s.FontWeight(s.Semibold))
+				ui.Text("发现下一首喜欢的歌").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+				ui.Row().Style(s.Align(s.Center), s.PaddingTop(2)).Children(func() {
+					ui.Text("查看推荐").Style(s.FontSize(11), s.TextColor(s.Palette.Accent))
+					ui.Icon(chevronRightIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
 				})
+			})
+			window := ui.Current().Size()
+			ui.Box().Hidden(func() bool { return window.Get().Width < 280 }).
+				Style(s.Width(124), s.Height(108), s.Shrink(0)).Children(func() {
+				right := exploreArtwork(func() string { return covers.Get()[2] })
+				left := exploreArtwork(func() string { return covers.Get()[1] })
+				recommendationCover(right.Get, 44, 20, 10)
+				recommendationCover(left.Get, 0, 20, -10)
+				recommendationCover(front.Get, 22, 10, 0)
 			})
 		})
 	})
+}
+
+func recommendationCover(artwork func() *ui.Bitmap, x, y, angle float32) {
+	artworkTile(artwork, "♪", 12, ui.Cover, s.Position(s.Absolute), s.Left(x), s.Top(y), s.Size(76),
+		s.Rotate(angle), s.Shadow(s.BoxShadow{Blur: 4, Color: s.RGBA(0, 0, 0, .2)}))
 }
 
 type recommendedSongs struct {
