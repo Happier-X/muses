@@ -18,6 +18,7 @@ type trackArtwork struct {
 	id     string
 	bitmap *ui.Bitmap
 	tint   s.Color
+	lights [4]s.Color
 }
 
 // 调用方在可见路由或条目变化时重建作用域，取消旧请求。
@@ -83,15 +84,7 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 		var dismissRegion lyricDismissRegion
 		attachPlayerDismiss(page, router, &dismissRegion, func() bool { return wide.Get() || lyrics.Get() })
 		page.Children(func() {
-			ui.Loading(func() {}, func() {
-				ui.Dynamic(func() {
-					if bitmap := cover(); bitmap != nil {
-						fill := s.Of(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Top(0), s.Left(0))
-						ui.Image(bitmap).Fit(ui.Cover).Style(fill, s.Blur(28), s.Scale(1.08), s.Opacity(0.75), coverMotion, s.Enter(s.Opacity(0)))
-						ui.Box().Style(fill, artworkShade, s.Opacity(0.75))
-					}
-				})
-			})
+			playerBackdrop(func() [4]s.Color { return artwork(id).lights })
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Button("返回曲库").Style(flatControl(), s.FontSize(14)).OnClick(router.Back)
 				ui.DynamicOn(wide.Get, func(sideBySide bool) {
@@ -390,7 +383,8 @@ func fetchArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwor
 	}
 	cover.bitmap, _ = ui.DecodeBitmapScaled(data, 384)
 	if sampleColor && cover.bitmap != nil && ctx.Err() == nil {
-		cover.tint = coverColor(data)
+		palette := coverColor(data)
+		cover.tint, cover.lights = palette.tint, palette.lights
 	}
 	return cover, nil
 }

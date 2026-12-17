@@ -18,9 +18,6 @@ var (
 	playerShade  = ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
 		{At: 0, Color: s.Hex("#1a1e2e")}, {At: 0.5, Color: s.Hex("#0d0f1a")}, {At: 1, Color: s.Hex("#05070d")},
 	}})
-	artworkShade = ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{At: 0, Color: s.RGBA(0, 0, 0, 0.22)}, {At: 0.5, Color: s.RGBA(5, 7, 13, 0.55)}, {At: 1, Color: s.RGBA(5, 7, 13, 0.92)},
-	}})
 )
 
 // 对应原 KMP 使用的 Miuix 0.9.4 默认明暗主题。

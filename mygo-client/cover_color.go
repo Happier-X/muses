@@ -25,22 +25,28 @@ func (sample coverColorSample) rgb() (float64, float64, float64) {
 	return float64(sample.red) / divisor, float64(sample.green) / divisor, float64(sample.blue) / divisor
 }
 
-func coverColor(data []byte) s.Color {
+type coverPalette struct {
+	tint   s.Color
+	lights [4]s.Color
+}
+
+func coverColor(data []byte) coverPalette {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > (16_000_000/config.Height) {
-		return s.Color{}
+		return coverPalette{}
 	}
 	pixels, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return s.Color{}
+		return coverPalette{}
 	}
 	return sampleCoverColor(pixels)
 }
 
 // 按旧版 KMP 的封面算法分桶，再把主色提亮到适合深色播放页的范围。
-func sampleCoverColor(pixels image.Image) s.Color {
+func sampleCoverColor(pixels image.Image) coverPalette {
 	var buckets [4096]coverColorSample
 	var fallback coverColorSample
+	var regions [4]coverColorSample
 	brightNeutral, eligible := 0, 0
 	bounds := pixels.Bounds()
 	stepX, stepY := max(1, bounds.Dx()/36), max(1, bounds.Dy()/36)
@@ -51,6 +57,9 @@ func sampleCoverColor(pixels image.Image) s.Color {
 				continue
 			}
 			fallback.add(pixel)
+			column := min(1, 2*(x-bounds.Min.X)/bounds.Dx())
+			row := min(1, 2*(y-bounds.Min.Y)/bounds.Dy())
+			regions[2*row+column].add(pixel)
 			peak := float64(max(pixel.R, pixel.G, pixel.B))
 			if peak == 0 {
 				continue
@@ -69,7 +78,7 @@ func sampleCoverColor(pixels image.Image) s.Color {
 		}
 	}
 	if fallback.count == 0 {
-		return s.Color{}
+		return coverPalette{}
 	}
 	best := fallback
 	if float64(brightNeutral)/float64(fallback.count) <= .56 || float64(eligible)/float64(fallback.count) >= .24 {
@@ -94,5 +103,13 @@ func sampleCoverColor(pixels image.Image) s.Color {
 	pastel := func(channel float64) uint8 {
 		return uint8(math.Round(255 * (.78 + .22*min(channel*boost, 1))))
 	}
-	return s.RGB(pastel(r), pastel(g), pastel(b))
+	palette := coverPalette{tint: s.RGB(pastel(r), pastel(g), pastel(b))}
+	for i, region := range regions {
+		if region.count == 0 {
+			region = best
+		}
+		r, g, b := region.rgb()
+		palette.lights[i] = s.RGB(uint8(math.Round(r*255)), uint8(math.Round(g*255)), uint8(math.Round(b*255)))
+	}
+	return palette
 }
