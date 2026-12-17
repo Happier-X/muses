@@ -103,6 +103,26 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 			configure(list)
 		}
 		viewport := list.Size()
+		view := ui.Current()
+		settled := ui.NewSignal(true)
+		cancelSettle := func() {}
+		ui.OnCleanup(func() { cancelSettle() })
+		type scrollPosition struct {
+			offset float32
+			moving bool
+		}
+		ui.Watch(func() scrollPosition {
+			return scrollPosition{offset: scroll.Y(), moving: scroll.Scrolling()}
+		}, func(position, previous scrollPosition) {
+			if position == previous {
+				return
+			}
+			cancelSettle()
+			settled.Set(false)
+			if !position.moving {
+				cancelSettle = view.After(300*time.Millisecond, func() { settled.Set(true) })
+			}
+		})
 		currentID := ui.NewMemo(func() string { return v.player.Get().SongID })
 		currentIndex := ui.NewMemo(func() int {
 			id := currentID.Get()
@@ -110,7 +130,7 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 		})
 		ui.DynamicOn(func() bool {
 			index, height := currentIndex.Get(), viewport.Get().Height
-			if index < 0 || height <= 0 || scroll.Scrolling() {
+			if index < 0 || height <= 0 || !settled.Get() {
 				return false
 			}
 			start := float32(index * songRowHeight)
@@ -121,7 +141,11 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 				ui.Button("跳转到当前播放").Style(flatControl(), s.Position(s.Absolute), s.Right(16), s.Bottom(10),
 					s.Background(s.Palette.Surface), s.Radius(22), s.Height(44), dockShadow).OnClick(func() {
 					if index := currentIndex.Get(); index >= 0 {
-						list.ScrollTo(index, s.Center, ui.Smooth)
+						if view.Preferences().ReduceMotion {
+							list.ScrollTo(index, s.Center)
+						} else {
+							list.ScrollTo(index, s.Center, ui.Smooth)
+						}
 					}
 				})
 			}

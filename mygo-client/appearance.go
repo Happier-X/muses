@@ -53,15 +53,15 @@ func flatControl() s.Attr {
 		s.Pressed(s.Background(s.Palette.SurfacePressed), s.Scale(0.96)), pressMotion)
 }
 
-func songTitleWithPerformance(title, performance string, color func() s.Color) {
+func songTitleWithPerformance(title, performance string, color func() s.Color, playing func() bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
-		ui.Text(title).Style(s.MinWidth(0), s.FontSize(15), s.SingleLine(true), s.TextColor(color))
+		songRowText(title, 15, 20, color, playing, s.Shrink(1))
 		ui.Text(performance).Style(s.Shrink(0), s.Padding(0, 4), s.FontSize(10), s.SingleLine(true),
 			s.TextColor(s.Palette.Accent), s.Background(s.Palette.Surface), s.Radius(4))
 	})
 }
 
-func songSubtitleWithBadges(subtitle, quality string, color func() s.Color, liked bool) {
+func songSubtitleWithBadges(subtitle, quality string, color func() s.Color, playing func() bool, liked bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {
 		if liked {
 			ui.Text("♥").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.Accent))
@@ -70,7 +70,7 @@ func songSubtitleWithBadges(subtitle, quality string, color func() s.Color, like
 			songQualityBadge(quality)
 		}
 		if subtitle != "" {
-			ui.Text(subtitle).Style(s.Width(0), s.Grow(1), s.FontSize(12), s.SingleLine(true), s.TextColor(color))
+			songRowText(subtitle, 12, 16, color, playing, s.Of(s.Width(0), s.Grow(1)))
 		}
 	})
 }

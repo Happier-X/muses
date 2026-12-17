@@ -455,6 +455,10 @@ func (v *screen) songRowWithSubtitle(track song, subtitle string, action command
 }
 
 func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult, liked bool) {
+	playing := ui.NewMemo(func() bool {
+		player := v.player.Get()
+		return player.SongID == track.ID && player.IsPlaying
+	})
 	label := track.label()
 	if liked {
 		label += "，我喜欢"
@@ -481,14 +485,14 @@ func (v *screen) songRowWithDetails(track song, subtitle string, action command,
 					title = track.ID
 				}
 				if onlineResult && track.PerformanceLabel != "" {
-					songTitleWithPerformance(title, track.PerformanceLabel, colorFor(s.Palette.Text))
+					songTitleWithPerformance(title, track.PerformanceLabel, colorFor(s.Palette.Text), playing.Get)
 				} else {
-					ui.Text(title).Style(s.FontSize(15), s.LineHeight(20.0/15), s.SingleLine(true), s.TextColor(colorFor(s.Palette.Text)))
+					songRowText(title, 15, 20, colorFor(s.Palette.Text), playing.Get, s.Width(s.Fill))
 				}
 				if track.QualityLabel != "" || liked {
-					songSubtitleWithBadges(subtitle, track.QualityLabel, colorFor(s.Palette.TextMuted), liked)
+					songSubtitleWithBadges(subtitle, track.QualityLabel, colorFor(s.Palette.TextMuted), playing.Get, liked)
 				} else if subtitle != "" {
-					ui.Text(subtitle).Style(s.FontSize(12), s.LineHeight(16.0/12), s.SingleLine(true), s.TextColor(colorFor(s.Palette.TextMuted)))
+					songRowText(subtitle, 12, 16, colorFor(s.Palette.TextMuted), playing.Get, s.Width(s.Fill))
 				}
 			})
 			if onlineResult {
