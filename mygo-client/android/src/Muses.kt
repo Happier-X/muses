@@ -48,6 +48,7 @@ import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
+import com.muses.player.core.playback.PlaybackStates
 import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.core.search.OnlineChartSession
 import com.muses.player.core.webdav.WebDavSourceManager
@@ -663,6 +664,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     .put("shuffleEnabled", config.shuffleEnabled)
                     .put("repeatMode", config.repeatMode.wire)
                     .put("isPlaying", player.isPlaying.value)
+                    .put("isBuffering", player.playbackState.value == PlaybackStates.STATE_BUFFERING)
                     .put("positionMs", player.currentPosition()).put("durationMs", player.duration.value)
                     .put("playbackError", player.playbackError.value))
             } catch (e: CancellationException) {

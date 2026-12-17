@@ -48,6 +48,8 @@ type screen struct {
 	lastSyncSeen                            int64
 	libraryError, playerError, commandError *ui.Signal[string]
 	busy                                    *ui.Signal[bool]
+	trackCommandPending                     *ui.Signal[bool]
+	nativeOpening                           *ui.Signal[bool]
 	requests                                chan command
 	reload                                  chan struct{}
 }
@@ -57,7 +59,17 @@ func (v *screen) send(cmd command) {
 		return
 	}
 	v.busy.Set(true)
+	switch cmd.path {
+	case "/player/play", "/player/next", "/player/previous", "/player/queue-play":
+		v.trackCommandPending.Set(true)
+	}
 	v.requests <- cmd
+}
+
+func (v *screen) playbackLoading() bool {
+	player := v.player.Get()
+	return (v.trackCommandPending != nil && v.trackCommandPending.Get()) ||
+		(v.nativeOpening != nil && v.nativeOpening.Get()) || (player.SongID != "" && player.IsBuffering)
 }
 
 func message(err error) string {
@@ -69,7 +81,13 @@ func message(err error) string {
 
 // 单一工作协程串行处理轮询和操作，避免旧状态覆盖切歌结果。
 func (v *screen) run(ctx context.Context) {
-	playback := newPlayback()
+	playback := newPlayback(func() {
+		mygo.RunOnMain(func() {
+			if ctx.Err() == nil {
+				v.nativeOpening.Set(true)
+			}
+		})
+	})
 	defer playback.finish()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -134,7 +152,6 @@ func (v *screen) run(ctx context.Context) {
 				}
 				if current.body != nil {
 					v.commandError.Set(message(err))
-					v.busy.Set(false)
 				} else {
 					v.playerError.Set(message(err))
 				}
@@ -155,6 +172,11 @@ func (v *screen) run(ctx context.Context) {
 						default:
 						}
 					}
+				}
+				v.nativeOpening.Set(false)
+				if current.body != nil {
+					v.trackCommandPending.Set(false)
+					v.busy.Set(false)
 				}
 			})
 		}
@@ -184,6 +206,8 @@ func view() <-chan struct{} {
 	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
 	v.queueSong = ui.NewSignal[*song](nil)
 	v.favoritesRevision = ui.NewSignal(0)
+	v.trackCommandPending = ui.NewSignal(false)
+	v.nativeOpening = ui.NewSignal(false)
 	v.sourceRemoval = ui.NewSignal("")
 	v.queueAdded = make(map[string]song)
 	v.reload = make(chan struct{}, 1)

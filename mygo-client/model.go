@@ -23,6 +23,7 @@ type state struct {
 	ShuffleEnabled         bool
 	RepeatMode             string
 	IsPlaying              bool
+	IsBuffering            bool
 	PositionMs, DurationMs int64
 	PlaybackError          string
 	SourceNotice           string

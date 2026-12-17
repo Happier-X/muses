@@ -12,6 +12,36 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestPlaybackLoading(t *testing.T) {
+	v := &screen{
+		player:              ui.NewSignalFunc(state{}, nil),
+		trackCommandPending: ui.NewSignal(false),
+		nativeOpening:       ui.NewSignal(false),
+	}
+	v.player.Set(state{IsBuffering: true})
+	if v.playbackLoading() {
+		t.Fatal("播放器连接中但没有曲目时，不应显示歌曲加载")
+	}
+	v.trackCommandPending.Set(true)
+	if !v.playbackLoading() {
+		t.Fatal("首曲请求发出后应显示加载")
+	}
+	v.trackCommandPending.Set(false)
+	v.player.Set(state{SongID: "当前曲", IsBuffering: true})
+	if !v.playbackLoading() {
+		t.Fatal("当前曲目缓冲时应显示加载")
+	}
+	v.player.Set(state{SongID: "当前曲"})
+	v.nativeOpening.Set(true)
+	if !v.playbackLoading() {
+		t.Fatal("桌面端打开下一曲时应显示加载")
+	}
+	v.nativeOpening.Set(false)
+	if v.playbackLoading() {
+		t.Fatal("打开结束后应恢复播放控件")
+	}
+}
+
 func TestLyrics(t *testing.T) {
 	lines := parseLyrics("\ufeff[ar:人]\r\n[offset:+100]\n[00:02.345][00:01.2]风\n[00:01.20]Wind\n[00:03]<00:03.00>雨")
 	want := []lyricLine{{MS: 1100, Text: "风\nWind"}, {MS: 2245, Text: "风"}, {MS: 2900, Text: "雨"}}

@@ -269,6 +269,11 @@ func (v *screen) seekBar(id string, position func() int64) {
 			}
 			return clock(position())
 		})
+		ui.DynamicOn(v.playbackLoading, func(loading bool) {
+			if loading {
+				ui.Text("正在加载歌曲").Style(s.TextColor(s.Palette.TextMuted))
+			}
+		})
 		ui.Text(func() string { return clock(v.player.Get().DurationMs) })
 	})
 }

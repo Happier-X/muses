@@ -186,8 +186,16 @@ func (v *screen) miniPlayer(router *ui.Router, artwork func(string) trackArtwork
 					v.miniPlayerSubtitle()
 				})
 			})
-			mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
-			queueButton(36, openQueue)
+			ui.DynamicOn(v.playbackLoading, func(loading bool) {
+				if loading {
+					ui.Box().Style(s.Size(40), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Spinner().Label("正在加载歌曲").Style(s.Size(18), s.TextColor(s.Palette.Text))
+					})
+					return
+				}
+				mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
+			})
+			queueButton(40, openQueue)
 		})
 	})
 }

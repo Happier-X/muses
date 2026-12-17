@@ -35,11 +35,12 @@ type windowsPlayback struct {
 	ended           bool
 	historyRevision int64
 	pendingListen   time.Duration
+	onOpening       func()
 }
 
-func newPlayback() *windowsPlayback {
+func newPlayback(onOpening func()) *windowsPlayback {
 	audio.SetLatency(audio.LatencyPlayback)
-	return &windowsPlayback{current: state{RepeatMode: "all"}}
+	return &windowsPlayback{current: state{RepeatMode: "all"}, onOpening: onOpening}
 }
 
 func (p *windowsPlayback) close() {
@@ -97,6 +98,9 @@ func (p *windowsPlayback) reorder() {
 }
 
 func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
+	if id != "" && p.onOpening != nil {
+		p.onOpening()
+	}
 	p.current = state{
 		SongID:         id,
 		ShuffleEnabled: p.current.ShuffleEnabled,
