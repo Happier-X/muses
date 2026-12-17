@@ -186,12 +186,12 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 				})
 				return
 			}
-			v.exploreCollectionSongs(router, data, item.ranked, scroll, refreshing, refresh)
+			v.exploreCollectionSongs(data, item.ranked, scroll, refreshing, refresh)
 		})
 	})
 }
 
-func (v *screen) exploreCollectionSongs(router *ui.Router, page searchPage, ranked bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
+func (v *screen) exploreCollectionSongs(page searchPage, ranked bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
 	for _, message := range page.Messages {
 		chartMessage(message.Text)
 	}
@@ -231,7 +231,6 @@ func (v *screen) exploreCollectionSongs(router *ui.Router, page searchPage, rank
 					return v.player.Get().SongID == track.ID
 				})
 			})
-			downloadSongButton(router, track.ID)
 			v.songMoreButton(track)
 		})
 	}, scroll, func(list *ui.ListElement[song, string]) {

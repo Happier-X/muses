@@ -30,41 +30,87 @@ func (v *screen) songRowWithActions(track song, subtitle string, playAction comm
 }
 
 func (v *screen) songMoreButton(track song) {
-	ui.Button("⋯").Label("更多操作："+track.label()).Style(flatControl(), s.Width(42), s.Height(42)).
-		OnClick(func() { v.queueSong.Set(&track) })
+	ui.Button("").Label("更多操作："+track.label()).Style(flatControl(), s.Width(42), s.Height(42)).
+		OnClick(func() { v.queueSong.Set(&track) }).Children(func() {
+		ui.Icon(moreIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Text))
+	})
+}
+
+func songActionStyle() s.Attr {
+	return s.Of(flatControl(), s.Width(s.Fill), s.Height(46), s.Justify(s.Start), s.Padding(0, 12), s.FontSize(15))
 }
 
 func (v *screen) songActionsSheet(router *ui.Router) {
-	ui.DialogFor(v.queueSong, func(track *song, panel ui.Element) {
+	ui.DynamicOn(v.queueSong.Get, func(track *song) {
+		if track == nil {
+			return
+		}
+		open := ui.NewSignal(true)
 		queued := func() bool { return slices.Contains(v.player.Get().Queue, track.ID) }
 		closeSheet := func() { v.queueSong.Set(nil) }
-		requested := ui.NewSignal(false)
-		panel.Label("歌曲操作").Children(func() {
-			ui.Text(track.label()).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
-			if strings.HasPrefix(track.ID, "online:") {
-				v.favoriteSongAction(track.ID)
-				downloadSongAction(router, track.ID, "添加到下载队列", closeSheet)
-			} else {
-				scrapeSongAction(router, track.ID, closeSheet)
+		ui.Watch(open.Get, func(visible, _ bool) {
+			if !visible && v.queueSong.Peek() == track {
+				closeSheet()
 			}
-			ui.Button(func() string {
-				if queued() {
-					return "已在播放队列中"
-				}
-				return "添加到播放队列"
-			}).Style(flatControl()).Disabled(func() bool { return queued() || v.busy.Get() }).OnClick(func() {
-				v.commandError.Set("")
-				requested.Set(true)
-				v.queueAdded[track.ID] = *track
-				v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
-			})
-			ui.Dynamic(func() {
-				if requested.Get() && !queued() {
-					chartMessage(v.commandError.Get())
-				}
-			})
-			ui.Button("关闭").Style(flatControl()).OnClick(closeSheet)
 		})
+		requested := ui.NewSignal(false)
+		ui.DialogBase(open, func(backdrop, panel ui.Element) {
+			backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, 0.4)))
+			panel.Label("歌曲操作").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560),
+				s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12, 12, 16), s.Gap(8)).Children(func() {
+				songActionHeader(*track, closeSheet)
+				ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background), s.Radius(12)).Children(func() {
+					if strings.HasPrefix(track.ID, "online:") {
+						v.favoriteSongAction(track.ID, closeSheet)
+						downloadSongAction(router, track.ID, closeSheet)
+					} else {
+						scrapeSongAction(router, track.ID, closeSheet)
+					}
+					ui.Button(func() string {
+						if queued() {
+							return "已在播放队列中"
+						}
+						return "添加到播放队列"
+					}).Style(songActionStyle()).Disabled(func() bool { return queued() || v.busy.Get() }).OnClick(func() {
+						v.commandError.Set("")
+						requested.Set(true)
+						v.queueAdded[track.ID] = *track
+						v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
+					})
+				})
+				ui.Dynamic(func() {
+					if requested.Get() && !queued() {
+						chartMessage(v.commandError.Get())
+					}
+				})
+			})
+		})
+	})
+}
+
+func songActionHeader(track song, closeSheet func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(4, 4)).Children(func() {
+		coverID := ""
+		if track.HasCover {
+			coverID = track.ID
+		}
+		coverTile(coverID, 44, 8, "♪")
+		title, artist := track.Title, track.Artist
+		if title == "" {
+			title = track.ID
+		}
+		if strings.TrimSpace(artist) == "" {
+			artist = "未知歌手"
+		}
+		subtitle := artist
+		if track.Album != "" {
+			subtitle += " - " + track.Album
+		}
+		ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.MaxLines(2))
+			ui.Text(subtitle).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.Button("关闭").Style(flatControl()).OnClick(closeSheet)
 	})
 }
 
@@ -74,7 +120,7 @@ func scrapeSongAction(router *ui.Router, id string, onQueued func()) {
 	view := ui.Current()
 	busy := ui.NewSignal(false)
 	status := ui.NewSignal("")
-	ui.Button("添加到刮削队列").Style(flatControl()).Disabled(busy.Get).OnClick(func() {
+	ui.Button("添加到刮削队列").Style(songActionStyle()).Disabled(busy.Get).OnClick(func() {
 		busy.Set(true)
 		status.Set("")
 		go func() {

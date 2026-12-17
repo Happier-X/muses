@@ -74,7 +74,7 @@ func (v *screen) favoritesScreen(router *ui.Router) {
 
 type favoriteState struct{ Liked, Fixed bool }
 
-func (v *screen) favoriteSongAction(id string) {
+func (v *screen) favoriteSongAction(id string, onSaved func()) {
 	loadPart(id, func(ctx context.Context, id string) (favoriteState, error) {
 		var result favoriteState
 		err := call(ctx, "/library/favorite", map[string]string{"songId": id}, &result)
@@ -108,7 +108,7 @@ func (v *screen) favoriteSongAction(id string) {
 				return "取消我喜欢"
 			}
 			return "标记我喜欢"
-		}).Label(label).Style(flatControl(), s.FontSize(14), s.Height(40), s.MinWidth(40)).
+		}).Label(label).Style(songActionStyle()).
 			Disabled(func() bool { return saving.Get() || value.Get().Fixed || v.busy.Get() }).
 			OnClick(func() {
 				saving.Set(true)
@@ -130,6 +130,7 @@ func (v *screen) favoriteSongAction(id string) {
 						}
 						value.Set(result)
 						v.favoritesRevision.Set(v.favoritesRevision.Get() + 1)
+						onSaved()
 					})
 				}()
 			})

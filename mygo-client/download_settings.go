@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -19,19 +18,12 @@ type downloadPreferences struct {
 	Targets, Qualities                      []downloadOption
 }
 
-func downloadSongButton(router *ui.Router, id string) {
-	downloadSongAction(router, id, "下载", nil)
-}
-
-func downloadSongAction(router *ui.Router, id, title string, onQueued func()) {
-	if !strings.HasPrefix(id, "online:") {
-		return
-	}
+func downloadSongAction(router *ui.Router, id string, onQueued func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	view := ui.Current()
 	busy := ui.NewSignal(false)
-	ui.Button(title).Label("添加到下载队列").Style(flatControl(), s.FontSize(14)).Disabled(busy.Get).OnClick(func() {
+	ui.Button("添加到下载队列").Style(songActionStyle()).Disabled(busy.Get).OnClick(func() {
 		busy.Set(true)
 		go func() {
 			request, stop := context.WithTimeout(ctx, 15*time.Second)

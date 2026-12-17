@@ -353,7 +353,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 			rows := func() []searchResultRow {
 				errText := status.Get()
 				if lyrics.Get() {
-					return v.lyricSearchRows(router, page.Get(), loading.Get(), errText)
+					return v.lyricSearchRows(page.Get(), loading.Get(), errText)
 				}
 				library := libraryResults.Get()
 				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(),
@@ -385,7 +385,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 	})
 }
 
-func (v *screen) lyricSearchRows(router *ui.Router, page searchPage, loading bool, errText string) []searchResultRow {
+func (v *screen) lyricSearchRows(page searchPage, loading bool, errText string) []searchResultRow {
 	if loading || errText != "" || len(page.Songs) == 0 {
 		status := "没有找到匹配的歌词"
 		if page.SongsWithLyrics == 0 {
@@ -404,13 +404,13 @@ func (v *screen) lyricSearchRows(router *ui.Router, page searchPage, loading boo
 	}}}
 	for _, track := range page.Songs {
 		rows = append(rows, searchResultRow{"lyrics-" + track.ID, func() {
-			v.searchSongRow(router, page, track, "lyrics", "", true)
+			v.searchSongRow(page, track, "lyrics", "", true)
 		}})
 	}
 	return rows
 }
 
-func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, scope, platform string, liked bool) {
+func (v *screen) searchSongRow(page searchPage, track song, scope, platform string, liked bool) {
 	action := command{"/player/play", map[string]string{"songId": track.ID, "scope": scope, "pageId": page.PageID}}
 	ui.Column().Style(s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center)).Children(func() {
@@ -425,9 +425,6 @@ func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, s
 				}
 				v.songRowWithDetails(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID }, scope == "search", liked)
 			})
-			if scope == "search" {
-				downloadSongButton(router, track.ID)
-			}
 			v.songMoreButton(track)
 		})
 		if snippet, ok := page.LyricSnippets[track.ID]; ok {
@@ -502,7 +499,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 			addTitle("歌曲")
 			for _, track := range library.Results.Songs {
 				rows = append(rows, searchResultRow{"library-" + track.ID, func() {
-					v.searchSongRow(router, library.Results, track, "library-search", "", true)
+					v.searchSongRow(library.Results, track, "library-search", "", true)
 				}})
 			}
 		}
@@ -596,7 +593,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		}
 		for _, track := range group.Results.Songs {
 			rows = append(rows, searchResultRow{"online-" + group.ID + "-" + track.ID, func() {
-				v.searchSongRow(router, group.Results, track, "search", group.Name, online.liked[track.ID])
+				v.searchSongRow(group.Results, track, "search", group.Name, online.liked[track.ID])
 			}})
 		}
 		if group.Results.HasMore {
