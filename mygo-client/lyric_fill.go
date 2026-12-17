@@ -1,6 +1,9 @@
 package main
 
 import (
+	"math"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -50,7 +53,7 @@ func lyricFillBands(width, fade, progress float32) [1 + lyricFadeSteps]lyricFill
 	return bands
 }
 
-func timedLyricLine(line lyricLine, size float32, align s.Alignment, style s.Attr, position func() int64,
+func timedLyricLine(line lyricLine, size float32, align s.Alignment, style s.Attr, glow bool, position func() int64,
 	contentColor func() s.Color, active func() bool,
 ) {
 	ctx := ui.Current()
@@ -82,7 +85,7 @@ func timedLyricLine(line lyricLine, size float32, align s.Alignment, style s.Att
 			return
 		}
 		_, rowHeight, draw := shapeLyricFill(line, s.Of(s.Font(key.font), style),
-			ui.TextShape{Width: key.width, Align: align})
+			ui.TextShape{Width: key.width, Align: align}, glow)
 		paint = draw
 		height.Set(rowHeight)
 		row.Repaint()
@@ -98,7 +101,34 @@ func timedLyricLine(line lyricLine, size float32, align s.Alignment, style s.Att
 
 type lyricFillPainter func(p *ui.Painter, bounds ui.Rect, tint s.Color, active bool, ms int64)
 
-func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape) (width, height float32, paint lyricFillPainter) {
+func lyricGlowStrength(word lyricWord) float32 {
+	duration := word.EndTimeMS - word.StartTimeMS
+	text := strings.TrimSpace(word.Text)
+	if duration < 1000 || text == "" {
+		return 0
+	}
+	count := utf8.RuneCountInString(text)
+	if (count < 2 || count > 7) && strings.ContainsFunc(text, func(r rune) bool {
+		return !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+	}) {
+		return 0
+	}
+	ratio := float64(duration) / 3000
+	strength := ratio * ratio * ratio
+	if ratio > 1 {
+		strength = math.Sqrt(ratio)
+	}
+	return min(.8, float32(strength*.5))
+}
+
+func lyricGlowOpacity(progress float32) float32 {
+	if progress <= 0 || progress >= 1 {
+		return 0
+	}
+	return float32(math.Sin(math.Pi * float64(progress)))
+}
+
+func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, glow bool) (width, height float32, paint lyricFillPainter) {
 	layout := ui.ShapeRichTextWith([]ui.Span{{Text: line.Text}}, style, shape)
 	type wordRange struct {
 		word       *lyricWord
@@ -109,11 +139,27 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape) (width, he
 	}
 	var words []wordRange
 	wordAt := make([]*wordRange, utf8.RuneCountInString(line.Text))
+	type glowRun struct {
+		start    int
+		strength float32
+	}
+	var glowRuns []glowRun
+	var glowSpans []ui.Span
+	var hasGlow bool
 	offset := 0
 	visitLyricFragments(line, func(text string, word *lyricWord) {
 		end := offset + utf8.RuneCountInString(text)
 		if word != nil {
 			words = append(words, wordRange{word: word, start: offset, end: end})
+		}
+		if glow {
+			var strength float32
+			if word != nil {
+				strength = lyricGlowStrength(*word)
+			}
+			hasGlow = hasGlow || strength > 0
+			glowRuns = append(glowRuns, glowRun{offset, strength})
+			glowSpans = append(glowSpans, ui.Span{Text: text})
 		}
 		offset = end
 	})
@@ -156,7 +202,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape) (width, he
 		for i := range words {
 			words[i].progress = words[i].word.progress(ms)
 		}
-		p.TextColored(layout, bounds.X, bounds.Y, dim, func(runeIndex int) (s.Color, bool) {
+		colorAt := func(runeIndex int) (s.Color, bool) {
 			if runeIndex < 0 || runeIndex >= len(wordAt) {
 				return dim, false
 			}
@@ -169,7 +215,29 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape) (width, he
 				}
 			}
 			return dim, false
-		})
+		}
+		var glowing bool
+		if hasGlow && !reduced {
+			em := layout.Params.Style.FontSize()
+			for i, run := range glowRuns {
+				color, _ := colorAt(run.start)
+				look := s.TextColor(color)
+				if run.strength > 0 {
+					amount := lyricGlowOpacity(wordAt[run.start].progress)
+					shadow := bright.Alpha(run.strength * amount)
+					if shadow.A > 0 {
+						look = s.Of(look, ui.TextShadow(0, 0, em*run.strength*.3, shadow))
+						glowing = true
+					}
+				}
+				glowSpans[i].Style = look
+			}
+		}
+		if glowing {
+			p.TextSpans(layout, glowSpans, bounds.X, bounds.Y, dim)
+		} else {
+			p.TextColored(layout, bounds.X, bounds.Y, dim, colorAt)
+		}
 		if reduced {
 			return
 		}

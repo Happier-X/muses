@@ -241,6 +241,18 @@ func TestLyricFadeMovesAcrossWrappedPieces(t *testing.T) {
 	}
 }
 
+func TestLyricGlowFollowsSustainedSyllables(t *testing.T) {
+	short := lyricGlowStrength(lyricWord{Text: "星", EndTimeMS: 999})
+	long := lyricGlowStrength(lyricWord{Text: "星", EndTimeMS: 2000})
+	latin := lyricGlowStrength(lyricWord{Text: "stay", EndTimeMS: 3000})
+	if short != 0 || long <= short || latin <= long {
+		t.Fatalf("发光应只出现在符合条件的长音上：%f、%f、%f", short, long, latin)
+	}
+	if lyricGlowOpacity(0) != 0 || lyricGlowOpacity(.5) != 1 || lyricGlowOpacity(1) != 0 {
+		t.Fatal("发光应从零开始，在中段达到峰值，并在结束时消失")
+	}
+}
+
 func TestTimedLyricMarqueeProgress(t *testing.T) {
 	const duration = 4000
 	for _, sample := range []struct {

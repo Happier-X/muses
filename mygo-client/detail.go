@@ -542,11 +542,11 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 			if showRuby {
 				rubyLyricText(line, size, lineStyle, position, contentColor, active)
 			} else {
-				lyricText(line, size, align, lineStyle, position, contentColor, active)
+				lyricText(line, size, align, lineStyle, true, position, contentColor, active)
 			}
 		})
 	} else {
-		lyricText(line, size, align, lineStyle, position, contentColor, active)
+		lyricText(line, size, align, lineStyle, true, position, contentColor, active)
 	}
 	ui.Dynamic(func() {
 		prefs := preferences()
@@ -555,7 +555,7 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 		if prefs.Romanization {
 			if romanized := romanizedLine(line); strings.TrimSpace(romanized.Text) != "" {
 				if len(romanized.Syllables) > 0 {
-					lyricText(romanized, secondarySize, align, style, position, contentColor, active)
+					lyricText(romanized, secondarySize, align, style, false, position, contentColor, active)
 				} else {
 					ui.Text(romanized.Text).Style(style, s.TextColor(s.Palette.TextMuted))
 				}
@@ -620,8 +620,8 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 			font := s.Font(ctx.Theme().Font)
 			base := lyricLine{Text: text, Syllables: []lyricWord{*word}}
 			ruby := lyricLine{Text: annotation.String(), Syllables: word.Ruby}
-			baseWidth, baseHeight, paintBase := shapeLyricFill(base, s.Of(font, baseText), ui.TextShape{})
-			rubyWidth, rubyHeight, paintRuby := shapeLyricFill(ruby, s.Of(font, rubyText), ui.TextShape{})
+			baseWidth, baseHeight, paintBase := shapeLyricFill(base, s.Of(font, baseText), ui.TextShape{}, true)
+			rubyWidth, rubyHeight, paintRuby := shapeLyricFill(ruby, s.Of(font, rubyText), ui.TextShape{}, false)
 			// 主字保留在正常布局中，整组以主字的基线与旁边文字对齐。
 			ui.Column().Style(s.Width(max(baseWidth, rubyWidth)), s.Padding(rubyHeight, 0, 0)).Children(func() {
 				paintText(text, baseText, baseWidth, baseHeight, paintBase)
@@ -632,7 +632,7 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 	}).Style(style)
 }
 
-func lyricText(line lyricLine, size float32, align s.Alignment, style s.Attr, position func() int64,
+func lyricText(line lyricLine, size float32, align s.Alignment, style s.Attr, glow bool, position func() int64,
 	contentColor func() s.Color, active func() bool,
 ) {
 	if len(line.Syllables) == 0 {
@@ -645,7 +645,7 @@ func lyricText(line lyricLine, size float32, align s.Alignment, style s.Attr, po
 		}))
 		return
 	}
-	timedLyricLine(line, size, align, style, position, contentColor, active)
+	timedLyricLine(line, size, align, style, glow, position, contentColor, active)
 }
 
 const lyricFocusFraction float32 = 0.35
