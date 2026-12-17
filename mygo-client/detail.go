@@ -542,19 +542,20 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 			if showRuby {
 				rubyLyricText(line, size, lineStyle, position, contentColor, active)
 			} else {
-				lyricText(line, lineStyle, position, contentColor, active)
+				lyricText(line, size, align, lineStyle, position, contentColor, active)
 			}
 		})
 	} else {
-		lyricText(line, lineStyle, position, contentColor, active)
+		lyricText(line, size, align, lineStyle, position, contentColor, active)
 	}
 	ui.Dynamic(func() {
 		prefs := preferences()
-		style := s.Of(s.Width(s.Fill), s.TextAlign(align), s.FontSize(max(13, size*.65)), s.LineHeight(1.2))
+		secondarySize := max(13, size*.65)
+		style := s.Of(s.Width(s.Fill), s.TextAlign(align), s.FontSize(secondarySize), s.LineHeight(1.2))
 		if prefs.Romanization {
 			if romanized := romanizedLine(line); strings.TrimSpace(romanized.Text) != "" {
 				if len(romanized.Syllables) > 0 {
-					lyricText(romanized, style, position, contentColor, active)
+					lyricText(romanized, secondarySize, align, style, position, contentColor, active)
 				} else {
 					ui.Text(romanized.Text).Style(style, s.TextColor(s.Palette.TextMuted))
 				}
@@ -613,7 +614,9 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 	}).Style(style)
 }
 
-func lyricText(line lyricLine, style s.Attr, position func() int64, contentColor func() s.Color, active func() bool) {
+func lyricText(line lyricLine, size float32, align s.Alignment, style s.Attr, position func() int64,
+	contentColor func() s.Color, active func() bool,
+) {
 	if len(line.Syllables) == 0 {
 		ui.Text(line.Text).Style(style, lyricMotion, s.TextColor(func() s.Color {
 			tint := contentColor()
@@ -624,13 +627,7 @@ func lyricText(line lyricLine, style s.Attr, position func() int64, contentColor
 		}))
 		return
 	}
-	ui.Spans(func() []ui.Span {
-		tint := contentColor()
-		if !active() {
-			return []ui.Span{{Text: line.Text, Style: s.TextColor(tint.Alpha(.60))}}
-		}
-		return sungSpans(line, position(), tint)
-	}).Label(line.Text).Style(style)
+	timedLyricLine(line, size, align, style, position, contentColor, active)
 }
 
 const lyricFocusFraction float32 = 0.35

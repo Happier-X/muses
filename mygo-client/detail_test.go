@@ -202,6 +202,18 @@ func TestInlineRubyAppearsAboveItsWord(t *testing.T) {
 	}
 }
 
+func TestLyricFillClipFollowsTextDirection(t *testing.T) {
+	origin := ui.Rect{X: 100, Y: 200}
+	piece := lyricFillPiece{bounds: ui.Rect{X: 12, Y: 24, W: 32, H: 20}}
+	if got := piece.clip(origin, 8); got != (ui.Rect{X: 112, Y: 224, W: 8, H: 20}) {
+		t.Fatalf("从左到右的高亮区域为 %+v", got)
+	}
+	piece.rtl = true
+	if got := piece.clip(origin, 8); got != (ui.Rect{X: 136, Y: 224, W: 8, H: 20}) {
+		t.Fatalf("从右到左的高亮区域为 %+v", got)
+	}
+}
+
 func TestTimedLyricMarqueeProgress(t *testing.T) {
 	const duration = 4000
 	for _, sample := range []struct {
