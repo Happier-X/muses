@@ -212,6 +212,9 @@ func (v *screen) content() {
 
 func (v *screen) libraryShell() {
 	query := ui.NewSignal("")
+	searchOpen := ui.NewSignal(false)
+	libraryScroll := ui.NewScrollState()
+	ui.Watch(query.Get, func(_, _ string) { libraryScroll.ScrollTo(0, 0) })
 	localMusic := v.newLocalMusicScan()
 	results := ui.NewMemoFunc(func() []song {
 		if data := v.songs.Get(); data != nil {
@@ -241,12 +244,12 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/albums") {
-					libraryHeader(router, "专辑")
+					libraryHeader(router, "专辑", nil)
 					browseCollections(router, selected, "/albums", "专辑", "albumId", localMusic)
 					return
 				}
 				if route.Match("/artists") {
-					libraryHeader(router, "艺术家")
+					libraryHeader(router, "艺术家", nil)
 					browseCollections(router, selected, "/artists", "艺术家", "artistId", localMusic)
 					return
 				}
@@ -333,27 +336,38 @@ func (v *screen) libraryShell() {
 					v.favoritesScreen(router)
 					return
 				}
-				libraryHeader(router, "歌曲")
-				ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
-					searching := func() bool { return strings.TrimSpace(query.Get()) != "" }
-					count := func() string {
-						if v.songs.Get() == nil {
-							if v.busy.Get() {
-								return "正在加载…"
-							}
-							return "未加载"
+				libraryHeader(router, "歌曲", func() { searchOpen.Set(true) })
+				ui.DynamicOn(searchOpen.Get, func(searching bool) {
+					ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
+						if searching {
+							ui.TextInput(query).Label("搜索曲库歌曲").Placeholder(func() string {
+								if data := v.songs.Get(); data != nil && len(data.Songs) > 0 {
+									return fmt.Sprintf("在 %d 首歌曲中搜索", len(data.Songs))
+								}
+								return "搜索歌曲、歌手或专辑"
+							}).Style(s.Width(0), s.Grow(1), s.Height(40), s.Background(s.Palette.Surface),
+								s.BorderWidth(0), s.Radius(20), s.FontSize(16)).AutoFocus()
+							ui.Button("取消").Label("取消曲库搜索").Style(flatControl()).OnClick(func() {
+								query.Set("")
+								searchOpen.Set(false)
+							})
+							return
 						}
-						return fmt.Sprintf("%d 首", len(results.Get()))
-					}
-					v.shuffleSongsButton(results.Get, count, searching, collectionSelection{})
-					ui.Box().Style(s.Grow(1), s.Width(0))
-					ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(localMusic.busy).OnClick(func() { localMusic.start(false) })
-					ui.Button("音源").Style(flatControl()).OnClick(func() { router.Push("/sources") })
-					ui.Button("历史记录").Style(flatControl()).OnClick(func() { router.Push("/history") })
-				})
-				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
-					ui.TextInput(query).Placeholder("搜索歌曲、歌手或专辑").Style(s.Width(s.Fill), s.Height(40),
-						s.Background(s.Palette.Surface), s.BorderWidth(0), s.Radius(20), s.FontSize(16))
+						count := func() string {
+							if v.songs.Get() == nil {
+								if v.busy.Get() {
+									return "正在加载…"
+								}
+								return "未加载"
+							}
+							return fmt.Sprintf("%d 首", len(results.Get()))
+						}
+						v.shuffleSongsButton(results.Get, count, collectionSelection{})
+						ui.Box().Style(s.Grow(1), s.Width(0))
+						ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(localMusic.busy).OnClick(func() { localMusic.start(false) })
+						ui.Button("音源").Style(flatControl()).OnClick(func() { router.Push("/sources") })
+						ui.Button("历史记录").Style(flatControl()).OnClick(func() { router.Push("/history") })
+					})
 				})
 				localMusic.controls()
 				ui.Dynamic(func() {
@@ -361,7 +375,17 @@ func (v *screen) libraryShell() {
 						ui.Text(err).Style(s.MaxLines(2))
 					}
 				})
-				v.librarySongsList(results.Get, collectionSelection{})
+				ui.DynamicOn(func() bool {
+					return v.songs.Get() != nil && strings.TrimSpace(query.Get()) != "" && len(results.Get()) == 0
+				}, func(emptySearch bool) {
+					if emptySearch {
+						ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Text("没有找到匹配的歌曲").Style(s.TextColor(s.Palette.TextMuted))
+						})
+					} else {
+						v.librarySongsList(results.Get, collectionSelection{}, libraryScroll)
+					}
+				})
 			})
 		}).Style(s.Grow(1), s.Height(0), s.Width(s.Fill))
 		ui.Dynamic(func() {

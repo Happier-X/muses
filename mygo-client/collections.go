@@ -60,11 +60,11 @@ func (scope collectionSelection) playArgs(id string) map[string]string {
 	return args
 }
 
-func (v *screen) shuffleSongsButton(songs func() []song, count func() string, searching func() bool, scope collectionSelection) {
+func (v *screen) shuffleSongsButton(songs func() []song, count func() string, scope collectionSelection) {
 	ui.Button("").Label(func() string { return "随机播放全部歌曲，" + count() }).Style(flatControl(), s.FontSize(16)).Disabled(func() bool {
-		return searching() || v.busy.Get() || len(songs()) == 0
+		return v.busy.Get() || len(songs()) == 0
 	}).OnClick(func() {
-		if tracks := songs(); !searching() && len(tracks) > 0 {
+		if tracks := songs(); len(tracks) > 0 {
 			first := tracks[rand.IntN(len(tracks))]
 			args := scope.playArgs(first.ID)
 			args["shuffle"] = "true"
@@ -72,20 +72,16 @@ func (v *screen) shuffleSongsButton(songs func() []song, count func() string, se
 		}
 	}).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.DynamicOn(searching, func(active bool) {
-				if !active {
-					ui.Icon(shuffleIcon).Style(s.FontSize(16))
-				}
-			})
+			ui.Icon(shuffleIcon).Style(s.FontSize(16))
 			ui.Text(count).Style(s.SingleLine(true))
 		})
 	})
 }
 
-func (v *screen) librarySongsList(results func() []song, scope collectionSelection) {
+func (v *screen) librarySongsList(results func() []song, scope collectionSelection, scroll *ui.ScrollState) {
 	v.songListWithJump(results, func(track song) {
 		v.librarySongRow(track, command{"/player/play", scope.playArgs(track.ID)})
-	}, ui.NewScrollState(), nil)
+	}, scroll, nil)
 }
 
 func (v *screen) songListWithJump(results func() []song, row func(song), scroll *ui.ScrollState, configure func(*ui.ListElement[song, string])) {
@@ -124,11 +120,14 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 	})
 }
 
-func libraryHeader(router *ui.Router, category string) {
+func libraryHeader(router *ui.Router, category string, search func()) {
 	selected := ui.NewSignal(category)
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text("曲库").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.Grow(1))
 		ui.Select(selected, []string{"歌曲", "专辑", "艺术家"}).Style(flatControl(), s.Height(40), s.MinWidth(0), s.FontSize(16))
+		if search != nil {
+			ui.Button("搜索").Label("搜索曲库歌曲").Style(flatControl(), s.Height(40)).OnClick(search)
+		}
 	})
 	ui.Effect(func() {
 		name := selected.Get()
@@ -262,9 +261,9 @@ func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collect
 			}
 			songs := func() []song { return data.Songs }
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-				v.shuffleSongsButton(songs, func() string { return fmt.Sprintf("%d 首", len(data.Songs)) }, func() bool { return false }, load.scope)
+				v.shuffleSongsButton(songs, func() string { return fmt.Sprintf("%d 首", len(data.Songs)) }, load.scope)
 			})
-			v.librarySongsList(songs, load.scope)
+			v.librarySongsList(songs, load.scope, ui.NewScrollState())
 		})
 	})
 }
