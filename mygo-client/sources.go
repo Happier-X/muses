@@ -47,7 +47,6 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 	importing := ui.NewSignal[*lxScript](nil)
 	showLocalStatus := ui.NewSignal(false)
 	selected := ui.NewSignal[*musicSource](nil)
-	webDav := ui.NewSignal[*musicSource](nil)
 	managed := ui.NewSignal[*musicSource](nil)
 	removing := ui.NewSignal[*musicSource](nil)
 	scanning := ui.NewSignal[*musicSource](nil)
@@ -147,7 +146,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 				if source.Type == "LOCAL" {
 					selected.Set(source)
 				} else {
-					webDav.Set(source)
+					openWebDavEditor(router, source.ID)
 				}
 			})
 			ui.Button("扫描").Style(songActionStyle()).Disabled(busy).OnClick(func() {
@@ -210,7 +209,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			})
 			ui.Button("WebDAV 音源").Style(songActionStyle()).Disabled(busy).OnClick(func() {
 				closeSheet()
-				webDav.Set(&musicSource{})
+				openWebDavEditor(router, "")
 			})
 			ui.Button("LX 音源").Style(songActionStyle()).Disabled(busy).OnClick(func() {
 				closeSheet()
@@ -225,16 +224,6 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			if message != "" {
 				showLocalStatus.Set(false)
 				status.Set(message)
-			}
-		})
-	})
-	ui.DialogFor(webDav, func(source *musicSource, panel ui.Element) {
-		webDavEditor(panel, source.ID, func(message string) {
-			webDav.Set(nil)
-			if message != "" {
-				showLocalStatus.Set(false)
-				status.Set(message)
-				revision.Set(revision.Get() + 1)
 			}
 		})
 	})

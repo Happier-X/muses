@@ -330,6 +330,10 @@ func (v *screen) libraryShell() {
 					v.sourcesScreen(router, localMusic)
 					return
 				}
+				if route.Match("/sources/webdav") {
+					webDavEditor(router, route)
+					return
+				}
 				if route.Match("/online-sources") {
 					onlineSourcesScreen(router)
 					return
