@@ -10,6 +10,7 @@ import com.muses.player.core.lyrics.LibraryLyricMatch
 import com.muses.player.core.lyrics.matchLibraryLyrics
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.libraryQualityLabel
+import com.muses.player.core.model.online.OnlineTrackSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -227,6 +228,24 @@ class OnlineSearchSession(
     suspend fun find(songId: String): Song? = mutex.withLock {
         pages.values.toList().asReversed().firstNotNullOfOrNull { page ->
             page.songs.firstOrNull { it.song.id == songId }?.song
+        }
+    }
+
+    suspend fun queueTracks(ids: List<String>): JsonObject {
+        val onlineIds = ids.filter { it.startsWith("online:") }.distinct()
+        val active = OnlineTrackSession.findAll(onlineIds)
+        val tracks = onlineIds.mapNotNull { id -> active[id] ?: find(id) }
+        return buildJsonObject {
+            putJsonArray("songs") {
+                for (track in tracks) add(buildJsonObject {
+                    put("id", track.id)
+                    put("title", track.title)
+                    put("artist", track.artist)
+                    put("album", track.album)
+                    put("durationMs", track.durationMs)
+                    put("hasCover", !track.coverUri.isNullOrBlank())
+                })
+            }
         }
     }
 

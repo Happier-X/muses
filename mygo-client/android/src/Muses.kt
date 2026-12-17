@@ -528,6 +528,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
+                if (method == "/library/queue-tracks") {
+                    val ids = args.getJSONArray("songIds")
+                    val result = search.queueTracks(List(ids.length()) { ids.getString(it) })
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/library/favorite") {
                     val result = withContext(Dispatchers.IO) { favorite(args) }
                     reply.success(result)
