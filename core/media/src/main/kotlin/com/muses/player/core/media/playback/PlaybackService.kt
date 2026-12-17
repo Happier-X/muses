@@ -34,7 +34,10 @@ import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.core.model.playback.toSavedOnlineSong
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.tag.AudioTagReader
+import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
 import com.muses.player.core.lyrics.matchDocument
+import com.muses.player.core.lyrics.model.LyricsDocument
+import com.muses.player.core.lyrics.model.storedLyricDocument
 import com.muses.player.core.media.scanner.LocalLibraryScanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -355,6 +358,8 @@ class PlaybackService : MediaSessionService() {
             launch { settingsRepository.coverContentColorEnabled.collect { coverAccentEnabled = it } }
             var lastId: String? = null
             var fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot()
+            var storedInput: Pair<String?, String?>? = null
+            var storedDocument: LyricsDocument? = null
             var lastRead = 0L
             var lyricsJob: kotlinx.coroutines.Job? = null
             while (true) {
@@ -384,9 +389,11 @@ class PlaybackService : MediaSessionService() {
                         overlay.hide()
                         fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id,
                             player.mediaMetadata.title?.toString().orEmpty(), player.mediaMetadata.artist?.toString())
+                        storedInput = null
+                        storedDocument = null
                         lastId = id
-                        lastRead = 0L
-                        lastCoverRead = 0L
+                        lastRead = now - 2_000L
+                        lastCoverRead = now - 2_000L
                     }
                     if (now - lastCoverRead >= 2_000L) {
                         lastCoverRead = now
@@ -396,21 +403,27 @@ class PlaybackService : MediaSessionService() {
                         allowArtworkFallback = coverSong?.metaSources?.cover == null
                     }
                     val shared = com.muses.player.core.lyrics.DesktopLyricsState.snapshot.value
-                    if ((shared.songId != id || shared.document?.lines?.any {
-                            it.timingKind == com.muses.player.core.lyrics.model.LyricTimingKind.Precise && it.syllables.isNotEmpty()
-                        } != true) && now - lastRead >= 2_000L) {
+                    if ((shared.songId != id || shared.document?.hasPreciseDesktopLyrics() != true) && now - lastRead >= 2_000L) {
                         lastRead = now
                         val song = songRepository.getSong(id) ?: com.muses.player.core.model.online.OnlineTrackSession.find(id)
                         if (song != null) {
+                            if (!enabled || player.currentMediaItem?.mediaId != id) continue
                             coverUri = song.coverUri
-                            val document = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                                com.muses.player.feature.player.lyric.LyricsParser.parseDocument(song.lyrics)
+                            val input = song.lyrics to song.lyricsFormat?.wire
+                            if (input != storedInput) {
+                                val document = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                                    storedLyricDocument(input.first, input.second)
+                                }
+                                if (!enabled || player.currentMediaItem?.mediaId != id) continue
+                                storedInput = input
+                                storedDocument = document
                             }
-                            if (player.currentMediaItem?.mediaId != id) continue
                             val ref = com.muses.player.core.model.online.OnlineTrackRef.parse(song.path)
-                            fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id, song.title, song.artist,
-                                if (ref == null) document else fallback.document ?: document)
-                            if (ref != null && lyricsJob == null) {
+                            val document = if (ref == null || storedDocument?.hasPreciseDesktopLyrics() == true) {
+                                storedDocument
+                            } else fallback.document ?: storedDocument
+                            fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id, song.title, song.artist, document)
+                            if (ref != null && lyricsJob == null && document?.hasPreciseDesktopLyrics() != true) {
                                 // Activity 被回收后仍可读取在线歌词；请求独立于进度轮询，切歌立即取消。
                                 lyricsJob = launch lyrics@{
                                     try {
@@ -424,7 +437,9 @@ class PlaybackService : MediaSessionService() {
                                             },
                                         )
                                         loader.load(song) { selected ->
-                                            if (!enabled || player.currentMediaItem?.mediaId != id) return@load
+                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                            if (!enabled || player.currentMediaItem?.mediaId != id ||
+                                                storedDocument?.hasPreciseDesktopLyrics() == true) return@load
                                             fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id, song.title, song.artist, selected)
                                         }
                                     } catch (e: CancellationException) { throw e }

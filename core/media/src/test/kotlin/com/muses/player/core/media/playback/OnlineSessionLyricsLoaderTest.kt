@@ -8,6 +8,7 @@ import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.online.OnlineTrackLyrics
 import com.muses.player.core.model.online.OnlineTrackRef
+import com.muses.player.core.model.scrape.LyricsFormat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -67,6 +68,27 @@ class OnlineSessionLyricsLoaderTest {
         loader.load(source) { received += it }
         assertEquals(1, received.size)
         assertTrue(received.single().hasPreciseDesktopLyrics())
+    }
+
+    @Test
+    fun `无播放页时按曲库格式保留逐字伴唱`() = runTest {
+        val source = song().copy(
+            lyricsFormat = LyricsFormat.QRC,
+            lyrics = "[1000,1000](1000,500,0)星(1500,500,0)空\n[bg:1250,500](1250,500,0)回声",
+        )
+        val loader = OnlineSessionLyricsLoader(
+            resolveLyrics = { error("曲库已有逐字歌词") },
+            matchLyrics = { error("曲库已有逐字歌词") },
+            sharedLyrics = { null },
+        )
+        val received = mutableListOf<LyricsDocument>()
+        loader.load(source) { received += it }
+
+        val line = received.single().lines.single()
+        assertEquals(listOf(1000L, 1500L), line.syllables.map { it.startTimeMs })
+        val backing = line.accompaniment.single()
+        assertEquals("回声", backing.text)
+        assertEquals(1250L, backing.syllables.single().startTimeMs)
     }
 
     @Test

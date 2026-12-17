@@ -3,6 +3,7 @@ package com.muses.player.core.media.playback
 import com.muses.player.core.lyrics.DesktopLyricsState
 import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
 import com.muses.player.core.lyrics.model.LyricsDocument
+import com.muses.player.core.lyrics.model.storedLyricDocument
 import com.muses.player.core.lyrics.parser.LxLyricParser
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackLyrics
@@ -24,8 +25,8 @@ internal class OnlineSessionLyricsLoader(
     suspend fun load(song: Song, publish: suspend (LyricsDocument) -> Unit) {
         val ref = OnlineTrackRef.parse(song.path) ?: return
         var selected = withContext(Dispatchers.Default) {
-            com.muses.player.feature.player.lyric.LyricsParser.parseDocument(song.lyrics)
-        }?.takeIf { it.lines.isNotEmpty() }
+            storedLyricDocument(song.lyrics, song.lyricsFormat?.wire)
+        }
         selected?.let { publish(it) }
         if (selected?.hasPreciseDesktopLyrics() == true) return
         for (attempt in 0..2) {

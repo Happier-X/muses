@@ -13,16 +13,20 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
-fun storedLyricLines(raw: String?, format: String?): List<LyricLine> {
-    if (raw.isNullOrBlank()) return emptyList()
-    return when (format?.lowercase()) {
-        "ttml" -> TtmlLyricsParser.parse(raw).lines
-        "qrc" -> QQMusicQrcLyricsParser.parse(raw).lines
-        "yrc" -> NeteaseLyricParser.parseYrc(raw)
-        "krc" -> KugouKrcLyricsParser.parse(raw).lines
-        "lrc" -> LrcLyricsParser.parse(raw).lines
-        else -> LyricsParser.parseDocument(raw)?.lines.orEmpty()
+fun storedLyricLines(raw: String?, format: String?): List<LyricLine> =
+    storedLyricDocument(raw, format)?.lines.orEmpty()
+
+fun storedLyricDocument(raw: String?, format: String?): LyricsDocument? {
+    if (raw.isNullOrBlank()) return null
+    val document = when (format?.lowercase()) {
+        "ttml" -> TtmlLyricsParser.parse(raw)
+        "qrc" -> QQMusicQrcLyricsParser.parse(raw)
+        "yrc" -> LyricsDocument(NeteaseLyricParser.parseYrc(raw), quality = LyricQuality.WordSynchronized)
+        "krc" -> KugouKrcLyricsParser.parse(raw)
+        "lrc" -> LrcLyricsParser.parse(raw)
+        else -> null
     }
+    return document?.takeIf { it.lines.isNotEmpty() } ?: LyricsParser.parseDocument(raw)
 }
 
 /** 原始逐字时间统一为绝对毫秒，普通 LRC 仍按行显示。 */
