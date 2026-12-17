@@ -90,7 +90,7 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 	switchRow := func(title, key string, read func(playbackSettings) bool) {
 		settingSwitch(title, func() bool { return read(v.preferences.Get()) }, saving.Get, func(on bool) { save(key, on) })
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.PaddingBottom(16)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.PaddingBottom(16)).Children(func() {
 		settingsGroup("播放", func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(46), s.Align(s.Center), s.Padding(0, 12)).Children(func() {
 				ui.Text("在线播放音质").Style(s.Grow(1))

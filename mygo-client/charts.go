@@ -81,7 +81,7 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 }
 
 func refreshablePlaceholder(refreshing *ui.Signal[bool], refresh func(), message, failure func() string) {
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY),
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.Scroll),
 		s.Align(s.Center), s.Justify(s.Center), s.Padding(16, 24)).
 		PullToRefresh(refreshing, refresh).Children(func() {
 		ui.Dynamic(func() {

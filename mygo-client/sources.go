@@ -38,7 +38,7 @@ func (v *screen) sourcesScreen(router *ui.Router, localScan localMusicScan) {
 }
 
 func sourceEditorBody(content func()) {
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY), s.Align(s.Center)).
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Align(s.Center)).
 		Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(12, 16, 16), s.Gap(10),
 				s.Radius(16), s.Background(s.Palette.Surface)).Children(content)

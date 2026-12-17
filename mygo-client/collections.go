@@ -203,7 +203,7 @@ func libraryHeader(router *ui.Router, path string, search func()) {
 		})
 		picker.Popup(func(panel ui.Element) {
 			panel.Style(s.Direction(s.Vertical), s.MinWidth(132), s.Padding(4), s.Radius(14), s.Background(s.Palette.Surface),
-				s.Overflow(s.ScrollY), dockShadow)
+				s.Overflow(s.Scroll), dockShadow)
 			for _, category := range libraryCategories {
 				picker.Item(category.path).Label(category.label).
 					Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 12), s.Radius(10), s.Align(s.Center),

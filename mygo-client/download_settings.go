@@ -114,7 +114,7 @@ func downloadSettingsForm(initial downloadPreferences) {
 				Disabled(busy.Get).OnClick(action)
 		})
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(0, 16), s.Gap(12)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.Scroll), s.Padding(0, 16), s.Gap(12)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
 			row("保存位置", func() string { return prefs.Get().TargetLabel }, func() { key := "target"; dialog.Set(&key) })
 			row("下载品质", func() string {

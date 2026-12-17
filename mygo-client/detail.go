@@ -878,7 +878,7 @@ func lyricRowDelays(rows []visibleLyricRow, focus int, topAfterScroll float32) [
 	return delays
 }
 
-func staggerLyricRows(rows map[int]lyricFollowRow, frame ui.Rect, focus int, offset, destination float32, animation ui.Animation) {
+func staggerLyricRows(rows map[int]lyricFollowRow, frame ui.Rect, focus int, offset, destination float32, scrolling bool, animation ui.Animation) {
 	var visible []visibleLyricRow
 	for index, row := range rows {
 		bounds := row.element.LayoutBounds()
@@ -891,7 +891,7 @@ func staggerLyricRows(rows map[int]lyricFollowRow, frame ui.Rect, focus int, off
 	slices.SortFunc(visible, func(a, b visibleLyricRow) int { return a.index - b.index })
 	for i, delay := range lyricRowDelays(visible, focus, frame.Y+destination-offset) {
 		row := rows[visible[i].index]
-		if !row.staggering.Peek() || (row.travel.Settled() && !scroll.Scrolling()) {
+		if !row.staggering.Peek() || (row.travel.Settled() && !scrolling) {
 			if delay == 0 {
 				row.stopStagger()
 				continue
@@ -962,7 +962,7 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 			animation := lyricFollowSpring(target.interval, gentle)
 			if stagger {
 				destination = max(0, min(scroll.MaxY(), destination))
-				staggerLyricRows(rowElements, frame, target.row, offset, destination, animation)
+				staggerLyricRows(rowElements, frame, target.row, offset, destination, scroll.Scrolling(), animation)
 			}
 			scroll.ScrollTo(0, destination, animation)
 		} else {

@@ -92,7 +92,7 @@ func statisticsScreen(router *ui.Router) {
 		ui.OnCleanup(func() { cancelRefresh() })
 
 		detailTopBar(router, "统计", "刷新统计", refreshing.Get, refresh)
-		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.ScrollY), s.Padding(0, 12, 16, 12), s.Gap(12)).
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Padding(0, 12, 16, 12), s.Gap(12)).
 			PullToRefresh(refreshing, refresh).Children(func() {
 			ui.Dynamic(func() {
 				if status.Get() != "" {

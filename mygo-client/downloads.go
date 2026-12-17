@@ -151,7 +151,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 				}
 			}
 		})
-		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.ScrollY), s.Align(s.Center)).
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Align(s.Center)).
 			PullToRefresh(refreshing, refresh).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(840), s.Padding(8, 16, 16), s.Gap(8)).Children(func() {
 				ui.Dynamic(func() {
@@ -219,7 +219,7 @@ func downloadTaskSheet(queue func() downloadQueue, selected *ui.Signal[string], 
 		ui.DialogBase(open, func(backdrop, panel ui.Element) {
 			backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, .4)))
 			panel.Label("下载任务").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.MaxHeight(s.Percent(85)),
-				s.Overflow(s.ScrollY), s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12, 12, 16), s.Gap(8),
+				s.Overflow(s.Scroll), s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12, 12, 16), s.Gap(8),
 				s.PaddingBottom(func() float32 { return 16 + safe.Get().Bottom }),
 				songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
 				current := task.Peek()

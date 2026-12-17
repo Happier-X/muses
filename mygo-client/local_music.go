@@ -94,7 +94,7 @@ func (scan localMusicScan) showStatus() {
 	ui.Dynamic(func() {
 		if text := scan.status.Get(); text != "" {
 			ui.Column().Style(s.Width(s.Fill), s.Height(min(108, 20*(strings.Count(text, "\n")+1))),
-				s.Overflow(s.ScrollY), s.Padding(0, 16)).Children(func() {
+				s.Overflow(s.Scroll), s.Padding(0, 16)).Children(func() {
 				ui.Text(text).Style(s.Width(s.Fill), s.FontSize(13))
 			})
 		}

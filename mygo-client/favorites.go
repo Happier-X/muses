@@ -14,7 +14,7 @@ func mineScreen(router *ui.Router, scroll *ui.ScrollState) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 26), s.Align(s.Center)).Children(func() {
 			ui.Text("我的").Style(s.FontSize(20), s.FontWeight(s.Semibold))
 		})
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY),
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.Scroll),
 			s.Padding(8, 0, 16)).TrackScroll(scroll).Children(func() {
 			settingsGroup("曲库工具", func() {
 				mineLink(router, "音源", "/sources")

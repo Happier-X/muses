@@ -132,7 +132,7 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 		ui.OnCleanup(func() { stopPoll() })
 		toolTopBar(router, "单曲审核", nil, nil)
 		ui.Dynamic(func() { chartMessage(status.Get()) })
-		ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Padding(0, 16, 16, 16), s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.Padding(0, 16, 16, 16), s.Gap(12)).Children(func() {
 			ui.Dynamic(func() {
 				data := state.Get()
 				if data == nil {
@@ -214,7 +214,7 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					panel.Label("LrcApi 服务地址")
 					address := ui.NewSignal(data.LrcAPI)
 					ui.Text("LrcApi 服务地址").Style(s.FontWeight(s.Semibold))
-					ui.TextInput(address).Label("服务地址").Placeholder("留空恢复默认").Style(s.Width(s.Fill))
+					ui.TextInput(address).Placeholder("留空恢复默认").Label("服务地址").Style(s.Width(s.Fill))
 					ui.Button("保存地址").Disabled(busy.Get).OnClick(func() {
 						submit("lrcApi", map[string]any{"value": address.Get()})
 					})
@@ -230,9 +230,9 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					artist := ui.NewSignal(data.ArtistQuery)
 					album := ui.NewSignal(data.AlbumQuery)
 					ui.Text("修改搜索词").Style(s.FontWeight(s.Semibold))
-					ui.TextInput(title).Label("歌名").Placeholder("歌名").Style(s.Width(s.Fill))
-					ui.TextInput(artist).Label("艺术家").Placeholder("艺术家").Style(s.Width(s.Fill))
-					ui.TextInput(album).Label("专辑").Placeholder("专辑").Style(s.Width(s.Fill))
+					ui.TextInput(title).Placeholder("歌名").Label("歌名").Style(s.Width(s.Fill))
+					ui.TextInput(artist).Placeholder("艺术家").Label("艺术家").Style(s.Width(s.Fill))
+					ui.TextInput(album).Placeholder("专辑").Label("专辑").Style(s.Width(s.Fill))
 					query := func() map[string]any {
 						return map[string]any{"title": title.Get(), "artist": artist.Get(), "album": album.Get()}
 					}
@@ -351,7 +351,7 @@ func singleReviewDiagnosticsContent(data *singleReviewState, busy func() bool, s
 			OnClick(func() { send("diagnose", nil) })
 	}
 	if len(report.Rows) > 0 {
-		ui.Column().Style(s.Width(s.Fill), s.Height(min(300, len(report.Rows)*54)), s.Overflow(s.ScrollY), s.Gap(4)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(min(300, len(report.Rows)*54)), s.Overflow(s.Scroll), s.Gap(4)).Children(func() {
 			for _, row := range report.Rows {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(2)).Children(func() {
 					ui.Text(row.Source+" · "+row.Dimension).Style(s.FontSize(14), s.FontWeight(s.Semibold))
@@ -485,7 +485,7 @@ func singleReviewPreview(id string, data *singleReviewState, action string, appr
 		return singleReviewPreviewData{Cover: bitmap, Token: preview.Token}, err
 	}, func(preview singleReviewPreviewData) {
 		if action == "previewLyrics" {
-			ui.Column().Style(s.Width(s.Fill), s.Height(260), s.Overflow(s.ScrollY)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(260), s.Overflow(s.Scroll)).Children(func() {
 				ui.Text(preview.Lyrics).Style(s.Width(s.Fill))
 			})
 			return

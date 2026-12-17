@@ -169,7 +169,7 @@ func scrapeHistoryDate(value string) string {
 }
 
 func scrapeHistoryDetails(id string, data scrapeHistoryPreview) {
-	ui.Column().Style(s.Width(s.Fill), s.Height(300), s.Overflow(s.ScrollY), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(300), s.Overflow(s.Scroll), s.Gap(8)).Children(func() {
 		snapshot := "曲库快照"
 		if data.FileSnapshotKnown {
 			snapshot = "文件标签快照"

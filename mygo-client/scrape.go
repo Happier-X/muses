@@ -178,7 +178,7 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(string)) {
 							ui.ProgressBar(float64(data.Current)/float64(max(1, data.Total))).Style(s.Width(s.Fill), s.Height(4))
 							ui.Button("停止匹配").Style(flatControl()).Disabled(busy.Get).OnClick(func() { act("stop", "") })
 						case "preview":
-							ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Gap(8)).Children(func() {
+							ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.Scroll), s.Gap(8)).Children(func() {
 								scrapePreviewContent(data, busy.Get, act, confirm.Set, review.Set, coverReview.Set, openReview)
 							})
 						case "writing":
@@ -222,7 +222,7 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(string)) {
 					err := call(ctx, scrapePath, map[string]any{"action": "review", "id": item.id, "revision": item.revision}, &reply)
 					return reply.Lyrics, err
 				}, func(lyrics string) {
-					ui.Column().Style(s.Width(s.Fill), s.Height(260), s.Overflow(s.ScrollY)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(260), s.Overflow(s.Scroll)).Children(func() {
 						ui.Text(lyrics).Style(s.Width(s.Fill))
 					})
 				})
@@ -408,7 +408,7 @@ func scrapePreviewContent(data scrapeSnapshot, busy func() bool, act func(string
 
 func scrapeWritebackResult(data scrapeSnapshot, busy func() bool, act func(string, string)) {
 	ui.Text("写回结果").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.Gap(8)).Children(func() {
 		for _, song := range data.Results {
 			message := "写回失败"
 			switch {

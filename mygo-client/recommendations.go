@@ -184,7 +184,7 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 		ui.Dynamic(func() {
 			data := page.Get()
 			if len(data.Songs) == 0 {
-				ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY)).
+				ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.Scroll)).
 					PullToRefresh(refreshing, refresh).Children(func() {
 					ui.Dynamic(func() {
 						if !loaded.Get() {
@@ -292,7 +292,7 @@ func recommendationSettings(router *ui.Router) {
 				}()
 			}
 			field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Surface), s.Radius(10))
-			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.ScrollY), s.Padding(0, 16), s.Gap(10)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.Padding(0, 16), s.Gap(10)).Children(func() {
 				ui.Text("服务地址")
 				ui.TextInput(address).Placeholder("https://服务地址/v1").Label("服务地址").Style(field)
 				ui.Text("API 密钥")

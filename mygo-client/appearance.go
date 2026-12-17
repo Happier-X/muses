@@ -143,7 +143,7 @@ func toolActionSheet[T any](selected *ui.Signal[*T], label string, content func(
 		ui.DialogBase(open, func(backdrop, panel ui.Element) {
 			backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, .4)))
 			panel.Label(label).Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.MaxHeight(s.Percent(85)),
-				s.Overflow(s.ScrollY), s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12), s.Gap(8),
+				s.Overflow(s.Scroll), s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12), s.Gap(8),
 				s.PaddingBottom(func() float32 { return 16 + safe.Get().Bottom }),
 				songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
 				content(item, closeSheet)
