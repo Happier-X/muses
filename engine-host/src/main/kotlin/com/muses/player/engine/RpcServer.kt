@@ -284,6 +284,9 @@ class RpcServer(
             val chartId = body.stringOrNull("chartId") ?: return@route error("缺少榜单编号")
             engine.charts.songs(chartId, body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
         }
+        route("/explore/search-groups") { _, body ->
+            engine.search.searchGroups(body.stringOrNull("keyword").orEmpty())
+        }
         route("/explore/search") { _, body ->
             engine.search.search(
                 body.stringOrNull("keyword").orEmpty(), body.stringOrNull("platform").orEmpty(),

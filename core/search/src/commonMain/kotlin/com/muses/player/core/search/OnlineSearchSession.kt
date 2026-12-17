@@ -43,6 +43,35 @@ class OnlineSearchSession(
         }
     }
 
+    suspend fun searchGroups(keyword: String): JsonObject {
+        val term = keyword.trim()
+        require(term.isNotEmpty()) { "请输入歌曲或歌手" }
+        val outcomes = service.searchAll(term, pageSize = pageSize)
+        val quality = preferredQuality()
+        val groups = outcomes.map { outcome ->
+            val platform = outcome.platform
+            val result = (outcome as? PlatformSearchOutcome.Success)?.page
+            val published = result?.let {
+                publishSongs(
+                    it.results.map { track -> track.toSong("online", quality) },
+                    it.hasMore ?: (it.results.size >= pageSize),
+                    messages = emptyList(),
+                    search = SearchKey(term, platform, 1),
+                )
+            }
+            buildJsonObject {
+                put("id", platform)
+                put("name", service.platformNames.getValue(platform))
+                if (published != null) {
+                    put("loadedPage", 1)
+                    put("results", published)
+                }
+                if (outcome is PlatformSearchOutcome.Failure) put("error", outcome.message)
+            }
+        }
+        return buildJsonObject { putJsonArray("platforms") { groups.forEach { add(it) } } }
+    }
+
     suspend fun search(keyword: String, platform: String, page: Int, appendTo: String? = null): JsonObject {
         val term = keyword.trim()
         require(term.isNotEmpty()) { "请输入歌曲或歌手" }
@@ -130,9 +159,11 @@ class OnlineSearchSession(
     }
 
     private suspend fun toSongs(results: List<OnlineSearchResult>): List<Song> {
-        val quality = settings.onlinePreferredQuality.first().takeIf { it.isNotBlank() }
+        val quality = preferredQuality()
         return results.map { it.toSong("online", quality) }
     }
+
+    private suspend fun preferredQuality(): String? = settings.onlinePreferredQuality.first().takeIf { it.isNotBlank() }
 
     private suspend fun publishSongs(
         entries: List<Song>, hasMore: Boolean, messages: List<String>, search: SearchKey? = null,
@@ -144,7 +175,8 @@ class OnlineSearchSession(
             val id = (++nextPageId).toString()
             val published = if (library) libraryPages else pages
             published[id] = PublishedPage(songs, search, hasMore)
-            if (published.size > 12) published.remove(published.keys.first())
+            val related = published.filterValues { it.search?.platform == search?.platform }
+            if (related.size > 12) published.remove(related.keys.first())
             id
         }
         return buildJsonObject {
