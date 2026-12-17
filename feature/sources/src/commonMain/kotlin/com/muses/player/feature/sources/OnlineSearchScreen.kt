@@ -33,6 +33,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.muses.player.core.lyrics.LibraryLyricMatch
 import com.muses.player.core.lxsdk.LxQuality
 import com.muses.player.core.search.OnlineSearchResult
 import com.muses.player.core.search.performanceLabel

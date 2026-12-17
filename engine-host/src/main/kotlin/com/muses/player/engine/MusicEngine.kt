@@ -216,11 +216,14 @@ class MusicEngine(
         return entries.filter { it.songId in available || it.onlineSong() != null }.map { it.songId }
     }
 
+    suspend fun searchLibraryLyrics(keyword: String): JsonObject = search.searchLibraryLyrics(keyword, songDao)
+
     suspend fun playbackQueue(songId: String, albumId: String?, artistId: String?, scope: String?, pageId: String?): JsonObject {
         val queue = when (scope) {
             "history" -> historyQueue()
             "favorites" -> favorites.snapshot().playableSongs.map { it.id }
             "search" -> search.queue(pageId.orEmpty(), songId).also(OnlineTrackSession::remember).map { it.id }
+            "lyrics" -> search.libraryLyricsQueue(pageId.orEmpty(), songId, songDao).map { it.id }
             else -> librarySongs(albumId, artistId).map { it.id }
         }
         require(songId in queue) { "歌曲已不在当前列表" }

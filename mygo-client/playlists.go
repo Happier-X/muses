@@ -74,7 +74,7 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text("探索").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
 			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-			ui.Button("在线搜索").Style(flatControl()).OnClick(func() { router.Push("/search") })
+			ui.Button("搜索").Style(flatControl()).OnClick(func() { router.Push("/search") })
 		})
 		window := ui.Current().Size()
 		wide := ui.NewMemo(func() bool { return window.Get().Width >= 680 })

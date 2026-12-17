@@ -1,5 +1,6 @@
 package com.muses.player.feature.sources
 
+import com.muses.player.core.lyrics.matchLibraryLyrics
 import com.muses.player.core.model.Song
 import kotlin.test.Test
 import kotlin.test.assertEquals

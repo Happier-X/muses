@@ -9,6 +9,7 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.repository.AlbumRepository
 import com.muses.player.core.data.repository.ArtistRepository
 import com.muses.player.core.data.repository.SettingsRepository
+import com.muses.player.core.lyrics.matchLibraryLyrics
 import com.muses.player.core.lxsdk.LxQuality
 import com.muses.player.core.lxsdk.LxScriptRepository
 import com.muses.player.core.model.online.OnlineTrackSession

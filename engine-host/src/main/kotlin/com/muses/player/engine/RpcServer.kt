@@ -291,6 +291,9 @@ class RpcServer(
                 body.stringOrNull("appendTo"),
             )
         }
+        route("/explore/search-lyrics") { _, body ->
+            engine.searchLibraryLyrics(body.stringOrNull("keyword").orEmpty())
+        }
         route("/library/history") { _, _ -> engine.historyEntries() }
         route("/library/statistics") { _, _ -> engine.statistics() }
         route("/settings/webdav-sync") { ex, body ->
