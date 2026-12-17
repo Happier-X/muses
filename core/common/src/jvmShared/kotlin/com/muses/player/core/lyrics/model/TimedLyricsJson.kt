@@ -6,6 +6,7 @@ import com.muses.player.core.lyrics.parser.QQMusicQrcLyricsParser
 import com.muses.player.core.lyrics.parser.TtmlLyricsParser
 import com.muses.player.feature.player.lyric.LyricsParser
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -34,18 +35,35 @@ fun timedLyricsJson(lines: List<LyricLine>): JsonArray = buildJsonArray {
             put("text", line.text)
             put("translation", line.translation)
             put("romanization", line.romanization)
-            if (line.timingKind == LyricTimingKind.Precise && line.syllables.isNotEmpty()) {
-                putJsonArray("syllables") {
-                    line.syllables.forEach { word ->
+            if (line.timingKind == LyricTimingKind.Precise) putTimedSyllables(line.syllables)
+            if (line.accompaniment.isNotEmpty()) {
+                putJsonArray("accompaniment") {
+                    line.accompaniment.forEach { voice ->
                         add(buildJsonObject {
-                            put("text", word.text)
-                            put("startTimeMs", word.startTimeMs)
-                            put("endTimeMs", word.endTimeMs)
+                            put("timeMs", voice.timeMs)
+                            voice.durationMs?.let { put("durationMs", it) }
+                            put("text", voice.text)
+                            put("translation", voice.translation)
+                            put("romanization", voice.romanization)
+                            if (voice.timingKind == LyricTimingKind.Precise) putTimedSyllables(voice.syllables)
                         })
                     }
                 }
             }
         })
+    }
+}
+
+private fun JsonObjectBuilder.putTimedSyllables(syllables: List<LyricSyllable>) {
+    if (syllables.isEmpty()) return
+    putJsonArray("syllables") {
+        syllables.forEach { word ->
+            add(buildJsonObject {
+                put("text", word.text)
+                put("startTimeMs", word.startTimeMs)
+                put("endTimeMs", word.endTimeMs)
+            })
+        }
     }
 }
 

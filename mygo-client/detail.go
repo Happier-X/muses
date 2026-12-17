@@ -390,6 +390,8 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 		return
 	}
 	current := ui.NewMemo(func() int { return activeLine(lines, position()) })
+	lineEnds, maxEnds := lyricLineEnds(lines)
+	firstActive := ui.NewMemo(func() int { return firstActiveLyricLine(lines, maxEnds, position()) })
 	timed := lines[0].MS >= 0
 	var gaps []lyricInterlude
 	if timed {
@@ -453,33 +455,36 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 			}
 			line := lines[i]
 			showLine := func() {
-				active := func() bool { return current.Get() == i && activeGap.Get() < 0 }
-				lineStyle := s.Of(s.Width(s.Fill), s.FontSize(24), s.LineHeight(1.2), s.FontWeight(s.Semibold))
-				if len(line.Syllables) == 0 {
-					ui.Text(line.Text).Style(lineStyle, lyricMotion, s.TextColor(func() s.Color {
-						if active() {
-							return contentColor()
-						}
-						return contentColor().Alpha(.60)
-					}))
-				} else {
-					ui.Spans(func() []ui.Span {
-						tint := contentColor()
-						if !active() {
-							return []ui.Span{{Text: line.Text, Style: s.TextColor(tint.Alpha(.60))}}
-						}
-						return sungSpans(line, position(), tint)
-					}).Label(line.Text).Style(lineStyle)
-				}
-				ui.Dynamic(func() {
-					prefs := preferences()
-					if prefs.Romanization && line.Romanization != "" {
-						ui.Text(line.Romanization).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(s.Palette.TextMuted))
+				active := ui.NewMemo(func() bool {
+					if activeGap.Get() >= 0 {
+						return false
 					}
-					if prefs.Translation && line.Translation != "" {
-						ui.Text(line.Translation).Style(s.Width(s.Fill), s.FontSize(15.6), s.TextColor(s.Palette.TextMuted))
+					if firstActive.Get() < 0 {
+						return current.Get() == i
 					}
+					ms := position()
+					return line.MS <= ms && ms < lineEnds[i]
 				})
+				lyricVoiceText(line, 24, position, preferences, contentColor, active.Get)
+				for _, voice := range line.Accompaniment {
+					if strings.TrimSpace(voice.Text) == "" {
+						continue
+					}
+					end := lyricAuthoredEnd(voice)
+					if end <= voice.MS {
+						end = lineEnds[i]
+					}
+					voiceActive := ui.NewMemo(func() bool {
+						if !active.Get() {
+							return false
+						}
+						ms := position()
+						return voice.MS <= ms && ms < end
+					})
+					ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 14)).Children(func() {
+						lyricVoiceText(voice, 18, position, preferences, contentColor, voiceActive.Get)
+					})
+				}
 			}
 			if line.MS >= 0 && seek != nil {
 				ui.Button("").Label(line.Text).Style(flatControl(), s.Width(s.Fill), s.Padding(14, 0), s.Radius(8)).
@@ -498,8 +503,43 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 				if gap := activeGap.Get(); gap >= 0 {
 					return gapRows[gap]
 				}
+				if index := firstActive.Get(); index >= 0 {
+					return lineRows[index]
+				}
 				return lineRows[max(0, current.Get())]
 			}, browsing.Get)
+		}
+	})
+}
+
+func lyricVoiceText(line lyricLine, size float32, position func() int64, preferences func() playbackSettings,
+	contentColor func() s.Color, active func() bool,
+) {
+	lineStyle := s.Of(s.Width(s.Fill), s.FontSize(size), s.LineHeight(1.2), s.FontWeight(s.Semibold))
+	if len(line.Syllables) == 0 {
+		ui.Text(line.Text).Style(lineStyle, lyricMotion, s.TextColor(func() s.Color {
+			if active() {
+				return contentColor()
+			}
+			return contentColor().Alpha(.60)
+		}))
+	} else {
+		ui.Spans(func() []ui.Span {
+			tint := contentColor()
+			if !active() {
+				return []ui.Span{{Text: line.Text, Style: s.TextColor(tint.Alpha(.60))}}
+			}
+			return sungSpans(line, position(), tint)
+		}).Label(line.Text).Style(lineStyle)
+	}
+	ui.Dynamic(func() {
+		prefs := preferences()
+		style := s.Of(s.Width(s.Fill), s.FontSize(size*.65), s.TextColor(s.Palette.TextMuted))
+		if prefs.Romanization && line.Romanization != "" {
+			ui.Text(line.Romanization).Style(style)
+		}
+		if prefs.Translation && line.Translation != "" {
+			ui.Text(line.Translation).Style(style)
 		}
 	})
 }

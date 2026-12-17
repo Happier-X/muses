@@ -14,6 +14,7 @@ type lyricLine struct {
 	MS, DurationMS                  int64
 	Text, Translation, Romanization string
 	Syllables                       []lyricWord
+	Accompaniment                   []lyricLine
 }
 
 type lyricWord struct {
@@ -28,21 +29,54 @@ type lyricInterlude struct {
 
 func sourceLyricInterludes(lines []lyricLine) []lyricInterlude {
 	var gaps []lyricInterlude
+	var start int64
 	for index, line := range lines {
-		var start int64
-		if index > 0 {
-			previous := lines[index-1]
-			start = previous.MS + max(0, previous.DurationMS)
-			for _, word := range previous.Syllables {
-				start = max(start, word.EndTimeMS)
-			}
-		}
 		end := line.MS - 250
 		if end-start >= 4000 {
 			gaps = append(gaps, lyricInterlude{start, end, line.MS, index})
 		}
+		start = max(start, lyricAuthoredEnd(line))
 	}
 	return gaps
+}
+
+func lyricAuthoredEnd(line lyricLine) int64 {
+	end := line.MS + max(0, line.DurationMS)
+	for _, word := range line.Syllables {
+		end = max(end, word.EndTimeMS)
+	}
+	for _, voice := range line.Accompaniment {
+		end = max(end, lyricAuthoredEnd(voice))
+	}
+	return end
+}
+
+func lyricLineEnds(lines []lyricLine) (ends, maxEnds []int64) {
+	ends = make([]int64, len(lines))
+	maxEnds = make([]int64, len(lines))
+	for i, line := range lines {
+		duration := line.DurationMS
+		if duration <= 0 && i+1 < len(lines) {
+			duration = lines[i+1].MS - line.MS
+		}
+		if duration <= 0 {
+			duration = 3000
+		}
+		ends[i] = max(line.MS+duration, lyricAuthoredEnd(line))
+		maxEnds[i] = ends[i]
+		if i > 0 {
+			maxEnds[i] = max(maxEnds[i], maxEnds[i-1])
+		}
+	}
+	return ends, maxEnds
+}
+
+func firstActiveLyricLine(lines []lyricLine, maxEnds []int64, position int64) int {
+	i := sort.Search(len(maxEnds), func(i int) bool { return maxEnds[i] > position })
+	if i < len(lines) && lines[i].MS >= 0 && lines[i].MS <= position {
+		return i
+	}
+	return -1
 }
 
 func activeLyricInterlude(gaps []lyricInterlude, position int64) int {
@@ -148,6 +182,10 @@ func groupLines(lines []lyricLine) []lyricLine {
 		}
 		if n := len(out); n > 0 && out[n-1].MS == l.MS {
 			previous := &out[n-1]
+			if len(previous.Accompaniment) > 0 || len(l.Accompaniment) > 0 {
+				out = append(out, l)
+				continue
+			}
 			if len(previous.Syllables) == 0 && len(l.Syllables) == 0 {
 				previous.Text += "\n" + l.Text
 				continue

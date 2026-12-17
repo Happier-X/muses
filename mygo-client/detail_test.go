@@ -96,6 +96,29 @@ func TestTimedLyricsWireAndClock(t *testing.T) {
 	}
 }
 
+func TestOverlappingLyricsKeepTimedAccompaniment(t *testing.T) {
+	var doc lyrics
+	if err := json.Unmarshal([]byte(`{"lines":[
+		{"timeMs":1000,"durationMs":1000,"text":"第一声部","accompaniment":[
+			{"timeMs":1700,"text":"和声","syllables":[{"text":"和声","startTimeMs":1700,"endTimeMs":3200}]}
+		]},
+		{"timeMs":2400,"durationMs":1500,"text":"第二声部"}
+	]}`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	lines := groupLines(doc.Lines)
+	ends, maxEnds := lyricLineEnds(lines)
+	if len(lines[0].Accompaniment) != 1 || lines[0].Accompaniment[0].MS != 1700 || ends[0] != 3200 {
+		t.Fatalf("和声时间未保留：%+v，结束时间 %v", lines, ends)
+	}
+	if i := firstActiveLyricLine(lines, maxEnds, 2600); i != 0 || ends[1] <= 2600 {
+		t.Fatal("重叠区间应保留两个声部，焦点保持在较早的行")
+	}
+	if i := firstActiveLyricLine(lines, maxEnds, 3200); i != 1 {
+		t.Fatalf("和声结束后焦点未移到下一行：%d", i)
+	}
+}
+
 func TestTimedLyricMarqueeProgress(t *testing.T) {
 	const duration = 4000
 	for _, sample := range []struct {
