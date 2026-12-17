@@ -33,11 +33,11 @@ func mineScreen(router *ui.Router) {
 func mineLink(router *ui.Router, title, path string) {
 	ui.Button("").Label(title).Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Padding(0, 14)).
 		OnClick(func() { router.Push(path) }).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Text(title).Style(s.FontSize(16))
-				ui.Text("›").Style(s.FontSize(19), s.TextColor(s.Palette.TextMuted))
-			})
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Text(title).Style(s.FontSize(16))
+			ui.Text("›").Style(s.FontSize(19), s.TextColor(s.Palette.TextMuted))
 		})
+	})
 }
 
 func (v *screen) favoritesScreen(router *ui.Router) {
@@ -74,65 +74,130 @@ func (v *screen) favoritesScreen(router *ui.Router) {
 
 type favoriteState struct{ Liked, Fixed bool }
 
+func requestFavorite(ctx context.Context, id string, liked *bool) (favoriteState, error) {
+	body := map[string]any{"songId": id}
+	if liked != nil {
+		body["liked"] = *liked
+	}
+	var result favoriteState
+	err := call(ctx, "/library/favorite", body, &result)
+	return result, err
+}
+
+type favoriteEditor struct {
+	value          *ui.Signal[favoriteState]
+	saving, failed *ui.Signal[bool]
+	toggle         func()
+}
+
+func (editor favoriteEditor) label() string {
+	if editor.failed.Get() {
+		return "保存喜欢标记失败，点击重试"
+	}
+	switch value := editor.value.Get(); {
+	case value.Fixed:
+		return "曲库歌曲已喜欢"
+	case value.Liked:
+		return "取消我喜欢"
+	default:
+		return "标记我喜欢"
+	}
+}
+
+func (v *screen) editFavorite(id string, initial favoriteState, onSaved func()) favoriteEditor {
+	ctx, stop := context.WithCancel(context.Background())
+	ui.OnCleanup(stop)
+	editor := favoriteEditor{value: ui.NewSignal(initial), saving: ui.NewSignal(false), failed: ui.NewSignal(false)}
+	editor.toggle = func() {
+		if editor.saving.Peek() || editor.value.Peek().Fixed || v.busy.Peek() {
+			return
+		}
+		editor.saving.Set(true)
+		editor.failed.Set(false)
+		liked := !editor.value.Peek().Liked
+		go func() {
+			request, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			result, err := requestFavorite(request, id, &liked)
+			mygo.RunOnMain(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				editor.saving.Set(false)
+				if err != nil {
+					editor.failed.Set(true)
+					return
+				}
+				editor.value.Set(result)
+				v.favoritesRevision.Set(v.favoritesRevision.Get() + 1)
+				if onSaved != nil {
+					onSaved()
+				}
+			})
+		}()
+	}
+	return editor
+}
+
 func (v *screen) favoriteSongAction(id string, onSaved func()) {
 	loadPart(id, func(ctx context.Context, id string) (favoriteState, error) {
-		var result favoriteState
-		err := call(ctx, "/library/favorite", map[string]string{"songId": id}, &result)
-		return result, err
+		return requestFavorite(ctx, id, nil)
 	}, func(initial favoriteState) {
 		if initial.Fixed {
 			return
 		}
-		ctx, stop := context.WithCancel(context.Background())
-		ui.OnCleanup(stop)
-		value := ui.NewSignal(initial)
-		saving := ui.NewSignal(false)
-		failed := ui.NewSignal(false)
-		label := func() string {
-			if failed.Get() {
-				return "保存喜欢标记失败，点击重试"
-			}
-			if value.Get().Fixed {
-				return "曲库歌曲固定为我喜欢"
-			}
-			if value.Get().Liked {
-				return "取消喜欢"
-			}
-			return "标记为我喜欢"
-		}
+		editor := v.editFavorite(id, initial, onSaved)
 		ui.Button(func() string {
-			if failed.Get() {
+			if editor.failed.Get() {
 				return "重试"
 			}
-			if value.Get().Liked {
-				return "取消我喜欢"
-			}
-			return "标记我喜欢"
-		}).Label(label).Style(songActionStyle()).
-			Disabled(func() bool { return saving.Get() || value.Get().Fixed || v.busy.Get() }).
-			OnClick(func() {
-				saving.Set(true)
-				failed.Set(false)
-				liked := !value.Get().Liked
-				go func() {
-					request, cancel := context.WithTimeout(ctx, 12*time.Second)
-					defer cancel()
-					var result favoriteState
-					err := call(request, "/library/favorite", map[string]any{"songId": id, "liked": liked}, &result)
-					mygo.RunOnMain(func() {
-						if ctx.Err() != nil {
-							return
-						}
-						saving.Set(false)
-						if err != nil {
-							failed.Set(true)
-							return
-						}
-						value.Set(result)
-						v.favoritesRevision.Set(v.favoritesRevision.Get() + 1)
-						onSaved()
-					})
-				}()
+			return editor.label()
+		}).Label(editor.label).Style(songActionStyle()).
+			Disabled(func() bool { return editor.saving.Get() || editor.value.Get().Fixed || v.busy.Get() }).
+			OnClick(editor.toggle)
+	})
+}
+
+func (v *screen) playerFavoriteButton(id string, contentColor func() s.Color) {
+	view := ui.Current()
+	style := s.Of(flatControl(), s.Size(40), s.Shrink(0), s.Radius(20), s.Padding(0), s.FontSize(23))
+	ui.Errored(func(_ error, retry func()) {
+		ui.Button("♡").Label("无法读取喜欢状态，点击重试").Style(style, s.TextColor(func() s.Color {
+			return contentColor().Alpha(.6)
+		})).OnClick(retry)
+	}, func() {
+		ui.Loading(func() {
+			ui.Button("♡").Label("正在读取喜欢状态").Style(style).Disabled(true)
+		}, func() {
+			result := ui.NewAsync(v.favoritesRevision.Get, func(ctx context.Context, _ int) (favoriteState, error) {
+				request, cancel := context.WithTimeout(ctx, 12*time.Second)
+				defer cancel()
+				return requestFavorite(request, id, nil)
 			})
+			ui.Dynamic(func() {
+				editor := v.editFavorite(id, result.Get(), nil)
+				ui.Watch(editor.failed.Get, func(failed, _ bool) {
+					if failed {
+						view.Toast("保存喜欢标记失败，请重试")
+					}
+				})
+				liked := func() bool { return editor.value.Get().Liked }
+				ui.Button(func() string {
+					if liked() {
+						return "♥"
+					}
+					return "♡"
+				}).Label(editor.label).Tooltip(editor.label).Checked(liked).Style(style, s.TextColor(func() s.Color {
+					color := contentColor()
+					if !liked() {
+						return color.Alpha(.6)
+					}
+					return color
+				})).Disabled(func() bool {
+					return editor.saving.Get() || editor.value.Get().Fixed || v.busy.Get() ||
+						ui.IsPending(func() { result.Get() })
+				}).OnClick(editor.toggle)
+			})
+		})
 	})
 }

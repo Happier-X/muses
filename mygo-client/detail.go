@@ -105,10 +105,13 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 				})
 			})
 			showHeading := func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Semibold), s.FontSize(20), s.LineHeight(float32(26.0/20)), s.LetterSpacing(0.2), s.SingleLine(true))
-					ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-					ui.Text(func() string { return v.currentTrack().Album }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
+						ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Semibold), s.FontSize(20), s.LineHeight(float32(26.0/20)), s.LetterSpacing(0.2), s.SingleLine(true))
+						ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+						ui.Text(func() string { return v.currentTrack().Album }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					})
+					v.playerFavoriteButton(id, contentColor)
 				})
 			}
 			showCover := func() {
