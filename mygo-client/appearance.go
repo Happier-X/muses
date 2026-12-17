@@ -100,6 +100,8 @@ func songQualityBadge(label string) {
 		s.Background(func() s.Color { _, background := colors(); return background }))
 }
 
+var chevronRightIcon = playbackIcon("M8.7 5.4 15.3 12l-6.6 6.6 1.4 1.4 8-8-8-8z")
+
 var (
 	playIcon      = playbackIcon("M6 4 Q6 2.8 7.2 3.5 L20.5 11.1 Q22 12 20.5 12.9 L7.2 20.5 Q6 21.2 6 20Z")
 	pauseIcon     = playbackIcon("M6 4H9Q10 4 10 5V19Q10 20 9 20H6Q5 20 5 19V5Q5 4 6 4Z M15 4H18Q19 4 19 5V19Q19 20 18 20H15Q14 20 14 19V5Q14 4 15 4Z")

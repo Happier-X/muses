@@ -38,8 +38,6 @@ func mineGroup(title string, rows func()) {
 	})
 }
 
-var mineChevron = playbackIcon("M8.7 5.4 15.3 12l-6.6 6.6 1.4 1.4 8-8-8-8z")
-
 func mineLink(router *ui.Router, title, path string) {
 	ui.Button("").Label(title).Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(16), s.Radius(0),
 		s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(s.Palette.SurfaceHover)),
@@ -47,7 +45,7 @@ func mineLink(router *ui.Router, title, path string) {
 		OnClick(func() { router.Push(path) }).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
-			ui.Icon(mineChevron).Style(s.FontSize(16), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
+			ui.Icon(chevronRightIcon).Style(s.FontSize(16), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }

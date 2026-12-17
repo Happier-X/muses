@@ -20,12 +20,17 @@ func recommendationPreview(router *ui.Router) {
 			Titles []string
 		}
 		ui.Row().Style(s.Width(s.Fill)).Children(func() {
-			ui.Button("").Label("猜你喜欢").Style(flatControl(), s.Width(s.Fill), s.Padding(14, 16),
-				s.Radius(12), s.Background(s.Palette.Surface)).OnClick(func() {
+			ui.Button("").Label("猜你喜欢，查看推荐").Style(flatControl(), s.Width(s.Fill), s.MinHeight(132), s.Padding(12, 12, 12, 20),
+				s.Radius(20), s.Background(s.Palette.Surface)).OnClick(func() {
 				router.Push("/recommendations")
 			}).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.Text("猜你喜欢").Style(s.FontSize(19), s.FontWeight(s.Semibold))
+					ui.Text("猜你喜欢").Style(s.FontSize(20), s.FontWeight(s.Semibold))
+					ui.Text("发现下一首喜欢的歌").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					ui.Row().Style(s.Align(s.Center), s.PaddingTop(2)).Children(func() {
+						ui.Text("查看推荐").Style(s.FontSize(11), s.TextColor(s.Palette.Accent))
+						ui.Icon(chevronRightIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
+					})
 					ui.Errored(func(error, func()) {}, func() {
 						ui.Loading(func() {}, func() {
 							result := ui.NewAsync(func() string { return "/explore/recommendations-preview" }, func(ctx context.Context, path string) (preview, error) {

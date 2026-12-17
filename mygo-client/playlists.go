@@ -71,8 +71,8 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 			}
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text("探索").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
+		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Padding(0, 16, 0, 26), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text("首页").Style(s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold))
 			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
 			ui.Button("搜索").Style(flatControl()).OnClick(func() { router.Push("/search") })
 		})
@@ -93,61 +93,101 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 				return s.Padding(8, 16, 24, 16)
 			})).Children(func() {
 				recommendationPreview(router)
-				ui.Text("推荐歌单").Style(s.FontSize(19), s.FontWeight(s.Semibold))
+				ui.Text("推荐歌单").Style(s.PaddingTop(4), s.FontSize(19), s.FontWeight(s.Semibold))
 				ui.Dynamic(func() {
 					data := playlists.Get()
-					if data.revision < 0 {
-						ui.Text("正在加载推荐歌单…").Style(s.TextColor(s.Palette.TextMuted))
+					if len(data.items) == 0 {
+						exploreEmptyCard("正在加载推荐歌单…", "推荐歌单暂时不可用", data, refreshing.Get, refresh)
 						return
 					}
+					recommendedPlaylists(router, selected, data.items, coverSize)
 					if data.message != "" {
-						ui.Text(data.message).Style(s.TextColor(s.Palette.TextMuted))
-						ui.Button("重试").Label("重试加载推荐歌单").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-					} else if len(data.items) == 0 {
-						ui.Text("暂无推荐歌单").Style(s.TextColor(s.Palette.TextMuted))
-					}
-					if len(data.items) > 0 {
-						recommendedPlaylists(router, selected, data.items, coverSize)
+						ui.Button(data.message+"，点击重试").Style(flatControl(), s.TextColor(s.Palette.TextMuted)).
+							Disabled(refreshing.Get).OnClick(refresh)
 					}
 				})
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.PaddingTop(4)).Children(func() {
 					ui.Text("排行榜").Style(s.Grow(1), s.FontSize(19), s.FontWeight(s.Semibold))
-					ui.Button("全部榜单").Style(flatControl()).OnClick(func() { router.Push("/charts") })
+					ui.Button("").Label("全部榜单").Style(flatControl(), s.MinHeight(40), s.Padding(0, 4)).
+						OnClick(func() { router.Push("/charts") }).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+							ui.Text("全部榜单").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+							ui.Icon(chevronRightIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+						})
+					})
 				})
 				ui.Dynamic(func() {
 					data := charts.Get()
-					if data.revision < 0 {
-						ui.Text("正在加载榜单…").Style(s.TextColor(s.Palette.TextMuted))
+					if len(data.items) == 0 {
+						exploreEmptyCard("正在加载榜单…", "榜单暂时不可用", data, refreshing.Get, refresh)
 						return
 					}
-					if data.message != "" {
-						ui.Text(data.message).Style(s.TextColor(s.Palette.TextMuted))
-						ui.Button("重试").Label("重试加载排行榜").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-					} else if len(data.items) == 0 {
-						ui.Text("暂无排行榜").Style(s.TextColor(s.Palette.TextMuted))
-					}
-					for _, item := range data.items[:min(4, len(data.items))] {
-						exploreChartCard(router, selected, item)
-					}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+						for _, item := range data.items[:min(4, len(data.items))] {
+							exploreChartCard(router, selected, item)
+						}
+						if data.message != "" {
+							ui.Button(data.message+"，点击重试").Style(flatControl(), s.TextColor(s.Palette.TextMuted)).
+								Disabled(refreshing.Get).OnClick(refresh)
+						}
+					})
 				})
 			})
 		})
 	})
 }
 
+func exploreEmptyCard[T any](loading, unavailable string, data exploreSection[T], refreshing func() bool, refresh func()) {
+	if data.message != "" {
+		unavailable = data.message
+	}
+	card := s.Of(s.Width(s.Fill), s.Padding(20), s.Radius(16), s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted))
+	ui.DynamicOn(func() bool { return data.revision < 0 || refreshing() }, func(pending bool) {
+		if pending {
+			ui.Text(loading).Style(card)
+			return
+		}
+		ui.Button(unavailable+"，点击重试").Style(flatControl(), card, s.Align(s.Start)).OnClick(refresh)
+	})
+}
+
 func exploreChartCard(router *ui.Router, selected *ui.Signal[exploreCollection], item chart) {
-	ui.Button("").Label(item.Name).Style(flatControl(), s.Width(s.Fill), s.Height(100),
-		s.Padding(12, 16), s.Radius(18), s.Background(s.Palette.Surface)).
+	cover := ui.NewAsync(func() string { return item.CoverID }, func(ctx context.Context, id string) (*ui.Bitmap, error) {
+		artwork, err := fetchArtwork(ctx, id, false)
+		return artwork.bitmap, err
+	})
+	view := ui.Current()
+	ui.Button("").Label(item.Name).Style(flatControl(), s.Width(s.Fill), s.MinHeight(100),
+		s.Padding(12, 14, 12, 18), s.Radius(18), s.Overflow(s.Clip), s.Background(s.Palette.Surface)).
 		OnClick(func() { openChart(router, selected, item) }).Children(func() {
+		ui.Loading(func() {}, func() {
+			ui.Dynamic(func() {
+				if bitmap := cover.Get(); bitmap != nil {
+					ui.Image(bitmap).Fit(ui.Cover).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill)).Blur(28)
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
+						s.Dynamic(func() s.Attr {
+							surface := view.Theme().Surface
+							return ui.GradientFill(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+								{At: 0, Color: surface.Alpha(.95)}, {At: 1, Color: surface.Alpha(.6)},
+							}})
+						}))
+				}
+			})
+		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(6)).Children(func() {
-				ui.Text(item.Name).Style(s.FontSize(17), s.FontWeight(s.Semibold), s.MaxLines(2))
+				ui.Text(item.Name).Style(s.FontSize(17), s.LineHeight(23.0/17), s.FontWeight(s.Semibold), s.MaxLines(2))
 				if item.UpdateInfo != "" {
 					ui.Text(item.UpdateInfo).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				}
 			})
-			coverTile(item.CoverID, 64, 12, "♪")
-			ui.Text("›").Style(s.FontSize(19), s.TextColor(s.Palette.TextMuted))
+			ui.Box().Style(s.Width(78), s.Height(76), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Box().Style(s.Position(s.Absolute), s.Left(11), s.Top(6), s.Size(64), s.Radius(12), s.Rotate(9), s.Background(func() s.Color {
+					return view.Theme().Text.Alpha(.10)
+				}))
+				artworkTile(cover.Get, "♪", 12, ui.Cover, s.Size(64), s.Rotate(-4))
+			})
+			ui.Icon(chevronRightIcon).Style(s.FontSize(16), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }
@@ -179,12 +219,13 @@ func recommendedPlaylists(router *ui.Router, selected *ui.Signal[exploreCollecti
 					if playlist.TrackCount != nil {
 						details = append(details, fmt.Sprintf("%d 首", *playlist.TrackCount))
 					}
-					if playlist.Creator != "" {
-						details = append(details, playlist.Creator)
+					if creator := strings.TrimSpace(playlist.Creator); creator != "" {
+						details = append(details, creator)
 					}
-					if len(details) > 0 {
-						ui.Text(strings.Join(details, " · ")).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					if len(details) == 0 {
+						details = append(details, "推荐歌单")
 					}
+					ui.Text(strings.Join(details, " · ")).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				})
 			})
 		}
