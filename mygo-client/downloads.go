@@ -53,7 +53,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 		revision := ui.NewSignal(0)
 		loaded := ui.NewSignal(false)
 		loadError := ui.NewSignal("")
-		selected := ui.NewSignal[*downloadTask](nil)
+		selected := ui.NewSignal("")
 		expanded := ui.NewSet[string]()
 		actionError := ui.NewSignal("")
 		type queueResult struct {
@@ -165,49 +165,110 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 				ui.DynamicOn(loaded.Get, func(ready bool) {
 					if ready {
 						ui.Dynamic(func() {
-							downloadQueueContent(queue.Get(), expanded, busy.Get, act, func(task downloadTask) { selected.Set(&task) })
+							downloadQueueContent(queue.Get(), expanded, busy.Get, act, func(task downloadTask) { selected.Set(task.ID) })
 						})
 					}
 				})
 			})
 		})
-		ui.DialogFor(selected, func(task *downloadTask, panel ui.Element) {
-			stage := ui.NewSignal("")
-			apply := func(action, value string) {
-				selected.Set(nil)
-				change(action, task.ID, value)
+		downloadTaskSheet(queue.Get, selected, expanded, busy.Get, change)
+	})
+}
+
+func downloadTaskSheet(queue func() downloadQueue, selected *ui.Signal[string], expanded *ui.Set[string], busy func() bool, change func(string, string, string)) {
+	safe := ui.Current().SafeArea()
+	task := ui.NewMemo(func() downloadTask {
+		if id := selected.Get(); id != "" {
+			tasks := queue().Tasks
+			if index := slices.IndexFunc(tasks, func(task downloadTask) bool { return task.ID == id }); index >= 0 {
+				return tasks[index]
 			}
-			panel.Label("下载任务").Children(func() {
-				ui.Text(task.Title).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.MaxLines(2))
+		}
+		return downloadTask{}
+	})
+	ui.Watch(func() string { return task.Get().ID }, func(id, _ string) {
+		if id == "" {
+			selected.Set("")
+		}
+	})
+	ui.DynamicOn(func() string { return task.Get().ID }, func(id string) {
+		if id == "" {
+			return
+		}
+		open, stage := ui.NewSignal(true), ui.NewSignal("")
+		closeSheet := func() {
+			if selected.Peek() == id {
+				selected.Set("")
+			}
+		}
+		ui.Watch(open.Get, func(visible, _ bool) {
+			if !visible {
+				closeSheet()
+			}
+		})
+		apply := func(action, value string) {
+			if !busy() && task.Get().ID == id {
+				closeSheet()
+				change(action, id, value)
+			}
+		}
+		canConfigure := func() bool {
+			current := task.Get()
+			return current.ID == id && !current.Active && current.Status != "COMPLETED"
+		}
+		ui.DialogBase(open, func(backdrop, panel ui.Element) {
+			backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, .4)))
+			panel.Label("下载任务").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.MaxHeight(s.Percent(85)),
+				s.Overflow(s.ScrollY), s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12, 12, 16), s.Gap(8),
+				s.PaddingBottom(func() float32 { return 16 + safe.Get().Bottom }),
+				songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
+				current := task.Peek()
+				songActionHeader(song{ID: id, Title: current.Title, Artist: current.Artist, Album: current.Album}, closeSheet)
 				ui.DynamicOn(stage.Get, func(mode string) {
 					switch mode {
 					case "remove":
-						ui.Text("移出队列会停止该任务，已保存的文件会保留。").Style(s.MaxLines(3))
-						ui.Button("确认移出").Disabled(busy.Get).OnClick(func() { apply("remove", "") })
+						ui.Text("移出队列会停止该任务，已保存的文件会保留。").Style(s.Width(s.Fill), s.Padding(8, 12), s.MaxLines(3))
+						ui.Button("确认移出").Style(songActionStyle(), s.TextColor(s.Palette.Danger)).Disabled(busy).
+							OnClick(func() { apply("remove", "") })
 					case "target", "quality":
-						downloadTaskOptions(*task, mode, busy.Get, apply)
-					default:
-						ui.Button(func() string {
-							if expanded.Has(task.ID) {
-								return "收起详情"
-							}
-							return "查看详情"
-						}).Style(flatControl()).OnClick(func() {
-							expanded.Toggle(task.ID)
-							selected.Set(nil)
-						})
-						if !task.Active && task.Status != "COMPLETED" {
-							ui.Button("更改保存位置").Style(flatControl()).Disabled(busy.Get).OnClick(func() { stage.Set("target") })
-							if task.HasLocalAudio {
-								ui.Button("导出到本地").Style(flatControl()).Disabled(busy.Get).OnClick(func() { apply("export", "") })
-							} else {
-								ui.Button("更改下载品质").Style(flatControl()).Disabled(busy.Get).OnClick(func() { stage.Set("quality") })
-							}
+						title := "保存位置"
+						if mode == "quality" {
+							title = "下载品质"
 						}
-						ui.Button("移出队列").Style(flatControl()).Disabled(busy.Get).OnClick(func() { stage.Set("remove") })
+						ui.Text(title).Style(s.Padding(8, 12), s.FontWeight(s.Semibold))
+						downloadTaskOptions(task.Get, mode, func() bool {
+							return busy() || !canConfigure() || mode == "quality" && task.Get().HasLocalAudio
+						}, apply)
+					default:
+						ui.Column().Style(s.Width(s.Fill), s.Radius(12), s.Background(s.Palette.Background)).Children(func() {
+							ui.Button(func() string {
+								if expanded.Has(id) {
+									return "收起详情"
+								}
+								return "查看详情"
+							}).Style(songActionStyle()).OnClick(func() {
+								expanded.Toggle(id)
+								closeSheet()
+							})
+							ui.DynamicOn(canConfigure, func(allowed bool) {
+								if !allowed {
+									return
+								}
+								ui.Button("更改保存位置").Style(songActionStyle()).Disabled(busy).OnClick(func() { stage.Set("target") })
+								ui.DynamicOn(func() bool { return task.Get().HasLocalAudio }, func(saved bool) {
+									if saved {
+										ui.Button("导出到本地").Style(songActionStyle()).Disabled(busy).OnClick(func() { apply("export", "") })
+									} else {
+										ui.Button("更改下载品质").Style(songActionStyle()).Disabled(busy).OnClick(func() { stage.Set("quality") })
+									}
+								})
+							})
+							ui.Button("移出队列").Style(songActionStyle()).Disabled(busy).OnClick(func() { stage.Set("remove") })
+						})
+						return
 					}
+					ui.Button("返回任务操作").Style(songActionStyle()).OnClick(func() { stage.Set("") })
 				})
-				ui.Button("关闭").Style(flatControl()).OnClick(func() { selected.Set(nil) })
 			})
 		})
 	})
@@ -437,20 +498,35 @@ func downloadTaskDetails(task downloadTask) {
 	ui.Text(strings.Join(lines, "\n")).Style(s.Width(s.Fill), s.MaxLines(6), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 }
 
-func downloadTaskOptions(task downloadTask, action string, busy func() bool, apply func(string, string)) {
+func downloadTaskOptions(task func() downloadTask, action string, busy func() bool, apply func(string, string)) {
 	loadExplorePart(downloadSettingsPath, func(ctx context.Context, path string) (downloadPreferences, error) {
 		var prefs downloadPreferences
 		err := call(ctx, path, nil, &prefs)
 		return prefs, err
 	}, func(prefs downloadPreferences) {
-		options, selected := prefs.Targets, task.TargetKey
+		options := prefs.Targets
+		selected := func() string { return task().TargetKey }
 		if action == "quality" {
-			options, selected = prefs.Qualities, task.QualityKey
+			options = prefs.Qualities
+			selected = func() string { return task().QualityKey }
+		}
+		if len(options) == 0 {
+			ui.Text("暂无可选项目").Style(s.Padding(8, 12), s.TextColor(s.Palette.TextMuted))
+			return
 		}
 		ui.List(options, func(option downloadOption) string { return option.Key }, func(option downloadOption, _ ui.ListRow) {
-			ui.Button(option.Label).Style(flatControl(), s.Width(s.Fill), s.Height(40)).
-				Disabled(func() bool { return busy() || option.Key == selected }).
-				OnClick(func() { apply(action, option.Key) })
-		}).RowHeight(40).Style(s.Width(s.Fill), s.Height(min(240, len(options)*40)))
+			chosen := func() bool { return option.Key == selected() }
+			ui.Button("").Label(option.Label).Checked(chosen).Style(songActionStyle()).
+				Disabled(busy).OnClick(func() {
+				if !chosen() {
+					apply(action, option.Key)
+				}
+			}).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(option.Label).Style(s.Width(0), s.Grow(1), s.SingleLine(true))
+					ui.Text("✓").Hidden(func() bool { return !chosen() }).Style(s.TextColor(s.Palette.Accent))
+				})
+			})
+		}).RowHeight(46).Style(s.Width(s.Fill), s.Height(min(230, len(options)*46)))
 	})
 }
