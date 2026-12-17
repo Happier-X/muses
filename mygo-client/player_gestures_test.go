@@ -67,7 +67,7 @@ func TestWidePlayerLayoutRequiresLandscapeAndMinimumWidth(t *testing.T) {
 func TestCoverSeekDragDoesNotSwitchToLyrics(t *testing.T) {
 	lyrics := ui.NewSignal(false)
 	v := &screen{
-		player:   ui.NewSignal(state{SongID: "track", DurationMs: 1000}),
+		player:   ui.NewSignal(state{SongID: "track", DurationMs: 120000}),
 		busy:     ui.NewSignal(false),
 		requests: make(chan command, 1),
 	}
@@ -96,8 +96,21 @@ func TestCoverSeekDragDoesNotSwitchToLyrics(t *testing.T) {
 		if request.path != "/player/seek" {
 			t.Fatalf("拖动进度条发出了错误的操作：%s", request.path)
 		}
+		position := request.body.(map[string]any)["positionMs"].(int64)
+		if position < 1000 {
+			t.Fatalf("应提交拖动后的播放位置：%d", position)
+		}
+		if _, visible := tt.Find(playerClock(position)); !visible {
+			t.Fatal("等待播放器确认时，时间应继续显示目标位置")
+		}
 	default:
 		t.Fatal("释放进度条后应提交播放位置")
+	}
+}
+
+func TestPlayerClockPadsMinutes(t *testing.T) {
+	if playerClock(0) != "00:00" || playerClock(75000) != "01:15" || playerClock(6000000) != "100:00" {
+		t.Fatal("播放时间应补齐分钟和秒，并保留超过两位的分钟数")
 	}
 }
 

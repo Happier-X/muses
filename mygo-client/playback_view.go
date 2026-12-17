@@ -275,18 +275,36 @@ func progressFraction(position, duration int64) float64 {
 	return min(1, max(0, float64(position)/float64(duration)))
 }
 
+func seekPosition(fraction float64, duration int64) int64 {
+	return int64(math.Round(min(1, max(0, fraction)) * float64(max(0, duration))))
+}
+
+func playerClock(ms int64) string {
+	seconds := max(0, ms) / 1000
+	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
+}
+
 func (v *screen) seekBar(id string, position func() int64) {
 	value := ui.NewSignal(0.0)
 	dragging := ui.NewSignal(false)
 	var synced float64
 	var dragDuration int64
+	view := ui.Current()
+	viewport := view.Size()
+	spanHeight := func() float32 {
+		if viewport.Get().Height <= 520 {
+			return 18
+		}
+		return 20
+	}
+	tint := func() s.Color { return view.Theme().Resolve(s.Palette.Text) }
 	syncPlayer := func() {
 		synced = progressFraction(position(), v.player.Get().DurationMs)
 		value.Set(synced)
 	}
 	seek := func(fraction float64, duration int64) {
 		if duration > 0 && !v.busy.Get() && v.player.Get().SongID == id {
-			ms := int64(math.Round(min(1, max(0, fraction)) * float64(duration)))
+			ms := seekPosition(fraction, duration)
 			v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
 		}
 	}
@@ -303,7 +321,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 	})
 	ui.SliderBase(value, 0.0, 1.0).Label("播放进度").DragAxis(s.Horizontal).
 		Disabled(func() bool { return v.busy.Get() || v.player.Get().DurationMs <= 0 }).
-		Style(s.Width(s.Fill), s.Height(20), s.Justify(s.Center)).OnPointer(func(event ui.PointerEvent) {
+		Style(s.Width(s.Fill), s.Height(spanHeight), s.Justify(s.Center)).OnPointer(func(event ui.PointerEvent) {
 		if event.Button != 0 {
 			return
 		}
@@ -321,22 +339,34 @@ func (v *screen) seekBar(id string, position func() int64) {
 			dragging.Set(false)
 		}
 	}).Children(func() {
-		ui.ProgressBar(value.Get).Style(s.Width(s.Fill), s.Height(4), s.Radius(2),
-			s.Background(s.RGBA(255, 255, 255, 0.22)), s.TextColor(s.Palette.Text))
+		ui.Row().Style(s.Width(s.Fill), s.Height(4), s.Radius(2),
+			s.Background(func() s.Color { return tint().Alpha(.25) })).Children(func() {
+			ui.Box().Style(s.Height(s.Fill), s.Radius(2), s.Background(tint),
+				s.Width(func() s.Length { return s.Percent(float32(value.Get() * 100)) }))
+		})
 	})
-	ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.TextColor(s.Palette.TextMuted), s.FontSize(13)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Padding(2, 0, 0),
+		s.TextColor(func() s.Color { return tint().Alpha(.68) }), s.FontSize(12), s.FontFeatures("tnum")).Children(func() {
 		ui.Text(func() string {
 			if dragging.Get() {
-				return clock(int64(value.Get() * float64(dragDuration)))
+				return playerClock(seekPosition(value.Get(), dragDuration))
 			}
-			return clock(position())
+			if duration := v.player.Get().DurationMs; duration > 0 {
+				return playerClock(seekPosition(value.Get(), duration))
+			}
+			return playerClock(position())
 		})
 		ui.DynamicOn(v.playbackLoading, func(loading bool) {
 			if loading {
 				ui.Text("正在加载歌曲").Style(s.TextColor(s.Palette.TextMuted))
 			}
 		})
-		ui.Text(func() string { return clock(v.player.Get().DurationMs) })
+		ui.Text(func() string {
+			if duration := v.player.Get().DurationMs; duration > 0 {
+				return playerClock(duration)
+			}
+			return "--:--"
+		})
 	})
 }
 
