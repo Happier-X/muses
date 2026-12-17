@@ -456,8 +456,12 @@ func searchPill(label string, selected, disabled func() bool, onClick func()) {
 
 func (v *screen) searchSongRow(page searchPage, track song, scope, platform string, liked bool) {
 	action := command{"/player/play", map[string]string{"songId": track.ID, "scope": scope, "pageId": page.PageID}}
-	ui.Column().Style(s.Width(s.Fill)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.PaddingBottom(2)).Children(func() {
+		appearance := s.Of(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center))
+		if scope != "lyrics" {
+			appearance = s.Of(appearance, s.Background(s.Palette.Surface), s.Radius(16), s.PaddingRight(4))
+		}
+		ui.Row().Style(appearance).Children(func() {
 			ui.Column().Style(s.Width(0), s.Grow(1)).Children(func() {
 				subtitle := track.subtitle()
 				if platform != "" {
@@ -467,19 +471,24 @@ func (v *screen) searchSongRow(page searchPage, track song, scope, platform stri
 						subtitle = platform + " · " + subtitle
 					}
 				}
-				v.songRowWithDetails(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID }, scope == "search", liked)
+				trailingText := ""
+				if scope == "library-search" {
+					trailingText = "播放"
+				}
+				v.songRowWithDetails(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID },
+					scope == "search", liked, trailingText)
 			})
 			v.songMoreButton(track)
 		})
 		if snippet, ok := page.LyricSnippets[track.ID]; ok {
 			ui.Button("").Label(snippet.Before+snippet.Matched+snippet.After).
 				Disabled(v.busy.Get).OnClick(func() { v.send(action) }).
-				Style(flatControl(), s.Width(s.Fill), s.Height(36), s.Padding(0, 12, 4, 68)).Children(func() {
+				Style(flatControl(), s.Width(s.Fill), s.MinHeight(24), s.Padding(0, 12, 8, 68)).Children(func() {
 				ui.RichText(func() {
 					ui.Text(snippet.Before)
 					ui.Text(snippet.Matched).Style(s.TextColor(s.Palette.Accent))
 					ui.Text(snippet.After)
-				}).Style(s.Width(s.Fill), s.FontSize(12), s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
+				}).Style(s.Width(s.Fill), s.FontSize(12), s.LineHeight(16.0/12), s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
 			})
 		}
 	})
@@ -505,14 +514,9 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		addTitle(title)
 		for _, item := range items {
 			rows = append(rows, searchResultRow{field + item.ID, func() {
-				ui.Button("").Label(item.label()).OnClick(func() {
+				searchCollectionRow(item, field == "artistId", func() {
 					selected.Set(collectionSelection{field: field, id: item.ID, title: item.label()})
 					router.Push("/collection")
-				}).Style(flatControl(), s.Width(s.Fill), s.Height(songRowHeight), s.Padding(10, 12), s.Radius(8)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						ui.Text(item.cardTitle()).Style(s.FontSize(15), s.SingleLine(true))
-						ui.Text(item.cardSubtitle()).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
-					})
 				})
 			}})
 		}
@@ -633,6 +637,29 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		}
 	}
 	return rows
+}
+
+func searchCollectionRow(item collection, artist bool, open func()) {
+	subtitle := item.Artist
+	detail := fmt.Sprintf("%d 首", item.SongCount)
+	if artist {
+		subtitle, detail = item.cardSubtitle(), "查看"
+	}
+	ui.Box().Style(s.Width(s.Fill), s.PaddingBottom(2)).Children(func() {
+		ui.Button("").Label(item.label()+"，"+detail).OnClick(open).
+			Style(flatControl(), s.Width(s.Fill), s.MinHeight(56), s.Padding(10, 12), s.Radius(16), s.Background(s.Palette.Surface)).
+			Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
+						ui.Text(item.cardTitle()).Style(s.FontSize(15), s.SingleLine(true))
+						if subtitle != "" {
+							ui.Text(subtitle).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+						}
+					})
+					ui.Text(detail).Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				})
+			})
+	})
 }
 
 type dockTab struct {

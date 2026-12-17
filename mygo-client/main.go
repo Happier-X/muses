@@ -499,10 +499,10 @@ func (v *screen) songRowWithHighlight(track song, action command, current func()
 }
 
 func (v *screen) songRowWithSubtitle(track song, subtitle string, action command, current func() bool) {
-	v.songRowWithDetails(track, subtitle, action, current, false, false)
+	v.songRowWithDetails(track, subtitle, action, current, false, false, "")
 }
 
-func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult, liked bool) {
+func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult, liked bool, trailingText string) {
 	playing := ui.NewMemo(func() bool {
 		player := v.player.Get()
 		return player.SongID == track.ID && player.IsPlaying && current()
@@ -550,6 +550,8 @@ func (v *screen) songRowWithDetails(track song, subtitle string, action command,
 				}
 				ui.Text(duration).Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				ui.Icon(playIcon).Style(s.Shrink(0), s.FontSize(17), s.TextColor(s.Palette.Accent))
+			} else if trailingText != "" {
+				ui.Text(trailingText).Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 	})
