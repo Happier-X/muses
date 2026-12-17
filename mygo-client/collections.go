@@ -83,12 +83,20 @@ func (v *screen) shuffleSongsButton(songs func() []song, count func() string, se
 }
 
 func (v *screen) librarySongsList(results func() []song, scope collectionSelection) {
+	v.songListWithJump(results, func(track song) {
+		v.librarySongRow(track, command{"/player/play", scope.playArgs(track.ID)})
+	}, ui.NewScrollState(), nil)
+}
+
+func (v *screen) songListWithJump(results func() []song, row func(song), scroll *ui.ScrollState, configure func(*ui.ListElement[song, string])) {
 	ui.Box().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
 		list := ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
-			v.librarySongRow(t, command{"/player/play", scope.playArgs(t.ID)})
+			row(t)
 		}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12))
-		scroll := ui.NewScrollState()
 		list.TrackScroll(scroll)
+		if configure != nil {
+			configure(list)
+		}
 		viewport := list.Size()
 		currentID := ui.NewMemo(func() string { return v.player.Get().SongID })
 		currentIndex := ui.NewMemo(func() int {
