@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -78,10 +79,18 @@ func (v *screen) shuffleSongsButton(songs func() []song, count func() string, sc
 	})
 }
 
-func (v *screen) librarySongsList(results func() []song, playArgs func(string) any, scroll *ui.ScrollState) {
+func (v *screen) librarySongsList(results func() []song, playArgs func(string) any, scroll *ui.ScrollState, bindRefresh func(ui.Element)) {
 	v.songListWithJump(results, func(track song) {
 		v.librarySongRow(track, command{"/player/play", playArgs(track.ID)})
-	}, scroll, nil)
+	}, scroll, func(list *ui.ListElement[song, string]) { bindRefresh(list.Element) })
+}
+
+func libraryRefreshPlaceholder(text func() string, bindRefresh func(ui.Element)) {
+	scroll := ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Align(s.Center), s.Justify(s.Center))
+	bindRefresh(scroll)
+	scroll.Children(func() {
+		ui.Text(text).Style(s.Width(s.Fill), s.Padding(16), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted))
+	})
 }
 
 func (v *screen) songListWithJump(results func() []song, row func(song), scroll *ui.ScrollState, configure func(*ui.ListElement[song, string])) {
@@ -157,7 +166,7 @@ func loadCollections(ctx context.Context, path string) ([]collection, error) {
 
 func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string, scan localMusicScan) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Justify(s.End)).Children(func() {
-		ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(scan.busy).OnClick(func() { scan.start(false) })
+		ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(scan.busy).OnClick(scan.refresh)
 	})
 	scan.showStatus()
 	ui.DynamicOn(func() int {
@@ -171,9 +180,7 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 		}
 		loadPart(path, loadCollections, func(items []collection) {
 			if len(items) == 0 {
-				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text("暂无" + title).Style(s.TextColor(s.Palette.TextMuted))
-				})
+				libraryRefreshPlaceholder(func() string { return "暂无" + title }, scan.bindRefresh)
 				return
 			}
 			open := func(item collection) {
@@ -207,6 +214,7 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 				})
 			}).CellSize(140, 194).OnActivate(open).ItemLabel(collection.label).
 				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(gap), s.Padding(0, padding, padding, padding))
+			scan.bindRefresh(grid.Element)
 			viewport := grid.Size()
 			gridWidth := ui.NewMemo(func() float32 { return viewport.Get().Width })
 			wide := ui.NewMemo(func() bool { return window.Get().Width >= 768 })
@@ -231,39 +239,72 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 }
 
 func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collectionSelection]) {
-	refresh := ui.NewSignal(0)
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Button("返回列表").Style(flatControl()).OnClick(router.Back)
-		ui.Text(func() string { return selected.Get().title }).Style(s.Grow(1), s.Width(0), s.FontSize(18), s.SingleLine(true), s.FontWeight(s.Semibold))
-		ui.Button("刷新").Style(flatControl()).OnClick(func() { refresh.Set(refresh.Get() + 1) })
-	})
-	type collectionLoad struct {
-		scope    collectionSelection
-		revision int
-	}
-	ui.DynamicOn(func() collectionLoad {
+	ui.DynamicOn(func() collectionSelection {
 		if router.Path() != "/collection" {
-			return collectionLoad{}
+			return collectionSelection{}
 		}
-		return collectionLoad{scope: selected.Get(), revision: refresh.Get()}
-	}, func(load collectionLoad) {
-		if load.scope.id == "" {
+		return selected.Get()
+	}, func(scope collectionSelection) {
+		if scope.id == "" {
 			return
 		}
-		loadExplorePart(load, func(ctx context.Context, request collectionLoad) (library, error) {
-			var data library
-			err := collectionSongs(ctx, request.scope.field, request.scope.id, &data)
-			return data, err
-		}, func(data library) {
-			if len(data.Songs) == 0 {
-				ui.Text("暂无曲目")
+		revision := ui.NewSignal(0)
+		loading := ui.NewSignal(true)
+		refreshing := ui.NewSignal(false)
+		status := ui.NewSignal("")
+		songs := ui.NewSignalFunc([]song(nil), nil)
+		scroll := ui.NewScrollState()
+		refresh := func() {
+			if loading.Peek() {
 				return
 			}
-			songs := func() []song { return data.Songs }
+			loading.Set(true)
+			refreshing.Set(true)
+			revision.Set(revision.Peek() + 1)
+		}
+		bindRefresh := func(el ui.Element) { el.PullToRefresh(refreshing, refresh) }
+		type collectionResult struct {
+			library
+			err string
+		}
+		result := ui.NewAsync(revision.Get, func(ctx context.Context, _ int) (collectionResult, error) {
+			request, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			var result collectionResult
+			result.err = message(collectionSongs(request, scope.field, scope.id, &result.library))
+			return result, nil
+		})
+		ui.WatchFunc(result.Get, func(data, _ collectionResult) {
+			status.Set(data.err)
+			if data.err == "" {
+				songs.Set(data.Songs)
+			}
+			loading.Set(false)
+			refreshing.Set(false)
+		}, nil)
+		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Button("返回列表").Style(flatControl()).OnClick(router.Back)
+			ui.Text(scope.title).Style(s.Grow(1), s.Width(0), s.FontSize(18), s.SingleLine(true), s.FontWeight(s.Semibold))
+			ui.Button("刷新").Style(flatControl()).Disabled(loading.Get).OnClick(refresh)
+		})
+		ui.Dynamic(func() { chartMessage(status.Get()) })
+		ui.DynamicOn(func() bool { return len(songs.Get()) > 0 }, func(hasSongs bool) {
+			if !hasSongs {
+				libraryRefreshPlaceholder(func() string {
+					if loading.Get() {
+						return "正在加载…"
+					}
+					if status.Get() != "" {
+						return ""
+					}
+					return "暂无曲目"
+				}, bindRefresh)
+				return
+			}
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-				v.shuffleSongsButton(songs, func() string { return fmt.Sprintf("%d 首", len(data.Songs)) }, load.scope)
+				v.shuffleSongsButton(songs.Get, func() string { return fmt.Sprintf("%d 首", len(songs.Get())) }, scope)
 			})
-			v.librarySongsList(songs, func(id string) any { return load.scope.playArgs(id) }, ui.NewScrollState())
+			v.librarySongsList(songs.Get, func(id string) any { return scope.playArgs(id) }, scroll, bindRefresh)
 		})
 	})
 }

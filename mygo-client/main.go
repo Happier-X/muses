@@ -362,6 +362,7 @@ func (v *screen) libraryShell() {
 								query.Set("")
 								searchOpen.Set(false)
 							})
+							ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(localMusic.busy).OnClick(localMusic.refresh)
 							return
 						}
 						count := func() string {
@@ -375,7 +376,7 @@ func (v *screen) libraryShell() {
 						}
 						v.shuffleSongsButton(results.Get, count, collectionSelection{})
 						ui.Box().Style(s.Grow(1), s.Width(0))
-						ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(localMusic.busy).OnClick(func() { localMusic.start(false) })
+						ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(localMusic.busy).OnClick(localMusic.refresh)
 						ui.Button("音源").Style(flatControl()).OnClick(func() { router.Push("/sources") })
 						ui.Button("历史记录").Style(flatControl()).OnClick(func() { router.Push("/history") })
 					})
@@ -387,19 +388,22 @@ func (v *screen) libraryShell() {
 					}
 				})
 				ui.DynamicOn(func() bool {
-					return v.songs.Get() != nil && strings.TrimSpace(query.Get()) != "" && len(results.Get()) == 0
-				}, func(emptySearch bool) {
-					if emptySearch {
-						ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							ui.Text("没有找到匹配的歌曲").Style(s.TextColor(s.Palette.TextMuted))
-						})
+					return v.songs.Get() != nil && len(results.Get()) == 0
+				}, func(empty bool) {
+					if empty {
+						libraryRefreshPlaceholder(func() string {
+							if strings.TrimSpace(query.Get()) != "" {
+								return "没有找到匹配的歌曲"
+							}
+							return "曲库暂无歌曲"
+						}, localMusic.bindRefresh)
 					} else {
 						v.librarySongsList(results.Get, func(id string) any {
 							if ids := filteredIDs.Get(); len(ids) > 0 {
 								return filteredLibraryPlay{SongID: id, SongIDs: ids}
 							}
 							return map[string]string{"songId": id}
-						}, libraryScroll)
+						}, libraryScroll, localMusic.bindRefresh)
 					}
 				})
 			})

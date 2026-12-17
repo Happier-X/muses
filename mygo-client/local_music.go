@@ -11,24 +11,30 @@ import (
 )
 
 type localMusicScan struct {
-	start    func(bool)
-	busy     func() bool
-	status   *ui.Signal[string]
-	revision *ui.Signal[int]
+	start      func(bool)
+	busy       func() bool
+	status     *ui.Signal[string]
+	revision   *ui.Signal[int]
+	refreshing *ui.Signal[bool]
 }
 
 func (v *screen) newLocalMusicScan() localMusicScan {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop)
 	scanning := ui.NewSignal(false)
+	refreshing := ui.NewSignal(false)
 	status := ui.NewSignal("")
 	revision := ui.NewSignal(0)
 	busy := func() bool { return scanning.Get() || v.busy.Get() }
 	start := func(pickFolder bool) {
 		if busy() {
+			if !scanning.Peek() {
+				refreshing.Set(false)
+			}
 			return
 		}
 		scanning.Set(true)
+		refreshing.Set(!pickFolder)
 		if pickFolder {
 			status.Set("选择音乐文件夹后将开始扫描…")
 		} else {
@@ -51,6 +57,7 @@ func (v *screen) newLocalMusicScan() localMusicScan {
 					return
 				}
 				scanning.Set(false)
+				refreshing.Set(false)
 				if err != nil {
 					status.Set("无法完成扫描：" + err.Error())
 					return
@@ -67,7 +74,13 @@ func (v *screen) newLocalMusicScan() localMusicScan {
 			})
 		}()
 	}
-	return localMusicScan{start: start, busy: busy, status: status, revision: revision}
+	return localMusicScan{start: start, busy: busy, status: status, revision: revision, refreshing: refreshing}
+}
+
+func (scan localMusicScan) refresh() { scan.start(false) }
+
+func (scan localMusicScan) bindRefresh(element ui.Element) {
+	element.PullToRefresh(scan.refreshing, scan.refresh)
 }
 
 func (scan localMusicScan) controls() {
