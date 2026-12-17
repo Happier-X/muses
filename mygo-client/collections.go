@@ -218,6 +218,21 @@ func libraryHeader(router *ui.Router, path string, search func()) {
 	})
 }
 
+func librarySearchToolbar(query *ui.Signal[string], placeholder func() string, cancel func(), scan localMusicScan) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Shrink(0), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
+		ui.SearchField(query).Placeholder(placeholder).OnTextKey(func(key ui.TextKey) bool {
+			if key.Key != ui.KeyEscape || key.Mods != 0 {
+				return false
+			}
+			cancel()
+			return true
+		}).Label("搜索曲库歌曲").Style(s.Width(0), s.Grow(1), s.Height(44), s.FontSize(16),
+			s.Background(s.Palette.Surface), s.BorderWidth(0), s.Radius(22)).AutoFocus()
+		ui.Button("取消").Label("取消曲库搜索").Style(flatControl(), s.Height(40), s.Shrink(0)).OnClick(cancel)
+		mediaButton(func() string { return "扫描并刷新曲库" }, func() *ui.SVG { return refreshIcon }, 40, 20, scan.busy, scan.refresh)
+	})
+}
+
 func loadCollections(ctx context.Context, path string) ([]collection, error) {
 	var result struct{ Albums, Artists []collection }
 	err := call(ctx, "/library"+path, nil, &result)

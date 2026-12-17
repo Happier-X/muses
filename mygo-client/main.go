@@ -238,10 +238,13 @@ func (v *screen) libraryShell() {
 	query := ui.NewSignal("")
 	searchOpen := ui.NewSignal(false)
 	libraryScroll := ui.NewScrollState()
+	searchScroll := ui.NewScrollState()
 	librarySections := map[string]*ui.ScrollState{
 		"/": libraryScroll, "/albums": ui.NewScrollState(), "/artists": ui.NewScrollState(),
 	}
-	ui.Watch(query.Get, func(_, _ string) { libraryScroll.ScrollTo(0, 0) })
+	ui.Watch(func() string { return strings.ToLower(strings.TrimSpace(query.Get())) }, func(_, _ string) {
+		searchScroll.ScrollTo(0, 0)
+	})
 	localMusic := v.newLocalMusicScan()
 	results := ui.NewMemoFunc(func() []song {
 		if data := v.songs.Get(); data != nil {
@@ -281,6 +284,7 @@ func (v *screen) libraryShell() {
 			return dockRoute(router.Path()) != "" && v.player.Get().SongID != "" && window.Get().Width >= 320
 		}
 		ui.Watch(router.Path, func(_, _ string) { compact.Set(false) })
+		ui.Watch(searchOpen.Get, func(_, _ bool) { compact.Set(false) })
 		ui.Watch(canCompact, func(enabled, _ bool) {
 			if !enabled {
 				compact.Set(false)
@@ -295,7 +299,14 @@ func (v *screen) libraryShell() {
 					} else {
 						scroll = ui.NewScrollState()
 					}
-					watchDockScroll(scroll, compact, func() bool { return router.Path() == path && canCompact() })
+					watchDockScroll(scroll, compact, func() bool {
+						return router.Path() == path && canCompact() && (path != "/" || !searchOpen.Get())
+					})
+					if path == "/" {
+						watchDockScroll(searchScroll, compact, func() bool {
+							return router.Path() == "/" && canCompact() && searchOpen.Get()
+						})
+					}
 				}
 				if route.Match("/player") {
 					v.detail(router, artwork, openQueue)
@@ -396,22 +407,19 @@ func (v *screen) libraryShell() {
 				}
 				libraryHeader(router, "/", func() { searchOpen.Set(true) })
 				ui.DynamicOn(searchOpen.Get, func(searching bool) {
+					if searching {
+						librarySearchToolbar(query, func() string {
+							if data := v.songs.Get(); data != nil && len(data.Songs) > 0 {
+								return fmt.Sprintf("在 %d 首歌曲中搜索", len(data.Songs))
+							}
+							return "搜索歌曲、歌手或专辑"
+						}, func() {
+							query.Set("")
+							searchOpen.Set(false)
+						}, localMusic)
+						return
+					}
 					ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
-						if searching {
-							ui.TextInput(query).Label("搜索曲库歌曲").Placeholder(func() string {
-								if data := v.songs.Get(); data != nil && len(data.Songs) > 0 {
-									return fmt.Sprintf("在 %d 首歌曲中搜索", len(data.Songs))
-								}
-								return "搜索歌曲、歌手或专辑"
-							}).Style(s.Width(0), s.Grow(1), s.Height(40), s.Background(s.Palette.Surface),
-								s.BorderWidth(0), s.Radius(20), s.FontSize(16)).AutoFocus()
-							ui.Button("取消").Label("取消曲库搜索").Style(flatControl()).OnClick(func() {
-								query.Set("")
-								searchOpen.Set(false)
-							})
-							ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(localMusic.busy).OnClick(localMusic.refresh)
-							return
-						}
 						count := func() string {
 							if v.songs.Get() == nil {
 								if v.busy.Get() {
@@ -434,10 +442,11 @@ func (v *screen) libraryShell() {
 						ui.Text(err).Style(s.MaxLines(2))
 					}
 				})
-				ui.DynamicOn(func() bool {
-					return v.songs.Get() != nil && len(results.Get()) == 0
-				}, func(empty bool) {
-					if empty {
+				type libraryListMode struct{ searching, empty bool }
+				ui.DynamicOn(func() libraryListMode {
+					return libraryListMode{searchOpen.Get(), v.songs.Get() != nil && len(results.Get()) == 0}
+				}, func(mode libraryListMode) {
+					if mode.empty {
 						libraryRefreshPlaceholder(func() string {
 							if strings.TrimSpace(query.Get()) != "" {
 								return "没有找到匹配的歌曲"
@@ -445,12 +454,16 @@ func (v *screen) libraryShell() {
 							return "曲库暂无歌曲"
 						}, localMusic.bindRefresh)
 					} else {
+						listScroll := libraryScroll
+						if mode.searching {
+							listScroll = searchScroll
+						}
 						v.librarySongsList(results.Get, func(id string) any {
 							if ids := filteredIDs.Get(); len(ids) > 0 {
 								return filteredLibraryPlay{SongID: id, SongIDs: ids}
 							}
 							return map[string]string{"songId": id}
-						}, libraryScroll, localMusic.bindRefresh)
+						}, listScroll, localMusic.bindRefresh)
 					}
 				})
 			})
