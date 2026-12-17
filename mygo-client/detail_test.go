@@ -187,6 +187,30 @@ func TestLyricsFollowProgress(t *testing.T) {
 	}
 }
 
+func TestLyricInterludes(t *testing.T) {
+	lines := []lyricLine{
+		{MS: 5000, DurationMS: 1000},
+		{MS: 10000, Syllables: []lyricWord{{EndTimeMS: 12000}}},
+		{MS: 17000},
+	}
+	got := sourceLyricInterludes(lines)
+	want := []lyricInterlude{
+		{startMS: 0, countdownEndMS: 4750, nextMS: 5000, nextLine: 0},
+		{startMS: 12000, countdownEndMS: 16750, nextMS: 17000, nextLine: 2},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("间奏结果为 %+v，预期 %+v", got, want)
+	}
+	for _, sample := range []struct {
+		at   int64
+		want int
+	}{{0, 0}, {4999, 0}, {5000, -1}, {11999, -1}, {12000, 1}, {17000, -1}} {
+		if index := activeLyricInterlude(got, sample.at); index != sample.want {
+			t.Errorf("%d 毫秒时的间奏编号为 %d，预期 %d", sample.at, index, sample.want)
+		}
+	}
+}
+
 func TestLyricsClickSeeksToLine(t *testing.T) {
 	target := int64(-1)
 	lines := []lyricLine{{MS: 0, Text: "第一句"}, {MS: 1400, Text: "第二句"}}

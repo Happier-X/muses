@@ -21,6 +21,38 @@ type lyricWord struct {
 	StartTimeMS, EndTimeMS int64
 }
 
+type lyricInterlude struct {
+	startMS, countdownEndMS, nextMS int64
+	nextLine                        int
+}
+
+func sourceLyricInterludes(lines []lyricLine) []lyricInterlude {
+	var gaps []lyricInterlude
+	for index, line := range lines {
+		var start int64
+		if index > 0 {
+			previous := lines[index-1]
+			start = previous.MS + max(0, previous.DurationMS)
+			for _, word := range previous.Syllables {
+				start = max(start, word.EndTimeMS)
+			}
+		}
+		end := line.MS - 250
+		if end-start >= 4000 {
+			gaps = append(gaps, lyricInterlude{start, end, line.MS, index})
+		}
+	}
+	return gaps
+}
+
+func activeLyricInterlude(gaps []lyricInterlude, position int64) int {
+	index := sort.Search(len(gaps), func(i int) bool { return gaps[i].nextMS > position })
+	if index < len(gaps) && position >= gaps[index].startMS {
+		return index
+	}
+	return -1
+}
+
 func (l *lyricLine) UnmarshalJSON(data []byte) error {
 	type lineFields lyricLine
 	wire := struct {

@@ -391,20 +391,46 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 	}
 	current := ui.NewMemo(func() int { return activeLine(lines, position()) })
 	timed := lines[0].MS >= 0
-	first, count := 0, len(lines)
+	var gaps []lyricInterlude
 	if timed {
-		first, count = -1, count+2
+		gaps = sourceLyricInterludes(lines)
 	}
-	rows := make([]int, count)
-	for i := range rows {
-		rows[i] = first + i
+	activeGap := ui.NewMemo(func() int {
+		if len(gaps) == 0 {
+			return -1
+		}
+		return activeLyricInterlude(gaps, position())
+	})
+	type lyricRow struct {
+		line int
+		gap  int
+	}
+	rows := make([]lyricRow, 0, len(lines)+len(gaps)+2)
+	lineRows := make([]int, len(lines))
+	gapRows := make([]int, len(gaps))
+	if timed {
+		rows = append(rows, lyricRow{line: -1, gap: -1})
+	}
+	gapIndex := 0
+	for index := range lines {
+		if gapIndex < len(gaps) && gaps[gapIndex].nextLine == index {
+			gapRows[gapIndex] = len(rows)
+			rows = append(rows, lyricRow{line: index, gap: gapIndex})
+			gapIndex++
+		}
+		lineRows[index] = len(rows)
+		rows = append(rows, lyricRow{line: index, gap: -1})
+	}
+	if timed {
+		rows = append(rows, lyricRow{line: len(lines), gap: -1})
 	}
 	browsing := ui.NewSignal(false)
 	viewport := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 	viewportSize := viewport.Size()
 	rowElements := make(map[int]ui.Element)
 	viewport.Children(func() {
-		list := ui.List(rows, func(i int) int { return i }, func(i int, row ui.ListRow) {
+		list := ui.List(rows, func(item lyricRow) lyricRow { return item }, func(item lyricRow, row ui.ListRow) {
+			i := item.line
 			if i == -1 || i == len(lines) {
 				fraction := lyricFocusFraction
 				if i == len(lines) {
@@ -415,11 +441,19 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 				}))
 				return
 			}
-			rowElements[i] = row.Element()
-			ui.OnCleanup(func() { delete(rowElements, i) })
+			rowIndex := lineRows[i]
+			if item.gap >= 0 {
+				rowIndex = gapRows[item.gap]
+			}
+			rowElements[rowIndex] = row.Element()
+			ui.OnCleanup(func() { delete(rowElements, rowIndex) })
+			if item.gap >= 0 {
+				lyricInterludeRow(gaps[item.gap], position, contentColor, func() bool { return activeGap.Get() == item.gap })
+				return
+			}
 			line := lines[i]
 			showLine := func() {
-				active := func() bool { return current.Get() == i }
+				active := func() bool { return current.Get() == i && activeGap.Get() < 0 }
 				lineStyle := s.Of(s.Width(s.Fill), s.FontSize(24), s.LineHeight(1.2), s.FontWeight(s.Semibold))
 				if len(line.Syllables) == 0 {
 					ui.Text(line.Text).Style(lineStyle, lyricMotion, s.TextColor(func() s.Color {
@@ -460,14 +494,60 @@ func lyricsView(lines []lyricLine, position func() int64, preferences func() pla
 			scroll := ui.NewScrollState()
 			list.TrackScroll(scroll)
 			attachLyricBrowsing(viewport, scroll, browsing)
-			followLyricFocus(list, viewport, scroll, rowElements, current.Get, browsing.Get)
+			followLyricFocus(list.ScrollTo, viewport, scroll, rowElements, func() int {
+				if gap := activeGap.Get(); gap >= 0 {
+					return gapRows[gap]
+				}
+				return lineRows[max(0, current.Get())]
+			}, browsing.Get)
 		}
 	})
 }
 
 const lyricFocusFraction float32 = 0.35
 
-func followLyricFocus(list *ui.ListElement[int, int], viewport ui.Element, scroll *ui.ScrollState,
+func lyricInterludeRow(gap lyricInterlude, position func() int64, color func() s.Color, active func() bool) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(56)).Children(func() {
+		ui.DynamicOn(active, func(visible bool) {
+			if !visible {
+				return
+			}
+			now := ui.NewMemo(position)
+			tint := ui.NewMemo(color)
+			dots := ui.Box().Role(ui.RoleText).Label("间奏").Style(s.Width(s.Fill), s.Height(48)).
+				Draw(func(p *ui.Painter, bounds ui.Rect) {
+					remaining := gap.countdownEndMS - now.Peek()
+					if bounds.Empty() || remaining <= 0 {
+						return
+					}
+					elapsed := float64(max(0, now.Peek()-gap.startMS))
+					segment := float64(gap.countdownEndMS-gap.startMS) / 3
+					fade := min(1, float32(remaining)/375)
+					breath := float32(1)
+					if !p.Preferences().ReduceMotion {
+						breath += .05 * float32(math.Sin(elapsed/1500*2*math.Pi))
+					}
+					for i := range 3 {
+						progress := float32(min(1, max(.25, elapsed/segment-float64(i))))
+						radius := 5 * breath
+						if i == 2 {
+							radius *= 1 + progress*.18
+						}
+						x, y := bounds.X+5+float32(i)*18, bounds.Y+bounds.H/2
+						p.Fill(ui.Rect{X: x - radius, Y: y - radius, W: 2 * radius, H: 2 * radius},
+							tint.Peek().Alpha(progress*fade), radius)
+					}
+				})
+			ui.Effect(func() {
+				now.Get()
+				tint.Get()
+				dots.Repaint()
+			})
+		})
+	})
+}
+
+func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewport ui.Element, scroll *ui.ScrollState,
 	rowElements map[int]ui.Element, current func() int, browsing func() bool,
 ) {
 	view := ui.Current()
@@ -482,7 +562,7 @@ func followLyricFocus(list *ui.ListElement[int, int], viewport ui.Element, scrol
 		}
 		if row.Empty() {
 			if !estimateUsed {
-				list.ScrollTo(target+1, s.Center)
+				scrollToRow(target, s.Center)
 				estimateUsed = true
 			}
 			attempts++
