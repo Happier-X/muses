@@ -5,6 +5,7 @@ import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.SettingsRepository
+import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.lyrics.LibraryLyricMatch
 import com.muses.player.core.lyrics.matchLibraryLyrics
 import com.muses.player.core.model.Song
@@ -15,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -226,4 +228,13 @@ class OnlineSearchSession(
             page.songs.firstOrNull { it.song.id == songId }?.song
         }
     }
+
+    suspend fun favoriteIds(pageIds: List<String>, favorites: FavoriteSongsStore): JsonObject =
+        withContext(Dispatchers.Default) {
+            val songs = mutex.withLock {
+                pageIds.distinct().flatMap { id -> pages[id]?.songs.orEmpty() }.map { it.song }.distinctBy { it.id }
+            }
+            val liked = if (songs.isEmpty()) emptyList() else favorites.snapshot().likedSongIds(songs)
+            buildJsonObject { putJsonArray("likedIds") { liked.forEach { add(JsonPrimitive(it)) } } }
+        }
 }

@@ -407,11 +407,15 @@ func (v *screen) songRowWithHighlight(track song, action command, current func()
 }
 
 func (v *screen) songRowWithSubtitle(track song, subtitle string, action command, current func() bool) {
-	v.songRowWithDetails(track, subtitle, action, current, false)
+	v.songRowWithDetails(track, subtitle, action, current, false, false)
 }
 
-func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult bool) {
-	ui.Button("").Label(track.label()).Disabled(v.busy.Get).OnClick(func() { v.send(action) }).
+func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult, liked bool) {
+	label := track.label()
+	if liked {
+		label += "，我喜欢"
+	}
+	ui.Button("").Label(label).Disabled(v.busy.Get).OnClick(func() { v.send(action) }).
 		Style(flatControl(), s.Width(s.Fill), s.Height(64), s.Padding(10, 12), s.Radius(8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			coverID := ""
@@ -433,12 +437,12 @@ func (v *screen) songRowWithDetails(track song, subtitle string, action command,
 					title = track.ID
 				}
 				if onlineResult && track.PerformanceLabel != "" {
-					searchTrackLabel(title, track.PerformanceLabel, 15, colorFor(s.Palette.Text))
+					searchTrackLabel(title, track.PerformanceLabel, 15, colorFor(s.Palette.Text), false)
 				} else {
 					ui.Text(title).Style(s.FontSize(15), s.LineHeight(20.0/15), s.SingleLine(true), s.TextColor(colorFor(s.Palette.Text)))
 				}
-				if onlineResult && track.QualityLabel != "" {
-					searchTrackLabel(subtitle, track.QualityLabel, 12, colorFor(s.Palette.TextMuted))
+				if (onlineResult && track.QualityLabel != "") || liked {
+					searchTrackLabel(subtitle, track.QualityLabel, 12, colorFor(s.Palette.TextMuted), liked)
 				} else if subtitle != "" {
 					ui.Text(subtitle).Style(s.FontSize(12), s.LineHeight(16.0/12), s.SingleLine(true), s.TextColor(colorFor(s.Palette.TextMuted)))
 				}

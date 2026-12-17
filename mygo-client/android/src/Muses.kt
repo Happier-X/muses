@@ -502,6 +502,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
+                if (method == "/explore/search-favorites") {
+                    val ids = args.getJSONArray("pageIds")
+                    val result = search.favoriteIds(List(ids.length()) { ids.getString(it) }, favorites)
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/explore/search") {
                     val result = withContext(Dispatchers.IO) {
                         search.search(args.getString("keyword"), args.optString("platform"), args.optInt("page", 1),

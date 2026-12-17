@@ -288,6 +288,9 @@ class RpcServer(
         route("/explore/search-groups") { _, body ->
             engine.search.searchGroups(body.stringOrNull("keyword").orEmpty())
         }
+        route("/explore/search-favorites") { _, body ->
+            engine.searchFavorites(body["pageIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
+        }
         route("/explore/search") { _, body ->
             engine.search.search(
                 body.stringOrNull("keyword").orEmpty(), body.stringOrNull("platform").orEmpty(),

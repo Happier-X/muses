@@ -23,6 +23,7 @@ type groupedSearchResults struct {
 	err       string
 	loading   bool
 	paging    map[string]bool
+	liked     map[string]bool
 }
 
 type searchQualityOption struct {
@@ -132,6 +133,36 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 			return options, nil
 		})
 		ui.WatchFunc(availableQualities.Get, func(options, _ searchQualityOptions) { qualityOptions.Set(options) }, nil)
+		likedOnline := ui.NewSignalFunc(map[string]bool(nil), nil)
+		type favoriteRequest struct {
+			pages    string
+			revision int
+		}
+		favorites := ui.NewAsync(func() favoriteRequest {
+			var ids []string
+			for _, group := range groups.Get() {
+				if group.Results.PageID != "" && len(group.Results.Songs) > 0 {
+					ids = append(ids, group.Results.PageID)
+				}
+			}
+			return favoriteRequest{strings.Join(ids, ","), v.favoritesRevision.Get()}
+		}, func(ctx context.Context, params favoriteRequest) (map[string]bool, error) {
+			if params.pages == "" {
+				return nil, nil
+			}
+			request, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			var result struct{ LikedIDs []string }
+			if err := call(request, "/explore/search-favorites", map[string][]string{"pageIds": strings.Split(params.pages, ",")}, &result); err != nil {
+				return nil, nil
+			}
+			liked := make(map[string]bool, len(result.LikedIDs))
+			for _, id := range result.LikedIDs {
+				liked[id] = true
+			}
+			return liked, nil
+		})
+		ui.WatchFunc(favorites.Get, func(liked, _ map[string]bool) { likedOnline.Set(liked) }, nil)
 		paging := ui.NewSignalFunc(map[string]bool{}, nil)
 		setPaging := func(id string, loading bool) {
 			next := maps.Clone(paging.Peek())
@@ -325,7 +356,8 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 					return v.lyricSearchRows(router, page.Get(), loading.Get(), errText)
 				}
 				library := libraryResults.Get()
-				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(), paging: paging.Get()}
+				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(),
+					paging: paging.Get(), liked: likedOnline.Get()}
 				quality := searchQualityControls{
 					options: qualityOptions.Get(),
 					scroll:  qualityScroll,
@@ -372,26 +404,26 @@ func (v *screen) lyricSearchRows(router *ui.Router, page searchPage, loading boo
 	}}}
 	for _, track := range page.Songs {
 		rows = append(rows, searchResultRow{"lyrics-" + track.ID, func() {
-			v.searchSongRow(router, page, track, "lyrics", "")
+			v.searchSongRow(router, page, track, "lyrics", "", true)
 		}})
 	}
 	return rows
 }
 
-func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, scope, platform string) {
+func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, scope, platform string, liked bool) {
 	action := command{"/player/play", map[string]string{"songId": track.ID, "scope": scope, "pageId": page.PageID}}
 	ui.Column().Style(s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Width(0), s.Grow(1)).Children(func() {
-				if scope == "search" {
-					subtitle := platform
-					if details := track.subtitle(); details != "" {
-						subtitle += " · " + details
+				subtitle := track.subtitle()
+				if platform != "" {
+					if subtitle == "" {
+						subtitle = platform
+					} else {
+						subtitle = platform + " · " + subtitle
 					}
-					v.songRowWithDetails(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID }, true)
-				} else {
-					v.songRow(track, action)
 				}
+				v.songRowWithDetails(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID }, scope == "search", liked)
 			})
 			if scope == "search" {
 				downloadSongButton(router, track.ID)
@@ -412,11 +444,18 @@ func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, s
 	})
 }
 
-func searchTrackLabel(text, label string, size float32, color func() s.Color) {
+func searchTrackLabel(text, label string, size float32, color func() s.Color, liked bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
-		ui.Text(text).Style(s.MinWidth(0), s.FontSize(size), s.SingleLine(true), s.TextColor(color))
-		ui.Text(label).Style(s.Shrink(0), s.Padding(0, 4), s.FontSize(10), s.SingleLine(true),
-			s.TextColor(s.Palette.Accent), s.Background(s.Palette.Surface), s.Radius(4))
+		if text != "" {
+			ui.Text(text).Style(s.MinWidth(0), s.FontSize(size), s.SingleLine(true), s.TextColor(color))
+		}
+		if label != "" {
+			ui.Text(label).Style(s.Shrink(0), s.Padding(0, 4), s.FontSize(10), s.SingleLine(true),
+				s.TextColor(s.Palette.Accent), s.Background(s.Palette.Surface), s.Radius(4))
+		}
+		if liked {
+			ui.Text("♥").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.Accent))
+		}
 	})
 }
 
@@ -463,7 +502,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 			addTitle("歌曲")
 			for _, track := range library.Results.Songs {
 				rows = append(rows, searchResultRow{"library-" + track.ID, func() {
-					v.searchSongRow(router, library.Results, track, "library-search", "")
+					v.searchSongRow(router, library.Results, track, "library-search", "", true)
 				}})
 			}
 		}
@@ -557,7 +596,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		}
 		for _, track := range group.Results.Songs {
 			rows = append(rows, searchResultRow{"online-" + group.ID + "-" + track.ID, func() {
-				v.searchSongRow(router, group.Results, track, "search", group.Name)
+				v.searchSongRow(router, group.Results, track, "search", group.Name, online.liked[track.ID])
 			}})
 		}
 		if group.Results.HasMore {
