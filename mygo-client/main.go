@@ -238,6 +238,9 @@ func (v *screen) libraryShell() {
 	query := ui.NewSignal("")
 	searchOpen := ui.NewSignal(false)
 	libraryScroll := ui.NewScrollState()
+	librarySections := map[string]*ui.ScrollState{
+		"/": libraryScroll, "/albums": ui.NewScrollState(), "/artists": ui.NewScrollState(),
+	}
 	ui.Watch(query.Get, func(_, _ string) { libraryScroll.ScrollTo(0, 0) })
 	localMusic := v.newLocalMusicScan()
 	results := ui.NewMemoFunc(func() []song {
@@ -287,7 +290,9 @@ func (v *screen) libraryShell() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
 				scroll := libraryScroll
 				if path := route.Path(); dockRoute(path) != "" {
-					if path != "/" {
+					if section := librarySections[path]; section != nil {
+						scroll = section
+					} else {
 						scroll = ui.NewScrollState()
 					}
 					watchDockScroll(scroll, compact, func() bool { return router.Path() == path && canCompact() })
@@ -297,12 +302,12 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/albums") {
-					libraryHeader(router, "专辑", nil)
+					libraryHeader(router, "/albums", nil)
 					browseCollections(router, selected, "/albums", "专辑", "albumId", localMusic, scroll)
 					return
 				}
 				if route.Match("/artists") {
-					libraryHeader(router, "艺术家", nil)
+					libraryHeader(router, "/artists", nil)
 					browseCollections(router, selected, "/artists", "艺术家", "artistId", localMusic, scroll)
 					return
 				}
@@ -389,7 +394,7 @@ func (v *screen) libraryShell() {
 					v.favoritesScreen(router)
 					return
 				}
-				libraryHeader(router, "歌曲", func() { searchOpen.Set(true) })
+				libraryHeader(router, "/", func() { searchOpen.Set(true) })
 				ui.DynamicOn(searchOpen.Get, func(searching bool) {
 					ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
 						if searching {

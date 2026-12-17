@@ -166,29 +166,55 @@ func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui
 	})
 }
 
-func libraryHeader(router *ui.Router, category string, search func()) {
-	selected := ui.NewSignal(category)
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Text("曲库").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.Grow(1))
-		ui.Select(selected, []string{"歌曲", "专辑", "艺术家"}).Style(flatControl(), s.Height(40), s.MinWidth(0), s.FontSize(16))
+var libraryCategories = []struct{ path, label string }{
+	{"/", "歌曲"},
+	{"/albums", "专辑"},
+	{"/artists", "艺术家"},
+}
+
+func libraryHeader(router *ui.Router, path string, search func()) {
+	current := libraryCategories[0].label
+	for _, category := range libraryCategories {
+		if category.path == path {
+			current = category.label
+			break
+		}
+	}
+	selected := ui.NewSignal(path)
+	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16, 0, 26), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text("曲库").Style(s.FontSize(20), s.FontWeight(s.Semibold), s.Grow(1))
 		if search != nil {
-			ui.Button("搜索").Label("搜索曲库歌曲").Style(flatControl(), s.Height(40)).OnClick(search)
+			mediaButton(func() string { return "搜索曲库歌曲" }, func() *ui.SVG { return dockSearchIcon },
+				40, 20, func() bool { return false }, search)
 		}
-	})
-	ui.Effect(func() {
-		name := selected.Get()
-		if name == category {
-			return
-		}
-		path := "/"
-		switch name {
-		case "专辑":
-			path = "/albums"
-		case "艺术家":
-			path = "/artists"
-		}
-		selected.Set(category)
-		router.Replace(path)
+		picker := ui.SelectBase(selected)
+		picker.Trigger.Label("切换曲库分类，当前为"+current).Style(flatControl(), s.MinWidth(40), s.Height(40), s.Padding(0, 8), s.Radius(20)).
+			OnChange(func() {
+				next := selected.Peek()
+				selected.Set(path)
+				if router.Path() == path && next != path {
+					router.Replace(next)
+				}
+			}).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+				ui.Text(current).Style(s.FontSize(17), s.SingleLine(true))
+				ui.Icon(chevronRightIcon).Style(s.FontSize(20), s.Rotate(90))
+			})
+		})
+		picker.Popup(func(panel ui.Element) {
+			panel.Style(s.Direction(s.Vertical), s.MinWidth(132), s.Padding(4), s.Radius(14), s.Background(s.Palette.Surface),
+				s.Overflow(s.ScrollY), dockShadow)
+			for _, category := range libraryCategories {
+				picker.Item(category.path).Label(category.label).
+					Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 12), s.Radius(10), s.Align(s.Center),
+						s.Justify(s.SpaceBetween), s.Focused(s.Background(s.Palette.SurfaceHover))).Children(func() {
+					ui.Text(category.label).Style(s.FontSize(16))
+					if category.path == path {
+						ui.Text("✓").Style(s.TextColor(s.Palette.Accent))
+					}
+				})
+			}
+		}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4})
 	})
 }
 
