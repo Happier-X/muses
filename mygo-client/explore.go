@@ -44,6 +44,11 @@ type searchQualityControls struct {
 	saveError string
 }
 
+type searchResultRow struct {
+	key  string
+	show func()
+}
+
 type onlineSearch struct {
 	Keyword  string
 	Revision int
@@ -101,6 +106,12 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 		routeContext, stopRoute := context.WithCancel(context.Background())
 		pagesContext, stopPages := context.WithCancel(routeContext)
 		ui.OnCleanup(stopRoute)
+		refreshing := ui.NewSignal(false)
+		refreshRevision := ui.NewSignal(0)
+		endRefresh := func() {
+			refreshRevision.Set(0)
+			refreshing.Set(false)
+		}
 		qualityOptions := ui.NewSignalFunc(searchQualityOptions{}, nil)
 		qualityRevision := ui.NewSignal(0)
 		savedQualityHere := ui.NewSignal(false)
@@ -136,11 +147,8 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 			pagesContext, stopPages = context.WithCancel(routeContext)
 			paging.Set(map[string]bool{})
 			scroll.ScrollTo(0, 0)
-			filterScroll.ScrollTo(0, 0)
-			qualityScroll.ScrollTo(0, 0)
 			page.Set(searchPage{})
 			groups.Set(nil)
-			platform.Set("")
 			status.Set("")
 			loading.Set(keyword != "")
 			request := onlineSearch{
@@ -155,9 +163,34 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 		}
 		submit := func() {
 			if keyword := strings.TrimSpace(query.Get()); keyword != "" {
+				endRefresh()
 				start(keyword)
 			}
 		}
+		searching := func() bool {
+			return loading.Get() || (!lyrics.Get() && libraryResults.Get().request != libraryRequest.Get())
+		}
+		refresh := func() {
+			keyword := submitted.Peek().Keyword
+			if keyword == "" || searching() {
+				endRefresh()
+				return
+			}
+			refreshing.Set(true)
+			if !lyrics.Peek() {
+				qualityRevision.Set(qualityRevision.Peek() + 1)
+			}
+			start(keyword)
+			refreshRevision.Set(submitted.Peek().Revision)
+		}
+		ui.Watch(func() bool {
+			revision := refreshRevision.Get()
+			return revision > 0 && submitted.Get().Revision == revision && !searching()
+		}, func(done, _ bool) {
+			if done {
+				endRefresh()
+			}
+		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 16)).Children(func() {
 			ui.TextInput(query).Placeholder(func() string {
 				if lyrics.Get() {
@@ -182,13 +215,13 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 						return
 					}
 					lyrics.Set(isLyrics)
-					keyword := ""
-					if submitted.Get().Keyword != "" {
-						keyword = strings.TrimSpace(query.Get())
-					}
-					start(keyword)
+					endRefresh()
+					start(submitted.Peek().Keyword)
 				})
 			}
+			ui.Button("刷新").Style(flatControl()).Disabled(func() bool {
+				return searchedKeyword.Get() == "" || searching() || refreshing.Get()
+			}).OnClick(refresh)
 		})
 		type searchResult struct {
 			request onlineSearch
@@ -282,59 +315,67 @@ func (v *screen) onlineSearchScreen(router *ui.Router, selected *ui.Signal[colle
 				})
 			}()
 		}
-		ui.Dynamic(func() {
-			if searchedKeyword.Get() == "" {
+		ui.DynamicOn(func() bool { return searchedKeyword.Get() != "" }, func(hasSearch bool) {
+			if !hasSearch {
 				return
 			}
-			errText := status.Get()
-			data := page.Get()
-			if lyrics.Get() {
-				if errText != "" {
-					chartMessage(errText)
+			rows := func() []searchResultRow {
+				errText := status.Get()
+				if lyrics.Get() {
+					return v.lyricSearchRows(router, page.Get(), loading.Get(), errText)
 				}
-				if data.PageID != "" {
-					v.lyricSearchResults(router, data, scroll)
-				} else if loading.Get() {
-					chartMessage("正在搜索…")
+				library := libraryResults.Get()
+				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(), paging: paging.Get()}
+				quality := searchQualityControls{
+					options: qualityOptions.Get(),
+					scroll:  qualityScroll,
+					retry: func() {
+						qualityOptions.Set(searchQualityOptions{})
+						qualityRevision.Set(qualityRevision.Get() + 1)
+					},
+					save: func(key string) {
+						savedQualityHere.Set(true)
+						v.savePlaybackSetting("quality", key)
+					},
 				}
-				return
+				if savedQualityHere.Get() {
+					quality.saveError = v.settingsError.Get()
+				}
+				return v.combinedSearchRows(router, selected, library, library.request != libraryRequest.Get(),
+					online, quality, filterScroll, platform, loadMore)
 			}
-			library := libraryResults.Get()
-			localLoading := library.request != libraryRequest.Get()
-			online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(), paging: paging.Get()}
-			quality := searchQualityControls{
-				options: qualityOptions.Get(),
-				scroll:  qualityScroll,
-				retry: func() {
-					qualityOptions.Set(searchQualityOptions{})
-					qualityRevision.Set(qualityRevision.Get() + 1)
-				},
-				save: func(key string) {
-					savedQualityHere.Set(true)
-					v.savePlaybackSetting("quality", key)
-				},
-			}
-			if savedQualityHere.Get() {
-				quality.saveError = v.settingsError.Get()
-			}
-			v.combinedSearchResults(router, selected, library, localLoading, online, quality, scroll, filterScroll, platform, loadMore)
+			list := ui.List(rows, func(row searchResultRow) string { return row.key }, func(row searchResultRow, _ ui.ListRow) {
+				row.show()
+			}).EstimatedRowHeight(songRowHeight).KeepOffset(func() bool { return scroll.Y() <= 0 }).
+				Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12, 16))
+			list.TrackScroll(scroll).PullToRefresh(refreshing, refresh)
 		})
 	})
 }
 
-func (v *screen) lyricSearchResults(router *ui.Router, page searchPage, scroll *ui.ScrollState) {
-	if len(page.Songs) == 0 {
-		empty := "没有找到匹配的歌词"
+func (v *screen) lyricSearchRows(router *ui.Router, page searchPage, loading bool, errText string) []searchResultRow {
+	if loading || errText != "" || len(page.Songs) == 0 {
+		status := "没有找到匹配的歌词"
 		if page.SongsWithLyrics == 0 {
-			empty = "曲库中还没有可搜索的歌词"
+			status = "曲库中还没有可搜索的歌词"
 		}
-		ui.Text(empty).Style(s.Padding(0, 16), s.TextColor(s.Palette.TextMuted), s.Grow(1))
-		return
+		if loading {
+			status = "正在搜索歌词…"
+		} else if errText != "" {
+			status = errText
+		}
+		return []searchResultRow{{"lyric-status", func() { chartMessage(status) }}}
 	}
-	list := ui.List(page.Songs, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
-		v.searchSongRow(router, page, track, "lyrics")
-	}).RowHeight(songRowHeight+36).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12))
-	list.TrackScroll(scroll)
+	rows := []searchResultRow{{"lyric-count", func() {
+		ui.Text(fmt.Sprintf("歌词 · %d 首", len(page.Songs))).
+			Style(s.Width(s.Fill), s.Padding(8, 12, 4), s.FontSize(17), s.FontWeight(s.Semibold))
+	}}}
+	for _, track := range page.Songs {
+		rows = append(rows, searchResultRow{"lyrics-" + track.ID, func() {
+			v.searchSongRow(router, page, track, "lyrics")
+		}})
+	}
+	return rows
 }
 
 func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, scope string) {
@@ -363,22 +404,18 @@ func (v *screen) searchSongRow(router *ui.Router, page searchPage, track song, s
 	})
 }
 
-func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[collectionSelection],
+func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[collectionSelection],
 	library librarySearchResult, localLoading bool, online groupedSearchResults, quality searchQualityControls,
-	scroll, filterScroll *ui.ScrollState, platform *ui.Signal[string], loadMore func(searchPlatform),
-) {
-	type resultRow struct {
-		key  string
-		show func()
-	}
-	rows := make([]resultRow, 0)
+	filterScroll *ui.ScrollState, platform *ui.Signal[string], loadMore func(searchPlatform),
+) []searchResultRow {
+	rows := make([]searchResultRow, 0)
 	addTitle := func(title string) {
-		rows = append(rows, resultRow{"title-" + title, func() {
+		rows = append(rows, searchResultRow{"title-" + title, func() {
 			ui.Text(title).Style(s.Width(s.Fill), s.Padding(8, 12, 4), s.FontSize(17), s.FontWeight(s.Semibold))
 		}})
 	}
 	addMessage := func(key, text string) {
-		rows = append(rows, resultRow{key, func() { chartMessage(text) }})
+		rows = append(rows, searchResultRow{key, func() { chartMessage(text) }})
 	}
 	addCollections := func(title, field string, items []collection) {
 		if len(items) == 0 {
@@ -386,7 +423,7 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 		}
 		addTitle(title)
 		for _, item := range items {
-			rows = append(rows, resultRow{field + item.ID, func() {
+			rows = append(rows, searchResultRow{field + item.ID, func() {
 				ui.Button("").Label(item.label()).OnClick(func() {
 					selected.Set(collectionSelection{field: field, id: item.ID, title: item.label()})
 					router.Push("/collection")
@@ -409,7 +446,7 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 		if len(library.Results.Songs) > 0 {
 			addTitle("歌曲")
 			for _, track := range library.Results.Songs {
-				rows = append(rows, resultRow{"library-" + track.ID, func() {
+				rows = append(rows, searchResultRow{"library-" + track.ID, func() {
 					v.searchSongRow(router, library.Results, track, "library-search")
 				}})
 			}
@@ -430,7 +467,7 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 	}
 	active := platform.Get()
 	if len(online.platforms) > 1 {
-		rows = append(rows, resultRow{"online-filters", func() {
+		rows = append(rows, searchResultRow{"online-filters", func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
 				chip := func(id, label string) {
 					color, background := s.Palette.Text, s.Transparent
@@ -453,7 +490,7 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 	}
 	if quality.options.err != "" {
 		addMessage("online-quality-error", "读取在线音质失败 · "+quality.options.err)
-		rows = append(rows, resultRow{"online-quality-retry", func() {
+		rows = append(rows, searchResultRow{"online-quality-retry", func() {
 			ui.Button("重试读取音质").Style(flatControl(), s.Height(36)).OnClick(quality.retry)
 		}})
 	}
@@ -462,7 +499,7 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 		if activeQuality == "" {
 			activeQuality = quality.options.Quality
 		}
-		rows = append(rows, resultRow{"online-qualities", func() {
+		rows = append(rows, searchResultRow{"online-qualities", func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
 				ui.Text("音质").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				for _, option := range quality.options.Qualities {
@@ -494,7 +531,7 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 		if active != "" && active != group.ID {
 			continue
 		}
-		rows = append(rows, resultRow{"platform-" + group.ID, func() {
+		rows = append(rows, searchResultRow{"platform-" + group.ID, func() {
 			ui.Text(group.Name).Style(s.Width(s.Fill), s.Padding(8, 12, 4), s.FontSize(15), s.FontWeight(s.Semibold))
 		}})
 		if group.Error != "" {
@@ -503,12 +540,12 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 			addMessage("online-empty-"+group.ID, "没有找到歌曲")
 		}
 		for _, track := range group.Results.Songs {
-			rows = append(rows, resultRow{"online-" + group.ID + "-" + track.ID, func() {
+			rows = append(rows, searchResultRow{"online-" + group.ID + "-" + track.ID, func() {
 				v.searchSongRow(router, group.Results, track, "search")
 			}})
 		}
 		if group.Results.HasMore {
-			rows = append(rows, resultRow{"online-more-" + group.ID, func() {
+			rows = append(rows, searchResultRow{"online-more-" + group.ID, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 12)).Children(func() {
 					ui.Text(fmt.Sprintf("已加载 %d 首", len(group.Results.Songs))).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 					label := "加载更多"
@@ -522,10 +559,7 @@ func (v *screen) combinedSearchResults(router *ui.Router, selected *ui.Signal[co
 			}})
 		}
 	}
-	list := ui.List(rows, func(row resultRow) string { return row.key }, func(row resultRow, _ ui.ListRow) {
-		row.show()
-	}).EstimatedRowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12))
-	list.TrackScroll(scroll)
+	return rows
 }
 
 func bottomNavigation(router *ui.Router) {
