@@ -39,13 +39,14 @@ func TestTimedLyricsWireAndClock(t *testing.T) {
 	var doc lyrics
 	if err := json.Unmarshal([]byte(`{"lines":[
 		{"ms":500,"text":"引子"},
-		{"timeMs":1000,"text":"春风","syllables":[{"text":"春","startTimeMs":1200,"endTimeMs":1400}]},
+		{"timeMs":1000,"durationMs":4000,"text":"春风","syllables":[{"text":"春","startTimeMs":1200,"endTimeMs":1400}]},
 		{"timeMs":1000,"text":"Spring breeze"}
 	]}`), &doc); err != nil {
 		t.Fatal(err)
 	}
 	lines := groupLines(doc.Lines)
-	if len(lines) != 2 || lines[0].MS != 500 || lines[1].MS != 1000 || lines[1].Translation != "Spring breeze" {
+	if len(lines) != 2 || lines[0].MS != 500 || lines[1].MS != 1000 ||
+		lines[1].DurationMS != 4000 || lines[1].Translation != "Spring breeze" {
 		t.Fatal(lines)
 	}
 	if activeLine(lines, 1100) != 0 || activeLine(lines, 1200) != 1 {
@@ -62,6 +63,18 @@ func TestTimedLyricsWireAndClock(t *testing.T) {
 	sample.IsPlaying = false
 	if sample.positionAt(now.Add(time.Second)) != 1200 {
 		t.Fatal("暂停时歌词进度继续移动")
+	}
+}
+
+func TestTimedLyricMarqueeProgress(t *testing.T) {
+	const duration = 4000
+	for _, sample := range []struct {
+		position int64
+		progress float32
+	}{{-200, 0}, {500, 0}, {2000, .5}, {3500, 1}, {5000, 1}, {500, 0}} {
+		if actual := timedLyricProgress(sample.position, duration); actual != sample.progress {
+			t.Errorf("进度 %d 毫秒时得到 %f，预期 %f", sample.position, actual, sample.progress)
+		}
 	}
 }
 

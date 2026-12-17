@@ -30,6 +30,7 @@ fun timedLyricsJson(lines: List<LyricLine>): JsonArray = buildJsonArray {
         add(buildJsonObject {
             put("timeMs", line.timeMs)
             put("ms", line.timeMs)
+            line.durationMs?.let { put("durationMs", it) }
             put("text", line.text)
             put("translation", line.translation)
             put("romanization", line.romanization)

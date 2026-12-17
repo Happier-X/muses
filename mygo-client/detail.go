@@ -166,21 +166,24 @@ func (v *screen) miniPlayer(router *ui.Router, artwork func(string) trackArtwork
 		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(2), s.Radius(28), s.Background(s.Palette.Surface), dockShadow).Children(func() {
 			ui.Button("").Label("播放详情").Disabled(noTrack).Style(flatControl(), s.Grow(1), s.Width(0), s.Height(48), s.Padding(0), s.Radius(24)).
 				OnClick(func() { router.Push("/player") }).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-						ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
-							artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 8, ui.Cover, s.Size(40), matchArtwork(id))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
+						artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 8, ui.Cover, s.Size(40), matchArtwork(id))
+					})
+					ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
+						ui.DynamicOn(func() string {
+							if title := v.currentTrack().Title; title != "" {
+								return title
+							}
+							return "空空如也~"
+						}, func(title string) {
+							repeatingText(title, 15, 18.75, func() s.Color { return s.Palette.Text },
+								func() bool { return !noTrack() }, s.Width(s.Fill), s.FontWeight(s.Semibold))
 						})
-						ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
-							ui.Text(func() string {
-								if title := v.currentTrack().Title; title != "" {
-									return title
-								}
-								return "空空如也~"
-							}).Style(s.FontSize(15), s.LineHeight(1.25), s.SingleLine(true), s.FontWeight(s.Semibold))
-							v.miniPlayerSubtitle()
-						})
+						v.miniPlayerSubtitle()
 					})
 				})
+			})
 			mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
 			queueButton(36, openQueue)
 		})
@@ -188,9 +191,28 @@ func (v *screen) miniPlayer(router *ui.Router, artwork func(string) trackArtwork
 }
 
 func (v *screen) miniPlayerSubtitle() {
-	style := s.Of(s.FontSize(13), s.LineHeight(1.3), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
-	artist := func() string { return v.currentTrack().Artist }
-	fallback := func() { ui.Text(artist).Style(style) }
+	const size, height = 13, 16.9
+	textColor := func() s.Color { return s.Palette.TextMuted }
+	window := ui.Current().Size()
+	fallback := func() {
+		ui.DynamicOn(func() string {
+			track := v.currentTrack()
+			artist := strings.TrimSpace(track.Artist)
+			if artist == "" {
+				artist = "未知艺术家"
+			}
+			if window.Get().Width >= 768 {
+				album := strings.TrimSpace(track.Album)
+				if album == "" {
+					album = "未知专辑"
+				}
+				return artist + " - " + album
+			}
+			return artist
+		}, func(subtitle string) {
+			repeatingText(subtitle, size, height, textColor, func() bool { return true }, s.Width(s.Fill), s.Attr{})
+		})
+	}
 	ui.DynamicOn(func() string {
 		if v.preferences.Get().MiniLyrics {
 			return v.player.Get().SongID
@@ -216,12 +238,23 @@ func (v *screen) miniPlayerSubtitle() {
 					}
 					position := v.lyricPosition(id)
 					current := ui.NewMemo(func() int { return activeLine(lines, position()) })
-					ui.Text(func() string {
-						if idx := current.Get(); idx >= 0 && lines[idx].Text != "" {
-							return lines[idx].Text
+					ui.DynamicOn(current.Get, func(index int) {
+						if index < 0 || lines[index].Text == "" {
+							fallback()
+							return
 						}
-						return artist()
-					}).Style(style)
+						line := lines[index]
+						duration := line.DurationMS
+						if index+1 < len(lines) {
+							duration = lines[index+1].MS - line.MS
+						}
+						if duration <= 0 {
+							duration = 5000
+						}
+						timedLyricText(line.Text, size, height, textColor, func() float32 {
+							return timedLyricProgress(position()-line.MS, duration)
+						})
+					})
 				})
 			})
 		})

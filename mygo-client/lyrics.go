@@ -11,7 +11,7 @@ import (
 )
 
 type lyricLine struct {
-	MS                              int64
+	MS, DurationMS                  int64
 	Text, Translation, Romanization string
 	Syllables                       []lyricWord
 }
