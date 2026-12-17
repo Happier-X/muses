@@ -140,6 +140,35 @@ func TestTimedRomanizationKeepsIndependentWordTimes(t *testing.T) {
 	}
 }
 
+func TestInlineRubyAppearsAboveItsWord(t *testing.T) {
+	var line lyricLine
+	if err := json.Unmarshal([]byte(`{"timeMs":1000,"text":"星空","syllables":[
+		{"text":"星","startTimeMs":1000,"endTimeMs":1800,"ruby":[
+			{"text":"ほし","startTimeMs":1200,"endTimeMs":1800}
+		]},
+		{"text":"空","startTimeMs":1800,"endTimeMs":2400}
+	]}`), &line); err != nil {
+		t.Fatal(err)
+	}
+	show := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		lyricVoiceText(line, 24, func() int64 { return 1500 },
+			func() playbackSettings { return playbackSettings{Romanization: show.Get()} },
+			func() s.Color { return s.RGB(255, 255, 255) }, func() bool { return true })
+	}, 200, 100)
+	defer tt.Close()
+	base, baseOK := tt.Find("星")
+	ruby, rubyOK := tt.Find("ほし")
+	if !baseOK || !rubyOK || ruby.Y >= base.Y {
+		t.Fatalf("注音应显示在主字上方，主字 %+v，注音 %+v", base, ruby)
+	}
+	show.Set(false)
+	tt.Frame()
+	if _, ok := tt.Find("ほし"); ok {
+		t.Fatal("关闭音译后仍显示行内注音")
+	}
+}
+
 func TestTimedLyricMarqueeProgress(t *testing.T) {
 	const duration = 4000
 	for _, sample := range []struct {

@@ -21,6 +21,7 @@ type lyricLine struct {
 type lyricWord struct {
 	Text                   string
 	StartTimeMS, EndTimeMS int64
+	Ruby                   []lyricWord
 }
 
 type lyricInterlude struct {
@@ -45,6 +46,9 @@ func lyricAuthoredEnd(line lyricLine) int64 {
 	end := line.MS + max(0, line.DurationMS)
 	for _, word := range line.Syllables {
 		end = max(end, word.EndTimeMS)
+		for _, ruby := range word.Ruby {
+			end = max(end, ruby.EndTimeMS)
+		}
 	}
 	for _, word := range line.RomanizationSyllables {
 		end = max(end, word.EndTimeMS)

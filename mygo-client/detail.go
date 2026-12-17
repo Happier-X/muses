@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -516,7 +517,17 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 	contentColor func() s.Color, active func() bool,
 ) {
 	lineStyle := s.Of(s.Width(s.Fill), s.FontSize(size), s.LineHeight(1.2), s.FontWeight(s.Semibold))
-	lyricText(line, lineStyle, position, contentColor, active)
+	if slices.ContainsFunc(line.Syllables, func(word lyricWord) bool { return len(word.Ruby) > 0 }) {
+		ui.DynamicOn(func() bool { return preferences().Romanization }, func(showRuby bool) {
+			if showRuby {
+				rubyLyricText(line, size, lineStyle, position, contentColor, active)
+			} else {
+				lyricText(line, lineStyle, position, contentColor, active)
+			}
+		})
+	} else {
+		lyricText(line, lineStyle, position, contentColor, active)
+	}
 	ui.Dynamic(func() {
 		prefs := preferences()
 		style := s.Of(s.Width(s.Fill), s.FontSize(max(13, size*.65)), s.LineHeight(1.2))
@@ -533,6 +544,53 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 			ui.Text(line.Translation).Style(style, s.TextColor(s.Palette.TextMuted))
 		}
 	})
+}
+
+func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() int64,
+	contentColor func() s.Color, active func() bool,
+) {
+	ctx := ui.Current()
+	baseText := s.Of(s.FontSize(size), s.FontWeight(s.Semibold), s.LineHeight(1.2), s.SingleLine(true))
+	rubyText := s.Of(s.FontSize(size/2), s.FontWeight(s.Semibold), s.LineHeight(1), s.SingleLine(true))
+	wordColor := func(word *lyricWord) s.Color {
+		tint := contentColor()
+		dim := tint.Alpha(.60)
+		if word != nil && active() {
+			return dim.Mix(tint, word.progress(position()))
+		}
+		return dim
+	}
+	ui.RichText(func() {
+		visitLyricFragments(line, func(text string, word *lyricWord) {
+			var annotation strings.Builder
+			if word != nil {
+				for _, ruby := range word.Ruby {
+					annotation.WriteString(ruby.Text)
+				}
+			}
+			if strings.TrimSpace(annotation.String()) == "" {
+				ui.Text(text).Style(s.TextColor(func() s.Color { return wordColor(word) }))
+				return
+			}
+			ruby := lyricLine{Text: annotation.String(), Syllables: word.Ruby}
+			baseLayout := ctx.ShapeText(text, baseText, 0)
+			rubyLayout := ctx.ShapeText(ruby.Text, rubyText, 0)
+			width := max(baseLayout.Width, rubyLayout.Width)
+			// 主字保留在正常布局中，整组以主字的基线与旁边文字对齐。
+			ui.Column().Style(s.Width(width), s.Padding(rubyLayout.Height, 0, 0)).Children(func() {
+				ui.Text(text).Style(baseText, s.Width(s.Fill), s.TextAlign(s.Center), s.TextColor(func() s.Color {
+					return wordColor(word)
+				}))
+				ui.Spans(func() []ui.Span {
+					tint := contentColor()
+					if !active() {
+						return []ui.Span{{Text: ruby.Text, Style: s.TextColor(tint.Alpha(.60))}}
+					}
+					return sungSpans(ruby, position(), tint)
+				}).Label(ruby.Text).Style(rubyText, s.Width(s.Fill), s.Position(s.Absolute), s.Top(0), s.Left(0), s.TextAlign(s.Center))
+			})
+		})
+	}).Style(style)
 }
 
 func lyricText(line lyricLine, style s.Attr, position func() int64, contentColor func() s.Color, active func() bool) {
@@ -686,20 +744,31 @@ func sungSpans(line lyricLine, ms int64, sungText s.Color) []ui.Span {
 
 func lyricSpans(line lyricLine, ms int64, sungText, unsungText s.Color) []ui.Span {
 	spans := make([]ui.Span, 0, len(line.Syllables))
+	visitLyricFragments(line, func(text string, word *lyricWord) {
+		color := unsungText
+		if word != nil {
+			color = color.Mix(sungText, word.progress(ms))
+		}
+		spans = append(spans, ui.Span{Text: text, Style: s.TextColor(color)})
+	})
+	return spans
+}
+
+func visitLyricFragments(line lyricLine, visit func(string, *lyricWord)) {
 	remaining := line.Text
-	for _, word := range line.Syllables {
+	for index := range line.Syllables {
+		word := &line.Syllables[index]
 		i := strings.Index(remaining, word.Text)
 		if i < 0 || word.Text == "" {
 			continue
 		}
 		if i > 0 {
-			spans = append(spans, ui.Span{Text: remaining[:i], Style: s.TextColor(unsungText)})
+			visit(remaining[:i], nil)
 		}
-		spans = append(spans, ui.Span{Text: word.Text, Style: s.TextColor(unsungText.Mix(sungText, word.progress(ms)))})
+		visit(word.Text, word)
 		remaining = remaining[i+len(word.Text):]
 	}
 	if remaining != "" {
-		spans = append(spans, ui.Span{Text: remaining, Style: s.TextColor(unsungText)})
+		visit(remaining, nil)
 	}
-	return spans
 }

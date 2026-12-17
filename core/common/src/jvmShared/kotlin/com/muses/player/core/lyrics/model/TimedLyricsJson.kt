@@ -63,6 +63,7 @@ private fun JsonObjectBuilder.putTimedSyllables(key: String, syllables: List<Lyr
                 put("text", word.text)
                 put("startTimeMs", word.startTimeMs)
                 put("endTimeMs", word.endTimeMs)
+                putTimedSyllables("ruby", word.ruby)
             })
         }
     }
