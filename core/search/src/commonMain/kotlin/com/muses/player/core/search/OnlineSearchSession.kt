@@ -1,5 +1,7 @@
 package com.muses.player.core.search
 
+import com.muses.player.core.data.dao.AlbumDao
+import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.SettingsRepository
@@ -25,11 +27,10 @@ class OnlineSearchSession(
     private val settings: SettingsRepository,
 ) {
     private data class SearchKey(val term: String, val platform: String, val page: Int)
-    private data class PublishedPage(
-        val songs: List<Song>, val search: SearchKey?, val hasMore: Boolean, val libraryLyrics: Boolean,
-    )
+    private data class PublishedPage(val songs: List<Song>, val search: SearchKey?, val hasMore: Boolean)
     private val mutex = Mutex()
     private val pages = linkedMapOf<String, PublishedPage>()
+    private val libraryPages = linkedMapOf<String, PublishedPage>()
     private val pageSize = 30
     private var nextPageId = 0L
 
@@ -73,6 +74,36 @@ class OnlineSearchSession(
         messages: List<String> = emptyList(),
     ): JsonObject = publishSongs(toSongs(results), hasMore, messages)
 
+    suspend fun searchLibrary(keyword: String, songs: SongDao, albums: AlbumDao, artists: ArtistDao): JsonObject =
+        withContext(Dispatchers.Default) {
+            val term = keyword.trim()
+            require(term.isNotEmpty()) { "请输入曲库搜索关键词" }
+            val tracks = songs.observeSearch(term).first().map { it.toDomain().copy(lyrics = null) }
+            val matchedAlbums = albums.observeAll().first().filter {
+                it.title.contains(term, ignoreCase = true) || it.artist.orEmpty().contains(term, ignoreCase = true)
+            }
+            val matchedArtists = artists.observeAll().first().filter { it.name.contains(term, ignoreCase = true) }
+            val results = publishSongs(tracks, hasMore = false, messages = emptyList(), library = true)
+            buildJsonObject {
+                put("results", results)
+                putJsonArray("albums") {
+                    for (album in matchedAlbums) add(buildJsonObject {
+                        put("id", album.id)
+                        put("title", album.title)
+                        put("artist", album.artist)
+                        put("songCount", album.songCount)
+                    })
+                }
+                putJsonArray("artists") {
+                    for (artist in matchedArtists) add(buildJsonObject {
+                        put("id", artist.id)
+                        put("name", artist.name)
+                        put("songCount", artist.songCount)
+                    })
+                }
+            }
+        }
+
     suspend fun searchLibraryLyrics(keyword: String, dao: SongDao): JsonObject = withContext(Dispatchers.Default) {
         val term = keyword.trim()
         require(term.isNotEmpty()) { "请输入记得的一句歌词" }
@@ -85,13 +116,14 @@ class OnlineSearchSession(
             entries = matches.map { it.song.copy(lyrics = null) },
             hasMore = false,
             messages = emptyList(),
+            library = true,
             lyrics = matches.associateBy { it.song.id },
             songsWithLyrics = songs.size,
         )
     }
 
-    suspend fun libraryLyricsQueue(pageId: String, songId: String, dao: SongDao): List<Song> {
-        val ids = queue(pageId, songId, libraryLyrics = true).map { it.id }
+    suspend fun libraryQueue(pageId: String, songId: String, dao: SongDao): List<Song> {
+        val ids = queue(pageId, songId, library = true).map { it.id }
         val available = ids.chunked(900).flatMap { dao.getByIds(it) }
             .filterNot { it.missing }.associateBy { it.id }
         return ids.mapNotNull { available[it]?.toDomain() }
@@ -104,13 +136,15 @@ class OnlineSearchSession(
 
     private suspend fun publishSongs(
         entries: List<Song>, hasMore: Boolean, messages: List<String>, search: SearchKey? = null,
+        library: Boolean = false,
         lyrics: Map<String, LibraryLyricMatch>? = null, songsWithLyrics: Int = 0,
     ): JsonObject {
         val songs = entries.distinctBy { it.id }
         val pageId = mutex.withLock {
             val id = (++nextPageId).toString()
-            pages[id] = PublishedPage(songs, search, hasMore, lyrics != null)
-            if (pages.size > 12) pages.remove(pages.keys.first())
+            val published = if (library) libraryPages else pages
+            published[id] = PublishedPage(songs, search, hasMore)
+            if (published.size > 12) published.remove(published.keys.first())
             id
         }
         return buildJsonObject {
@@ -142,17 +176,14 @@ class OnlineSearchSession(
         }
     }
 
-    suspend fun queue(pageId: String, songId: String, libraryLyrics: Boolean = false): List<Song> = mutex.withLock {
-        val songs = requireNotNull(pages[pageId]?.takeIf { it.libraryLyrics == libraryLyrics }) {
-            "曲目列表已失效，请刷新页面"
-        }.songs
+    suspend fun queue(pageId: String, songId: String, library: Boolean = false): List<Song> = mutex.withLock {
+        val published = if (library) libraryPages else pages
+        val songs = requireNotNull(published[pageId]) { "曲目列表已失效，请刷新页面" }.songs
         require(songs.any { it.id == songId }) { "曲目已不在当前列表中" }
         songs
     }
 
     suspend fun find(songId: String): Song? = mutex.withLock {
-        pages.values.toList().asReversed().firstNotNullOfOrNull { page ->
-            if (page.libraryLyrics) null else page.songs.firstOrNull { it.id == songId }
-        }
+        pages.values.toList().asReversed().firstNotNullOfOrNull { page -> page.songs.firstOrNull { it.id == songId } }
     }
 }

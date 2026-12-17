@@ -504,6 +504,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
+                if (method == "/explore/search-library") {
+                    val result = search.searchLibrary(args.getString("keyword"), dao, albumDao, artistDao)
+                    reply.success(JSONObject(result.toString()))
+                    return@launch
+                }
                 if (method == "/explore/search-lyrics") {
                     val result = search.searchLibraryLyrics(args.getString("keyword"), dao)
                     reply.success(JSONObject(result.toString()))
@@ -566,8 +571,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                 favorites.snapshot().playableSongs
                             }
                             args.optString("scope") == "search" -> search.queue(args.getString("pageId"), id)
-                            args.optString("scope") == "lyrics" ->
-                                search.libraryLyricsQueue(args.getString("pageId"), id, dao)
+                            args.optString("scope") in setOf("lyrics", "library-search") ->
+                                search.libraryQueue(args.getString("pageId"), id, dao)
                             isScoped(args) -> withContext(Dispatchers.IO) { librarySongs(args).map { it.toDomain() } }
                             else -> songs
                         }

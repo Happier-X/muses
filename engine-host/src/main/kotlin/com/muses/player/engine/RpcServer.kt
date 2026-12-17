@@ -291,6 +291,9 @@ class RpcServer(
                 body.stringOrNull("appendTo"),
             )
         }
+        route("/explore/search-library") { _, body ->
+            engine.searchLibrary(body.stringOrNull("keyword").orEmpty())
+        }
         route("/explore/search-lyrics") { _, body ->
             engine.searchLibraryLyrics(body.stringOrNull("keyword").orEmpty())
         }

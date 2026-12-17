@@ -322,7 +322,7 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/search") {
-					v.onlineSearchScreen(router)
+					v.onlineSearchScreen(router, selected)
 					return
 				}
 				if route.Match("/chart") {
