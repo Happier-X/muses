@@ -2,9 +2,23 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
+
+func (p state) currentQueueIndex() int {
+	if p.SongID == "" {
+		return -1
+	}
+	if p.QueueIndex != nil {
+		index := *p.QueueIndex
+		if index >= 0 && index < len(p.Queue) && p.Queue[index] == p.SongID {
+			return index
+		}
+	}
+	return slices.Index(p.Queue, p.SongID)
+}
 
 type song struct {
 	ID, Title, Artist, Album       string

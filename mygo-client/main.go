@@ -481,7 +481,7 @@ func (v *screen) songRowWithSubtitle(track song, subtitle string, action command
 func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult, liked bool) {
 	playing := ui.NewMemo(func() bool {
 		player := v.player.Get()
-		return player.SongID == track.ID && player.IsPlaying
+		return player.SongID == track.ID && player.IsPlaying && current()
 	})
 	label := track.label()
 	if liked {

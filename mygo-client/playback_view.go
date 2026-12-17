@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -281,19 +282,24 @@ func (v *screen) seekBar(id string, position func() int64) {
 func (v *screen) queueSheet(open *ui.Signal[bool]) {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, 0.4)))
-		panel.Label("播放队列").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.Height(s.Percent(64)),
+		panel.Label("播放队列").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.Height(s.Percent(75)),
 			s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12), s.Gap(8)).Children(func() {
 			ids := ui.NewMemoFunc(func() []string { return v.player.Get().Queue }, slices.Equal)
+			currentIndex := ui.NewMemo(func() int { return v.player.Get().currentQueueIndex() })
 			confirmClear := ui.NewSignal[*[]string](nil)
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 8)).Children(func() {
 				ui.Text("播放队列").Style(s.FontSize(20), s.FontWeight(s.Semibold), s.Grow(1))
-				ui.Button("清空队列").Style(flatControl()).Disabled(func() bool {
+				ui.Button("关闭").Style(flatControl()).OnClick(func() { open.Set(false) })
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 8)).Children(func() {
+				ui.Text(func() string { return fmt.Sprintf("%d / %d", currentIndex.Get()+1, len(ids.Get())) }).
+					Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				ui.Button("清除").Label("清空播放队列").Style(flatControl()).Disabled(func() bool {
 					return v.busy.Get() || len(ids.Get()) == 0 || confirmClear.Get() != nil
 				}).OnClick(func() {
 					snapshot := slices.Clone(ids.Get())
 					confirmClear.Set(&snapshot)
 				})
-				ui.Button("关闭").Style(flatControl()).OnClick(func() { open.Set(false) })
 			})
 			ui.DynamicOn(confirmClear.Get, func(snapshot *[]string) {
 				if snapshot == nil {
@@ -307,13 +313,6 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 						confirmClear.Set(nil)
 					})
 				})
-			})
-			currentIndex := ui.NewMemo(func() int {
-				state := v.player.Get()
-				if state.QueueIndex != nil {
-					return *state.QueueIndex
-				}
-				return slices.Index(ids.Get(), state.SongID)
 			})
 			ui.Dynamic(func() {
 				message := v.commandError.Get()
@@ -337,7 +336,9 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 			}, nil)
 			ui.DynamicOn(func() bool { return len(ids.Get()) == 0 }, func(empty bool) {
 				if empty {
-					ui.Text("播放队列为空").Style(s.Padding(8), s.TextColor(s.Palette.TextMuted))
+					ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text("播放队列为空").Style(s.TextColor(s.Palette.TextMuted))
+					})
 					return
 				}
 				indices := ui.NewMemoFunc(func() []int {
@@ -347,51 +348,51 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 					}
 					return items
 				}, slices.Equal)
-				list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
-					ui.DynamicOn(func() song {
-						queue := ids.Get()
-						if i >= len(queue) {
-							return song{}
-						}
-						id := queue[i]
-						if track, ok := tracks.Get()[id]; ok {
-							return track
-						}
-						state := v.player.Get()
-						if state.SongID == id && state.Song != nil {
-							return *state.Song
-						}
-						if track, ok := v.queueAdded[id]; ok {
-							return track
-						}
-						return song{ID: id, Title: "未知曲目"}
-					}, func(track song) {
-						if track.ID != "" {
-							target := map[string]any{"songId": track.ID, "index": i}
-							ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Align(s.Center), s.Gap(4)).Children(func() {
-								ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
-									action := command{path: "/player/queue-play", body: target}
-									v.songRowWithHighlight(track, action, func() bool { return currentIndex.Get() == i })
-								})
-								ui.Button("移除").Label("从队列移除 " + track.label()).Style(flatControl()).
-									Disabled(v.busy.Get).OnClick(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0)).Children(func() {
+					list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+						ui.DynamicOn(func() song {
+							queue := ids.Get()
+							if i >= len(queue) {
+								return song{}
+							}
+							id := queue[i]
+							if track, ok := tracks.Get()[id]; ok {
+								return track
+							}
+							state := v.player.Get()
+							if state.SongID == id && state.Song != nil {
+								return *state.Song
+							}
+							if track, ok := v.queueAdded[id]; ok {
+								return track
+							}
+							return song{ID: id, Title: "未知曲目"}
+						}, func(track song) {
+							if track.ID != "" {
+								target := map[string]any{"songId": track.ID, "index": i}
+								ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Align(s.Center), s.Gap(4)).Children(func() {
+									ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
+										action := command{path: "/player/queue-play", body: target}
+										artist, album := track.Artist, track.Album
+										if strings.TrimSpace(artist) == "" {
+											artist = "未知艺术家"
+										}
+										if strings.TrimSpace(album) == "" {
+											album = "未知专辑"
+										}
+										v.songRowWithSubtitle(track, artist+" - "+album, action, func() bool { return currentIndex.Get() == i })
+									})
+									ui.Button("×").Label("从队列移除 "+track.label()).Style(flatControl(), s.Size(36), s.FontSize(18)).
+										Disabled(v.busy.Get).OnClick(func() {
 										v.send(command{path: "/player/queue-remove", body: target})
 									})
-							})
-						}
-					})
-				}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Grow(1), s.Height(0))
-				jumpToCurrent := func() {
-					if index := currentIndex.Get(); index >= 0 && index < len(ids.Get()) {
-						list.ScrollTo(index, s.Center)
-					}
-				}
-				jumpToCurrent()
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-					ui.Button("跳转到当前播放").Style(flatControl()).Disabled(func() bool {
-						index := currentIndex.Get()
-						return index < 0 || index >= len(ids.Get())
-					}).OnClick(jumpToCurrent)
+								})
+							}
+						})
+					}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 0, 16))
+					scroll := ui.NewScrollState()
+					list.TrackScroll(scroll)
+					currentSongJump(list, scroll, currentIndex.Get, true)
 				})
 			})
 		})
