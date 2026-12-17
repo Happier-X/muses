@@ -10,32 +10,44 @@ import (
 )
 
 func mineScreen(router *ui.Router, scroll *ui.ScrollState) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Text("我的").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-	})
-	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.ScrollY), s.Padding(8, 12, 16, 12), s.Gap(8)).TrackScroll(scroll).Children(func() {
-		ui.Text("曲库工具").Style(s.Padding(0, 4), s.FontSize(15), s.FontWeight(s.Semibold))
-		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
-			mineLink(router, "音源", "/sources")
-			mineLink(router, "刮削", "/scrape")
-			mineLink(router, "下载", "/downloads")
-			mineLink(router, "统计", "/statistics")
-			mineLink(router, "历史记录", "/history")
-			mineLink(router, "我喜欢", "/favorites")
+	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Background(s.Palette.Background)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 26), s.Align(s.Center)).Children(func() {
+			ui.Text("我的").Style(s.FontSize(20), s.FontWeight(s.Semibold))
 		})
-		ui.Text("应用").Style(s.Padding(0, 4), s.FontSize(15), s.FontWeight(s.Semibold))
-		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
-			mineLink(router, "设置", "/settings")
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.ScrollY),
+			s.Padding(8, 0, 16)).TrackScroll(scroll).Children(func() {
+			mineGroup("曲库工具", func() {
+				mineLink(router, "音源", "/sources")
+				mineLink(router, "刮削", "/scrape")
+				mineLink(router, "下载", "/downloads")
+				mineLink(router, "统计", "/statistics")
+				mineLink(router, "历史记录", "/history")
+				mineLink(router, "我喜欢", "/favorites")
+			})
+			mineGroup("应用", func() {
+				mineLink(router, "设置", "/settings")
+			})
 		})
 	})
 }
 
+func mineGroup(title string, rows func()) {
+	ui.Text(title).Style(s.Width(s.Fill), s.Padding(8, 28), s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+	ui.Box().Style(s.Width(s.Fill), s.Padding(0, 12)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(16), s.Overflow(s.Clip)).Children(rows)
+	})
+}
+
+var mineChevron = playbackIcon("M8.7 5.4 15.3 12l-6.6 6.6 1.4 1.4 8-8-8-8z")
+
 func mineLink(router *ui.Router, title, path string) {
-	ui.Button("").Label(title).Style(flatControl(), s.Width(s.Fill), s.Height(48), s.Padding(0, 14)).
+	ui.Button("").Label(title).Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(16), s.Radius(0),
+		s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)), pressMotion).
 		OnClick(func() { router.Push(path) }).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text(title).Style(s.FontSize(16))
-			ui.Text("›").Style(s.FontSize(19), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
+			ui.Icon(mineChevron).Style(s.FontSize(16), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }
