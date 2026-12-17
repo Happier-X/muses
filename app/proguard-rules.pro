@@ -34,6 +34,10 @@
 # 否则正式版的 TIT2 等帧会变成不支持的帧，导致刮削标签写入失败。
 -keep class org.jaudiotagger.tag.id3.** { *; }
 
+# 这两个类在运行时用 Class.getPackage() 获取日志名称，不能移入默认包。
+-keep,allowoptimization,allowshrinking class org.jaudiotagger.tag.wav.WavTag
+-keep,allowoptimization,allowshrinking class org.jaudiotagger.audio.asf.data.FileHeader
+
 # JNA：避免移除或改名本地方法
 -keep class com.sun.jna.** { *; }
 

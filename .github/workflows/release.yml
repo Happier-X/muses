@@ -56,6 +56,24 @@ jobs:
           # Gradle 依赖与 wrapper 缓存：跳过每次冷启动的全量下载
           cache: 'gradle'
 
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: mygo-client/go.mod
+          cache-dependency-path: mygo-client/go.sum
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-37.0 ndk;29.0.13846066'
+
+      - name: Build MyGo Android native libraries
+        shell: pwsh
+        run: |
+          go -C mygo-client mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./mygo-client/android.ps1 -Architectures @('arm', 'arm64', 'amd64')
+
       - name: Decode keystore
         run: |
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > ${{ github.workspace }}/muses-release.keystore
@@ -68,6 +86,7 @@ jobs:
           chmod +x gradlew
           VERSION_CODE=$(git rev-list --count HEAD)
           ./gradlew :app:assembleMusesRelease :app:assembleMiuiRelease \
+            -PmusesMyGoRelease=true \
             -Pandroid.injected.signing.store.file=${{ github.workspace }}/muses-release.keystore \
             -Pandroid.injected.signing.store.password=${{ secrets.KEYSTORE_PASSWORD }} \
             -Pandroid.injected.signing.key.alias=${{ secrets.KEY_ALIAS }} \
