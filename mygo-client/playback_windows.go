@@ -248,7 +248,8 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			if cmd.path == "/player/previous" {
 				step = len(p.queue) - 1
 			}
-			p.switchTo(ctx, p.queue[(index+step)%len(p.queue)], false)
+			paused := !p.current.IsPlaying && !p.ended && p.current.PlaybackError == ""
+			p.switchTo(ctx, p.queue[(index+step)%len(p.queue)], paused)
 		}
 	case "/player/queue-play", "/player/queue-remove":
 		args := cmd.body.(map[string]any)
