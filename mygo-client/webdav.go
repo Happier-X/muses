@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +22,6 @@ type webDavDirectory struct{ Name, Path string }
 
 type webDavListing struct {
 	Path        string
-	Parent      *string
 	Directories []webDavDirectory
 }
 
@@ -92,18 +91,24 @@ func webDavForm(initial webDavSettings, close func(string)) {
 		return map[string]any{"id": initial.ID, "url": strings.TrimSpace(server.Get()),
 			"username": strings.TrimSpace(username.Get()), "password": password.Get()}
 	}
-	canConnect := func() bool {
-		return strings.TrimSpace(server.Get()) != "" && strings.TrimSpace(username.Get()) != "" &&
-			(password.Get() != "" || (initial.ID != "" &&
-				strings.TrimRight(strings.TrimSpace(server.Get()), "/") == strings.TrimRight(initial.URL, "/") &&
-				strings.TrimSpace(username.Get()) == initial.Username))
+	connectionError := func() string {
+		switch {
+		case strings.TrimSpace(server.Get()) == "":
+			return "请填写服务器地址"
+		case strings.TrimSpace(username.Get()) == "":
+			return "请填写用户名"
+		case strings.TrimSpace(password.Get()) == "" && initial.ID == "":
+			return "请填写密码"
+		default:
+			return ""
+		}
 	}
-	run := func(status *ui.Signal[string], endpoint string, body map[string]any, fetch func(context.Context, string, any) (func(), error)) {
+	run := func(status *ui.Signal[string], pending, endpoint string, body map[string]any, fetch func(context.Context, string, map[string]any) (func(), error)) {
 		if working.Get() {
 			return
 		}
 		working.Set(true)
-		status.Set("正在连接 WebDAV…")
+		status.Set(pending)
 		go func() {
 			request, stop := context.WithTimeout(ctx, 30*time.Second)
 			defer stop()
@@ -122,24 +127,53 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			})
 		}()
 	}
-	browse := func(path string) {
-		requestedPath.Set(path)
+	browse := func(directory string) {
+		if working.Get() {
+			return
+		}
+		first := !browserOpen.Peek()
+		requestStatus := browserStatus
+		if first {
+			requestStatus = status
+			browserStatus.Set("")
+		}
+		requestedPath.Set(directory)
 		args := connection()
-		args["path"] = path
-		run(browserStatus, "/sources/webdav-browse", args, func(ctx context.Context, endpoint string, args any) (func(), error) {
+		args["path"] = directory
+		run(requestStatus, "正在读取目录…", "/sources/webdav-browse", args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
 			var data webDavListing
 			err := call(ctx, endpoint, args, &data)
+			if err != nil && first && directory != "/" && ctx.Err() == nil {
+				args["path"] = "/"
+				data = webDavListing{}
+				err = call(ctx, endpoint, args, &data)
+			}
 			return func() {
-				if browserOpen.Peek() {
+				if first || browserOpen.Peek() {
 					listing.Set(&data)
+				}
+				if first {
+					browserOpen.Set(true)
 				}
 			}, err
 		})
 	}
 	save := func() {
+		if message := connectionError(); message != "" {
+			status.Set(message)
+			return
+		}
+		if initial.ID != "" && strings.TrimSpace(name.Get()) == "" {
+			status.Set("请填写显示名称")
+			return
+		}
+		if len(paths.Get()) == 0 {
+			status.Set("请选择目录")
+			return
+		}
 		args := connection()
 		args["name"], args["paths"] = name.Get(), slices.Clone(paths.Get())
-		run(status, "/sources/webdav-save", args, func(ctx context.Context, endpoint string, args any) (func(), error) {
+		run(status, "正在保存…", "/sources/webdav-save", args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
 			var data struct{ Message string }
 			err := call(ctx, endpoint, args, &data)
 			return func() {
@@ -168,18 +202,26 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			}
 			return "请选择要扫描的目录"
 		}).Style(s.MaxLines(3), s.TextColor(s.Palette.TextMuted))
-		ui.Button("选择目录").Style(flatControl()).Disabled(func() bool { return working.Get() || !canConnect() }).
+		ui.Button("选择目录").Style(flatControl()).Disabled(working.Get).
 			OnClick(func() {
-				draft.Set(slices.Clone(paths.Peek()))
-				listing.Set(nil)
-				browserOpen.Set(true)
-				browse("/")
+				if message := connectionError(); message != "" {
+					status.Set(message)
+					return
+				}
+				selected := paths.Peek()
+				draft.Set(slices.Clone(selected))
+				directory := "/"
+				if len(selected) > 0 {
+					directory = path.Dir(strings.TrimRight(selected[0], "/"))
+					if directory == "." {
+						directory = "/"
+					}
+				}
+				browse(directory)
 			})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 			ui.Button("取消").Disabled(working.Get).OnClick(func() { close("") })
-			ui.PrimaryButton("保存").Disabled(func() bool {
-				return working.Get() || !canConnect() || len(paths.Get()) == 0
-			}).OnClick(save)
+			ui.PrimaryButton("保存").Disabled(working.Get).OnClick(save)
 		})
 		ui.Dynamic(func() {
 			if text := status.Get(); text != "" {
@@ -197,32 +239,30 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			ui.Text("选择目录").Style(s.FontSize(20), s.FontWeight(s.Semibold))
 			ui.DynamicOn(listing.Get, func(result *webDavListing) {
 				if result != nil {
-					webDavBrowser(result, draft, working.Get, browse)
+					webDavBrowser(result, draft, working, initial.ID == "", browse)
 				} else {
 					ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(1))
 				}
 			})
 			ui.Dynamic(func() {
-				if text := browserStatus.Get(); text != "" {
+				if text := browserStatus.Get(); text != "" && !working.Get() {
 					ui.Text(text).Style(s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
-					if !working.Get() {
-						ui.Button("重试").Style(flatControl()).OnClick(func() { browse(requestedPath.Peek()) })
-					}
+					ui.Button("重试").Style(flatControl()).OnClick(func() { browse(requestedPath.Peek()) })
 				}
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text(func() string { return fmt.Sprintf("已选 %d 项", len(draft.Get())) }).Style(s.Width(0), s.Grow(1))
-				ui.Button("取消").OnClick(func() { browserOpen.Set(false) })
-				ui.PrimaryButton("完成选择").Disabled(func() bool { return working.Get() || listing.Get() == nil }).OnClick(func() {
-					paths.Set(slices.Clone(draft.Peek()))
-					browserOpen.Set(false)
-				})
+			ui.DynamicOn(func() bool { return !working.Get() && len(draft.Get()) > 0 }, func(canConfirm bool) {
+				if canConfirm {
+					ui.PrimaryButton("确定").Style(s.Width(s.Fill)).OnClick(func() {
+						paths.Set(slices.Clone(draft.Peek()))
+						browserOpen.Set(false)
+					})
+				}
 			})
 		})
 	})
 }
 
-func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working func() bool, browse func(string)) {
+func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *ui.Signal[bool], adding bool, browse func(string)) {
 	toggle := func(path string) {
 		items := slices.Clone(paths.Get())
 		if i := slices.Index(items, path); i >= 0 {
@@ -232,37 +272,52 @@ func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working fu
 		}
 		paths.Set(items)
 	}
-	selection := func(path string) string {
-		if slices.Contains(paths.Get(), path) {
-			return "取消选择"
-		}
-		return "选择"
+	checkbox := func(directory, text, label string) {
+		checked := ui.NewSignal(slices.Contains(paths.Peek(), directory))
+		ui.Checkbox(checked, text).Label(label).Disabled(working.Get).OnChange(func() { toggle(directory) })
 	}
-	ui.Text(result.Path).Label("当前目录 "+result.Path).Style(s.SingleLine(true), s.Width(s.Fill))
-	ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Button("上一级").Style(flatControl()).Disabled(func() bool { return working() || result.Parent == nil }).
-			OnClick(func() {
-				if result.Parent != nil {
-					browse(*result.Parent)
-				}
-			})
-		ui.Button(func() string { return selection(result.Path) + "当前目录" }).
-			Checked(func() bool { return slices.Contains(paths.Get(), result.Path) }).Style(flatControl()).Disabled(working).
-			OnClick(func() { toggle(result.Path) })
-		ui.Button("清空选择").Style(flatControl()).Disabled(func() bool { return working() || len(paths.Get()) == 0 }).
-			OnClick(func() { paths.Set(nil) })
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(40), s.Shrink(0), s.Direction(s.Horizontal),
+		s.Overflow(s.Scroll), s.Align(s.Center), s.Gap(4)).Children(func() {
+		ui.Button("/").Label("根目录").Style(flatControl(), s.Shrink(0)).Disabled(working.Get).
+			OnClick(func() { browse("/") })
+		current := ""
+		for _, segment := range strings.Split(strings.Trim(result.Path, "/"), "/") {
+			if segment == "" {
+				continue
+			}
+			current += "/" + segment
+			directory := current
+			ui.Text("›").Style(s.Shrink(0), s.TextColor(s.Palette.TextMuted))
+			ui.Button(segment).Label("打开 "+directory).Style(flatControl(), s.Shrink(0)).Disabled(working.Get).
+				OnClick(func() { browse(directory) })
+		}
 	})
+	if result.Path == "/" {
+		checkbox("/", "选择根目录", "选择根目录")
+	}
+	refresh := func() { browse(result.Path) }
 	if len(result.Directories) == 0 {
-		ui.Text("没有子目录").Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
+		refreshablePlaceholder(working, refresh, func() string {
+			if working.Get() {
+				return "正在读取目录…"
+			}
+			if adding {
+				return "当前目录没有可添加的子文件夹。"
+			}
+			return "当前目录没有子文件夹。"
+		}, func() string { return "" })
 	} else {
 		ui.List(result.Directories, func(item webDavDirectory) string { return item.Path }, func(item webDavDirectory, _ ui.ListRow) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Button(item.Name).Label("打开 "+item.Name).Style(flatControl(), s.Grow(1), s.Width(0)).
-					Disabled(working).OnClick(func() { browse(item.Path) })
-				ui.Button(func() string { return selection(item.Path) }).Label(func() string { return selection(item.Path) + " " + item.Name }).
-					Checked(func() bool { return slices.Contains(paths.Get(), item.Path) }).
-					Style(flatControl()).Disabled(working).OnClick(func() { toggle(item.Path) })
+				checkbox(item.Path, "", "选择 "+item.Name)
+				ui.Button("").Label("打开 "+item.Path).Style(flatControl(), s.Grow(1), s.Width(0), s.Height(s.Fill)).
+					Disabled(working.Get).OnClick(func() { browse(item.Path) }).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						ui.Text(item.Name).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
+						ui.Text(item.Path).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					})
+				})
 			})
-		}).RowHeight(44).Style(s.Width(s.Fill), s.Height(0), s.Grow(1))
+		}).RowHeight(52).Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).PullToRefresh(working, refresh)
 	}
 }
