@@ -216,7 +216,10 @@ class MusicEngine(
         val entries = history.load().sortedByDescending { it.playedAt }
         val available = entries.map { it.songId }.chunked(900)
             .flatMap { songDao.getByIds(it) }.filterNot { it.missing }.map { it.id }.toHashSet()
-        return entries.filter { it.songId in available || it.onlineSong() != null }.map { it.songId }
+        val online = OnlineTrackSession.findAll(entries.map { it.songId })
+        return entries.mapNotNull { entry ->
+            entry.songId.takeIf { it in available || it in online || entry.onlineSong() != null }
+        }
     }
 
     suspend fun searchLibrary(keyword: String): JsonObject = search.searchLibrary(keyword, songDao, albumDao, artistDao)
@@ -236,7 +239,9 @@ class MusicEngine(
             "lyrics", "library-search" -> search.libraryQueue(pageId.orEmpty(), songId, songDao).map { it.id }
             else -> (songIds?.let { songDao.getPlayableInOrder(it) } ?: librarySongs(albumId, artistId)).map { it.id }
         }
-        require(songId in queue) { "歌曲已不在当前列表" }
+        require(songId in queue) {
+            if (scope == "history") "歌曲已不在曲库中" else "歌曲已不在当前列表"
+        }
         return buildJsonObject {
             put("id", songId)
             putJsonArray("queue") {

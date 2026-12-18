@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -92,14 +93,14 @@ func (v *screen) historyScreen(router *ui.Router) {
 				rows.Set(value.rows)
 			}
 		}, nil)
-		detailTopBar(router, "历史记录", "刷新历史记录", refreshing.Get, requestRefresh)
+		toolTopBar(router, "历史记录", nil, nil)
 		ui.DynamicOn(func() bool { return len(rows.Get()) > 0 }, func(hasHistory bool) {
 			if !hasHistory {
 				refreshablePlaceholder(refreshing, requestRefresh, func() string {
 					if !loaded.Get() {
 						return "正在加载…"
 					}
-					return "暂无历史记录"
+					return "空空如也~"
 				}, status.Get)
 				return
 			}
@@ -114,12 +115,12 @@ func (v *screen) historyScreen(router *ui.Router) {
 				}
 				track := row.entry.Song
 				subtitle := row.entry.Subtitle
-				if subtitle == "" {
+				if strings.TrimSpace(subtitle) == "" {
 					subtitle = "未知艺术家"
 				}
 				subtitle += " · " + time.UnixMilli(row.entry.PlayedAt).Local().Format("15:04")
 				action := command{"/player/play", map[string]string{"songId": track.ID, "scope": "history"}}
-				v.songRowWithActions(track, subtitle, action, false)
+				v.songRowWithSubtitle(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID })
 			}).EstimatedRowHeight(songRowHeight).Header(func(row historyRow) bool { return row.heading != "" }).
 				KeepOffset(func() bool { return scroll.Y() <= 0 }).
 				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12, 16, 12))
