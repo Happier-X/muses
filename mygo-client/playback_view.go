@@ -18,13 +18,14 @@ func queueButton(size float32, open func()) {
 }
 
 func (v *screen) librarySongRow(track song, playAction command) {
-	v.songRowWithActions(track, track.subtitle(), playAction)
+	v.songRowWithActions(track, track.subtitle(), playAction, !strings.HasPrefix(track.ID, "online:"))
 }
 
-func (v *screen) songRowWithActions(track song, subtitle string, playAction command) {
+func (v *screen) songRowWithActions(track song, subtitle string, playAction command, liked bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
 		ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
-			v.songRowWithSubtitle(track, subtitle, playAction, func() bool { return v.player.Get().SongID == track.ID })
+			v.songRowWithDetails(track, subtitle, playAction,
+				func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked }, "")
 		})
 		v.songMoreButton(track)
 	})

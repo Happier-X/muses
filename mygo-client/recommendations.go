@@ -152,6 +152,7 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 			err  string
 		}
 		page := ui.NewSignalFunc(recommendedSongs{}, nil)
+		liked := v.onlineLikedSongs(func() string { return page.Get().PageID })
 		loaded := ui.NewSignal(false)
 		refreshing := ui.NewSignal(false)
 		loadError := ui.NewSignal("")
@@ -215,8 +216,8 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 						subtitle = strings.TrimPrefix(subtitle+" · "+reason, " · ")
 					}
 					ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
-						v.songRowWithSubtitle(track, subtitle, command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, "false")},
-							func() bool { return v.player.Get().SongID == track.ID })
+						v.songRowWithDetails(track, subtitle, command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, "false")},
+							func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
 					})
 					v.songActionButton(songActions{
 						track: track, feedbackBusy: working.Get,

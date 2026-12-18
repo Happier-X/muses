@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -87,10 +88,47 @@ func (v *screen) favoritesScreen(router *ui.Router) {
 				return
 			}
 			ui.List(data.Songs, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
-				v.librarySongRow(track, command{"/player/play", map[string]string{"songId": track.ID, "scope": "favorites"}})
+				v.songRowWithActions(track, track.subtitle(), command{"/player/play", map[string]string{"songId": track.ID, "scope": "favorites"}}, true)
 			}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12))
 		})
 	})
+}
+
+func (v *screen) onlineLikedSongs(pageIDs func() string) func(string) bool {
+	pages := ui.NewMemo(pageIDs)
+	type requestKey struct {
+		pages    string
+		revision int
+	}
+	type likedPage struct {
+		pages string
+		ids   map[string]bool
+	}
+	liked := ui.NewSignalFunc(likedPage{}, nil)
+	result := ui.NewAsync(func() requestKey {
+		return requestKey{pages.Get(), v.favoritesRevision.Get()}
+	}, func(ctx context.Context, key requestKey) (likedPage, error) {
+		page := likedPage{pages: key.pages}
+		if key.pages == "" {
+			return page, nil
+		}
+		request, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		var data struct{ LikedIDs []string }
+		if err := call(request, "/explore/search-favorites", map[string][]string{"pageIds": strings.Split(key.pages, ",")}, &data); err != nil {
+			return page, nil
+		}
+		page.ids = make(map[string]bool, len(data.LikedIDs))
+		for _, id := range data.LikedIDs {
+			page.ids[id] = true
+		}
+		return page, nil
+	})
+	ui.WatchFunc(result.Get, func(page, _ likedPage) { liked.Set(page) }, nil)
+	return func(id string) bool {
+		page := liked.Get()
+		return page.pages == pages.Get() && page.ids[id]
+	}
 }
 
 type favoriteState struct{ Liked, Fixed bool }

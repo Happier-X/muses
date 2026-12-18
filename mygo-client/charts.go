@@ -163,6 +163,7 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 		loaded := ui.NewSignal(false)
 		status := ui.NewSignal("")
 		page := ui.NewSignalFunc(searchPage{}, nil)
+		liked := v.onlineLikedSongs(func() string { return page.Get().PageID })
 		scroll := ui.NewScrollState()
 		type collectionResult struct {
 			page searchPage
@@ -204,12 +205,12 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 				return
 			}
 			ui.Dynamic(func() { chartMessage(status.Get()) })
-			v.exploreCollectionSongs(data, item.ranked, scroll, refreshing, refresh)
+			v.exploreCollectionSongs(data, item.ranked, liked, scroll, refreshing, refresh)
 		})
 	})
 }
 
-func (v *screen) exploreCollectionSongs(page searchPage, ranked bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
+func (v *screen) exploreCollectionSongs(page searchPage, ranked bool, liked func(string) bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
 	for _, message := range page.Messages {
 		chartMessage(message.Text)
 	}
@@ -245,9 +246,8 @@ func (v *screen) exploreCollectionSongs(page searchPage, ranked bool, scroll *ui
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
-				v.songRowWithSubtitle(track, subtitle, play(track, "false"), func() bool {
-					return v.player.Get().SongID == track.ID
-				})
+				v.songRowWithDetails(track, subtitle, play(track, "false"),
+					func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
 			})
 			v.songMoreButton(track)
 		})

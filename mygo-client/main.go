@@ -525,17 +525,19 @@ func (v *screen) songRowWithHighlight(track song, action command, current func()
 }
 
 func (v *screen) songRowWithSubtitle(track song, subtitle string, action command, current func() bool) {
-	v.songRowWithDetails(track, subtitle, action, current, false, false, "")
+	v.songRowWithDetails(track, subtitle, action, current, false, func() bool { return false }, "")
 }
 
-func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult, liked bool, trailingText string) {
+func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult bool, liked func() bool, trailingText string) {
 	playing := ui.NewMemo(func() bool {
 		player := v.player.Get()
 		return player.SongID == track.ID && player.IsPlaying && current()
 	})
-	label := track.label()
-	if liked {
-		label += "，我喜欢"
+	label := func() string {
+		if liked() {
+			return track.label() + "，我喜欢"
+		}
+		return track.label()
 	}
 	ui.Button("").Label(label).Disabled(v.busy.Get).OnClick(func() { v.send(action) }).
 		Style(flatControl(), s.Width(s.Fill), s.Height(64), s.Padding(10, 12), s.Radius(8)).Children(func() {
@@ -558,16 +560,18 @@ func (v *screen) songRowWithDetails(track song, subtitle string, action command,
 				if title == "" {
 					title = track.ID
 				}
-				if onlineResult && track.PerformanceLabel != "" {
+				if track.PerformanceLabel != "" {
 					songTitleWithPerformance(title, track.PerformanceLabel, colorFor(s.Palette.Text), playing.Get)
 				} else {
 					songRowText(title, 15, 20, colorFor(s.Palette.Text), playing.Get, s.Width(s.Fill))
 				}
-				if track.QualityLabel != "" || liked {
-					songSubtitleWithBadges(subtitle, track.QualityLabel, colorFor(s.Palette.TextMuted), playing.Get, liked)
-				} else if subtitle != "" {
-					songRowText(subtitle, 12, 16, colorFor(s.Palette.TextMuted), playing.Get, s.Width(s.Fill))
-				}
+				ui.DynamicOn(liked, func(isLiked bool) {
+					if track.QualityLabel != "" || isLiked {
+						songSubtitleWithBadges(subtitle, track.QualityLabel, colorFor(s.Palette.TextMuted), playing.Get, isLiked)
+					} else if subtitle != "" {
+						songRowText(subtitle, 12, 16, colorFor(s.Palette.TextMuted), playing.Get, s.Width(s.Fill))
+					}
+				})
 			})
 			if onlineResult {
 				duration := "--:--"

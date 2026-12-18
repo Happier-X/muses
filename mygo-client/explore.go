@@ -23,7 +23,7 @@ type groupedSearchResults struct {
 	err       string
 	loading   bool
 	paging    map[string]bool
-	liked     map[string]bool
+	liked     func(string) bool
 }
 
 type searchQualityOption struct {
@@ -133,36 +133,15 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			return options, nil
 		})
 		ui.WatchFunc(availableQualities.Get, func(options, _ searchQualityOptions) { qualityOptions.Set(options) }, nil)
-		likedOnline := ui.NewSignalFunc(map[string]bool(nil), nil)
-		type favoriteRequest struct {
-			pages    string
-			revision int
-		}
-		favorites := ui.NewAsync(func() favoriteRequest {
+		likedOnline := v.onlineLikedSongs(func() string {
 			var ids []string
 			for _, group := range groups.Get() {
 				if group.Results.PageID != "" && len(group.Results.Songs) > 0 {
 					ids = append(ids, group.Results.PageID)
 				}
 			}
-			return favoriteRequest{strings.Join(ids, ","), v.favoritesRevision.Get()}
-		}, func(ctx context.Context, params favoriteRequest) (map[string]bool, error) {
-			if params.pages == "" {
-				return nil, nil
-			}
-			request, cancel := context.WithTimeout(ctx, 12*time.Second)
-			defer cancel()
-			var result struct{ LikedIDs []string }
-			if err := call(request, "/explore/search-favorites", map[string][]string{"pageIds": strings.Split(params.pages, ",")}, &result); err != nil {
-				return nil, nil
-			}
-			liked := make(map[string]bool, len(result.LikedIDs))
-			for _, id := range result.LikedIDs {
-				liked[id] = true
-			}
-			return liked, nil
+			return strings.Join(ids, ",")
 		})
-		ui.WatchFunc(favorites.Get, func(liked, _ map[string]bool) { likedOnline.Set(liked) }, nil)
 		paging := ui.NewSignalFunc(map[string]bool{}, nil)
 		setPaging := func(id string, loading bool) {
 			next := maps.Clone(paging.Peek())
@@ -398,7 +377,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 				}
 				library := libraryResults.Get()
 				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(),
-					paging: paging.Get(), liked: likedOnline.Get()}
+					paging: paging.Get(), liked: likedOnline}
 				quality := searchQualityControls{
 					options: qualityOptions.Get(),
 					scroll:  qualityScroll,
@@ -433,7 +412,7 @@ func (v *screen) lyricSearchRows(page searchPage) []searchResultRow {
 	}}}
 	for _, track := range page.Songs {
 		rows = append(rows, searchResultRow{"lyrics-" + track.ID, func() {
-			v.searchSongRow(page, track, "lyrics", "", true)
+			v.searchSongRow(page, track, "lyrics", "", func() bool { return true })
 		}})
 	}
 	return rows
@@ -454,7 +433,7 @@ func searchPill(label string, selected, disabled func() bool, onClick func()) {
 		}), s.Hover(s.Opacity(.88)), s.Pressed(s.Opacity(.78))).OnClick(onClick)
 }
 
-func (v *screen) searchSongRow(page searchPage, track song, scope, platform string, liked bool) {
+func (v *screen) searchSongRow(page searchPage, track song, scope, platform string, liked func() bool) {
 	action := command{"/player/play", map[string]string{"songId": track.ID, "scope": scope, "pageId": page.PageID}}
 	ui.Column().Style(s.Width(s.Fill), s.PaddingBottom(2)).Children(func() {
 		appearance := s.Of(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center))
@@ -532,7 +511,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 			addTitle("歌曲")
 			for _, track := range library.Results.Songs {
 				rows = append(rows, searchResultRow{"library-" + track.ID, func() {
-					v.searchSongRow(library.Results, track, "library-search", "", true)
+					v.searchSongRow(library.Results, track, "library-search", "", func() bool { return true })
 				}})
 			}
 		}
@@ -618,7 +597,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		}
 		for _, track := range group.Results.Songs {
 			rows = append(rows, searchResultRow{"online-" + group.ID + "-" + track.ID, func() {
-				v.searchSongRow(group.Results, track, "search", group.Name, online.liked[track.ID])
+				v.searchSongRow(group.Results, track, "search", group.Name, func() bool { return online.liked(track.ID) })
 			}})
 		}
 		if group.Results.HasMore {
