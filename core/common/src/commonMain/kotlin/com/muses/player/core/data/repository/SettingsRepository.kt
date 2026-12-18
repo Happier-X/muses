@@ -99,9 +99,10 @@ interface SettingsRepository {
     suspend fun setAiBaseUrl(baseUrl: String)
 
     suspend fun setAiModel(model: String)
-    suspend fun setAiEndpoint(baseUrl: String, model: String) {
+    suspend fun setAiEndpoint(baseUrl: String, model: String, serviceName: String? = null) {
         setAiBaseUrl(baseUrl)
         setAiModel(model)
+        serviceName?.let { setAiServiceName(it) }
     }
 
     suspend fun setAiDailyRecommend(snapshot: String)
@@ -228,10 +229,11 @@ class DataStoreSettingsRepository constructor(
         dataStore.edit { prefs -> prefs[AI_MODEL] = model }
     }
 
-    override suspend fun setAiEndpoint(baseUrl: String, model: String) {
+    override suspend fun setAiEndpoint(baseUrl: String, model: String, serviceName: String?) {
         dataStore.edit { prefs ->
             prefs[AI_BASE_URL] = baseUrl
             prefs[AI_MODEL] = model
+            serviceName?.let { prefs[AI_SERVICE_NAME] = it }
         }
     }
 

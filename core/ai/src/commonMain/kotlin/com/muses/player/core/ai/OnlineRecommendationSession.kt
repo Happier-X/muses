@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -71,10 +73,12 @@ class OnlineRecommendationSession(
     }
 
     suspend fun configuration(): JsonObject = configLock.withLock {
+        val serviceName = settings.aiServiceName.first()
         val baseUrl = settings.aiBaseUrl.first()
         val model = settings.aiModel.first()
         val hasKey = !credentials.getPassword(AI_API_KEY_SOURCE_ID).isNullOrBlank()
         buildJsonObject {
+            put("serviceName", serviceName)
             put("baseUrl", baseUrl)
             put("model", model)
             put("hasKey", hasKey)
@@ -98,17 +102,43 @@ class OnlineRecommendationSession(
         }
     }
 
-    suspend fun saveConfiguration(baseUrl: String, model: String, apiKey: String): JsonObject {
+    suspend fun saveConfiguration(
+        baseUrl: String,
+        model: String,
+        apiKey: String,
+        serviceName: String?,
+        testConnection: Boolean,
+    ): JsonObject {
         val url = validateAiBaseUrl(baseUrl)
         val modelName = model.trim()
         require(modelName.isNotEmpty()) { "请输入模型名称" }
-        configLock.withLock {
-            val key = apiKey.trim()
-            if (key.isNotEmpty()) credentials.savePassword(AI_API_KEY_SOURCE_ID, key)
-            require(!credentials.getPassword(AI_API_KEY_SOURCE_ID).isNullOrBlank()) { "请输入 API 密钥" }
-            settings.setAiEndpoint(url, modelName)
+        val enteredKey = apiKey.trim()
+        val key = configLock.withLock {
+            val effectiveKey = enteredKey.ifEmpty {
+                val storedKey = credentials.getPassword(AI_API_KEY_SOURCE_ID).orEmpty()
+                require(storedKey.isNotBlank()) { "请输入 API 密钥" }
+                require(url == normalizeAiBaseUrl(settings.aiBaseUrl.first())) {
+                    "服务地址已变更，请输入对应的 API 密钥"
+                }
+                storedKey
+            }
+            if (enteredKey.isNotEmpty()) credentials.savePassword(AI_API_KEY_SOURCE_ID, enteredKey)
+            settings.setAiEndpoint(url, modelName, serviceName?.trim())
+            effectiveKey
         }
-        return configuration()
+        val saved = configuration()
+        if (!testConnection) return saved
+        val testStatus = try {
+            withTimeoutOrNull(15_000) {
+                chat.complete(AiRecommendConfig(url, modelName, key), "你是连通性测试助手。", "只回复两个字：正常")
+                "连接成功"
+            } ?: "连接测试超时，配置已保存"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            "连接失败，配置已保存，请检查服务地址、密钥和模型"
+        }
+        return JsonObject(saved + ("testStatus" to JsonPrimitive(testStatus)))
     }
 
     suspend fun dismiss(songId: String): JsonObject {

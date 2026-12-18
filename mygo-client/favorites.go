@@ -39,12 +39,23 @@ func settingsGroup(title string, rows func()) {
 }
 
 func mineLink(router *ui.Router, title, path string) {
+	mineLinkSummary(router, title, nil, path)
+}
+
+func mineLinkSummary(router *ui.Router, title string, summary func() string, path string) {
 	ui.Button("").Label(title).Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(16), s.Radius(0),
 		s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(s.Palette.SurfaceHover)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed)), pressMotion).
 		OnClick(func() { router.Push(path) }).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
+			if summary == nil {
+				ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
+			} else {
+				ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(3)).Children(func() {
+					ui.Text(title).Style(s.FontSize(16))
+					ui.Text(summary).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))
+				})
+			}
 			ui.Icon(chevronRightIcon).Style(s.FontSize(16), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
 		})
 	})

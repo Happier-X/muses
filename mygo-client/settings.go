@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -87,6 +88,19 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 		}
 		return initial.Quality
 	}
+	aiSummary := ui.NewAsync(func() string { return "/explore/recommendations-settings" },
+		func(ctx context.Context, path string) (string, error) {
+			request, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			data, err := loadRecommendationConfig(request, path)
+			if err != nil || !data.HasKey {
+				return "未配置", nil
+			}
+			if name := strings.TrimSpace(data.ServiceName); name != "" {
+				return name, nil
+			}
+			return "已配置", nil
+		})
 	switchRow := func(title, key string, read func(playbackSettings) bool) {
 		settingSwitch(title, func() bool { return read(v.preferences.Get()) }, saving.Get, func(on bool) { save(key, on) })
 	}
@@ -125,7 +139,9 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 		})
 		settingsGroup("下载", func() { mineLink(router, "下载设置", "/download-settings") })
 		settingsGroup("数据同步", func() { mineLink(router, "WebDAV 同步", "/webdav-sync") })
-		settingsGroup("AI 推荐", func() { mineLink(router, "推荐设置", "/recommendation-settings") })
+		settingsGroup("AI 服务", func() {
+			mineLinkSummary(router, "AI 服务", aiSummary.Get, "/recommendation-settings")
+		})
 		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12, 0), s.Gap(8)).Children(func() {
 			appUpdateSettings()
 			feedbackSettings()

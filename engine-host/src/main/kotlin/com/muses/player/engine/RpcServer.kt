@@ -283,7 +283,8 @@ class RpcServer(
             if (ex.requestMethod != "POST") recommendations.configuration()
             else recommendations.saveConfiguration(
                 body.stringOrNull("baseUrl").orEmpty(), body.stringOrNull("model").orEmpty(),
-                body.stringOrNull("apiKey").orEmpty(),
+                body.stringOrNull("apiKey").orEmpty(), body.stringOrNull("serviceName"),
+                body["testConnection"]?.jsonPrimitive?.booleanOrNull ?: false,
             )
         }
         route("/explore/recommendations-models") { ex, body ->

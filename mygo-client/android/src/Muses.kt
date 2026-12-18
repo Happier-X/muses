@@ -544,7 +544,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             "/explore/recommendations-models" -> recommendations.models(args.optString("baseUrl"), args.optString("apiKey"))
                             "/explore/recommendations-settings" -> if (args.has("baseUrl")) {
                                 recommendations.saveConfiguration(args.getString("baseUrl"), args.optString("model"),
-                                    args.optString("apiKey"))
+                                    args.optString("apiKey"), args.optString("serviceName").takeIf { args.has("serviceName") },
+                                    args.optBoolean("testConnection"))
                             } else recommendations.configuration()
                             else -> error("未知的推荐操作")
                         }

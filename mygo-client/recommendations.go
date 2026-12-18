@@ -65,8 +65,8 @@ type recommendedSongs struct {
 }
 
 type recommendationConfig struct {
-	BaseURL, Model string
-	HasKey         bool
+	BaseURL, Model, ServiceName, TestStatus string
+	HasKey                                  bool
 }
 
 func loadRecommendationConfig(ctx context.Context, path string) (recommendationConfig, error) {
@@ -248,9 +248,11 @@ func recommendationSettings(router *ui.Router) {
 		loadExplorePart("/explore/recommendations-settings", loadRecommendationConfig, func(initial recommendationConfig) {
 			ctx, stop := context.WithCancel(context.Background())
 			ui.OnCleanup(stop)
+			name := ui.NewSignal(initial.ServiceName)
 			address := ui.NewSignal(initial.BaseURL)
 			model := ui.NewSignal(initial.Model)
 			key := ui.NewSignal("")
+			hasKey := ui.NewSignal(initial.HasKey)
 			saving := ui.NewSignal(false)
 			fetching := ui.NewSignal(false)
 			failure := ui.NewSignal("")
@@ -291,18 +293,59 @@ func recommendationSettings(router *ui.Router) {
 					})
 				}()
 			}
+			save := func(test bool) {
+				saving.Set(true)
+				if test {
+					failure.Set("正在测试连接…")
+				} else {
+					failure.Set("正在保存…")
+				}
+				body := map[string]any{
+					"serviceName": name.Get(), "baseUrl": address.Get(), "model": model.Get(),
+					"apiKey": key.Get(), "testConnection": test,
+				}
+				go func() {
+					request, cancel := context.WithTimeout(ctx, 25*time.Second)
+					defer cancel()
+					var result recommendationConfig
+					err := call(request, "/explore/recommendations-settings", body, &result)
+					mygo.RunOnMain(func() {
+						if ctx.Err() != nil {
+							return
+						}
+						saving.Set(false)
+						if err != nil {
+							failure.Set(err.Error())
+							return
+						}
+						name.Set(result.ServiceName)
+						address.Set(result.BaseURL)
+						model.Set(result.Model)
+						hasKey.Set(result.HasKey)
+						key.Set("")
+						if test {
+							failure.Set(result.TestStatus)
+						} else {
+							failure.Set("保存成功")
+						}
+					})
+				}()
+			}
 			field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Surface), s.Radius(10))
 			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.Padding(0, 16), s.Gap(10)).Children(func() {
+				ui.Text("名称")
+				ui.TextInput(name).ReadOnly(saving.Get).Label("名称").Style(field)
 				ui.Text("服务地址")
-				ui.TextInput(address).Placeholder("https://服务地址/v1").Label("服务地址").Style(field)
+				ui.TextInput(address).ReadOnly(saving.Get).Placeholder("https://服务地址/v1").Label("服务地址").Style(field)
 				ui.Text("API 密钥")
-				hint := "输入 API 密钥"
-				if initial.HasKey {
-					hint = "已保存，留空继续使用"
-				}
-				ui.TextInput(key).Password(true).Placeholder(hint).Label("API 密钥").Style(field)
+				ui.TextInput(key).ReadOnly(saving.Get).Password(true).Placeholder(func() string {
+					if hasKey.Get() {
+						return "已保存，留空继续使用"
+					}
+					return "输入 API 密钥"
+				}).Label("API 密钥").Style(field)
 				ui.Text("模型名称")
-				ui.TextInput(model).Label("模型名称").Style(field)
+				ui.TextInput(model).ReadOnly(saving.Get).Label("模型名称").Style(field)
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Button(func() string {
 						if fetching.Get() {
@@ -311,9 +354,10 @@ func recommendationSettings(router *ui.Router) {
 						return "获取模型"
 					}).Style(flatControl()).Disabled(func() bool {
 						return fetching.Get() || saving.Get() || strings.TrimSpace(address.Get()) == "" ||
-							(!initial.HasKey && strings.TrimSpace(key.Get()) == "")
+							(!hasKey.Get() && strings.TrimSpace(key.Get()) == "")
 					}).OnClick(fetchModels)
 					ui.Button("选择模型").Style(flatControl()).Hidden(func() bool { return len(modelChoices.Get()) == 0 }).
+						Disabled(saving.Get).
 						OnClick(func() { modelPopup.Set(true) })
 				})
 				ui.Dialog(modelPopup, func(panel ui.Element) {
@@ -329,31 +373,15 @@ func recommendationSettings(router *ui.Router) {
 					})
 				})
 				ui.Dynamic(func() { chartMessage(failure.Get()) })
-				ui.Button("保存").Style(flatControl(), s.Height(42)).Disabled(func() bool {
+				blocked := func() bool {
 					return saving.Get() || fetching.Get() || strings.TrimSpace(address.Get()) == "" || strings.TrimSpace(model.Get()) == "" ||
-						(!initial.HasKey && strings.TrimSpace(key.Get()) == "")
-				}).OnClick(func() {
-					saving.Set(true)
-					failure.Set("")
-					body := map[string]string{"baseUrl": address.Get(), "model": model.Get(), "apiKey": key.Get()}
-					go func() {
-						request, cancel := context.WithTimeout(ctx, 12*time.Second)
-						defer cancel()
-						var result recommendationConfig
-						err := call(request, "/explore/recommendations-settings", body, &result)
-						mygo.RunOnMain(func() {
-							if ctx.Err() != nil {
-								return
-							}
-							saving.Set(false)
-							if err != nil {
-								failure.Set(err.Error())
-								return
-							}
-							key.Set("")
-							router.Back()
-						})
-					}()
+						(!hasKey.Get() && strings.TrimSpace(key.Get()) == "")
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.Button("测试连接").Style(flatControl(), s.Width(0), s.Grow(1), s.Height(42)).
+						Disabled(blocked).OnClick(func() { save(true) })
+					ui.PrimaryButton("保存").Style(s.Width(0), s.Grow(1), s.Height(42)).
+						Disabled(blocked).OnClick(func() { save(false) })
 				})
 			})
 		})
