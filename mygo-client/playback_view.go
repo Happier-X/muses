@@ -37,6 +37,7 @@ func (v *screen) songMoreButton(track song) {
 
 type songActions struct {
 	track                 song
+	onlineSearch          bool
 	dismissRecommendation func()
 	feedbackBusy          func() bool
 }
@@ -109,21 +110,23 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 					} else {
 						scrapeSongAction(router, track.ID, closeSheet)
 					}
-					ui.Button(func() string {
-						if queued() {
-							return "已在播放队列中"
-						}
-						return "添加到播放队列"
-					}).Style(songActionStyle()).Disabled(func() bool { return queued() || v.busy.Get() }).OnClick(func() {
-						if v.busy.Peek() || queued() {
-							return
-						}
-						v.commandError.Set("")
-						queueError.Set("")
-						requested.Set(true)
-						v.queueAdded[track.ID] = track
-						v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
-					})
+					if !actions.onlineSearch {
+						ui.Button(func() string {
+							if queued() {
+								return "已在播放队列中"
+							}
+							return "添加到播放队列"
+						}).Style(songActionStyle()).Disabled(func() bool { return queued() || v.busy.Get() }).OnClick(func() {
+							if v.busy.Peek() || queued() {
+								return
+							}
+							v.commandError.Set("")
+							queueError.Set("")
+							requested.Set(true)
+							v.queueAdded[track.ID] = track
+							v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
+						})
+					}
 					if actions.dismissRecommendation != nil {
 						ui.Button("无感").Label("对这首推荐歌曲不感兴趣").Style(songActionStyle()).
 							Disabled(actions.feedbackBusy).OnClick(func() {

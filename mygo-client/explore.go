@@ -107,6 +107,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 		routeContext, stopRoute := context.WithCancel(context.Background())
 		pagesContext, stopPages := context.WithCancel(routeContext)
 		ui.OnCleanup(stopRoute)
+		emptyKeyword := ui.NewSignal(false)
 		refreshing := ui.NewSignal(false)
 		refreshRevision := ui.NewSignal(0)
 		endRefresh := func() {
@@ -160,6 +161,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			page.Set(searchPage{})
 			groups.Set(nil)
 			status.Set("")
+			emptyKeyword.Set(false)
 			loading.Set(keyword != "")
 			request := onlineSearch{
 				Keyword: keyword, Lyrics: lyrics.Get(), Revision: submitted.Get().Revision + 1,
@@ -172,7 +174,9 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			submitted.Set(request)
 		}
 		submit := func() {
-			if keyword := strings.TrimSpace(query.Get()); keyword != "" {
+			keyword := strings.TrimSpace(query.Peek())
+			emptyKeyword.Set(keyword == "")
+			if keyword != "" {
 				endRefresh()
 				start(keyword)
 			}
@@ -220,7 +224,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			}).OnSubmit(submit).Label("搜索关键词").Style(s.Grow(1), s.Width(0), s.Height(44),
 				s.Background(s.Palette.Surface), s.BorderWidth(0), s.Radius(22), s.FontSize(16))
 			mediaButton(func() string { return "搜索" }, func() *ui.SVG { return dockSearchIcon }, 40, 22,
-				func() bool { return strings.TrimSpace(query.Get()) == "" }, submit)
+				func() bool { return false }, submit)
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 16)).Children(func() {
 			for index, label := range []string{"综合", "歌词"} {
@@ -237,6 +241,21 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			ui.Button("刷新").Style(flatControl()).Disabled(func() bool {
 				return searchedKeyword.Get() == "" || searching() || refreshing.Get()
 			}).OnClick(refresh)
+		})
+		ui.DynamicOn(emptyKeyword.Get, func(visible bool) {
+			if !visible {
+				return
+			}
+			ui.Box().Style(s.Width(s.Fill), s.Padding(6, 16)).Children(func() {
+				ui.Button("").Label("关闭提示：请输入搜索关键词").
+					Style(flatControl(), s.Width(s.Fill), s.MinHeight(40), s.Padding(8, 12), s.Radius(12), s.Background(s.Palette.Surface)).
+					OnClick(func() { emptyKeyword.Set(false) }).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text("请输入搜索关键词").Style(s.Grow(1))
+						ui.Text("×").Style(s.FontSize(16))
+					})
+				})
+			})
 		})
 		type searchResult struct {
 			request onlineSearch
@@ -443,12 +462,14 @@ func (v *screen) searchSongRow(page searchPage, track song, scope, platform stri
 		ui.Row().Style(appearance).Children(func() {
 			ui.Column().Style(s.Width(0), s.Grow(1)).Children(func() {
 				subtitle := track.subtitle()
-				if platform != "" {
-					if subtitle == "" {
-						subtitle = platform
-					} else {
-						subtitle = platform + " · " + subtitle
+				if scope == "search" {
+					var parts []string
+					for _, part := range []string{platform, track.Artist, track.Album} {
+						if strings.TrimSpace(part) != "" {
+							parts = append(parts, part)
+						}
 					}
+					subtitle = strings.Join(parts, " · ")
 				}
 				trailingText := ""
 				if scope == "library-search" {
@@ -457,7 +478,9 @@ func (v *screen) searchSongRow(page searchPage, track song, scope, platform stri
 				v.songRowWithDetails(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID },
 					scope == "search", liked, trailingText)
 			})
-			v.songMoreButton(track)
+			if scope == "search" {
+				v.songActionButton(songActions{track: track, onlineSearch: true})
+			}
 		})
 		if snippet, ok := page.LyricSnippets[track.ID]; ok {
 			ui.Button("").Label(snippet.Before+snippet.Matched+snippet.After).
