@@ -270,7 +270,7 @@ func (v *screen) miniPlayerBar(router *ui.Router, artwork func(string) trackArtw
 				artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 12, ui.Cover, s.Size(coverSize), matchArtwork(id))
 			})
 		})
-		miniPlayerSwipe(currentSong, openPlayer, func(direction string) { v.send(control(direction)) }, func() {
+		showInfo := func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 				ui.DynamicOn(func() string {
 					if title := v.currentTrack().Title; title != "" {
@@ -281,9 +281,15 @@ func (v *screen) miniPlayerBar(router *ui.Router, artwork func(string) trackArtw
 					repeatingText(title, 15, 18.75, func() s.Color { return s.Palette.Text },
 						func() bool { return !noTrack() }, s.Width(s.Fill), s.FontWeight(s.Semibold))
 				})
-				v.miniPlayerSubtitle()
+				v.miniPlayerSubtitle(compact)
 			})
-		})
+		}
+		if compact {
+			ui.Button("").Label("播放详情").Disabled(noTrack).OnClick(openPlayer).
+				Style(flatControl(), s.Width(0), s.Grow(1), s.Height(48), s.Padding(0), s.Radius(8)).Children(showInfo)
+		} else {
+			miniPlayerSwipe(currentSong, openPlayer, func(direction string) { v.send(control(direction)) }, showInfo)
+		}
 		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
 			ui.DynamicOn(v.playbackLoading, func(loading bool) {
 				if loading {
@@ -301,7 +307,7 @@ func (v *screen) miniPlayerBar(router *ui.Router, artwork func(string) trackArtw
 	})
 }
 
-func (v *screen) miniPlayerSubtitle() {
+func (v *screen) miniPlayerSubtitle(compact bool) {
 	const size, height = 13, 16.9
 	textColor := func() s.Color { return s.Palette.TextMuted }
 	window := ui.Current().Size()
@@ -312,7 +318,7 @@ func (v *screen) miniPlayerSubtitle() {
 			if artist == "" {
 				artist = "未知艺术家"
 			}
-			if window.Get().Width >= 768 {
+			if !compact && window.Get().Width >= 768 {
 				album := strings.TrimSpace(track.Album)
 				if album == "" {
 					album = "未知专辑"
@@ -323,6 +329,10 @@ func (v *screen) miniPlayerSubtitle() {
 		}, func(subtitle string) {
 			repeatingText(subtitle, size, height, textColor, func() bool { return true }, s.Width(s.Fill), s.Attr{})
 		})
+	}
+	if compact {
+		fallback()
+		return
 	}
 	ui.DynamicOn(func() string {
 		if v.preferences.Get().MiniLyrics {
