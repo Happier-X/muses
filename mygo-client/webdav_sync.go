@@ -129,8 +129,11 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 					{"同步目录", "MusesSync", directory},
 				} {
 					ui.Text(item.label).Style(s.FontSize(13))
-					ui.TextInput(item.value).Placeholder(item.hint).
-						Password(item.value == password).ReadOnly(blocked).Label(item.label).Style(field)
+					if item.value == password {
+						passwordInput(password, item.label, func() string { return item.hint }, blocked, field)
+					} else {
+						ui.TextInput(item.value).Placeholder(item.hint).ReadOnly(blocked).Label(item.label).Style(field)
+					}
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 					ui.Button("测试连接").Style(flatControl(), s.Width(0), s.Grow(1)).Disabled(func() bool { return blocked() || !canConnect() }).

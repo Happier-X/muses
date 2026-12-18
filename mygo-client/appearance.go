@@ -104,6 +104,28 @@ var chevronRightIcon = playbackIcon("M8.7 5.4 15.3 12l-6.6 6.6 1.4 1.4 8-8-8-8z"
 var backIcon = playbackIcon("M20 11H7.8l4.6-4.6L11 5l-7 7 7 7 1.4-1.4L7.8 13H20z")
 var refreshIcon = playbackIcon("M18.3 8A7 7 0 1 0 19 14h2a9 9 0 1 1-2-7.7V3h2v7h-7V8z")
 
+func passwordInput(value *ui.Signal[string], label string, placeholder func() string, blocked func() bool, field s.Attr) {
+	visible := ui.NewSignal(false)
+	ui.Watch(func() bool { return value.Get() == "" }, func(empty, _ bool) {
+		if empty {
+			visible.Set(false)
+		}
+	})
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.TextInput(value).Password(func() bool { return !visible.Get() }).Placeholder(placeholder).
+			ReadOnly(blocked).Label(label).Style(field, s.Width(0), s.Grow(1))
+		action := func() string {
+			if visible.Get() {
+				return "隐藏"
+			}
+			return "显示"
+		}
+		ui.Button(action).Label(func() string { return action() + label }).
+			Style(flatControl(), s.Shrink(0), s.MinHeight(40)).
+			Disabled(func() bool { return value.Get() == "" }).OnClick(func() { visible.Set(!visible.Peek()) })
+	})
+}
+
 func detailTopBar(router *ui.Router, title, refreshLabel string, refreshing func() bool, refresh func()) {
 	toolTopBar(router, title, nil, func() {
 		mediaButton(func() string { return refreshLabel }, func() *ui.SVG { return refreshIcon }, 40, 22, refreshing, refresh)

@@ -339,12 +339,12 @@ func recommendationSettings(router *ui.Router) {
 				ui.Text("服务地址")
 				ui.TextInput(address).ReadOnly(saving.Get).Placeholder("https://服务地址/v1").Label("服务地址").Style(field)
 				ui.Text("API 密钥")
-				ui.TextInput(key).ReadOnly(saving.Get).Password(true).Placeholder(func() string {
+				passwordInput(key, "API 密钥", func() string {
 					if hasKey.Get() {
 						return "已保存，留空继续使用"
 					}
 					return "输入 API 密钥"
-				}).Label("API 密钥").Style(field)
+				}, saving.Get, field)
 				ui.Text("模型名称")
 				ui.TextInput(model).ReadOnly(saving.Get).Label("模型名称").Style(field)
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {

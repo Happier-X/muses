@@ -195,7 +195,7 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			hint = "密码留空时保留原密码"
 		}
 		ui.Text("密码")
-		ui.TextInput(password).Password(true).Placeholder(hint).ReadOnly(working.Get).Label("密码").Style(field)
+		passwordInput(password, "密码", func() string { return hint }, working.Get, field)
 		ui.Text(func() string {
 			if selected := paths.Get(); len(selected) > 0 {
 				return "已选目录：" + strings.Join(selected, "、")
