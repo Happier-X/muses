@@ -278,6 +278,14 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		p.current.RepeatMode = cmd.body.(map[string]string)["mode"]
 	case "/player/toggle":
 		p.toggle(ctx)
+	case "/player/retry", "/player/clear-error":
+		id := cmd.body.(map[string]string)["songId"]
+		if id == p.current.SongID {
+			p.current.PlaybackError = ""
+			if cmd.path == "/player/retry" && id != "" {
+				p.switchTo(ctx, id, false)
+			}
+		}
 	case "/player/seek":
 		if err := p.seek(cmd); err != nil {
 			return err

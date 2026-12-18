@@ -662,6 +662,19 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         if (args.has("shuffle")) player.setShuffleEnabled(args.getBoolean("shuffle"))
                     }
                     "/player/toggle" -> player.playPause()
+                    "/player/retry", "/player/clear-error" -> {
+                        val id = player.currentSongId.value
+                        if (id.orEmpty() == args.getString("songId")) {
+                            player.clearPlaybackError()
+                            if (method == "/player/retry" && id != null) {
+                                val queue = player.queueSongIds.value
+                                if (queue.isNotEmpty()) {
+                                    player.resetRecovery()
+                                    player.playAtIndex(queue.indexOf(id).coerceAtLeast(0))
+                                }
+                            }
+                        }
+                    }
                     "/player/queue-add" -> {
                         val id = args.getString("songId")
                         if (id !in player.queueSongIds.value) {

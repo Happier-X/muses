@@ -185,6 +185,27 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 				}, showLyrics)
 			})
 		})
+		ui.DynamicOn(func() string {
+			if router.Path() != "/player" {
+				return ""
+			}
+			return v.player.Get().PlaybackError
+		}, func(failure string) {
+			if failure == "" {
+				return
+			}
+			act := func(action string) {
+				v.send(command{path: "/player/" + action, body: map[string]string{"songId": v.player.Peek().SongID}})
+			}
+			ui.Row().Style(s.Position(s.Absolute), s.Left(16), s.Right(16), s.Bottom(16), s.Align(s.Center),
+				s.Padding(8, 12), s.Gap(8), s.Radius(8), s.Background(s.RGBA(26, 26, 26, .94)),
+				s.TextColor(s.RGB(255, 255, 255))).Children(func() {
+				ui.Text(failure).Style(s.Width(0), s.Grow(1))
+				ui.Button("重试").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { act("retry") })
+				ui.Button("×").Label("关闭播放错误").Style(flatControl()).Disabled(v.busy.Get).
+					OnClick(func() { act("clear-error") })
+			})
+		})
 	})
 }
 
