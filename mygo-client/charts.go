@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
-	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -41,7 +40,7 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 				refreshing.Set(false)
 			}
 		})
-		detailTopBar(router, "排行榜", "刷新排行榜", refreshing.Get, refresh)
+		toolTopBar(router, "排行榜", nil, nil)
 		items := func() []chart { return catalog.Get().items }
 		ui.DynamicOn(func() bool { return len(items()) > 0 }, func(hasCharts bool) {
 			if !hasCharts {
@@ -185,14 +184,17 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 			refreshing.Set(false)
 		}, nil)
 		refresh := func() {
+			if !loaded.Peek() || refreshing.Peek() {
+				return
+			}
 			refreshing.Set(true)
-			revision.Set(revision.Get() + 1)
+			revision.Set(revision.Peek() + 1)
 		}
-		refreshLabel := "刷新歌单"
 		if item.ranked {
-			refreshLabel = "刷新榜单"
+			toolTopBar(router, item.title, nil, nil)
+		} else {
+			detailTopBar(router, item.title, "刷新歌单", func() bool { return !loaded.Get() || refreshing.Get() }, refresh)
 		}
-		detailTopBar(router, item.title, refreshLabel, func() bool { return !loaded.Get() || refreshing.Get() }, refresh)
 		ui.Dynamic(func() {
 			data := page.Get()
 			if len(data.Songs) == 0 {
@@ -205,12 +207,12 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 				return
 			}
 			ui.Dynamic(func() { chartMessage(status.Get()) })
-			v.exploreCollectionSongs(data, item.ranked, liked, scroll, refreshing, refresh)
+			v.exploreCollectionSongs(data, liked, scroll, refreshing, refresh)
 		})
 	})
 }
 
-func (v *screen) exploreCollectionSongs(page searchPage, ranked bool, liked func(string) bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
+func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
 	for _, message := range page.Messages {
 		chartMessage(message.Text)
 	}
@@ -218,12 +220,7 @@ func (v *screen) exploreCollectionSongs(page searchPage, ranked bool, liked func
 		return command{"/player/play", map[string]string{"songId": track.ID, "scope": "search", "pageId": page.PageID, "shuffle": shuffle}}
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		if !ranked {
-			ui.Button("播放全部").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
-				v.send(play(page.Songs[0], "false"))
-			})
-		}
-		count := fmt.Sprintf("%d 首", len(page.Songs))
+		count := fmt.Sprint(len(page.Songs))
 		ui.Button("").Label("随机播放全部歌曲，" + count).Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
 			v.send(play(page.Songs[rand.IntN(len(page.Songs))], "true"))
 		}).Children(func() {
@@ -233,20 +230,10 @@ func (v *screen) exploreCollectionSongs(page searchPage, ranked bool, liked func
 			})
 		})
 	})
-	ranks := make(map[string]int, len(page.Songs))
-	if ranked {
-		for i, track := range page.Songs {
-			ranks[track.ID] = i + 1
-		}
-	}
 	v.songListWithJump(func() []song { return page.Songs }, func(track song) {
-		subtitle := track.subtitle()
-		if ranked {
-			subtitle = strings.TrimSuffix(fmt.Sprintf("第 %d 名 · %s", ranks[track.ID], subtitle), " · ")
-		}
 		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
-				v.songRowWithDetails(track, subtitle, play(track, "false"),
+				v.songRowWithDetails(track, track.subtitle(), play(track, "false"),
 					func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
 			})
 			v.songMoreButton(track)
