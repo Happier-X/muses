@@ -306,16 +306,6 @@ func downloadQueueContent(queue downloadQueue, expanded *ui.Set[string], busy fu
 		mediaButton(func() string { return "下载未入库的喜欢歌曲" }, func() *ui.SVG { return downloadIcon }, 40, 20,
 			func() bool { return busy() || queue.PreparingFavorites || queue.MissingFavorites == 0 }, func() { act("favorites", "") })
 	})
-	if queue.Duplicate.ID != "" {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-			ui.Text("曲库中已有同曲").Style(s.FontWeight(s.Semibold))
-			ui.Text(queue.Duplicate.Message).Style(s.Width(s.Fill))
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-				ui.Button("取消下载").Style(flatControl()).Disabled(busy).OnClick(func() { act("decline", queue.Duplicate.ID) })
-				ui.Button("继续下载").Style(flatControl()).Disabled(busy).OnClick(func() { act("confirm", queue.Duplicate.ID) })
-			})
-		})
-	}
 	pendingUploads := len(queue.ScrapeUploads)
 	for _, task := range queue.Tasks {
 		if task.Status == "PENDING_UPLOAD" {

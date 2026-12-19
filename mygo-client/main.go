@@ -499,6 +499,7 @@ func (v *screen) libraryShell() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))
 		v.queueSheet(queueOpen)
 		v.songActionsSheet(router)
+		downloadDuplicateDialog()
 	})
 }
 

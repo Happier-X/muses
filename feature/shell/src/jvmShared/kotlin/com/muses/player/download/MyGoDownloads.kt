@@ -75,6 +75,15 @@ class MyGoDownloads(
     }
 
     private fun DownloadTarget.clientKey(): String = "${kind.name}:${sourceId.orEmpty()}:$directory"
+    suspend fun pendingDuplicate(): JsonObject {
+        val duplicate = manager.libraryDuplicatePrompt.value ?: return buildJsonObject { }
+        val sources = manager.currentSources().associate { it.id to it.name }
+        return buildJsonObject {
+            put("id", duplicate.id)
+            put("message", duplicate.message(sources))
+        }
+    }
+
     suspend fun snapshot(message: String? = null): JsonObject {
         val scheduled = manager.scheduledTaskIds()
         val tasks = manager.currentTasks()
@@ -152,6 +161,7 @@ class MyGoDownloads(
     ): JsonObject {
         var message: String? = null
         when (action) {
+            "duplicate" -> return pendingDuplicate()
             "start" -> {
                 val scheduled = manager.scheduledTaskIds()
                 val ids = manager.currentTasks().filter {
