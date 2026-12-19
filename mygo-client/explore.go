@@ -238,9 +238,6 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 					start(submitted.Peek().Keyword)
 				})
 			}
-			ui.Button("刷新").Style(flatControl()).Disabled(func() bool {
-				return searchedKeyword.Get() == "" || searching() || refreshing.Get()
-			}).OnClick(refresh)
 		})
 		ui.DynamicOn(emptyKeyword.Get, func(visible bool) {
 			if !visible {

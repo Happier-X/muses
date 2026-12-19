@@ -269,10 +269,6 @@ func downloadTaskSheet(queue func() downloadQueue, cover func(string) func() *ui
 				})
 				ui.DynamicOn(stage.Get, func(mode string) {
 					switch mode {
-					case "remove":
-						ui.Text("移出队列会停止该任务，已保存的文件会保留。").Style(s.Width(s.Fill), s.Padding(8, 12), s.MaxLines(3))
-						ui.Button("确认移出").Style(songActionStyle(), s.TextColor(s.Palette.Danger)).Disabled(busy).
-							OnClick(func() { apply("remove", "") })
 					case "target", "quality":
 						title := "保存位置"
 						if mode == "quality" {
@@ -306,7 +302,8 @@ func downloadTaskSheet(queue func() downloadQueue, cover func(string) func() *ui
 									}
 								})
 							})
-							ui.Button("移出队列").Style(songActionStyle()).Disabled(busy).OnClick(func() { stage.Set("remove") })
+							ui.Button("移出队列").Style(songActionStyle(), s.TextColor(s.Palette.Danger)).Disabled(busy).
+								OnClick(func() { apply("remove", "") })
 						})
 						return
 					}

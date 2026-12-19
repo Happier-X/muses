@@ -228,13 +228,15 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 				})
 				return
 			}
-			play := func(track song, shuffle string) {
-				v.send(command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, shuffle)})
-			}
-			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Button("播放全部").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { play(data.Songs[0], "false") })
-				ui.Button("随机播放").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
-					play(data.Songs[rand.IntN(len(data.Songs))], "true")
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
+				ui.Button("").Label("随机播放推荐歌曲").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
+					track := data.Songs[rand.IntN(len(data.Songs))]
+					v.send(command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, "true")})
+				}).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Icon(shuffleIcon).Style(s.FontSize(18))
+						ui.Text(fmt.Sprintf("%d", len(data.Songs))).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
+					})
 				})
 			})
 			v.songListWithJump(func() []song { return data.Songs }, func(track song) {
