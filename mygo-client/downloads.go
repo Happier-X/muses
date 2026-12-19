@@ -203,11 +203,11 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 				})
 			})
 		})
-		downloadTaskSheet(queue.Get, selected, expanded, busy.Get, change)
+		downloadTaskSheet(queue.Get, cover, selected, expanded, busy.Get, change)
 	})
 }
 
-func downloadTaskSheet(queue func() downloadQueue, selected *ui.Signal[string], expanded *ui.Set[string], busy func() bool, change func(string, string, string)) {
+func downloadTaskSheet(queue func() downloadQueue, cover func(string) func() *ui.Bitmap, selected *ui.Signal[string], expanded *ui.Set[string], busy func() bool, change func(string, string, string)) {
 	safe := ui.Current().SafeArea()
 	task := ui.NewMemo(func() downloadTask {
 		if id := selected.Get(); id != "" {
@@ -255,7 +255,9 @@ func downloadTaskSheet(queue func() downloadQueue, selected *ui.Signal[string], 
 				s.PaddingBottom(func() float32 { return 16 + safe.Get().Bottom }),
 				songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
 				current := task.Peek()
-				songActionHeader(song{ID: id, Title: current.Title, Artist: current.Artist, Album: current.Album}, closeSheet)
+				songActionHeader(song{ID: id, Title: current.Title, Artist: current.Artist, Album: current.Album}, closeSheet, func() {
+					artworkTile(cover(current.CoverID), "♪", 8, ui.Cover, s.Size(44), s.Shrink(0))
+				})
 				ui.DynamicOn(stage.Get, func(mode string) {
 					switch mode {
 					case "remove":

@@ -102,7 +102,13 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 				s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12, 12, 16), s.Gap(8),
 				s.PaddingBottom(func() float32 { return 16 + safe.Get().Bottom }),
 				songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
-				songActionHeader(track, closeSheet)
+				songActionHeader(track, closeSheet, func() {
+					coverID := ""
+					if track.HasCover {
+						coverID = track.ID
+					}
+					coverTile(coverID, 44, 8, "♪")
+				})
 				ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background), s.Radius(12)).Children(func() {
 					if strings.HasPrefix(track.ID, "online:") {
 						v.favoriteSongAction(track.ID, closeSheet)
@@ -141,13 +147,9 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 	})
 }
 
-func songActionHeader(track song, closeSheet func()) {
+func songActionHeader(track song, closeSheet, showCover func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(4, 4)).Children(func() {
-		coverID := ""
-		if track.HasCover {
-			coverID = track.ID
-		}
-		coverTile(coverID, 44, 8, "♪")
+		showCover()
 		title, artist := track.Title, track.Artist
 		if title == "" {
 			title = track.ID
