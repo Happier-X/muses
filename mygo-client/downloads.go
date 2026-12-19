@@ -406,18 +406,22 @@ func downloadTaskRow(task downloadTask, expanded *ui.Set[string], busy func() bo
 				})
 			})
 			if task.Status != "COMPLETED" {
-				label, action := "继续", "start"
+				label, action, icon := "下载", "start", downloadIcon
 				switch {
 				case task.Active:
-					label, action = "暂停", "pause"
+					label, action, icon = "暂停", "pause", pauseIcon
+				case task.Status == "PAUSED":
+					label = "继续"
 				case task.Status == "FAILED":
-					label = "重试"
+					label, icon = "重试", refreshIcon
 				case task.Status == "PENDING_UPLOAD":
-					label = "补传"
+					label, icon = "补传", refreshIcon
 				}
-				ui.Button(label).Style(flatControl()).Disabled(busy).OnClick(func() { act(action, task.ID) })
+				mediaButton(func() string { return label + " " + task.Title }, func() *ui.SVG { return icon },
+					36, 18, busy, func() { act(action, task.ID) })
 			}
-			ui.Button("⋯").Label(task.Title + "的下载操作").Style(flatControl()).OnClick(func() { more(task) })
+			mediaButton(func() string { return task.Title + "的更多下载操作" }, func() *ui.SVG { return moreIcon },
+				36, 18, func() bool { return false }, func() { more(task) })
 		})
 		status := downloadStatusLabels[task.Status]
 		if task.StatusDetail != "" {
@@ -430,7 +434,14 @@ func downloadTaskRow(task downloadTask, expanded *ui.Set[string], busy func() bo
 				quality = "音质未核实"
 			}
 		}
-		ui.Text(status+" · "+quality).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+		statusColor := s.Palette.TextMuted
+		switch {
+		case task.Status == "FAILED":
+			statusColor = s.Palette.Danger
+		case task.Active || task.Status == "COMPLETED":
+			statusColor = s.Palette.Accent
+		}
+		ui.Text(status+" · "+quality).Style(s.TextColor(statusColor), s.FontSize(12))
 		knownProgress := task.TotalBytes > 0 && task.Status != "PREPARING" && task.Status != "METADATA" &&
 			!(task.Status == "UPLOADING" && task.StatusDetail != "")
 		progress := progressFraction(task.Bytes, task.TotalBytes)
@@ -440,14 +451,18 @@ func downloadTaskRow(task downloadTask, expanded *ui.Set[string], busy func() bo
 				amount += " / " + downloadBytes(task.TotalBytes)
 			}
 			if task.Active && knownProgress {
-				amount += fmt.Sprintf(" · %.0f%%", progress*100)
+				amount += fmt.Sprintf(" · %d%%", int(progress*100))
 			}
 			ui.Text(amount).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
 		}
-		if task.Active && knownProgress {
-			ui.ProgressBar(progress).Label(fmt.Sprintf("进度 %.0f%%", progress*100)).Style(s.Width(s.Fill), s.Height(4))
-		} else if task.Active {
-			ui.Spinner().Style(s.Size(16))
+		if task.Active {
+			label := status
+			if knownProgress {
+				label = fmt.Sprintf("进度 %d%%", int(progress*100))
+			} else {
+				progress = -1
+			}
+			ui.ProgressBar(progress).Label(label).Style(s.Width(s.Fill), s.Height(4))
 		}
 		ui.DynamicOn(func() bool { return expanded.Has(task.ID) }, func(open bool) {
 			if open {
