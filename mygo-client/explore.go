@@ -114,6 +114,11 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			refreshRevision.Set(0)
 			refreshing.Set(false)
 		}
+		platformCatalog := loadExploreSection(func() int { return 0 }, "", func(ctx context.Context, _ bool) ([]searchPlatform, string, error) {
+			var data struct{ Platforms []searchPlatform }
+			err := call(ctx, "/explore/platforms", nil, &data)
+			return data.Platforms, "", err
+		})
 		qualityOptions := ui.NewSignalFunc(searchQualityOptions{}, nil)
 		qualityRevision := ui.NewSignal(0)
 		savedQualityHere := ui.NewSignal(false)
@@ -400,6 +405,9 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 				library := libraryResults.Get()
 				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(),
 					paging: paging.Get(), liked: likedOnline}
+				if online.loading {
+					online.platforms = platformCatalog.Get().items
+				}
 				quality := searchQualityControls{
 					options: qualityOptions.Get(),
 					scroll:  qualityScroll,
@@ -550,10 +558,10 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 	addTitle("在线")
 	if online.err != "" {
 		addMessage("online-status", online.err)
-	} else if online.loading {
-		addMessage("online-status", "正在搜索在线音源…")
-	} else if len(online.platforms) == 0 {
-		addMessage("online-status", "暂无可用在线音源")
+	} else if online.loading && len(online.platforms) == 0 {
+		rows = append(rows, searchResultRow{"online-loading", func() {
+			ui.Spinner().Label("正在搜索在线音源").Style(s.Size(18))
+		}})
 	}
 	active := platform.Get()
 	if active != "" && !slices.ContainsFunc(online.platforms, func(group searchPlatform) bool { return group.ID == active }) {
@@ -609,6 +617,11 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 	if quality.saveError != "" {
 		addMessage("online-quality-save-error", quality.saveError)
 	}
+	if !online.loading && online.err == "" && !slices.ContainsFunc(online.platforms, func(group searchPlatform) bool {
+		return len(group.Results.Songs) > 0
+	}) {
+		addMessage("online-empty", "空空如也~")
+	}
 	for _, group := range online.platforms {
 		if active != "" && active != group.ID {
 			continue
@@ -616,16 +629,15 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		rows = append(rows, searchResultRow{"platform-" + group.ID, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 12, 2), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(group.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Shrink(0))
-				if group.Error != "" {
+				if online.loading {
+					ui.Spinner().Label("正在搜索" + group.Name).Style(s.Size(13))
+				} else if group.Error != "" {
 					ui.Text(group.Error).Style(s.Width(0), s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.Danger), s.SingleLine(true))
 				} else if count := len(group.Results.Songs); count > 0 {
 					ui.Text(fmt.Sprintf("%d 首", count)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				}
 			})
 		}})
-		if group.Error == "" && len(group.Results.Songs) == 0 && !group.Results.HasMore {
-			addMessage("online-empty-"+group.ID, "没有找到歌曲")
-		}
 		for _, track := range group.Results.Songs {
 			rows = append(rows, searchResultRow{"online-" + group.ID + "-" + track.ID, func() {
 				v.searchSongRow(group.Results, track, "search", group.Name, func() bool { return online.liked(track.ID) })

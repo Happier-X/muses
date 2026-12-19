@@ -58,7 +58,8 @@ class MyGoDownloads(
             put("quality", quality)
             put("directory", directory)
             put("target", currentTarget?.clientKey() ?: "")
-            put("targetLabel", currentTarget?.label ?: "${target.label}（原目录不可用）")
+            val targetLabel = currentTarget?.label ?: target.label
+            put("targetLabel", targetLabel + if (downloadTargetAvailable(target, sources)) "" else "（音源已删除）")
             putJsonArray("qualities") {
                 for (qualityOption in LxQuality.entries) add(buildJsonObject {
                     put("key", qualityOption.key)
