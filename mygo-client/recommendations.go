@@ -300,7 +300,22 @@ func recommendationSettings(router *ui.Router) {
 					})
 				}()
 			}
+			blocked := func() bool { return saving.Get() || fetching.Get() }
 			save := func(test bool) {
+				if blocked() {
+					return
+				}
+				switch {
+				case strings.TrimSpace(address.Peek()) == "":
+					failure.Set("请输入服务地址")
+					return
+				case strings.TrimSpace(model.Peek()) == "":
+					failure.Set("请输入模型名称")
+					return
+				case !hasKey.Peek() && strings.TrimSpace(key.Peek()) == "":
+					failure.Set("请输入 API 密钥")
+					return
+				}
 				saving.Set(true)
 				if test {
 					failure.Set("正在测试连接…")
@@ -388,10 +403,6 @@ func recommendationSettings(router *ui.Router) {
 					})
 				})
 				ui.Dynamic(func() { chartMessage(failure.Get()) })
-				blocked := func() bool {
-					return saving.Get() || fetching.Get() || strings.TrimSpace(address.Get()) == "" || strings.TrimSpace(model.Get()) == "" ||
-						(!hasKey.Get() && strings.TrimSpace(key.Get()) == "")
-				}
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 					ui.Button("测试连接").Style(flatControl(), s.Width(0), s.Grow(1), s.Height(42)).
 						Disabled(blocked).OnClick(func() { save(true) })
