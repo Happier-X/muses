@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"time"
@@ -258,14 +259,16 @@ func recommendationSettings(router *ui.Router) {
 			fetching := ui.NewSignal(false)
 			failure := ui.NewSignal("")
 			modelChoices := ui.NewSignalFunc([]string(nil), nil)
-			modelPopup := ui.NewSignal(false)
 			type modelConnection struct{ address, key string }
 			ui.Watch(func() modelConnection { return modelConnection{strings.TrimSpace(address.Get()), key.Get()} }, func(_, _ modelConnection) {
 				modelChoices.Set(nil)
-				modelPopup.Set(false)
 			})
 			fetchModels := func() {
 				target, enteredKey := strings.TrimSpace(address.Peek()), key.Peek()
+				if target == "" || (!hasKey.Peek() && strings.TrimSpace(enteredKey) == "") {
+					failure.Set("请先填写服务地址与 API 密钥")
+					return
+				}
 				fetching.Set(true)
 				failure.Set("")
 				go func() {
@@ -290,7 +293,10 @@ func recommendationSettings(router *ui.Router) {
 							failure.Set("该服务返回了空模型列表")
 							return
 						}
-						modelPopup.Set(true)
+						if strings.TrimSpace(model.Peek()) == "" {
+							model.Set(result.Models[0])
+						}
+						failure.Set(fmt.Sprintf("已获取 %d 个模型", len(result.Models)))
 					})
 				}()
 			}
@@ -345,32 +351,40 @@ func recommendationSettings(router *ui.Router) {
 					}
 					return "输入 API 密钥"
 				}, saving.Get, field)
-				ui.Text("模型名称")
-				ui.TextInput(model).ReadOnly(saving.Get).Label("模型名称").Style(field)
+				ui.Text("模型")
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.TextInput(model).ReadOnly(saving.Get).Label("模型").Style(field, s.Width(0), s.Grow(1))
 					ui.Button(func() string {
 						if fetching.Get() {
 							return "获取中…"
 						}
 						return "获取模型"
-					}).Style(flatControl()).Disabled(func() bool {
-						return fetching.Get() || saving.Get() || strings.TrimSpace(address.Get()) == "" ||
-							(!hasKey.Get() && strings.TrimSpace(key.Get()) == "")
-					}).OnClick(fetchModels)
-					ui.Button("选择模型").Style(flatControl()).Hidden(func() bool { return len(modelChoices.Get()) == 0 }).
-						Disabled(saving.Get).
-						OnClick(func() { modelPopup.Set(true) })
+					}).Style(flatControl(), s.Shrink(0)).Disabled(func() bool { return fetching.Get() || saving.Get() }).OnClick(fetchModels)
 				})
-				ui.Dialog(modelPopup, func(panel ui.Element) {
-					panel.Label("选择模型").Children(func() {
-						ui.Text("选择模型").Style(s.FontSize(20), s.FontWeight(s.Semibold))
-						ui.List(modelChoices.Get, func(name string) string { return name }, func(name string, _ ui.ListRow) {
-							ui.Button(name).Style(flatControl(), s.Width(s.Fill), s.Height(44)).OnClick(func() {
-								model.Set(name)
-								modelPopup.Set(false)
+				ui.Dynamic(func() {
+					choices := modelChoices.Get()
+					if len(choices) == 0 {
+						return
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Children(func() {
+						for _, choice := range choices {
+							selected := func() bool { return model.Get() == choice }
+							ui.Button("").Label(choice).Checked(selected).Disabled(saving.Get).
+								Style(flatControl(), s.MaxWidth(s.Fill), s.Height(34), s.Padding(0, 14), s.Radius(17),
+									s.Background(func() s.Color {
+										if selected() {
+											return s.Palette.Accent
+										}
+										return s.Palette.Surface
+									})).OnClick(func() { model.Set(choice) }).Children(func() {
+								ui.Text(choice).Style(s.FontSize(13), s.SingleLine(true), s.TextColor(func() s.Color {
+									if selected() {
+										return s.Palette.AccentText
+									}
+									return s.Palette.Text
+								}))
 							})
-						}).RowHeight(44).Style(s.Width(s.Fill), s.Height(func() float32 { return float32(min(264, len(modelChoices.Get())*44)) }))
-						ui.Button("取消").Style(flatControl()).OnClick(func() { modelPopup.Set(false) })
+						}
 					})
 				})
 				ui.Dynamic(func() { chartMessage(failure.Get()) })
