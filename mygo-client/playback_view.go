@@ -116,7 +116,7 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 					} else {
 						scrapeSongAction(router, track.ID, closeSheet)
 					}
-					if !actions.onlineSearch {
+					if !actions.onlineSearch && actions.dismissRecommendation == nil {
 						ui.Button(func() string {
 							if queued() {
 								return "已在播放队列中"

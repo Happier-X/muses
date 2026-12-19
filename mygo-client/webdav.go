@@ -157,34 +157,40 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			})
 		}()
 	}
+	const browseEndpoint = "/sources/webdav-browse"
 	browse := func(directory string) {
 		if working.Get() {
 			return
 		}
-		first := !browserOpen.Peek()
-		requestStatus := browserStatus
-		if first {
-			requestStatus = status
-			browserStatus.Set("")
-		}
 		requestedPath.Set(directory)
 		args := connection()
 		args["path"] = directory
-		run(requestStatus, readingDirectory, "/sources/webdav-browse", args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
+		run(browserStatus, readingDirectory, browseEndpoint, args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
 			var data webDavListing
 			err := call(ctx, endpoint, args, &data)
-			if err != nil && first && directory != "/" && ctx.Err() == nil {
-				args["path"] = "/"
-				data = webDavListing{}
-				err = call(ctx, endpoint, args, &data)
-			}
 			return func() {
-				if first || browserOpen.Peek() {
+				if browserOpen.Peek() {
 					listing.Set(&data)
 				}
-				if first {
+			}, err
+		})
+	}
+	openBrowser := func(directory string) {
+		args := connection()
+		args["path"] = "/"
+		run(status, readingDirectory, browseEndpoint, args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
+			var root webDavListing
+			err := call(ctx, endpoint, args, &root)
+			return func() {
+				browserStatus.Set("")
+				if directory == "/" {
+					listing.Set(&root)
 					browserOpen.Set(true)
+					return
 				}
+				listing.Set(&webDavListing{Path: directory})
+				browserOpen.Set(true)
+				browse(directory)
 			}, err
 		})
 	}
@@ -254,7 +260,7 @@ func webDavForm(initial webDavSettings, close func(string)) {
 						directory = "/"
 					}
 				}
-				browse(directory)
+				openBrowser(directory)
 			})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 			ui.Button("取消").Disabled(working.Get).OnClick(func() { close("") })

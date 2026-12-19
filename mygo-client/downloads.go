@@ -424,6 +424,7 @@ var downloadStatusLabels = map[string]string{
 }
 
 func downloadTaskRow(task downloadTask, playing func() bool, cover func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
+	const coverSize, coverGap = 44, 10
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Button("").Label(func() string {
@@ -431,10 +432,10 @@ func downloadTaskRow(task downloadTask, playing func() bool, cover func() *ui.Bi
 					return "收起 " + task.Title + " 的下载详情"
 				}
 				return "查看 " + task.Title + " 的下载详情"
-			}).Style(flatControl(), s.Grow(1), s.Width(0), s.Padding(0), s.Height(44)).
+			}).Style(flatControl(), s.Grow(1), s.Width(0), s.Padding(0), s.Height(coverSize)).
 				OnClick(func() { expanded.Toggle(task.ID) }).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-					artworkTile(cover, "♪", 8, ui.Cover, s.Size(44), s.Shrink(0))
+				ui.Row().Style(s.Width(s.Fill), s.Gap(coverGap), s.Align(s.Center)).Children(func() {
+					artworkTile(cover, "♪", 8, ui.Cover, s.Size(coverSize), s.Shrink(0))
 					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(4)).Children(func() {
 						repeatingText(task.Title, 15, 20, func() s.Color { return s.Palette.Text }, playing, s.Width(s.Fill), s.FontWeight(s.Semibold))
 						var subtitle []string
@@ -467,64 +468,66 @@ func downloadTaskRow(task downloadTask, playing func() bool, cover func() *ui.Bi
 			mediaButton(func() string { return task.Title + "的更多下载操作" }, func() *ui.SVG { return moreIcon },
 				36, 18, func() bool { return false }, func() { more(task) })
 		})
-		status := downloadStatusLabels[task.Status]
-		if task.StatusDetail != "" {
-			status = task.StatusDetail
-		}
-		quality := task.ActualQuality
-		if quality == "" {
-			quality = "所选" + task.Quality
-			if task.Status == "COMPLETED" {
-				quality = "音质未核实"
+		ui.Column().Style(s.Width(s.Fill), s.PaddingLeft(coverSize+coverGap), s.Gap(4)).Children(func() {
+			status := downloadStatusLabels[task.Status]
+			if task.StatusDetail != "" {
+				status = task.StatusDetail
 			}
-		}
-		statusColor := s.Palette.TextMuted
-		switch {
-		case task.Status == "FAILED":
-			statusColor = s.Palette.Danger
-		case task.Active || task.Status == "COMPLETED":
-			statusColor = s.Palette.Accent
-		}
-		ui.Text(status+" · "+quality).Style(s.TextColor(statusColor), s.FontSize(12))
-		knownProgress := task.TotalBytes > 0 && task.Status != "PREPARING" && task.Status != "METADATA" &&
-			!(task.Status == "UPLOADING" && task.StatusDetail != "")
-		progress := progressFraction(task.Bytes, task.TotalBytes)
-		if task.Bytes > 0 {
-			amount := downloadBytes(task.Bytes)
-			if task.TotalBytes > 0 {
-				amount += " / " + downloadBytes(task.TotalBytes)
+			quality := task.ActualQuality
+			if quality == "" {
+				quality = "所选" + task.Quality
+				if task.Status == "COMPLETED" {
+					quality = "音质未核实"
+				}
 			}
-			if task.Active && knownProgress {
-				amount += fmt.Sprintf(" · %d%%", int(progress*100))
+			statusColor := s.Palette.TextMuted
+			switch {
+			case task.Status == "FAILED":
+				statusColor = s.Palette.Danger
+			case task.Active || task.Status == "COMPLETED":
+				statusColor = s.Palette.Accent
 			}
-			ui.Text(amount).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
-		}
-		if task.Active {
-			label := status
-			if knownProgress {
-				label = fmt.Sprintf("进度 %d%%", int(progress*100))
-			} else {
-				progress = -1
+			ui.Text(status+" · "+quality).Style(s.TextColor(statusColor), s.FontSize(12))
+			knownProgress := task.TotalBytes > 0 && task.Status != "PREPARING" && task.Status != "METADATA" &&
+				!(task.Status == "UPLOADING" && task.StatusDetail != "")
+			progress := progressFraction(task.Bytes, task.TotalBytes)
+			if task.Bytes > 0 {
+				amount := downloadBytes(task.Bytes)
+				if task.TotalBytes > 0 {
+					amount += " / " + downloadBytes(task.TotalBytes)
+				}
+				if task.Active && knownProgress {
+					amount += fmt.Sprintf(" · %d%%", int(progress*100))
+				}
+				ui.Text(amount).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
 			}
-			ui.ProgressBar(progress).Label(label).Style(s.Width(s.Fill), s.Height(4))
-		}
-		ui.DynamicOn(func() bool { return expanded.Has(task.ID) }, func(open bool) {
-			if open {
-				downloadTaskDetails(task)
-			} else {
-				downloadTaskTarget(task, false)
+			if task.Active {
+				label := status
+				if knownProgress {
+					label = fmt.Sprintf("进度 %d%%", int(progress*100))
+				} else {
+					progress = -1
+				}
+				ui.ProgressBar(progress).Label(label).Style(s.Width(s.Fill), s.Height(4))
+			}
+			ui.DynamicOn(func() bool { return expanded.Has(task.ID) }, func(open bool) {
+				if open {
+					downloadTaskDetails(task)
+				} else {
+					downloadTaskTarget(task, false)
+				}
+			})
+			for _, detail := range []string{task.Error, task.QualityWarning} {
+				if detail != "" {
+					ui.Text(detail).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.Danger))
+				}
+			}
+			for _, warning := range strings.Split(task.Warnings, "\n") {
+				if warning != "" && warning != task.QualityWarning {
+					ui.Text(warning).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				}
 			}
 		})
-		for _, detail := range []string{task.Error, task.QualityWarning} {
-			if detail != "" {
-				ui.Text(detail).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.Danger))
-			}
-		}
-		for _, warning := range strings.Split(task.Warnings, "\n") {
-			if warning != "" && warning != task.QualityWarning {
-				ui.Text(warning).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			}
-		}
 	})
 }
 
