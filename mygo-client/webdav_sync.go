@@ -106,11 +106,6 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 			"directory": strings.TrimSpace(directory.Get()), "password": password.Get(),
 		})
 	}
-	canConnect := func() bool {
-		address, name := strings.TrimSpace(server.Get()), strings.TrimSpace(username.Get())
-		config := result.Get().Config
-		return address != "" && name != "" && (password.Get() != "" || address == config.URL && name == config.Username)
-	}
 	canSync := func() bool {
 		selection := result.Get().Selection
 		return selection.Preferences || selection.Sources || selection.History || selection.Stats
@@ -136,9 +131,14 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 					}
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Button("测试连接").Style(flatControl(), s.Width(0), s.Grow(1)).Disabled(func() bool { return blocked() || !canConnect() }).
+					ui.Button("测试连接").Style(flatControl(), s.Width(0), s.Grow(1)).Disabled(blocked).
 						OnClick(func() { run("test") })
-					ui.PrimaryButton("立即同步").Style(s.Width(0), s.Grow(1)).Disabled(func() bool { return blocked() || !canConnect() || !canSync() }).
+					ui.PrimaryButton(func() string {
+						if blocked() {
+							return "正在处理…"
+						}
+						return "立即同步"
+					}).Style(s.Width(0), s.Grow(1)).Disabled(func() bool { return blocked() || !canSync() }).
 						OnClick(func() { run("sync") })
 				})
 			})
