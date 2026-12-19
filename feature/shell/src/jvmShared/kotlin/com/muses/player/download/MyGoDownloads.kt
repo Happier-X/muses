@@ -120,6 +120,7 @@ class MyGoDownloads(
             putJsonArray("tasks") {
                 for (task in tasks) add(buildJsonObject {
                     put("id", task.id)
+                    put("songId", task.track.id)
                     put("title", task.track.title)
                     put("artist", task.track.artist)
                     put("album", task.track.album)

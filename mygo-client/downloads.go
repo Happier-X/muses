@@ -16,7 +16,7 @@ const downloadPollInterval = 4 * time.Second
 
 type downloadTask struct {
 	ID, Title, Artist, Album, Status, Error, Location string
-	CoverID                                           string
+	SongID, CoverID                                   string
 	TargetKey, TargetLabel, StatusDetail              string
 	QualityKey, Quality, RequestedQuality             string
 	ActualQuality, Warnings                           string
@@ -56,6 +56,13 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 		loadError := ui.NewSignal("")
 		selected := ui.NewSignal("")
 		expanded := ui.NewSet[string]()
+		playingID := ui.NewMemo(func() string {
+			player := v.player.Get()
+			if player.IsPlaying {
+				return player.SongID
+			}
+			return ""
+		})
 		actionError := ui.NewSignal("")
 		type queueResult struct {
 			queue downloadQueue
@@ -197,7 +204,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 				ui.DynamicOn(loaded.Get, func(ready bool) {
 					if ready {
 						ui.Dynamic(func() {
-							downloadQueueContent(queue.Get(), cover, expanded, busy.Get, act, func(task downloadTask) { selected.Set(task.ID) })
+							downloadQueueContent(queue.Get(), playingID.Get, cover, expanded, busy.Get, act, func(task downloadTask) { selected.Set(task.ID) })
 						})
 					}
 				})
@@ -311,7 +318,7 @@ func downloadTaskSheet(queue func() downloadQueue, cover func(string) func() *ui
 var downloadIcon = playbackIcon("M11 3h2v9l3.5-3.5 1.5 1.5-6 6-6-6 1.5-1.5L11 12z M4 16h2v4h12v-4h2v6H4z")
 var downloadFavoriteIcon = playbackIcon("M12 21.2 3.8 13A5.3 5.3 0 0 1 12 6.4 5.3 5.3 0 0 1 20.2 13z")
 
-func downloadQueueContent(queue downloadQueue, cover func(string) func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
+func downloadQueueContent(queue downloadQueue, playingID func() string, cover func(string) func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
 	active := queue.ScrapeScheduled || slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Active })
 	pending := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Status != "COMPLETED" })
 	label, action, icon := "全部下载", "start", downloadIcon
@@ -376,7 +383,7 @@ func downloadQueueContent(queue downloadQueue, cover func(string) func() *ui.Bit
 		if tasks := groups[i]; len(tasks) > 0 {
 			ui.Text(fmt.Sprintf("%s · %d", label, len(tasks))).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 			for _, task := range tasks {
-				downloadTaskRow(task, cover(task.CoverID), expanded, busy, act, more)
+				downloadTaskRow(task, func() bool { return task.SongID != "" && task.SongID == playingID() }, cover(task.CoverID), expanded, busy, act, more)
 			}
 		}
 	}
@@ -412,7 +419,7 @@ var downloadStatusLabels = map[string]string{
 	"PAUSED": "已暂停", "FAILED": "失败", "COMPLETED": "已完成",
 }
 
-func downloadTaskRow(task downloadTask, cover func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
+func downloadTaskRow(task downloadTask, playing func() bool, cover func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Button("").Label(func() string {
@@ -425,9 +432,15 @@ func downloadTaskRow(task downloadTask, cover func() *ui.Bitmap, expanded *ui.Se
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 					artworkTile(cover, "♪", 8, ui.Cover, s.Size(44), s.Shrink(0))
 					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(4)).Children(func() {
-						ui.Text(task.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
-						if subtitle := (song{Artist: task.Artist, Album: task.Album}).subtitle(); subtitle != "" {
-							ui.Text(subtitle).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.SingleLine(true))
+						repeatingText(task.Title, 15, 20, func() s.Color { return s.Palette.Text }, playing, s.Width(s.Fill), s.FontWeight(s.Semibold))
+						var subtitle []string
+						for _, part := range []string{task.Artist, task.Album} {
+							if strings.TrimSpace(part) != "" {
+								subtitle = append(subtitle, part)
+							}
+						}
+						if len(subtitle) > 0 {
+							songRowText(strings.Join(subtitle, " · "), 12, 16, func() s.Color { return s.Palette.TextMuted }, playing, s.Width(s.Fill))
 						}
 					})
 				})
