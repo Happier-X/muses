@@ -216,13 +216,17 @@ func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool
 	for _, message := range page.Messages {
 		chartMessage(message.Text)
 	}
-	play := func(track song, shuffle string) command {
-		return command{"/player/play", map[string]string{"songId": track.ID, "scope": "search", "pageId": page.PageID, "shuffle": shuffle}}
+	play := func(track song, shuffle bool) command {
+		args := map[string]string{"songId": track.ID, "scope": "search", "pageId": page.PageID}
+		if shuffle {
+			args["shuffle"] = "true"
+		}
+		return command{"/player/play", args}
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		count := fmt.Sprint(len(page.Songs))
 		ui.Button("").Label("随机播放全部歌曲，" + count).Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
-			v.send(play(page.Songs[rand.IntN(len(page.Songs))], "true"))
+			v.send(play(page.Songs[rand.IntN(len(page.Songs))], true))
 		}).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Icon(shuffleIcon).Style(s.FontSize(16))
@@ -233,7 +237,7 @@ func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool
 	v.songListWithJump(func() []song { return page.Songs }, func(track song) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
-				v.songRowWithDetails(track, track.subtitle(), play(track, "false"),
+				v.songRowWithDetails(track, track.subtitle(), play(track, false),
 					func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
 			})
 			v.songMoreButton(track)
