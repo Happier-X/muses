@@ -82,7 +82,7 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 	reload := ui.NewSignal(0)
 	working := ui.NewSignal(false)
 	status := ui.NewSignal("")
-	run := func(path string, body any, timeout time.Duration, pending string) {
+	run := func(path string, body any, timeout time.Duration, pending string, onSuccess func()) {
 		if working.Get() {
 			return
 		}
@@ -104,6 +104,9 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 					status.Set(result.Message)
 				}
 				reload.Set(reload.Get() + 1)
+				if err == nil && onSuccess != nil && router.Path() == "/recommendations" {
+					onSuccess()
+				}
 			})
 		}()
 	}
@@ -118,20 +121,24 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 			return
 		}
 		configured := ui.NewSignal(true)
-		config := ui.NewAsync(func() string { return "/explore/recommendations-settings" }, func(ctx context.Context, path string) (bool, error) {
+		type configurationState struct{ ready, unavailable bool }
+		config := ui.NewAsync(func() string { return "/explore/recommendations-settings" }, func(ctx context.Context, path string) (configurationState, error) {
 			request, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 			data, err := loadRecommendationConfig(request, path)
-			return err != nil || (data.HasKey && strings.TrimSpace(data.BaseURL) != "" && strings.TrimSpace(data.Model) != ""), nil
+			ready := err == nil && data.HasKey && strings.TrimSpace(data.BaseURL) != "" && strings.TrimSpace(data.Model) != ""
+			return configurationState{ready: ready, unavailable: err != nil}, nil
 		})
-		ui.Watch(config.Get, func(ready, _ bool) { configured.Set(ready) })
+		ui.Watch(config.Get, func(state, _ configurationState) { configured.Set(state.ready || state.unavailable) })
 		refreshing := ui.NewSignal(false)
+		refillStarted := ui.NewSignal(false)
 		refill := func() {
 			if working.Get() {
 				return
 			}
+			refillStarted.Set(true)
 			refreshing.Set(true)
-			run("/explore/recommendations-refill", struct{}{}, 185*time.Second, "正在补充推荐…")
+			run("/explore/recommendations-refill", struct{}{}, 185*time.Second, "正在补充推荐…", nil)
 		}
 		ui.DynamicOn(configured.Get, func(ready bool) {
 			if !ready {
@@ -183,13 +190,20 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 			if working.Get() {
 				return
 			}
-			if config.Get() {
+			if config.Get().ready {
 				refill()
 				return
 			}
 			refreshing.Set(true)
 			reload.Set(reload.Get() + 1)
 		}
+		ui.Watch(func() bool {
+			return config.Get().ready && loaded.Get() && loadError.Get() == "" && !working.Get() && !refillStarted.Get()
+		}, func(ready, _ bool) {
+			if ready {
+				refill()
+			}
+		})
 		ui.Dynamic(func() {
 			if err := loadError.Get(); err != "" {
 				chartMessage(err)
@@ -236,7 +250,11 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 					v.songActionButton(songActions{
 						track: track, feedbackBusy: working.Get,
 						dismissRecommendation: func() {
-							run("/explore/recommendations-dismiss", map[string]string{"songId": track.ID}, 12*time.Second, "正在保存反馈…")
+							run("/explore/recommendations-dismiss", map[string]string{"songId": track.ID}, 12*time.Second, "正在保存反馈…", func() {
+								if config.Get().ready {
+									refill()
+								}
+							})
 						},
 					})
 				})

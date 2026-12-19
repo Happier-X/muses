@@ -132,14 +132,16 @@ class MyGoDownloads(
                             task.failureStage == null && task.transferTotalBytes != null)
                     val target = task.target ?: defaultTarget
                     val targetLabel = targetsByKey[target.clientKey()]?.label ?: target.label
-                    put("targetLabel", if (downloadTargetAvailable(target, sources)) targetLabel else "$targetLabel（原音源不可用）")
+                    put("targetLabel", targetLabel)
+                    put("targetUnavailable", !downloadTargetAvailable(target, sources))
                     put("targetKey", task.target?.clientKey())
                     put("qualityKey", task.quality)
                     put("quality", LxQuality.fromKey(task.quality)?.label ?: task.quality)
                     put("requestedQuality", task.requestedQuality?.let { LxQuality.fromKey(it)?.label ?: it })
                     put("actualQuality", task.actualQualityLabel)
                     put("hasLocalAudio", task.localAudioPath != null)
-                    put("warnings", (listOfNotNull(task.qualityWarning) + task.warnings).distinct().joinToString("\n"))
+                    put("qualityWarning", task.qualityWarning)
+                    put("warnings", task.warnings.filter { it != task.qualityWarning }.distinct().joinToString("\n"))
                     val statusDetail = when {
                         task.skippedExisting -> "同名歌曲，已跳过"
                         task.status == DownloadStatus.UPLOADING -> task.transferMessage

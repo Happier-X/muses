@@ -347,7 +347,7 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/statistics") {
-					statisticsScreen(router)
+					v.statisticsScreen(router)
 					return
 				}
 				if route.Match("/downloads") {

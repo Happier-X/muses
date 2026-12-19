@@ -302,6 +302,8 @@ func webDavForm(initial webDavSettings, close func(string)) {
 	})
 }
 
+var webDavFolderIcon = playbackIcon("M3 5h7l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7c0-.7.4-1.5 1-2zm1 2v10h16V9h-8.8l-2-2z")
+
 func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *ui.Signal[bool], adding bool, browse func(string)) {
 	toggle := func(path string) {
 		items := slices.Clone(paths.Get())
@@ -318,8 +320,15 @@ func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *u
 	}
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(40), s.Shrink(0), s.Direction(s.Horizontal),
 		s.Overflow(s.Scroll), s.Align(s.Center), s.Gap(4)).Children(func() {
-		ui.Button("/").Label("根目录").Style(flatControl(), s.Shrink(0)).Disabled(working.Get).
-			OnClick(func() { browse("/") })
+		crumb := func(name, label, directory string) {
+			if directory == result.Path {
+				ui.Text(name).Label(label).Style(s.Shrink(0), s.Padding(0, 12), s.FontWeight(s.Semibold))
+				return
+			}
+			ui.Button(name).Label(label).Style(flatControl(), s.Shrink(0)).Disabled(working.Get).
+				OnClick(func() { browse(directory) })
+		}
+		crumb("/", "根目录", "/")
 		current := ""
 		for _, segment := range strings.Split(strings.Trim(result.Path, "/"), "/") {
 			if segment == "" {
@@ -328,8 +337,7 @@ func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *u
 			current += "/" + segment
 			directory := current
 			ui.Text("›").Style(s.Shrink(0), s.TextColor(s.Palette.TextMuted))
-			ui.Button(segment).Label("打开 "+directory).Style(flatControl(), s.Shrink(0)).Disabled(working.Get).
-				OnClick(func() { browse(directory) })
+			crumb(segment, "打开 "+directory, directory)
 		}
 	})
 	if result.Path == "/" {
@@ -357,9 +365,12 @@ func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *u
 					checkbox(item.Path, "", "选择 "+item.Name)
 					ui.Button("").Label("打开 "+item.Path).Style(flatControl(), s.Grow(1), s.Width(0), s.Height(s.Fill)).
 						Disabled(working.Get).OnClick(func() { browse(item.Path) }).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-							ui.Text(item.Name).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
-							ui.Text(item.Path).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+							ui.Icon(webDavFolderIcon).Style(s.FontSize(24), s.Shrink(0), s.TextColor(s.Palette.Accent))
+							ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
+								ui.Text(item.Name).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
+								ui.Text(item.Path).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+							})
 						})
 					})
 				})

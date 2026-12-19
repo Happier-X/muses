@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -30,13 +31,20 @@ type playStatistics struct {
 	TopSongs       []rankedSong
 }
 
-func statisticsScreen(router *ui.Router) {
+func (v *screen) statisticsScreen(router *ui.Router) {
 	latest := ui.NewSignal(statisticsMonth(time.Now()))
 	month := ui.NewSignal(latest.Peek())
 	ui.DynamicOn(func() bool { return router.Path() == "/statistics" }, func(visible bool) {
 		if !visible {
 			return
 		}
+		playingID := ui.NewMemo(func() string {
+			player := v.player.Get()
+			if player.IsPlaying {
+				return player.SongID
+			}
+			return ""
+		})
 		type statisticsResult struct {
 			data playStatistics
 			err  string
@@ -104,7 +112,7 @@ func statisticsScreen(router *ui.Router) {
 			})
 			ui.Dynamic(func() {
 				if loaded.Get() {
-					statisticsContent(snapshot.Get(), latest, month)
+					statisticsContent(snapshot.Get(), latest, month, playingID.Get)
 				}
 			})
 		})
@@ -123,7 +131,7 @@ func statisticsEarliest(value string, latest time.Time) time.Time {
 	return earliest
 }
 
-func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time]) {
+func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time], playingID func() string) {
 	if stats.TotalPlayCount == 0 && stats.TotalListenMS == 0 {
 		chartMessage("空空如也~")
 		return
@@ -178,7 +186,7 @@ func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time]
 			if i > 0 {
 				ui.Divider()
 			}
-			statisticsSong(i+1, song)
+			statisticsSong(i+1, song, func() bool { return song.SongID != "" && song.SongID == playingID() })
 		}
 	})
 }
@@ -237,7 +245,7 @@ func statisticsRow(label, value string) {
 	})
 }
 
-func statisticsSong(rank int, song rankedSong) {
+func statisticsSong(rank int, song rankedSong, playing func() bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Padding(0, 12), s.Align(s.Center), s.Gap(10)).Children(func() {
 		rankColor := s.Palette.TextMuted
 		if rank <= 3 {
@@ -250,9 +258,9 @@ func statisticsSong(rank int, song rankedSong) {
 		}
 		coverTile(coverID, 44, 8, "♪")
 		ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(2)).Children(func() {
-			ui.Text(song.Title).Style(s.FontSize(15), s.SingleLine(true))
-			if song.Subtitle != "" {
-				ui.Text(song.Subtitle).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+			songRowText(song.Title, 15, 20, func() s.Color { return s.Palette.Text }, playing, s.Width(s.Fill))
+			if strings.TrimSpace(song.Subtitle) != "" {
+				songRowText(song.Subtitle, 12, 16, func() s.Color { return s.Palette.TextMuted }, playing, s.Width(s.Fill))
 			}
 		})
 		ui.Text(fmt.Sprintf("%d 次", song.PlayCount)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))

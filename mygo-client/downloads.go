@@ -19,8 +19,8 @@ type downloadTask struct {
 	SongID, CoverID                                   string
 	TargetKey, TargetLabel, StatusDetail              string
 	QualityKey, Quality, RequestedQuality             string
-	ActualQuality, Warnings                           string
-	HasLocalAudio                                     bool
+	ActualQuality, Warnings, QualityWarning           string
+	HasLocalAudio, TargetUnavailable                  bool
 	Active                                            bool
 	Bytes, TotalBytes                                 int64
 }
@@ -514,13 +514,18 @@ func downloadTaskRow(task downloadTask, playing func() bool, cover func() *ui.Bi
 		ui.DynamicOn(func() bool { return expanded.Has(task.ID) }, func(open bool) {
 			if open {
 				downloadTaskDetails(task)
-			} else if task.TargetLabel != "" {
-				ui.Text("保存到："+task.TargetLabel).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.SingleLine(true))
+			} else {
+				downloadTaskTarget(task, false)
 			}
 		})
-		for _, detail := range []string{task.Error, task.Warnings} {
+		for _, detail := range []string{task.Error, task.QualityWarning} {
 			if detail != "" {
-				ui.Text(detail).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text(detail).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.Danger))
+			}
+		}
+		for _, warning := range strings.Split(task.Warnings, "\n") {
+			if warning != "" && warning != task.QualityWarning {
+				ui.Text(warning).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			}
 		}
 	})
@@ -550,14 +555,32 @@ func downloadTaskDetails(task downloadTask) {
 	case task.Status == "COMPLETED":
 		quality += " · 实际音质未核实"
 	}
-	lines := []string{quality}
-	if task.TargetLabel != "" {
-		lines = append(lines, "保存到："+task.TargetLabel)
-	}
+	ui.Text(quality).Style(s.Width(s.Fill), s.MaxLines(2), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	downloadTaskTarget(task, true)
 	if task.Location != "" {
-		lines = append(lines, "文件位置："+task.Location)
+		ui.Text("文件位置："+task.Location).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	}
-	ui.Text(strings.Join(lines, "\n")).Style(s.Width(s.Fill), s.MaxLines(6), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+}
+
+func downloadTaskTarget(task downloadTask, expanded bool) {
+	if task.TargetLabel == "" {
+		return
+	}
+	label := "保存到：" + task.TargetLabel
+	color := s.Palette.TextMuted
+	size, lines := float32(12), 1
+	if expanded {
+		size, lines = 13, 2
+	}
+	if task.TargetUnavailable {
+		color = s.Palette.Danger
+		if expanded {
+			label += "（音源已删除）"
+		} else {
+			label += "（已失效）"
+		}
+	}
+	ui.Text(label).Style(s.Width(s.Fill), s.MaxLines(lines), s.FontSize(size), s.TextColor(color))
 }
 
 func downloadTaskOptions(task func() downloadTask, action string, busy func() bool, apply func(string, string)) {
@@ -567,7 +590,12 @@ func downloadTaskOptions(task func() downloadTask, action string, busy func() bo
 		return prefs, err
 	}, func(prefs downloadPreferences) {
 		options := prefs.Targets
-		selected := func() string { return task().TargetKey }
+		selected := func() string {
+			if key := task().TargetKey; key != "" {
+				return key
+			}
+			return prefs.Target
+		}
 		if action == "quality" {
 			options = prefs.Qualities
 			selected = func() string { return task().QualityKey }
@@ -580,7 +608,7 @@ func downloadTaskOptions(task func() downloadTask, action string, busy func() bo
 			chosen := func() bool { return option.Key == selected() }
 			ui.Button("").Label(option.Label).Checked(chosen).Style(songActionStyle()).
 				Disabled(busy).OnClick(func() {
-				if !chosen() {
+				if !chosen() || (action == "target" && task().TargetKey == "") {
 					apply(action, option.Key)
 				}
 			}).Children(func() {

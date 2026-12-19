@@ -75,6 +75,9 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 				}
 				fault.Set("")
 				if body["action"] == "test" || body["action"] == "sync" {
+					server.Set(data.Config.URL)
+					username.Set(data.Config.Username)
+					directory.Set(data.Config.Directory)
 					password.Set("")
 				}
 				result.Set(data)
