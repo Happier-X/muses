@@ -318,6 +318,7 @@ func downloadTaskSheet(queue func() downloadQueue, cover func(string) func() *ui
 }
 
 var downloadIcon = playbackIcon("M11 3h2v9l3.5-3.5 1.5 1.5-6 6-6-6 1.5-1.5L11 12z M4 16h2v4h12v-4h2v6H4z")
+var uploadIcon = playbackIcon("M11 7.8V16h2V7.8l3.5 3.5 1.5-1.5-6-6-6 6 1.5 1.5z M4 16h2v4h12v-4h2v6H4z")
 var downloadFavoriteIcon = playbackIcon("M12 21.2 3.8 13A5.3 5.3 0 0 1 12 6.4 5.3 5.3 0 0 1 20.2 13z")
 
 func downloadQueueContent(queue downloadQueue, playingID func() string, cover func(string) func() *ui.Bitmap, expanded *ui.Set[string], busy, preparingFavorites func() bool, act func(string, string), more func(downloadTask)) {
@@ -360,11 +361,11 @@ func downloadQueueContent(queue downloadQueue, playingID func() string, cover fu
 		}
 	}
 	if pendingUploads > 0 {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text(fmt.Sprintf("待补传 · %d", pendingUploads)).Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
-			ui.Button("全部补传").Style(flatControl()).
-				Disabled(func() bool { return busy() || active || queue.ScrapeUploading != "" }).
-				OnClick(func() { act("retryUploads", "") })
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.PaddingLeft(12), s.PaddingTop(8)).Children(func() {
+			ui.Text(fmt.Sprintf("待补传 · %d", pendingUploads)).
+				Style(s.Width(0), s.Grow(1), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			mediaButton(func() string { return "全部补传" }, func() *ui.SVG { return uploadIcon }, 40, 20,
+				func() bool { return busy() || active || queue.ScrapeUploading != "" }, func() { act("retryUploads", "") })
 		})
 		for _, task := range queue.ScrapeUploads {
 			scrapeUploadRow(task, queue.ScrapeUploading != "", busy, act)
@@ -396,26 +397,26 @@ func downloadQueueContent(queue downloadQueue, playingID func() string, cover fu
 }
 
 func scrapeUploadRow(task pendingScrapeUpload, uploading bool, busy func() bool, act func(string, string)) {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-		ui.Text(task.Title).Style(s.FontWeight(s.Semibold), s.SingleLine(true))
+	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(4)).Children(func() {
 		status := "刮削 · 本地已保存，待上传"
 		if task.Uploading {
 			status = "刮削 · 上传与核验中"
 		} else if task.Queued {
 			status = "刮削 · 等待上传"
 		}
-		ui.Text(status+" · "+task.Source).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		if task.Error != "" {
-			ui.Text(task.Error).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		}
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button("导出到本地").Style(flatControl()).
-				Disabled(func() bool { return busy() || uploading || task.Queued }).
-				OnClick(func() { act("exportScrapeUpload", task.ID) })
-			ui.Button("补传").Style(flatControl()).
-				Disabled(func() bool { return busy() || task.Queued || task.Uploading }).
-				OnClick(func() { act("retryScrapeUpload", task.ID) })
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+			ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(4)).Children(func() {
+				ui.Text(task.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+				ui.Text(status+" · "+task.Source).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+			})
+			mediaButton(func() string { return "导出到本地 " + task.Title }, func() *ui.SVG { return downloadIcon }, 36, 18,
+				func() bool { return busy() || uploading || task.Queued }, func() { act("exportScrapeUpload", task.ID) })
+			mediaButton(func() string { return "补传 " + task.Title }, func() *ui.SVG { return uploadIcon }, 36, 18,
+				func() bool { return busy() || uploading || task.Queued }, func() { act("retryScrapeUpload", task.ID) })
 		})
+		if task.Error != "" {
+			ui.Text(task.Error).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.Danger))
+		}
 	})
 }
 
