@@ -14,13 +14,12 @@ func feedbackSettings() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	busy := ui.NewSignal(false)
-	status := ui.NewSignal("")
+	view := ui.Current()
 	copyLogs := func() {
 		if busy.Get() {
 			return
 		}
 		busy.Set(true)
-		status.Set("")
 		go func() {
 			request, stop := context.WithTimeout(ctx, 10*time.Second)
 			defer stop()
@@ -32,19 +31,19 @@ func feedbackSettings() {
 				}
 				busy.Set(false)
 				if err != nil {
-					status.Set("读取报错日志失败，请重试")
+					view.Toast("读取报错日志失败，请重试")
 					return
 				}
 				if result.Text == "" {
-					status.Set("暂无可复制的日志")
+					view.Toast("暂无可复制的日志")
 					return
 				}
 				data := transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte(result.Text))))
 				if err := mygo.Clipboard.Write(data, mygo.ClipboardOptions{Concealed: true}); err != nil {
-					status.Set("复制报错日志失败，请重试")
+					view.Toast("复制报错日志失败，请重试")
 					return
 				}
-				status.Set("已复制报错日志")
+				view.Toast("已复制报错日志")
 			})
 		}()
 	}
@@ -54,6 +53,5 @@ func feedbackSettings() {
 			ui.Text("报错日志").Style(s.Grow(1))
 			ui.Button("复制").Label("复制报错日志").Style(flatControl()).Disabled(busy.Get).OnClick(copyLogs)
 		})
-		ui.Dynamic(func() { chartMessage(status.Get()) })
 	})
 }

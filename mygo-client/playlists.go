@@ -51,20 +51,26 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 		if !visible {
 			return
 		}
-		revision := ui.NewSignal(0)
+		playlistRevision := ui.NewSignal(0)
+		chartRevision := ui.NewSignal(0)
 		refreshing := ui.NewSignal(false)
-		playlists := loadExploreSection(revision.Get, "推荐歌单加载失败，请重试", func(ctx context.Context, force bool) ([]recommendedPlaylist, string, error) {
+		playlists := loadExploreSection(playlistRevision.Get, "推荐歌单加载失败，请重试", func(ctx context.Context, force bool) ([]recommendedPlaylist, string, error) {
 			var data featuredPlaylists
 			err := call(ctx, "/explore/playlists", map[string]bool{"refresh": force}, &data)
 			return data.Playlists, data.Message, err
 		})
-		charts := loadExploreSection(revision.Get, "排行榜加载失败，请重试", fetchChartCatalog)
+		charts := loadExploreSection(chartRevision.Get, "排行榜加载失败，请重试", fetchChartCatalog)
+		retryPlaylists := func() { playlistRevision.Set(playlistRevision.Get() + 1) }
+		retryCharts := func() { chartRevision.Set(chartRevision.Get() + 1) }
+		loadingPlaylists := func() bool { return playlists.Get().revision != playlistRevision.Get() }
+		loadingCharts := func() bool { return charts.Get().revision != chartRevision.Get() }
 		refresh := func() {
 			refreshing.Set(true)
-			revision.Set(revision.Get() + 1)
+			retryPlaylists()
+			retryCharts()
 		}
 		ui.Watch(func() bool {
-			return playlists.Get().revision == revision.Get() && charts.Get().revision == revision.Get()
+			return !loadingPlaylists() && !loadingCharts()
 		}, func(done, _ bool) {
 			if done {
 				refreshing.Set(false)
@@ -97,13 +103,13 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 				ui.Dynamic(func() {
 					data := playlists.Get()
 					if len(data.items) == 0 {
-						exploreEmptyCard("正在加载推荐歌单…", "推荐歌单暂时不可用", data, refreshing.Get, refresh)
+						exploreEmptyCard("正在加载推荐歌单…", "推荐歌单暂时不可用", data, loadingPlaylists, retryPlaylists)
 						return
 					}
 					recommendedPlaylists(router, selected, data.items, coverSize)
 					if data.message != "" {
 						ui.Button(data.message+"，点击重试").Style(flatControl(), s.TextColor(s.Palette.TextMuted)).
-							Disabled(refreshing.Get).OnClick(refresh)
+							Disabled(loadingPlaylists).OnClick(retryPlaylists)
 					}
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.PaddingTop(4)).Children(func() {
@@ -119,7 +125,7 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 				ui.Dynamic(func() {
 					data := charts.Get()
 					if len(data.items) == 0 {
-						exploreEmptyCard("正在加载榜单…", "榜单暂时不可用", data, refreshing.Get, refresh)
+						exploreEmptyCard("正在加载榜单…", "榜单暂时不可用", data, loadingCharts, retryCharts)
 						return
 					}
 					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
@@ -128,7 +134,7 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 						}
 						if data.message != "" {
 							ui.Button(data.message+"，点击重试").Style(flatControl(), s.TextColor(s.Palette.TextMuted)).
-								Disabled(refreshing.Get).OnClick(refresh)
+								Disabled(loadingCharts).OnClick(retryCharts)
 						}
 					})
 				})
@@ -137,17 +143,17 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 	})
 }
 
-func exploreEmptyCard[T any](loading, unavailable string, data exploreSection[T], refreshing func() bool, refresh func()) {
+func exploreEmptyCard[T any](loading, unavailable string, data exploreSection[T], pending func() bool, retry func()) {
 	if data.message != "" {
 		unavailable = data.message
 	}
 	card := s.Of(s.Width(s.Fill), s.Padding(20), s.Radius(16), s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted))
-	ui.DynamicOn(func() bool { return data.revision < 0 || refreshing() }, func(pending bool) {
+	ui.DynamicOn(pending, func(pending bool) {
 		if pending {
 			ui.Text(loading).Style(card)
 			return
 		}
-		ui.Button(unavailable+"，点击重试").Style(flatControl(), card, s.Align(s.Start)).OnClick(refresh)
+		ui.Button(unavailable+"，点击重试").Style(flatControl(), card, s.Align(s.Start)).OnClick(retry)
 	})
 }
 
