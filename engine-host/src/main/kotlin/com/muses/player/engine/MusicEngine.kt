@@ -4,7 +4,7 @@ import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlayStatsDay
 import com.muses.player.core.data.repository.PlayStatsRepository
-import com.muses.player.core.data.repository.clientSnapshot
+import com.muses.player.core.data.repository.clientStatistics
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.RoomSongRepository
@@ -207,7 +207,7 @@ class MusicEngine(
         return buildJsonObject { }
     }
 
-    suspend fun statistics(): JsonObject = playStats.load().clientSnapshot()
+    suspend fun statistics(after: String?): JsonObject = playStats.clientStatistics(after)
 
     suspend fun addListenTime(listenMs: Long): JsonObject {
         require(listenMs > 0) { "无效的听歌时长" }

@@ -24,6 +24,7 @@ type rankedSong struct {
 }
 
 type playStatistics struct {
+	Revision       string
 	TotalListenMS  int64
 	TotalPlayCount int
 	EarliestMonth  string
@@ -45,16 +46,28 @@ func (v *screen) statisticsScreen(router *ui.Router) {
 			}
 			return ""
 		})
-		type statisticsResult struct {
-			data playStatistics
-			err  string
+		type statisticsRequest struct {
+			after    string
+			sequence int
 		}
-		stats := ui.NewAsync(func() string { return "/library/statistics" }, func(ctx context.Context, path string) (statisticsResult, error) {
-			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		type statisticsResult struct {
+			request statisticsRequest
+			data    playStatistics
+			err     string
+		}
+		request := ui.NewSignal(statisticsRequest{})
+		stats := ui.NewAsync(request.Get, func(ctx context.Context, key statisticsRequest) (statisticsResult, error) {
+			timeout := 10 * time.Second
+			var body any
+			if key.after != "" {
+				timeout = 30 * time.Second
+				body = map[string]string{"after": key.after}
+			}
+			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			var result playStatistics
-			err := call(ctx, path, nil, &result)
-			return statisticsResult{data: result, err: message(err)}, nil
+			err := call(ctx, "/library/statistics", body, &result)
+			return statisticsResult{request: key, data: result, err: message(err)}, nil
 		})
 		snapshot := ui.NewSignalFunc(playStatistics{}, func(a, b playStatistics) bool {
 			return a.TotalListenMS == b.TotalListenMS && a.TotalPlayCount == b.TotalPlayCount &&
@@ -70,11 +83,29 @@ func (v *screen) statisticsScreen(router *ui.Router) {
 			}
 			latest.Set(current)
 		}
+		nextRequest := func(after string) {
+			request.Set(statisticsRequest{after: after, sequence: request.Peek().sequence + 1})
+		}
+		view := ui.Current()
 		ui.WatchFunc(stats.Get, func(result, _ statisticsResult) {
-			updateMonth()
+			if result.request != request.Peek() {
+				return
+			}
 			refreshing.Set(false)
 			status.Set(result.err)
-			if result.err == "" {
+			if result.err != "" {
+				if result.request.after != "" {
+					cancel := view.After(3*time.Second, func() {
+						if request.Peek() == result.request {
+							nextRequest(result.request.after)
+						}
+					})
+					ui.OnCleanup(cancel)
+				}
+				return
+			}
+			if result.request.after == "" || result.data.Revision != result.request.after {
+				updateMonth()
 				earliest := statisticsEarliest(result.data.EarliestMonth, latest.Get())
 				if month.Get().Before(earliest) {
 					month.Set(earliest)
@@ -82,22 +113,14 @@ func (v *screen) statisticsScreen(router *ui.Router) {
 				snapshot.Set(result.data)
 				loaded.Set(true)
 			}
+			if result.data.Revision != "" {
+				nextRequest(result.data.Revision)
+			}
 		}, nil)
 		refresh := func() {
 			refreshing.Set(true)
-			ui.Refresh(stats)
+			nextRequest("")
 		}
-		ctx := ui.Current()
-		var cancelRefresh func()
-		var poll func()
-		poll = func() {
-			if !refreshing.Get() {
-				ui.Refresh(stats)
-			}
-			cancelRefresh = ctx.After(20*time.Second, poll)
-		}
-		cancelRefresh = ctx.After(20*time.Second, poll)
-		ui.OnCleanup(func() { cancelRefresh() })
 
 		detailTopBar(router, "统计", "刷新统计", refreshing.Get, refresh)
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Padding(0, 12, 16, 12), s.Gap(12)).

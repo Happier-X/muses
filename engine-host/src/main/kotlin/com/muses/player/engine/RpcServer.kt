@@ -315,7 +315,7 @@ class RpcServer(
             engine.searchLibraryLyrics(body.stringOrNull("keyword").orEmpty())
         }
         route("/library/history") { _, _ -> engine.historyEntries() }
-        route("/library/statistics") { _, _ -> engine.statistics() }
+        route("/library/statistics") { _, body -> engine.statistics(body.stringOrNull("after")) }
         route("/settings/webdav-sync") { ex, body ->
             if (ex.requestMethod == "POST") sync().request(body) else sync().request()
         }

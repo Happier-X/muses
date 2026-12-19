@@ -60,11 +60,14 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 	scanFailed := ui.NewSignal(false)
 	busy := func() bool { return working.Get() || localScan.busy() }
 	ui.Watch(v.sourceRemoval.Get, func(notice, _ string) {
-		if notice != "" {
-			showLocalStatus.Set(false)
-			status.Set(notice)
-			revision.Set(revision.Get() + 1)
+		if notice == "" {
+			return
 		}
+		showLocalStatus.Set(false)
+		status.Set("")
+		ui.Current().Toast(notice)
+		revision.Set(revision.Get() + 1)
+		v.sourceRemoval.Set("")
 	})
 	runScan := func(source *musicSource) {
 		if busy() {
@@ -164,7 +167,6 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 				removing.Set(source)
 			})
 		})
-		ui.Button("关闭").Style(songActionStyle()).OnClick(closeSheet)
 	})
 	ui.DynamicOn(scanning.Get, func(source *musicSource) {
 		if source == nil {

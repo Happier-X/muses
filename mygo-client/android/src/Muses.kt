@@ -29,7 +29,7 @@ import com.muses.player.core.data.repository.PlayStatsRepository
 import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.data.repository.clientSnapshot
+import com.muses.player.core.data.repository.clientStatistics
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
@@ -514,10 +514,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/library/statistics") {
-                    val stats = withContext(Dispatchers.IO) { playStats.load() }
-                    val top = stats.topSongs()
-                    statisticsCovers = top.mapNotNull { row -> row.coverUri?.let { row.songId to it } }.toMap()
-                    reply.success(JSONObject(stats.clientSnapshot(top).toString()))
+                    val result = playStats.clientStatistics(args.optString("after").takeIf { it.isNotEmpty() }) { top ->
+                        statisticsCovers = top.mapNotNull { row -> row.coverUri?.let { row.songId to it } }.toMap()
+                    }
+                    reply.success(JSONObject(result.toString()))
                     return@launch
                 }
                 if (method == "/explore/platforms") {

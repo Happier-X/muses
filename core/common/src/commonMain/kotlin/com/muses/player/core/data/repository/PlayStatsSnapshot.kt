@@ -1,11 +1,34 @@
 package com.muses.player.core.data.repository
 
+import kotlin.random.Random
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+
+private val statisticsEpoch = Random.nextLong()
+
+/** 等待统计仓库写入，超时只返回当前版本，供客户端继续等待。 */
+suspend fun PlayStatsRepository.clientStatistics(
+    after: String?,
+    onTopSongs: (List<SongPlayStat>) -> Unit = {},
+): JsonObject {
+    fun token(revision: Long) = "$statisticsEpoch:$revision"
+    val revision = if (after == null) updated.value else withTimeoutOrNull(20_000L) {
+        updated.first { token(it) != after }
+    } ?: return buildJsonObject { put("revision", after) }
+    val stats = load()
+    val top = stats.topSongs()
+    onTopSongs(top)
+    return buildJsonObject {
+        put("revision", token(revision))
+        stats.clientSnapshot(top).forEach { (key, value) -> put(key, value) }
+    }
+}
 
 /** 供 MyGo 统计页读取的快照，榜单沿用原统计页的排序和条数。 */
 fun PlayStats.clientSnapshot(top: List<SongPlayStat> = topSongs()): JsonObject = buildJsonObject {
