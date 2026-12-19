@@ -215,14 +215,17 @@ class DownloadManager(
     val preparingFavoriteDownloads = favoriteBatchState.asStateFlow()
 
     /** 一次点击只启动未入库的喜欢歌曲，复用已有未完成任务，跨平台同曲不重复排队。 */
-    fun downloadFavorites(favorites: com.muses.player.core.data.repository.FavoriteSongsStore) = scope.launch {
+    fun downloadFavorites(
+        favorites: com.muses.player.core.data.repository.FavoriteSongsStore,
+        notify: (String) -> Unit = MusesSnackbar::show,
+    ) = scope.launch {
         if (!favoriteBatchLock.tryLock()) return@launch
         favoriteBatchState.value = true
         try {
             ready.await()
             val missing = favorites.snapshot().missingOnlineSongs
             if (missing.isEmpty()) {
-                MusesSnackbar.show("喜欢的歌曲都已在曲库中")
+                notify("喜欢的歌曲都已在曲库中")
                 return@launch
             }
             val quality = settings.downloadPreferredQuality.first()
@@ -242,13 +245,13 @@ class DownloadManager(
                 }
                 updated
             }
-            if (ids.isEmpty()) MusesSnackbar.show("喜欢的歌曲正在下载中")
+            if (ids.isEmpty()) notify("喜欢的歌曲正在下载中")
             else {
                 start(ids, store.defaultTarget.first()).join()
-                MusesSnackbar.show("已开始下载 ${ids.size} 首喜欢的歌曲")
+                notify("已开始下载 ${ids.size} 首喜欢的歌曲")
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { MusesSnackbar.show("下载喜欢歌曲失败，请重试") }
+        catch (_: Exception) { notify("下载喜欢歌曲失败，请重试") }
         finally {
             favoriteBatchState.value = false
             favoriteBatchLock.unlock()

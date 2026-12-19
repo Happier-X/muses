@@ -49,7 +49,9 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		ui.OnCleanup(cancel)
-		busy := ui.NewSignal(false)
+		activeAction := ui.NewSignal("")
+		busy := func() bool { return activeAction.Get() != "" }
+		preparingFavorites := func() bool { return activeAction.Get() == "favorites" }
 		refreshing := ui.NewSignal(false)
 		revision := ui.NewSignal(0)
 		loaded := ui.NewSignal(false)
@@ -89,7 +91,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 			refreshing.Set(false)
 		}, nil)
 		refresh := func() {
-			if busy.Get() {
+			if busy() {
 				refreshing.Set(false)
 				return
 			}
@@ -131,7 +133,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 		var cancelPoll func()
 		var poll func()
 		poll = func() {
-			if !busy.Peek() && !refreshing.Peek() {
+			if activeAction.Peek() == "" && !refreshing.Peek() {
 				revision.Set(revision.Peek() + 1)
 			}
 			cancelPoll = view.After(downloadPollInterval, poll)
@@ -139,10 +141,10 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 		cancelPoll = view.After(downloadPollInterval, poll)
 		ui.OnCleanup(func() { cancelPoll() })
 		change := func(action, id, value string) {
-			if busy.Get() {
+			if busy() {
 				return
 			}
-			busy.Set(true)
+			activeAction.Set(action)
 			actionError.Set("")
 			go func() {
 				request := ctx
@@ -167,7 +169,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 						} else if data.Message != "" {
 							view.Toast(data.Message)
 						}
-						busy.Set(false)
+						activeAction.Set("")
 						refresh()
 					}
 				})
@@ -179,7 +181,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 			ui.Text("下载").Style(s.Width(0), s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold))
 			ui.Button("设置").Label("下载设置").Style(flatControl()).OnClick(func() { router.Push("/download-settings") })
 			mediaButton(func() string { return "刷新下载队列" }, func() *ui.SVG { return refreshIcon }, 40, 20,
-				func() bool { return busy.Get() || refreshing.Get() }, refresh)
+				func() bool { return busy() || refreshing.Get() }, refresh)
 		})
 		ui.Dynamic(func() { chartMessage(actionError.Get()) })
 		ui.Watch(func() int { return len(queue.Get().ScrapeUploads) }, func(count, previous int) {
@@ -196,7 +198,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 				ui.Dynamic(func() {
 					if err := loadError.Get(); err != "" {
 						chartMessage(err)
-						ui.Button("重试").Style(flatControl()).Disabled(func() bool { return busy.Get() || refreshing.Get() }).OnClick(refresh)
+						ui.Button("重试").Style(flatControl()).Disabled(func() bool { return busy() || refreshing.Get() }).OnClick(refresh)
 					} else if !loaded.Get() {
 						chartMessage("正在加载…")
 					}
@@ -204,13 +206,13 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 				ui.DynamicOn(loaded.Get, func(ready bool) {
 					if ready {
 						ui.Dynamic(func() {
-							downloadQueueContent(queue.Get(), playingID.Get, cover, expanded, busy.Get, act, func(task downloadTask) { selected.Set(task.ID) })
+							downloadQueueContent(queue.Get(), playingID.Get, cover, expanded, busy, preparingFavorites, act, func(task downloadTask) { selected.Set(task.ID) })
 						})
 					}
 				})
 			})
 		})
-		downloadTaskSheet(queue.Get, cover, selected, expanded, busy.Get, change)
+		downloadTaskSheet(queue.Get, cover, selected, expanded, busy, change)
 	})
 }
 
@@ -318,7 +320,7 @@ func downloadTaskSheet(queue func() downloadQueue, cover func(string) func() *ui
 var downloadIcon = playbackIcon("M11 3h2v9l3.5-3.5 1.5 1.5-6 6-6-6 1.5-1.5L11 12z M4 16h2v4h12v-4h2v6H4z")
 var downloadFavoriteIcon = playbackIcon("M12 21.2 3.8 13A5.3 5.3 0 0 1 12 6.4 5.3 5.3 0 0 1 20.2 13z")
 
-func downloadQueueContent(queue downloadQueue, playingID func() string, cover func(string) func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
+func downloadQueueContent(queue downloadQueue, playingID func() string, cover func(string) func() *ui.Bitmap, expanded *ui.Set[string], busy, preparingFavorites func() bool, act func(string, string), more func(downloadTask)) {
 	active := queue.ScrapeScheduled || slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Active })
 	pending := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Status != "COMPLETED" })
 	label, action, icon := "全部下载", "start", downloadIcon
@@ -333,11 +335,15 @@ func downloadQueueContent(queue downloadQueue, playingID func() string, cover fu
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(8, 12), s.Radius(16),
 		s.Background(s.Palette.Surface)).Children(func() {
-		summary := fmt.Sprintf("%d 首未入库", queue.MissingFavorites)
-		if queue.PreparingFavorites {
-			summary = "正在准备…"
-		} else if queue.MissingFavorites == 0 {
-			summary = "已全部入库"
+		summary := func() string {
+			switch {
+			case preparingFavorites() || queue.PreparingFavorites:
+				return "正在准备…"
+			case queue.MissingFavorites == 0:
+				return "已全部入库"
+			default:
+				return fmt.Sprintf("%d 首未入库", queue.MissingFavorites)
+			}
 		}
 		ui.Icon(downloadFavoriteIcon).Style(s.FontSize(24), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
 		ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(4)).Children(func() {

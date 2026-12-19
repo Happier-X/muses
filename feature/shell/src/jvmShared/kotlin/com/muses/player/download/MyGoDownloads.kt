@@ -190,7 +190,7 @@ class MyGoDownloads(
                 manager.exportScrapeUploadFile(requireNotNull(id))
                 message = "已导出到设备下载目录，待补传任务仍保留"
             }
-            "favorites" -> manager.downloadFavorites(favorites).join()
+            "favorites" -> manager.downloadFavorites(favorites) { message = it }.join()
             "confirm", "decline" -> manager.respondToLibraryDuplicate(requireNotNull(id), action == "confirm")
             "remove" -> manager.remove(requireNotNull(id)).join()
             "export" -> {
