@@ -92,17 +92,46 @@ func webDavForm(initial webDavSettings, close func(string)) {
 		return map[string]any{"id": initial.ID, "url": strings.TrimSpace(server.Get()),
 			"username": strings.TrimSpace(username.Get()), "password": password.Get()}
 	}
-	connectionError := func() string {
-		switch {
-		case strings.TrimSpace(server.Get()) == "":
-			return "请填写服务器地址"
-		case strings.TrimSpace(username.Get()) == "":
-			return "请填写用户名"
-		case strings.TrimSpace(password.Get()) == "" && initial.ID == "":
-			return "请填写密码"
-		default:
-			return ""
+	type requiredField struct {
+		missing func() bool
+		message string
+		invalid *ui.Signal[bool]
+	}
+	required := func(missing func() bool, message string) requiredField {
+		field := requiredField{missing: missing, message: message, invalid: ui.NewSignal(false)}
+		ui.Watch(missing, func(empty, _ bool) {
+			if !empty {
+				field.invalid.Set(false)
+			}
+		})
+		return field
+	}
+	blank := func(value *ui.Signal[string]) func() bool {
+		return func() bool { return strings.TrimSpace(value.Get()) == "" }
+	}
+	nameField := required(func() bool { return initial.ID != "" && strings.TrimSpace(name.Get()) == "" }, "请填写显示名称")
+	serverField := required(blank(server), "请填写服务器地址")
+	usernameField := required(blank(username), "请填写用户名")
+	passwordField := required(func() bool { return initial.ID == "" && strings.TrimSpace(password.Get()) == "" }, "请填写密码")
+	directoryField := required(func() bool { return len(paths.Get()) == 0 }, "请选择目录")
+	validate := func(fields ...requiredField) bool {
+		valid := true
+		for _, field := range fields {
+			missing := field.missing()
+			field.invalid.Set(missing)
+			valid = valid && !missing
 		}
+		if !valid {
+			status.Set("")
+		}
+		return valid
+	}
+	showFieldError := func(field requiredField) {
+		ui.DynamicOn(field.invalid.Get, func(invalid bool) {
+			if invalid {
+				ui.Text(field.message).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			}
+		})
 	}
 	run := func(status *ui.Signal[string], pending, endpoint string, body map[string]any, fetch func(context.Context, string, map[string]any) (func(), error)) {
 		if working.Get() {
@@ -160,16 +189,7 @@ func webDavForm(initial webDavSettings, close func(string)) {
 		})
 	}
 	save := func() {
-		if message := connectionError(); message != "" {
-			status.Set(message)
-			return
-		}
-		if initial.ID != "" && strings.TrimSpace(name.Get()) == "" {
-			status.Set("请填写显示名称")
-			return
-		}
-		if len(paths.Get()) == 0 {
-			status.Set("请选择目录")
+		if !validate(nameField, serverField, usernameField, passwordField, directoryField) {
 			return
 		}
 		args := connection()
@@ -187,22 +207,34 @@ func webDavForm(initial webDavSettings, close func(string)) {
 		field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Background), s.Radius(10))
 		ui.Text("音源名称")
 		ui.TextInput(name).ReadOnly(working.Get).Label("音源名称").Style(field)
+		showFieldError(nameField)
 		ui.Text("服务器地址")
 		ui.TextInput(server).Placeholder("https://nas.example.com/dav").ReadOnly(working.Get).Label("服务器地址").Style(field)
+		showFieldError(serverField)
 		ui.Text("用户名")
 		ui.TextInput(username).ReadOnly(working.Get).Label("用户名").Style(field)
+		showFieldError(usernameField)
 		hint := "密码"
 		if initial.ID != "" {
 			hint = "密码留空时保留原密码"
 		}
 		ui.Text("密码")
 		passwordInput(password, "密码", func() string { return hint }, working.Get, field)
+		showFieldError(passwordField)
 		ui.Text(func() string {
 			if selected := paths.Get(); len(selected) > 0 {
 				return "已选目录：" + strings.Join(selected, "、")
 			}
+			if directoryField.invalid.Get() {
+				return directoryField.message
+			}
 			return "请选择要扫描的目录"
-		}).Style(s.MaxLines(3), s.TextColor(s.Palette.TextMuted))
+		}).Style(s.MaxLines(3), s.TextColor(func() s.Color {
+			if directoryField.invalid.Get() {
+				return s.Palette.Danger
+			}
+			return s.Palette.TextMuted
+		}))
 		ui.Button(func() string {
 			if working.Get() && status.Get() == readingDirectory {
 				return readingDirectory
@@ -210,8 +242,7 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			return "选择目录"
 		}).Style(flatControl()).Disabled(working.Get).
 			OnClick(func() {
-				if message := connectionError(); message != "" {
-					status.Set(message)
+				if !validate(serverField, usernameField, passwordField) {
 					return
 				}
 				selected := paths.Peek()
