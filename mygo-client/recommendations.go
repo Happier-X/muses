@@ -125,7 +125,12 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 			return err != nil || (data.HasKey && strings.TrimSpace(data.BaseURL) != "" && strings.TrimSpace(data.Model) != ""), nil
 		})
 		ui.Watch(config.Get, func(ready, _ bool) { configured.Set(ready) })
+		refreshing := ui.NewSignal(false)
 		refill := func() {
+			if working.Get() {
+				return
+			}
+			refreshing.Set(true)
 			run("/explore/recommendations-refill", struct{}{}, 185*time.Second, "正在补充推荐…")
 		}
 		ui.DynamicOn(configured.Get, func(ready bool) {
@@ -155,7 +160,6 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 		page := ui.NewSignalFunc(recommendedSongs{}, nil)
 		liked := v.onlineLikedSongs(func() string { return page.Get().PageID })
 		loaded := ui.NewSignal(false)
-		refreshing := ui.NewSignal(false)
 		loadError := ui.NewSignal("")
 		scroll := ui.NewScrollState()
 		result := ui.NewAsync(reload.Get, func(ctx context.Context, _ int) (loadResult, error) {
@@ -171,9 +175,18 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 				page.Set(next.data)
 			}
 			loaded.Set(true)
-			refreshing.Set(false)
+			if !working.Get() {
+				refreshing.Set(false)
+			}
 		}, nil)
 		refresh := func() {
+			if working.Get() {
+				return
+			}
+			if config.Get() {
+				refill()
+				return
+			}
 			refreshing.Set(true)
 			reload.Set(reload.Get() + 1)
 		}
