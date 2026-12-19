@@ -75,6 +75,12 @@ class MyGoDownloads(
     }
 
     private fun DownloadTarget.clientKey(): String = "${kind.name}:${sourceId.orEmpty()}:$directory"
+    suspend fun taskArtwork(taskId: String): String? =
+        manager.currentTasks().firstOrNull { it.id == taskId }?.track?.coverUri?.takeIf(::isOnlineArtwork)
+
+    private fun isOnlineArtwork(uri: String?): Boolean =
+        uri?.let { it.startsWith("https://") || it.startsWith("http://") } == true
+
     suspend fun pendingDuplicate(): JsonObject {
         val duplicate = manager.libraryDuplicatePrompt.value ?: return buildJsonObject { }
         val sources = manager.currentSources().associate { it.id to it.name }
@@ -117,6 +123,7 @@ class MyGoDownloads(
                     put("title", task.track.title)
                     put("artist", task.track.artist)
                     put("album", task.track.album)
+                    if (isOnlineArtwork(task.track.coverUri)) put("coverId", "download:" + task.id)
                     put("status", task.status.name)
                     put("active", task.status.active || task.id in scheduled && task.status != DownloadStatus.COMPLETED)
                     val saving = task.status in listOf(DownloadStatus.SAVING, DownloadStatus.UPLOADING, DownloadStatus.PENDING_UPLOAD) ||

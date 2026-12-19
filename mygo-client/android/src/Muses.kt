@@ -476,10 +476,14 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val recentArtwork = historyCovers[id]
                     val statisticsArtwork = statisticsCovers[id]
                     val result = withContext(Dispatchers.IO) {
-                        val song = dao.getById(id)
-                        cover(recommendations.artwork(id) ?: charts.artwork(id) ?: playlists.artwork(id)
-                            ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
-                            ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: statisticsArtwork)
+                        if (id.startsWith("download:")) {
+                            cover(downloadQueue.taskArtwork(id.removePrefix("download:")))
+                        } else {
+                            val song = dao.getById(id)
+                            cover(recommendations.artwork(id) ?: charts.artwork(id) ?: playlists.artwork(id)
+                                ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
+                                ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: statisticsArtwork)
+                        }
                     }
                     reply.success(result)
                     return@launch

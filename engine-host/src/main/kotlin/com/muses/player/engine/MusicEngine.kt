@@ -157,13 +157,16 @@ class MusicEngine(
     suspend fun favoriteSnapshot() = favorites.snapshot()
 
     suspend fun cover(songId: String, previewArtwork: String? = null): ByteArray? {
-        val cover = previewArtwork ?: charts.artwork(songId) ?: playlists.artwork(songId) ?: songDao.getById(songId)?.coverUri
-            ?: OnlineTrackSession.find(songId)?.coverUri
-            ?: search.find(songId)?.coverUri
-            ?: favorites.state.value.savedOnlineSong(songId)?.coverUri
-            ?: history.load().firstOrNull { it.songId == songId }?.coverUri
-            ?: playStats.load().songs[songId]?.coverUri
-            ?: return null
+        val cover = if (songId.startsWith("download:")) {
+            downloadQueue.taskArtwork(songId.removePrefix("download:"))
+        } else {
+            previewArtwork ?: charts.artwork(songId) ?: playlists.artwork(songId) ?: songDao.getById(songId)?.coverUri
+                ?: OnlineTrackSession.find(songId)?.coverUri
+                ?: search.find(songId)?.coverUri
+                ?: favorites.state.value.savedOnlineSong(songId)?.coverUri
+                ?: history.load().firstOrNull { it.songId == songId }?.coverUri
+                ?: playStats.load().songs[songId]?.coverUri
+        } ?: return null
         if (cover.startsWith("https://") || cover.startsWith("http://")) {
             return try {
                 searchHttp.getImage(cover)

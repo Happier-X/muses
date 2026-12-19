@@ -16,6 +16,7 @@ const downloadPollInterval = 4 * time.Second
 
 type downloadTask struct {
 	ID, Title, Artist, Album, Status, Error, Location string
+	CoverID                                           string
 	TargetKey, TargetLabel, StatusDetail              string
 	QualityKey, Quality, RequestedQuality             string
 	ActualQuality, Warnings                           string
@@ -89,6 +90,37 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 			revision.Set(revision.Get() + 1)
 		}
 		view := ui.Current()
+		covers := make(map[string]*ui.Signal[*ui.Bitmap])
+		ui.WatchFunc(queue.Get, func(data, _ downloadQueue) {
+			active := make(map[string]struct{}, len(data.Tasks))
+			for _, task := range data.Tasks {
+				active[task.CoverID] = struct{}{}
+			}
+			for id := range covers {
+				if _, exists := active[id]; !exists {
+					delete(covers, id)
+				}
+			}
+		}, nil)
+		cover := func(id string) func() *ui.Bitmap {
+			if id == "" {
+				return func() *ui.Bitmap { return nil }
+			}
+			if bitmap := covers[id]; bitmap != nil {
+				return bitmap.Get
+			}
+			bitmap := ui.NewSignal[*ui.Bitmap](nil)
+			covers[id] = bitmap
+			go func() {
+				artwork, _ := fetchArtwork(ctx, id, false)
+				view.Post(func() {
+					if ctx.Err() == nil && covers[id] == bitmap {
+						bitmap.Set(artwork.bitmap)
+					}
+				})
+			}()
+			return bitmap.Get
+		}
 		var cancelPoll func()
 		var poll func()
 		poll = func() {
@@ -165,7 +197,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 				ui.DynamicOn(loaded.Get, func(ready bool) {
 					if ready {
 						ui.Dynamic(func() {
-							downloadQueueContent(queue.Get(), expanded, busy.Get, act, func(task downloadTask) { selected.Set(task.ID) })
+							downloadQueueContent(queue.Get(), cover, expanded, busy.Get, act, func(task downloadTask) { selected.Set(task.ID) })
 						})
 					}
 				})
@@ -277,7 +309,7 @@ func downloadTaskSheet(queue func() downloadQueue, selected *ui.Signal[string], 
 var downloadIcon = playbackIcon("M11 3h2v9l3.5-3.5 1.5 1.5-6 6-6-6 1.5-1.5L11 12z M4 16h2v4h12v-4h2v6H4z")
 var downloadFavoriteIcon = playbackIcon("M12 21.2 3.8 13A5.3 5.3 0 0 1 12 6.4 5.3 5.3 0 0 1 20.2 13z")
 
-func downloadQueueContent(queue downloadQueue, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
+func downloadQueueContent(queue downloadQueue, cover func(string) func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
 	active := queue.ScrapeScheduled || slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Active })
 	pending := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Status != "COMPLETED" })
 	label, action, icon := "全部下载", "start", downloadIcon
@@ -342,7 +374,7 @@ func downloadQueueContent(queue downloadQueue, expanded *ui.Set[string], busy fu
 		if tasks := groups[i]; len(tasks) > 0 {
 			ui.Text(fmt.Sprintf("%s · %d", label, len(tasks))).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 			for _, task := range tasks {
-				downloadTaskRow(task, expanded, busy, act, more)
+				downloadTaskRow(task, cover(task.CoverID), expanded, busy, act, more)
 			}
 		}
 	}
@@ -378,7 +410,7 @@ var downloadStatusLabels = map[string]string{
 	"PAUSED": "已暂停", "FAILED": "失败", "COMPLETED": "已完成",
 }
 
-func downloadTaskRow(task downloadTask, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
+func downloadTaskRow(task downloadTask, cover func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Button("").Label(func() string {
@@ -388,11 +420,14 @@ func downloadTaskRow(task downloadTask, expanded *ui.Set[string], busy func() bo
 				return "查看 " + task.Title + " 的下载详情"
 			}).Style(flatControl(), s.Grow(1), s.Width(0), s.Padding(0), s.Height(44)).
 				OnClick(func() { expanded.Toggle(task.ID) }).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-					ui.Text(task.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
-					if subtitle := (song{Artist: task.Artist, Album: task.Album}).subtitle(); subtitle != "" {
-						ui.Text(subtitle).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.SingleLine(true))
-					}
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+					artworkTile(cover, "♪", 8, ui.Cover, s.Size(44), s.Shrink(0))
+					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(4)).Children(func() {
+						ui.Text(task.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+						if subtitle := (song{Artist: task.Artist, Album: task.Album}).subtitle(); subtitle != "" {
+							ui.Text(subtitle).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.SingleLine(true))
+						}
+					})
 				})
 			})
 			if task.Status != "COMPLETED" {
