@@ -15,7 +15,7 @@ import (
 
 type collection struct {
 	ID, Title, Artist, Name, CoverSongID string
-	SongCount, Year                    int
+	SongCount, Year                      int
 }
 
 func (c collection) cardTitle() string {
@@ -107,18 +107,13 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 			id := currentID.Get()
 			return slices.IndexFunc(results(), func(track song) bool { return track.ID == id })
 		})
-		currentSongJump(list, scroll, currentIndex.Get, false)
+		currentSongJump(list, scroll, currentIndex.Get)
 	})
 }
 
 var currentSongIcon = playbackIcon("M11 2h2v2.1a8 8 0 0 1 6.9 6.9H22v2h-2.1a8 8 0 0 1-6.9 6.9V22h-2v-2.1a8 8 0 0 1-6.9-6.9H2v-2h2.1A8 8 0 0 1 11 4.1z M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6z")
 
-func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui.ScrollState, currentIndex func() int, centerOnOpen bool) {
-	if centerOnOpen {
-		if index := ui.Untrack(currentIndex); index >= 0 {
-			list.ScrollTo(index, s.Center)
-		}
-	}
+func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui.ScrollState, currentIndex func() int) {
 	viewport := list.Size()
 	view := ui.Current()
 	settled := ui.NewSignal(true)
@@ -153,11 +148,7 @@ func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui
 			ui.Button("").Label("跳转到当前播放").Style(flatControl(), s.Position(s.Absolute), s.Right(16), s.Bottom(16),
 				s.Background(s.Palette.Surface), s.Radius(22), s.Size(44), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), dockShadow).OnClick(func() {
 				if index := currentIndex(); index >= 0 {
-					if view.Preferences().ReduceMotion {
-						list.ScrollTo(index, s.Center)
-					} else {
-						list.ScrollTo(index, s.Center, ui.Smooth)
-					}
+					list.ScrollTo(index, s.Start, ui.Smooth)
 				}
 			}).Children(func() {
 				ui.Icon(currentSongIcon).Style(s.FontSize(20), s.TextColor(s.Palette.TextMuted))

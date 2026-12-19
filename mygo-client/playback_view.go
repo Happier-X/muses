@@ -565,7 +565,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 					}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 0, 16))
 					scroll := ui.NewScrollState()
 					list.TrackScroll(scroll)
-					currentSongJump(list, scroll, currentIndex.Get, true)
+					currentSongJump(list, scroll, currentIndex.Get)
 				})
 			})
 		})
