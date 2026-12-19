@@ -171,9 +171,10 @@ func settingSwitch(title string, enabled, blocked func() bool, change func(bool)
 			on.Set(value.enabled)
 		}
 	})
-	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
+	ui.Switch(on, "").Label(title).Disabled(blocked).
+		Style(s.Width(s.Fill), s.Height(s.Auto), s.MinHeight(52), s.Reverse(true), s.Padding(0, 16), s.Gap(8)).
+		OnChange(func() { change(on.Peek()) }).Children(func() {
 		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
-		ui.Switch(on, "").Label(title).Disabled(blocked).OnChange(func() { change(on.Peek()) })
 	})
 }
 
