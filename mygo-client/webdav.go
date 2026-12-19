@@ -73,6 +73,7 @@ func webDavEditor(router *ui.Router, route *ui.Route) {
 }
 
 func webDavForm(initial webDavSettings, close func(string)) {
+	const readingDirectory = "正在读取目录…"
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	name := ui.NewSignal(initial.Name)
@@ -140,7 +141,7 @@ func webDavForm(initial webDavSettings, close func(string)) {
 		requestedPath.Set(directory)
 		args := connection()
 		args["path"] = directory
-		run(requestStatus, "正在读取目录…", "/sources/webdav-browse", args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
+		run(requestStatus, readingDirectory, "/sources/webdav-browse", args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
 			var data webDavListing
 			err := call(ctx, endpoint, args, &data)
 			if err != nil && first && directory != "/" && ctx.Err() == nil {
@@ -202,7 +203,12 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			}
 			return "请选择要扫描的目录"
 		}).Style(s.MaxLines(3), s.TextColor(s.Palette.TextMuted))
-		ui.Button("选择目录").Style(flatControl()).Disabled(working.Get).
+		ui.Button(func() string {
+			if working.Get() && status.Get() == readingDirectory {
+				return readingDirectory
+			}
+			return "选择目录"
+		}).Style(flatControl()).Disabled(working.Get).
 			OnClick(func() {
 				if message := connectionError(); message != "" {
 					status.Set(message)
@@ -246,8 +252,11 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			})
 			ui.Dynamic(func() {
 				if text := browserStatus.Get(); text != "" && !working.Get() {
-					ui.Text(text).Style(s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
-					ui.Button("重试").Style(flatControl()).OnClick(func() { browse(requestedPath.Peek()) })
+					ui.Text(text).Style(s.MaxLines(2), s.TextColor(s.Palette.Danger))
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+						ui.Button("重试").Style(flatControl()).OnClick(func() { browse(requestedPath.Peek()) })
+						ui.Button("关闭").Label("关闭目录读取错误").Style(flatControl()).OnClick(func() { browserStatus.Set("") })
+					})
 				}
 			})
 			ui.DynamicOn(func() bool { return !working.Get() && len(draft.Get()) > 0 }, func(canConfirm bool) {
@@ -296,28 +305,34 @@ func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *u
 		checkbox("/", "选择根目录", "选择根目录")
 	}
 	refresh := func() { browse(result.Path) }
-	if len(result.Directories) == 0 {
-		refreshablePlaceholder(working, refresh, func() string {
-			if working.Get() {
-				return "正在读取目录…"
-			}
-			if adding {
-				return "当前目录没有可添加的子文件夹。"
-			}
-			return "当前目录没有子文件夹。"
-		}, func() string { return "" })
-	} else {
-		ui.List(result.Directories, func(item webDavDirectory) string { return item.Path }, func(item webDavDirectory, _ ui.ListRow) {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				checkbox(item.Path, "", "选择 "+item.Name)
-				ui.Button("").Label("打开 "+item.Path).Style(flatControl(), s.Grow(1), s.Width(0), s.Height(s.Fill)).
-					Disabled(working.Get).OnClick(func() { browse(item.Path) }).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						ui.Text(item.Name).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
-						ui.Text(item.Path).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	ui.DynamicOn(working.Get, func(loading bool) {
+		if loading {
+			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+				ui.Spinner().Style(s.Size(20))
+				ui.Text("正在读取目录…").Style(s.TextColor(s.Palette.TextMuted))
+			})
+			return
+		}
+		if len(result.Directories) == 0 {
+			refreshablePlaceholder(working, refresh, func() string {
+				if adding {
+					return "当前目录没有可添加的子文件夹。"
+				}
+				return "当前目录没有子文件夹。"
+			}, func() string { return "" })
+		} else {
+			ui.List(result.Directories, func(item webDavDirectory) string { return item.Path }, func(item webDavDirectory, _ ui.ListRow) {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					checkbox(item.Path, "", "选择 "+item.Name)
+					ui.Button("").Label("打开 "+item.Path).Style(flatControl(), s.Grow(1), s.Width(0), s.Height(s.Fill)).
+						Disabled(working.Get).OnClick(func() { browse(item.Path) }).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+							ui.Text(item.Name).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
+							ui.Text(item.Path).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+						})
 					})
 				})
-			})
-		}).RowHeight(52).Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).PullToRefresh(working, refresh)
-	}
+			}).RowHeight(52).Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).PullToRefresh(working, refresh)
+		}
+	})
 }
