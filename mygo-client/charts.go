@@ -91,7 +91,9 @@ func refreshablePlaceholder(refreshing *ui.Signal[bool], refresh func(), message
 				})
 				return
 			}
-			ui.Text(message()).Style(s.TextColor(s.Palette.TextMuted))
+			if text := message(); text != "" {
+				ui.Text(text).Style(s.TextColor(s.Palette.TextMuted))
+			}
 		})
 	})
 }
@@ -148,6 +150,7 @@ func fetchChartCatalog(ctx context.Context, force bool) ([]chart, string, error)
 }
 
 func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[exploreCollection]) {
+	view := ui.Current()
 	ui.DynamicOn(func() exploreCollection {
 		if router.Path() != "/chart" {
 			return exploreCollection{}
@@ -158,8 +161,7 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 			return
 		}
 		revision := ui.NewSignal(0)
-		refreshing := ui.NewSignal(false)
-		loaded := ui.NewSignal(false)
+		refreshing := ui.NewSignal(true)
 		status := ui.NewSignal("")
 		page := ui.NewSignalFunc(searchPage{}, nil)
 		liked := v.onlineLikedSongs(func() string { return page.Get().PageID })
@@ -176,46 +178,46 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 			return collectionResult{page: data, err: message(err)}, nil
 		})
 		ui.WatchFunc(result.Get, func(data, _ collectionResult) {
-			status.Set(data.err)
-			loaded.Set(true)
-			if data.err == "" {
+			switch {
+			case data.err == "":
 				page.Set(data.page)
+				for _, message := range data.page.Messages {
+					view.Toast(message.Text)
+				}
+			case len(page.Peek().Songs) > 0:
+				view.Toast(data.err)
+			default:
+				status.Set(data.err)
 			}
 			refreshing.Set(false)
 		}, nil)
 		refresh := func() {
-			if !loaded.Peek() || refreshing.Peek() {
-				return
-			}
+			status.Set("")
 			refreshing.Set(true)
 			revision.Set(revision.Peek() + 1)
 		}
 		if item.ranked {
 			toolTopBar(router, item.title, nil, nil)
 		} else {
-			detailTopBar(router, item.title, "刷新歌单", func() bool { return !loaded.Get() || refreshing.Get() }, refresh)
+			detailTopBar(router, item.title, "刷新歌单", refreshing.Get, refresh)
 		}
 		ui.Dynamic(func() {
 			data := page.Get()
 			if len(data.Songs) == 0 {
 				refreshablePlaceholder(refreshing, refresh, func() string {
-					if !loaded.Get() {
-						return "正在加载…"
+					if refreshing.Get() {
+						return ""
 					}
 					return "暂无歌曲"
 				}, status.Get)
 				return
 			}
-			ui.Dynamic(func() { chartMessage(status.Get()) })
 			v.exploreCollectionSongs(data, liked, scroll, refreshing, refresh)
 		})
 	})
 }
 
 func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
-	for _, message := range page.Messages {
-		chartMessage(message.Text)
-	}
 	play := func(track song, shuffle bool) command {
 		args := map[string]string{"songId": track.ID, "scope": "search", "pageId": page.PageID}
 		if shuffle {
@@ -240,7 +242,7 @@ func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool
 				v.songRowWithDetails(track, track.subtitle(), play(track, false),
 					func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
 			})
-			v.songMoreButton(track)
+			v.songActionButton(songActions{track: track, onlineSearch: true})
 		})
 	}, scroll, func(list *ui.ListElement[song, string]) {
 		list.PullToRefresh(refreshing, refresh)
