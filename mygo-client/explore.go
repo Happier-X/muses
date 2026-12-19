@@ -108,7 +108,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 		pagesContext, stopPages := context.WithCancel(routeContext)
 		ui.OnCleanup(stopRoute)
 		emptyKeyword := ui.NewSignal(false)
-		refreshing := ui.NewSignal(false)
+		refreshing := ui.NewSignal(lyrics.Peek() && loading.Peek())
 		refreshRevision := ui.NewSignal(0)
 		endRefresh := func() {
 			refreshRevision.Set(0)
@@ -163,6 +163,9 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			status.Set("")
 			emptyKeyword.Set(false)
 			loading.Set(keyword != "")
+			if lyrics.Peek() {
+				refreshing.Set(keyword != "")
+			}
 			request := onlineSearch{
 				Keyword: keyword, Lyrics: lyrics.Get(), Revision: submitted.Get().Revision + 1,
 			}
@@ -310,6 +313,9 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 				groups.Set(data.groups)
 			}
 			loading.Set(false)
+			if data.request.Lyrics {
+				endRefresh()
+			}
 		}, nil)
 		loadMore := func(group searchPlatform) {
 			if paging.Peek()[group.ID] || !group.Results.HasMore {
@@ -369,7 +375,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 						if lyrics.Get() {
 							return "输入一句歌词，找到曲库里的歌"
 						}
-						return "输入关键词搜索曲库或在线音源"
+						return "空空如也~"
 					}).Style(s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted))
 				})
 				return
@@ -377,7 +383,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 				refreshablePlaceholder(refreshing, refresh, func() string {
 					switch {
 					case loading.Get():
-						return "正在搜索歌词…"
+						return ""
 					case page.Get().SongsWithLyrics == 0:
 						return "曲库中还没有可搜索的歌词"
 					default:
@@ -608,11 +614,16 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 			continue
 		}
 		rows = append(rows, searchResultRow{"platform-" + group.ID, func() {
-			ui.Text(group.Name).Style(s.Width(s.Fill), s.Padding(8, 12, 4), s.FontSize(15), s.FontWeight(s.Semibold))
+			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 12, 2), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(group.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Shrink(0))
+				if group.Error != "" {
+					ui.Text(group.Error).Style(s.Width(0), s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.Danger), s.SingleLine(true))
+				} else if count := len(group.Results.Songs); count > 0 {
+					ui.Text(fmt.Sprintf("%d 首", count)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				}
+			})
 		}})
-		if group.Error != "" {
-			addMessage("online-error-"+group.ID, group.Error)
-		} else if len(group.Results.Songs) == 0 && !group.Results.HasMore {
+		if group.Error == "" && len(group.Results.Songs) == 0 && !group.Results.HasMore {
 			addMessage("online-empty-"+group.ID, "没有找到歌曲")
 		}
 		for _, track := range group.Results.Songs {
@@ -622,15 +633,12 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		}
 		if group.Results.HasMore {
 			rows = append(rows, searchResultRow{"online-more-" + group.ID, func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 12)).Children(func() {
-					ui.Text(fmt.Sprintf("已加载 %d 首", len(group.Results.Songs))).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-					label := "加载更多"
+				ui.Row().Style(s.Width(s.Fill), s.MinHeight(36), s.Align(s.Center), s.Justify(s.Center), s.Padding(4, 12)).Children(func() {
 					if online.paging[group.ID] {
-						label = "正在加载…"
-					} else if group.Error != "" {
-						label = "重试"
+						ui.Spinner().Label("正在加载更多歌曲").Style(s.Size(18))
+						return
 					}
-					ui.Button(label).Style(flatControl()).Disabled(online.paging[group.ID]).OnClick(func() { loadMore(group) })
+					ui.Button("加载更多").Style(flatControl(), s.FontSize(13), s.TextColor(s.Palette.Accent)).OnClick(func() { loadMore(group) })
 				})
 			}})
 		}
