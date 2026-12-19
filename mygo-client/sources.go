@@ -58,6 +58,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 	removing := ui.NewSignal[*musicSource](nil)
 	scanning := ui.NewSignal[*musicSource](nil)
 	scanFailed := ui.NewSignal(false)
+	scanStatus := ui.NewSignal("")
 	busy := func() bool { return working.Get() || localScan.busy() }
 	ui.Watch(v.sourceRemoval.Get, func(notice, _ string) {
 		if notice == "" {
@@ -76,7 +77,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 		showLocalStatus.Set(false)
 		working.Set(true)
 		scanFailed.Set(false)
-		status.Set("正在扫描音源…")
+		scanStatus.Set("")
 		scanning.Set(source)
 		path := "/sources/scan-local"
 		if source.Type == "WEBDAV" {
@@ -96,11 +97,11 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 				}
 				if err != nil {
 					scanFailed.Set(true)
-					status.Set(err.Error())
+					scanStatus.Set(err.Error())
 					working.Set(false)
 					return
 				}
-				status.Set(result)
+				scanStatus.Set(result)
 				working.Set(false)
 			})
 		}()
@@ -197,7 +198,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 							title, color = "扫描失败", s.Palette.Danger
 						}
 						ui.Text(title).Style(s.FontWeight(s.Semibold), s.TextColor(color))
-						ui.Text(status.Get()).Style(s.Width(s.Fill), s.MaxLines(5), s.TextColor(s.Palette.TextMuted))
+						ui.Text(scanStatus.Get()).Style(s.Width(s.Fill), s.MaxLines(5), s.TextColor(s.Palette.TextMuted))
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 							buttonSize := s.Of(s.Width(0), s.Grow(1), s.Height(44))
 							if scanFailed.Get() {
@@ -312,7 +313,7 @@ func editLocalSource(panel ui.Element, source musicSource, close func(string)) {
 				return busy.Get() || strings.TrimSpace(name.Get()) == "" || strings.TrimSpace(path.Get()) == ""
 			}).OnClick(func() {
 				args := map[string]string{"id": source.ID, "name": strings.TrimSpace(name.Get())}
-				if directory := path.Get(); directory != source.Path {
+				if directory := strings.TrimSpace(path.Get()); directory != source.Path {
 					args["path"] = directory
 				}
 				run(20*time.Second, func(ctx context.Context) (string, error) {

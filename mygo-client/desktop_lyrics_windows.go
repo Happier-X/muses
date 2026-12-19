@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"math"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/sys/windows"
 )
 
 type desktopLyricPanel uint8
@@ -157,9 +159,41 @@ func resizeDesktopLyrics(window *mygo.Window, height int, anchor *desktopLyricAn
 	}
 }
 
+var desktopLyricSystemParameters = windows.NewLazySystemDLL("user32.dll").NewProc("SystemParametersInfoW")
+
+func desktopLyricControlsTimeout() time.Duration {
+	const spiGetMessageDuration = 0x2016
+	var seconds uint32
+	ok, _, _ := desktopLyricSystemParameters.Call(spiGetMessageDuration, 0, uintptr(unsafe.Pointer(&seconds)), 0)
+	if ok != 0 {
+		return max(8*time.Second, time.Duration(seconds)*time.Second)
+	}
+	return 8 * time.Second
+}
+
 func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork func(string) trackArtwork) {
 	ctx := ui.Current()
 	ctx.Root().Style(s.Background(s.Transparent))
+	var cancelHide func()
+	stopHide := func() {
+		if cancelHide != nil {
+			cancelHide()
+			cancelHide = nil
+		}
+	}
+	ui.OnCleanup(stopHide)
+	scheduleHide := func() {
+		stopHide()
+		if panel.Peek() == desktopLyricControls {
+			cancelHide = ctx.After(desktopLyricControlsTimeout(), func() {
+				cancelHide = nil
+				if panel.Peek() == desktopLyricControls && !v.preferences.Peek().DesktopLocked {
+					panel.Set(desktopLyricClosed)
+				}
+			})
+		}
+	}
+	ui.Watch(panel.Get, func(_, _ desktopLyricPanel) { scheduleHide() })
 	background := func() s.Color {
 		if ctx.Preferences().HighContrast || ctx.Preferences().ReduceTransparency {
 			return s.RGB(0, 0, 0)
@@ -207,7 +241,7 @@ func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork f
 		})
 		ui.DynamicOn(func() bool { return panel.Get() != desktopLyricClosed && !v.preferences.Get().DesktopLocked }, func(visible bool) {
 			if visible {
-				v.desktopLyricControls(panel)
+				v.desktopLyricControls(panel, scheduleHide)
 			}
 		})
 	})
@@ -287,7 +321,7 @@ var (
 	desktopLyricStyleIcon = playbackIcon("M3 6h5V4h2v2h11v2H10v2H8V8H3zm0 5h11V9h2v2h5v2h-5v2h-2v-2H3zm0 5h5v-2h2v2h11v2H10v2H8v-2H3z")
 )
 
-func (v *screen) desktopLyricControls(panel *ui.Signal[desktopLyricPanel]) {
+func (v *screen) desktopLyricControls(panel *ui.Signal[desktopLyricPanel], scheduleHide func()) {
 	editing := func() bool { return panel.Get() == desktopLyricStyle }
 	ui.Themed(musesTheme(ui.DarkTheme())).Style(s.Width(s.Fill), s.Radius(12), s.Background(s.Palette.Surface),
 		s.Height(func() float32 { return float32(panel.Get().height()) })).Children(func() {
@@ -311,10 +345,19 @@ func (v *screen) desktopLyricControls(panel *ui.Signal[desktopLyricPanel]) {
 				mediaButton(func() string { return "锁定歌词并允许鼠标穿透" }, func() *ui.SVG { return desktopLyricLockIcon },
 					desktopLyricButtonHeight, 18, v.settingsBusy.Get, func() { v.savePlaybackSetting("desktopLocked", true) })
 				mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon },
-					desktopLyricButtonHeight, 18, v.busy.Get, func() { v.send(control("previous")) })
-				mediaButton(v.playPauseLabel, v.playPauseIcon, desktopLyricButtonHeight, 18, v.busy.Get, func() { v.send(control("toggle")) })
+					desktopLyricButtonHeight, 18, v.busy.Get, func() {
+						v.send(control("previous"))
+						scheduleHide()
+					})
+				mediaButton(v.playPauseLabel, v.playPauseIcon, desktopLyricButtonHeight, 18, v.busy.Get, func() {
+					v.send(control("toggle"))
+					scheduleHide()
+				})
 				mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon },
-					desktopLyricButtonHeight, 18, v.busy.Get, func() { v.send(control("next")) })
+					desktopLyricButtonHeight, 18, v.busy.Get, func() {
+						v.send(control("next"))
+						scheduleHide()
+					})
 				ui.Button("").Label(func() string {
 					if editing() {
 						return "收起歌词样式"
