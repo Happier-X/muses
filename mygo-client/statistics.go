@@ -74,7 +74,7 @@ func (v *screen) statisticsScreen(router *ui.Router) {
 				a.EarliestMonth == b.EarliestMonth && maps.Equal(a.Days, b.Days) && slices.Equal(a.TopSongs, b.TopSongs)
 		})
 		loaded := ui.NewSignal(false)
-		refreshing := ui.NewSignal(false)
+		refreshing := ui.NewSignal(true)
 		status := ui.NewSignal("")
 		updateMonth := func() {
 			current := statisticsMonth(time.Now())
@@ -122,21 +122,29 @@ func (v *screen) statisticsScreen(router *ui.Router) {
 			nextRequest("")
 		}
 
-		detailTopBar(router, "统计", "刷新统计", refreshing.Get, refresh)
-		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Padding(0, 12, 16, 12), s.Gap(12)).
-			PullToRefresh(refreshing, refresh).Children(func() {
-			ui.Dynamic(func() {
-				if status.Get() != "" {
-					chartMessage(status.Get())
-					ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-				} else if !loaded.Get() {
-					chartMessage("正在加载…")
-				}
-			})
-			ui.Dynamic(func() {
-				if loaded.Get() {
-					statisticsContent(snapshot.Get(), latest, month, playingID.Get)
-				}
+		toolTopBar(router, "统计", nil, nil)
+		ui.DynamicOn(func() bool {
+			data := snapshot.Get()
+			return loaded.Get() && (data.TotalPlayCount != 0 || data.TotalListenMS != 0)
+		}, func(hasData bool) {
+			if !hasData {
+				refreshablePlaceholder(refreshing, refresh, func() string {
+					if !loaded.Get() {
+						return ""
+					}
+					return "空空如也~"
+				}, status.Get)
+				return
+			}
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Padding(0, 12, 16, 12), s.Gap(12)).
+				PullToRefresh(refreshing, refresh).Children(func() {
+				ui.Dynamic(func() {
+					if status.Get() != "" {
+						chartMessage(status.Get())
+						ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
+					}
+				})
+				ui.Dynamic(func() { statisticsContent(snapshot.Get(), latest, month, playingID.Get) })
 			})
 		})
 	})
@@ -155,10 +163,6 @@ func statisticsEarliest(value string, latest time.Time) time.Time {
 }
 
 func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time], playingID func() string) {
-	if stats.TotalPlayCount == 0 && stats.TotalListenMS == 0 {
-		chartMessage("空空如也~")
-		return
-	}
 	ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Align(s.Center), s.Padding(0, 4),
 		s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
 		ui.Button("‹").Label("上个月").Style(flatControl(), s.Size(44)).

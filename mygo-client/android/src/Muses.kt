@@ -30,6 +30,7 @@ import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.clientStatistics
+import com.muses.player.core.data.repository.awaitRepositoryRevision
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
@@ -497,6 +498,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/library/history") {
+                    val after = args.optString("after").takeIf { it.isNotEmpty() }
+                    val revision = history.updated.awaitRepositoryRevision(after)
+                    if (revision == null) {
+                        reply.success(JSONObject().put("revision", after))
+                        return@launch
+                    }
                     val (covers, rows) = withContext(Dispatchers.IO) {
                         val entries = history.load().sortedByDescending { it.playedAt }
                         val covers = entries.mapNotNull { entry -> entry.coverUri?.let { entry.songId to it } }.toMap()
@@ -510,7 +517,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         covers to rows
                     }
                     historyCovers = covers
-                    reply.success(JSONObject().put("entries", rows))
+                    reply.success(JSONObject().put("revision", revision).put("entries", rows))
                     return@launch
                 }
                 if (method == "/library/statistics") {
@@ -546,6 +553,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             "/explore/recommendations-refill" -> recommendations.refill()
                             "/explore/recommendations-dismiss" -> recommendations.dismiss(args.getString("songId"))
                             "/explore/recommendations-models" -> recommendations.models(args.optString("baseUrl"), args.optString("apiKey"))
+                            "/explore/recommendations-editor" -> recommendations.configuration(includeKey = true)
                             "/explore/recommendations-settings" -> if (args.has("baseUrl")) {
                                 recommendations.saveConfiguration(args.getString("baseUrl"), args.optString("model"),
                                     args.optString("apiKey"), args.optString("serviceName").takeIf { args.has("serviceName") },

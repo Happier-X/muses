@@ -70,7 +70,12 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 				}
 				working.Set(false)
 				if err != nil {
-					fault.Set(err.Error())
+					detail := err.Error()
+					const invalidConfig = "配置保存失败，请检查地址、账号、密码和目录"
+					if strings.HasSuffix(detail, invalidConfig) {
+						detail = invalidConfig
+					}
+					fault.Set(detail)
 					return
 				}
 				fault.Set("")

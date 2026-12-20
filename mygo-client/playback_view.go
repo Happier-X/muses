@@ -117,13 +117,13 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 						scrapeSongAction(router, track.ID, closeSheet)
 					}
 					if !actions.onlineSearch && actions.dismissRecommendation == nil {
-						ui.Button(func() string {
-							if queued() {
-								return "已在播放队列中"
+						ui.Button("添加到播放队列").Style(songActionStyle()).Disabled(v.busy.Get).OnClick(func() {
+							if v.busy.Peek() {
+								return
 							}
-							return "添加到播放队列"
-						}).Style(songActionStyle()).Disabled(func() bool { return queued() || v.busy.Get() }).OnClick(func() {
-							if v.busy.Peek() || queued() {
+							if queued() {
+								closeSheet()
+								view.Toast("已在播放队列中")
 								return
 							}
 							v.commandError.Set("")
@@ -421,7 +421,6 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 			confirmClear := ui.NewSignal[*[]string](nil)
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 8)).Children(func() {
 				ui.Text("播放队列").Style(s.FontSize(20), s.FontWeight(s.Semibold), s.Grow(1))
-				ui.Button("关闭").Style(flatControl()).OnClick(func() { open.Set(false) })
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 8)).Children(func() {
 				ui.Text(func() string { return fmt.Sprintf("%d / %d", currentIndex.Get()+1, len(ids.Get())) }).

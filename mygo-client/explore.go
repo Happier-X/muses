@@ -537,7 +537,9 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 	addTitle("曲库")
 	switch {
 	case localLoading:
-		addMessage("local-status", "正在搜索曲库…")
+		rows = append(rows, searchResultRow{"local-loading", func() {
+			ui.Spinner().Label("正在搜索曲库").Style(s.Size(18))
+		}})
 	case library.err != "":
 		addMessage("local-status", library.err)
 	default:
@@ -552,7 +554,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		addCollections("专辑", "albumId", library.Albums)
 		addCollections("艺术家", "artistId", library.Artists)
 		if len(library.Results.Songs)+len(library.Albums)+len(library.Artists) == 0 {
-			addMessage("local-status", "曲库中没有匹配结果")
+			addMessage("local-status", "空空如也~")
 		}
 	}
 	addTitle("在线")

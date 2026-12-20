@@ -5,6 +5,7 @@ import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlayStatsDay
 import com.muses.player.core.data.repository.PlayStatsRepository
 import com.muses.player.core.data.repository.clientStatistics
+import com.muses.player.core.data.repository.awaitRepositoryRevision
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.RoomSongRepository
@@ -180,9 +181,12 @@ class MusicEngine(
         return if (file.isFile) file.readBytes() else null
     }
 
-    suspend fun historyEntries(): JsonObject {
+    suspend fun historyEntries(after: String?): JsonObject {
+        val revision = history.updated.awaitRepositoryRevision(after)
+            ?: return buildJsonObject { put("revision", after) }
         val entries = history.load().sortedByDescending { it.playedAt }
         return buildJsonObject {
+            put("revision", revision)
             putJsonArray("entries") {
                 for (entry in entries) add(buildJsonObject {
                     putJsonObject("song") {

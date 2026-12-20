@@ -96,7 +96,7 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 					Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true,
 					DisableResize: true, DisableMaximize: true, DisableMinimize: true, DisableShadow: true,
 					IgnoreMouseEvents: target.locked, StateKey: "desktop-lyrics",
-					Content: ui.View(func() { v.desktopLyricView(panel, artwork) }),
+					Content: ui.View(func() { v.desktopLyricView(panel, artwork, func() *mygo.Window { return window }) }),
 				})
 				window = created
 				anchor = desktopLyricAnchor{}
@@ -171,7 +171,7 @@ func desktopLyricControlsTimeout() time.Duration {
 	return 8 * time.Second
 }
 
-func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork func(string) trackArtwork) {
+func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork func(string) trackArtwork, window func() *mygo.Window) {
 	ctx := ui.Current()
 	ctx.Root().Style(s.Background(s.Transparent))
 	var cancelHide func()
@@ -200,6 +200,13 @@ func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork f
 		}
 		return s.RGBA(0, 0, 0, .01)
 	}
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	cursorPosition := user32.NewProc("GetCursorPos")
+	windowRect := user32.NewProc("GetWindowRect")
+	setWindowPos := user32.NewProc("SetWindowPos")
+	var start struct{ X, Y int32 }
+	var origin struct{ Left, Top, Right, Bottom int32 }
+	pressed, dragged := false, false
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(desktopLyricWindowGap), s.Padding(4, 8)).Children(func() {
 		ui.Button("").Label(func() string {
 			if panel.Get() != desktopLyricClosed {
@@ -209,16 +216,59 @@ func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork f
 		}).Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Radius(12), s.BorderWidth(0), s.Padding(0),
 			s.Background(background), s.Hover(s.Background(background)), s.Pressed(s.Background(background)),
 			s.Align(s.Center), s.Justify(s.Center)).
-			OnClick(func() {
-				if v.preferences.Get().DesktopLocked {
+			OnPointer(func(event ui.PointerEvent) {
+				w := window()
+				if event.Button != 0 || w == nil {
 					return
 				}
-				if panel.Get() == desktopLyricClosed {
-					panel.Set(desktopLyricControls)
-				} else {
-					panel.Set(desktopLyricClosed)
+				switch event.Kind {
+				case ui.PointerPress:
+					ok, _, _ := cursorPosition.Call(uintptr(unsafe.Pointer(&start)))
+					pressed, dragged = !v.preferences.Peek().DesktopLocked && ok != 0, false
+					rectOK, _, _ := windowRect.Call(w.NativeHandle(), uintptr(unsafe.Pointer(&origin)))
+					pressed = pressed && rectOK != 0
+					if pressed {
+						stopHide()
+					}
+				case ui.PointerMove:
+					if !pressed || v.preferences.Peek().DesktopLocked {
+						return
+					}
+					var cursor struct{ X, Y int32 }
+					ok, _, _ := cursorPosition.Call(uintptr(unsafe.Pointer(&cursor)))
+					if ok == 0 {
+						return
+					}
+					dx, dy := int(cursor.X-start.X), int(cursor.Y-start.Y)
+					dragged = dragged || math.Hypot(float64(dx), float64(dy)) >= 6
+					if dragged {
+						const keepSizeOrderAndFocus = 0x0001 | 0x0004 | 0x0010
+						setWindowPos.Call(w.NativeHandle(), 0, uintptr(int(origin.Left)+dx), uintptr(int(origin.Top)+dy), 0, 0, keepSizeOrderAndFocus)
+					}
+				case ui.PointerRelease, ui.PointerCancel:
+					if pressed {
+						pressed = false
+						scheduleHide()
+						ctx.Post(func() {
+							if !pressed {
+								dragged = false
+							}
+						})
+					}
 				}
-			}).Children(func() {
+			}).OnClick(func() {
+			if dragged {
+				return
+			}
+			if v.preferences.Get().DesktopLocked {
+				return
+			}
+			if panel.Get() == desktopLyricClosed {
+				panel.Set(desktopLyricControls)
+			} else {
+				panel.Set(desktopLyricClosed)
+			}
+		}).Children(func() {
 			ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
 				show := func(lines []lyricLine) {
 					v.desktopLyricLines(id, lines, artwork, ctx.Preferences)
@@ -327,7 +377,7 @@ func (v *screen) desktopLyricControls(panel *ui.Signal[desktopLyricPanel], sched
 		s.Height(func() float32 { return float32(panel.Get().height()) })).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(desktopLyricPanelPadding), s.Gap(desktopLyricPanelGap)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(desktopLyricTitleHeight), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Box().DragWindow().Style(s.Grow(1), s.Width(0), s.Height(s.Fill), s.Justify(s.Center), s.Padding(0, 8)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.Width(0), s.Height(s.Fill), s.Justify(s.Center), s.Padding(0, 8)).Children(func() {
 					ui.DynamicOn(func() string {
 						if title := v.currentTrack().Title; title != "" {
 							return title
@@ -412,9 +462,16 @@ func (v *screen) desktopLyricStyleControls() {
 				})
 			})
 		}
-		ui.Button("自动").Label("跟随封面自动配色").Checked(auto).Disabled(v.settingsBusy.Get).
-			Style(flatControl(), s.Height(36), s.Checked(s.TextColor(s.Palette.Accent))).
-			OnClick(func() { v.savePlaybackSetting("desktopColor", 0) })
+		ui.Button("").Label("跟随封面自动配色").Tooltip("自动配色").Checked(auto).Disabled(v.settingsBusy.Get).
+			Style(flatControl(), s.Size(36), s.Padding(0)).
+			OnClick(func() { v.savePlaybackSetting("desktopColor", 0) }).Children(func() {
+			ui.Icon(refreshIcon).Style(s.FontSize(18), s.TextColor(func() s.Color {
+				if auto() {
+					return s.Palette.Accent
+				}
+				return s.Palette.Text
+			}))
+		})
 	})
 	size := func() int { return desktopLyricSize(v.preferences.Get()) }
 	ui.Row().Style(s.Width(s.Fill), s.Height(desktopLyricFontHeight), s.Align(s.Center), s.Padding(0, 8), s.Gap(8)).Children(func() {

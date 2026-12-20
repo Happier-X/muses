@@ -279,6 +279,9 @@ class RpcServer(
             if (ex.requestMethod != "POST") return@route error("请从猜你喜欢提交反馈")
             recommendations.dismiss(body.stringOrNull("songId") ?: return@route error("缺少曲目"))
         }
+        route("/explore/recommendations-editor") { _, _ ->
+            if (token.isEmpty()) recommendations.configuration() else recommendations.configuration(includeKey = true)
+        }
         route("/explore/recommendations-settings") { ex, body ->
             if (ex.requestMethod != "POST") recommendations.configuration()
             else recommendations.saveConfiguration(
@@ -314,7 +317,7 @@ class RpcServer(
         route("/explore/search-lyrics") { _, body ->
             engine.searchLibraryLyrics(body.stringOrNull("keyword").orEmpty())
         }
-        route("/library/history") { _, _ -> engine.historyEntries() }
+        route("/library/history") { _, body -> engine.historyEntries(body.stringOrNull("after")) }
         route("/library/statistics") { _, body -> engine.statistics(body.stringOrNull("after")) }
         route("/settings/webdav-sync") { ex, body ->
             if (ex.requestMethod == "POST") sync().request(body) else sync().request()

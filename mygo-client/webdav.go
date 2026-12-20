@@ -84,7 +84,6 @@ func webDavForm(initial webDavSettings, close func(string)) {
 	draft := ui.NewSignalFunc([]string(nil), slices.Equal)
 	browserOpen := ui.NewSignal(false)
 	browserStatus := ui.NewSignal("")
-	requestedPath := ui.NewSignal("/")
 	listing := ui.NewSignal[*webDavListing](nil)
 	working := ui.NewSignal(false)
 	status := ui.NewSignal("")
@@ -162,7 +161,6 @@ func webDavForm(initial webDavSettings, close func(string)) {
 		if working.Get() {
 			return
 		}
-		requestedPath.Set(directory)
 		args := connection()
 		args["path"] = directory
 		run(browserStatus, readingDirectory, browseEndpoint, args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
@@ -291,7 +289,6 @@ func webDavForm(initial webDavSettings, close func(string)) {
 				if text := browserStatus.Get(); text != "" && !working.Get() {
 					ui.Text(text).Style(s.MaxLines(2), s.TextColor(s.Palette.Danger))
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-						ui.Button("重试").Style(flatControl()).OnClick(func() { browse(requestedPath.Peek()) })
 						ui.Button("关闭").Label("关闭目录读取错误").Style(flatControl()).OnClick(func() { browserStatus.Set("") })
 					})
 				}
@@ -349,7 +346,11 @@ func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *u
 	if result.Path == "/" {
 		checkbox("/", "选择根目录", "选择根目录")
 	}
-	refresh := func() { browse(result.Path) }
+	refreshing := ui.NewSignal(false)
+	refresh := func() {
+		refreshing.Set(false)
+		browse(result.Path)
+	}
 	ui.DynamicOn(working.Get, func(loading bool) {
 		if loading {
 			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
@@ -359,7 +360,7 @@ func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *u
 			return
 		}
 		if len(result.Directories) == 0 {
-			refreshablePlaceholder(working, refresh, func() string {
+			refreshablePlaceholder(refreshing, refresh, func() string {
 				if adding {
 					return "当前目录没有可添加的子文件夹。"
 				}
@@ -380,7 +381,7 @@ func webDavBrowser(result *webDavListing, paths *ui.Signal[[]string], working *u
 						})
 					})
 				})
-			}).RowHeight(52).Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).PullToRefresh(working, refresh)
+			}).RowHeight(52).Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).PullToRefresh(refreshing, refresh)
 		}
 	})
 }

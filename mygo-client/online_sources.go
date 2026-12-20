@@ -81,6 +81,8 @@ func onlineSourcesScreen(router *ui.Router) {
 		if number < 0 {
 			return
 		}
+		refreshing := ui.NewSignal(false)
+		refresh := func() { revision.Set(revision.Peek() + 1) }
 		loadLxSources(func(data lxListing) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text("内置音源").Style(s.Grow(1), s.FontSize(16))
@@ -89,7 +91,7 @@ func onlineSourcesScreen(router *ui.Router) {
 				})
 			})
 			if len(data.Scripts) == 0 {
-				chartMessage("暂无自定义在线音源")
+				refreshablePlaceholder(refreshing, refresh, func() string { return "暂无自定义在线音源" }, func() string { return "" })
 				return
 			}
 			ui.List(data.Scripts, func(script lxScript) string { return script.ID }, func(script lxScript, _ ui.ListRow) {
@@ -106,7 +108,7 @@ func onlineSourcesScreen(router *ui.Router) {
 					})
 					ui.Button("管理").Style(flatControl()).Disabled(working.Get).OnClick(func() { managing.Set(&script) })
 				})
-			}).RowHeight(70).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 16))
+			}).RowHeight(70).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 16)).PullToRefresh(refreshing, refresh)
 		})
 	})
 	toolActionSheet(managing, "管理在线音源", func(script *lxScript, closeSheet func()) {

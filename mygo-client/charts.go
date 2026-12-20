@@ -42,7 +42,7 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 		})
 		toolTopBar(router, "排行榜", nil, nil)
 		items := func() []chart { return catalog.Get().items }
-		ui.DynamicOn(func() bool { return len(items()) > 0 }, func(hasCharts bool) {
+		ui.DynamicOn(func() bool { return len(items()) > 0 && catalog.Get().message == "" }, func(hasCharts bool) {
 			if !hasCharts {
 				refreshablePlaceholder(refreshing, refresh, func() string {
 					if catalog.Get().revision < 0 {
@@ -54,7 +54,6 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
 				})
 				return
 			}
-			ui.Dynamic(func() { chartMessage(catalog.Get().message) })
 			open := func(item chart) { openChart(router, selected, item) }
 			const gap, padding, columns = 12, 16, 3
 			cardWidth := ui.NewSignal[float32](100)

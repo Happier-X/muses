@@ -86,6 +86,13 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(string)) {
 				ui.Refresh(result)
 			}
 		}
+		refreshing := ui.NewSignal(false)
+		bindRefresh := func(el ui.Element) {
+			el.PullToRefresh(refreshing, func() {
+				refreshing.Set(false)
+				refresh()
+			})
+		}
 		var stopPoll func()
 		var poll func()
 		poll = func() {
@@ -123,14 +130,14 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(string)) {
 			}()
 		}
 		act := func(action, id string) { send(map[string]any{"action": action, "id": id}) }
-		detailTopBar(router, "刮削", "刷新刮削队列", busy.Get, refresh)
+		toolTopBar(router, "刮削", nil, nil)
 		ui.Dynamic(func() { chartMessage(status.Get()) })
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Padding(0, 16, 16, 16), s.Gap(10)).Children(func() {
 			ui.Errored(func(err error, retry func()) {
 				chartMessage(err.Error())
 				ui.Button("重试").Style(flatControl()).OnClick(retry)
 			}, func() {
-				ui.Loading(func() { chartMessage("正在加载…") }, func() {
+				ui.Loading(func() { libraryRefreshPlaceholder(func() string { return "" }, bindRefresh) }, func() {
 					type writeState struct {
 						stage   string
 						undoing bool
@@ -171,7 +178,7 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(string)) {
 						case "queue":
 							ui.Button("标签历史").Style(flatControl()).Disabled(busy.Get).
 								OnClick(func() { router.Push("/scrape-history") })
-							scrapeQueueContent(data.Tracks, busy.Get, act, func() { picker.Set(&struct{}{}) }, func() { clear.Set(&struct{}{}) }, openReview)
+							scrapeQueueContent(data.Tracks, busy.Get, act, func() { picker.Set(&struct{}{}) }, func() { clear.Set(&struct{}{}) }, openReview, bindRefresh)
 						case "matching":
 							ui.Text(fmt.Sprintf("正在匹配 %d / %d", min(data.Current+1, data.Total), data.Total))
 							ui.Text(data.CurrentItem).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
@@ -275,16 +282,16 @@ func (v *screen) scrapeSongPicker(panel ui.Element, queued []song, add func(stri
 	})
 }
 
-func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string), add, clear func(), openReview func(string)) {
+func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string), add, clear func(), openReview func(string), bindRefresh func(ui.Element)) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Text(fmt.Sprintf("待匹配 · %d 首", len(tracks))).Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
 		ui.Button("添加曲目").Style(flatControl()).Disabled(busy).OnClick(add)
 	})
 	if len(tracks) == 0 {
-		chartMessage("还没有待匹配的曲目")
+		libraryRefreshPlaceholder(func() string { return "还没有待匹配的曲目" }, bindRefresh)
 		return
 	}
-	ui.List(tracks, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
+	list := ui.List(tracks, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(60), s.Align(s.Center), s.Gap(10)).Children(func() {
 			coverID := ""
 			if track.HasCover {
@@ -301,6 +308,7 @@ func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string
 				OnClick(func() { act("remove", track.ID) })
 		})
 	}).RowHeight(60).Style(s.Width(s.Fill), s.Height(0), s.Grow(1))
+	bindRefresh(list.Element)
 	ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 		ui.Button("清空队列").Style(flatControl()).Disabled(busy).OnClick(clear)
 		ui.Button("开始匹配").Disabled(busy).OnClick(func() { act("start", "") })

@@ -57,48 +57,74 @@ func (v *screen) historyScreen(router *ui.Router) {
 		if !visible {
 			return
 		}
-		refresh := ui.NewSignal(0)
-		refreshing := ui.NewSignal(false)
-		loaded := ui.NewSignal(false)
-		status := ui.NewSignal("")
-		rows := ui.NewSignalFunc([]historyRow(nil), nil)
-		requestRefresh := func() {
-			refreshing.Set(true)
-			refresh.Set(refresh.Get() + 1)
-		}
 		type historyRequest struct {
-			revision int64
-			refresh  int
+			after    string
+			sequence int
 		}
 		type historyResult struct {
-			rows []historyRow
-			err  string
+			request  historyRequest
+			revision string
+			rows     []historyRow
+			err      string
 		}
-		result := ui.NewAsync(func() historyRequest {
-			return historyRequest{revision: v.player.Get().HistoryRevision, refresh: refresh.Get()}
-		}, func(ctx context.Context, _ historyRequest) (historyResult, error) {
-			request, stop := context.WithTimeout(ctx, 12*time.Second)
-			defer stop()
-			var data struct{ Entries []historyEntry }
-			if err := call(request, "/library/history", nil, &data); err != nil {
-				return historyResult{err: err.Error()}, nil
+		request := ui.NewSignal(historyRequest{})
+		refreshing := ui.NewSignal(true)
+		status := ui.NewSignal("")
+		rows := ui.NewSignalFunc([]historyRow(nil), nil)
+		next := func(after string) {
+			request.Set(historyRequest{after: after, sequence: request.Peek().sequence + 1})
+		}
+		requestRefresh := func() {
+			refreshing.Set(true)
+			status.Set("")
+			next("")
+		}
+		result := ui.NewAsync(request.Get, func(ctx context.Context, key historyRequest) (historyResult, error) {
+			timeout := 12 * time.Second
+			var body any
+			if key.after != "" {
+				timeout = 30 * time.Second
+				body = map[string]string{"after": key.after}
 			}
-			return historyResult{rows: historyRows(data.Entries, time.Now())}, nil
+			ctx, stop := context.WithTimeout(ctx, timeout)
+			defer stop()
+			var data struct {
+				Revision string
+				Entries  []historyEntry
+			}
+			err := call(ctx, "/library/history", body, &data)
+			return historyResult{key, data.Revision, historyRows(data.Entries, time.Now()), message(err)}, nil
 		})
+		view := ui.Current()
 		ui.WatchFunc(result.Get, func(value, _ historyResult) {
-			loaded.Set(true)
+			if value.request != request.Peek() {
+				return
+			}
 			refreshing.Set(false)
 			status.Set(value.err)
-			if value.err == "" {
+			if value.err != "" {
+				if value.request.after != "" {
+					ui.OnCleanup(view.After(3*time.Second, func() {
+						if request.Peek() == value.request {
+							next(value.request.after)
+						}
+					}))
+				}
+				return
+			}
+			if value.request.after == "" || value.revision != value.request.after {
 				rows.Set(value.rows)
+			}
+			if value.revision != "" {
+				next(value.revision)
 			}
 		}, nil)
 		toolTopBar(router, "历史记录", nil, nil)
 		ui.DynamicOn(func() bool { return len(rows.Get()) > 0 }, func(hasHistory bool) {
 			if !hasHistory {
 				refreshablePlaceholder(refreshing, requestRefresh, func() string {
-					if !loaded.Get() {
-						return "正在加载…"
+					if refreshing.Get() {
+						return ""
 					}
 					return "空空如也~"
 				}, status.Get)

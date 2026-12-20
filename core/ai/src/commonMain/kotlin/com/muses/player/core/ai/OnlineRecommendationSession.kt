@@ -72,16 +72,17 @@ class OnlineRecommendationSession(
         }
     }
 
-    suspend fun configuration(): JsonObject = configLock.withLock {
+    suspend fun configuration(includeKey: Boolean = false): JsonObject = configLock.withLock {
         val serviceName = settings.aiServiceName.first()
         val baseUrl = settings.aiBaseUrl.first()
         val model = settings.aiModel.first()
-        val hasKey = !credentials.getPassword(AI_API_KEY_SOURCE_ID).isNullOrBlank()
+        val key = credentials.getPassword(AI_API_KEY_SOURCE_ID).orEmpty()
         buildJsonObject {
             put("serviceName", serviceName)
             put("baseUrl", baseUrl)
             put("model", model)
-            put("hasKey", hasKey)
+            put("hasKey", key.isNotBlank())
+            if (includeKey) put("apiKey", key)
         }
     }
 

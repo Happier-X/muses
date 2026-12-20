@@ -67,6 +67,7 @@ type recommendedSongs struct {
 
 type recommendationConfig struct {
 	BaseURL, Model, ServiceName, TestStatus string
+	APIKey                                  string
 	HasKey                                  bool
 }
 
@@ -280,13 +281,13 @@ func recommendationSettings(router *ui.Router) {
 		if !visible {
 			return
 		}
-		loadExplorePart("/explore/recommendations-settings", loadRecommendationConfig, func(initial recommendationConfig) {
+		loadExplorePart("/explore/recommendations-editor", loadRecommendationConfig, func(initial recommendationConfig) {
 			ctx, stop := context.WithCancel(context.Background())
 			ui.OnCleanup(stop)
 			name := ui.NewSignal(initial.ServiceName)
 			address := ui.NewSignal(initial.BaseURL)
 			model := ui.NewSignal(initial.Model)
-			key := ui.NewSignal("")
+			key := ui.NewSignal(initial.APIKey)
 			hasKey := ui.NewSignal(initial.HasKey)
 			saving := ui.NewSignal(false)
 			fetching := ui.NewSignal(false)
@@ -377,7 +378,6 @@ func recommendationSettings(router *ui.Router) {
 						address.Set(result.BaseURL)
 						model.Set(result.Model)
 						hasKey.Set(result.HasKey)
-						key.Set("")
 						if test {
 							failure.Set(result.TestStatus)
 						} else {
