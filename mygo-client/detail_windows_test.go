@@ -66,6 +66,17 @@ func TestDetailRoundTrip(t *testing.T) {
 	})}
 	songA := song{ID: id, Title: "春雨", Artist: "歌手", Album: "专辑"}
 	v := screen{player: ui.NewSignalFunc(state{SongID: id, Song: &songA, PositionMs: 1000, DurationMs: 80000}, nil), songs: ui.NewSignal(&library{Songs: []song{songA, {ID: "b", Title: "冬雪"}}}), busy: ui.NewSignal(false), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal("")}
+	v.preferences = ui.NewSignalFunc(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true}, nil)
+	v.settingsBusy = ui.NewSignal(false)
+	v.settingsError = ui.NewSignal("")
+	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
+	v.songMenu = ui.NewSignal[*songActions](nil)
+	v.favoritesRevision = ui.NewSignal(0)
+	v.trackCommandPending = ui.NewSignal(false)
+	v.nativeOpening = ui.NewSignal(false)
+	v.sourceRemoval = ui.NewSignal("")
+	v.queueAdded = make(map[string]song)
+	v.viewContext = context.Background()
 	tt := ui.NewTester(v.content, 320, 540)
 	defer tt.Close()
 	click := func(name string) {
@@ -77,18 +88,35 @@ func TestDetailRoundTrip(t *testing.T) {
 			tt.Frame()
 		}
 	}
-	click("搜索歌曲、歌手或专辑")
-	tt.Type("春")
-	waitText(t, tt, "1 首")
 	click("播放详情")
 	waitText(t, tt, "无封面")
-	click("歌词")
+	tt.Drag(ui.Point{X: 280, Y: 300}, ui.Point{X: 40, Y: 300})
+	for range 20 {
+		tt.Frame()
+	}
 	waitText(t, tt, "第一句")
-	for _, s := range []string{"返回曲库", "春雨", "歌手", "专辑", "上一首", "继续", "下一首"} {
+	for _, s := range []string{"春雨", "歌手"} {
 		if _, ok := tt.Find(s); !ok {
 			t.Errorf("窄屏缺失 %q %q", s, tt.Texts())
 		}
 	}
-	click("返回曲库")
-	waitText(t, tt, "1 首")
+	for _, s := range []string{"返回曲库", "封面", "歌词", "专辑"} {
+		if _, ok := tt.Find(s); ok {
+			t.Errorf("窄屏不应出现 %q %q", s, tt.Texts())
+		}
+	}
+	tt.Drag(ui.Point{X: 40, Y: 300}, ui.Point{X: 280, Y: 300})
+	for range 20 {
+		tt.Frame()
+	}
+	for _, s := range []string{"上一首", "继续", "下一首"} {
+		if _, ok := tt.Find(s); !ok {
+			t.Errorf("封面面板缺失 %q %q", s, tt.Texts())
+		}
+	}
+	tt.Key(ui.Modifiers(0), ui.KeyBack)
+	for range 20 {
+		tt.Frame()
+	}
+	waitText(t, tt, "首页")
 }

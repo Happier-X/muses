@@ -44,7 +44,7 @@ class MyGoWebDavSync(private val manager: WebDavSyncManager) {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        error("无法保存同步配置，请检查地址、账号、密码和目录")
+                        error("配置保存失败，请检查地址、账号、密码和目录")
                     }
                     val job = scope.launch(start = CoroutineStart.LAZY) {
                         if (action == "sync") manager.synchronize() else manager.testConnection()

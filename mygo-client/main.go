@@ -270,12 +270,12 @@ func (v *screen) libraryShell() {
 		startupUpdateDialog(v.startupUpdate)
 		router := ui.NewRouter("/explore")
 		router.Animation = &playerMotion
-		router.Transition = ui.PageMatch
+		router.Transition = ui.PageAuto
 		artwork := v.playingArtwork()
 		v.desktopLyrics(artwork)
 		selected := ui.NewSignal(collectionSelection{})
 		selectedSet := ui.NewSignal(exploreCollection{})
-		selectedReview := ui.NewSignal("")
+		selectedReview := ui.NewSignal[*scrapeReviewSelection](nil)
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
 		compact := ui.NewSignal(false)
@@ -355,22 +355,14 @@ func (v *screen) libraryShell() {
 					return
 				}
 				if route.Match("/scrape") {
-					v.scrapeScreen(router, func(id string) {
-						selectedReview.Set(id)
+					v.scrapeScreen(router, func(selection scrapeReviewSelection) {
+						selectedReview.Set(&selection)
 						router.Push("/scrape-review")
 					})
 					return
 				}
 				if route.Match("/scrape-review") {
 					v.singleScrapeReview(router, selectedReview)
-					return
-				}
-				if route.Match("/scrape-history") {
-					v.scrapeHistoryScreen(router)
-					return
-				}
-				if route.Match("/download-settings") {
-					downloadSettingsScreen(router)
 					return
 				}
 				if route.Match("/mine") {
@@ -413,65 +405,32 @@ func (v *screen) libraryShell() {
 					v.favoritesScreen(router)
 					return
 				}
-				libraryHeader(router, "/", func() { searchOpen.Set(true) })
-				ui.DynamicOn(searchOpen.Get, func(searching bool) {
-					if searching {
-						librarySearchToolbar(query, func() string {
-							if data := v.songs.Get(); data != nil && len(data.Songs) > 0 {
-								return fmt.Sprintf("在 %d 首歌曲中搜索", len(data.Songs))
-							}
-							return "搜索歌曲、歌手或专辑"
-						}, func() {
-							query.Set("")
-							searchOpen.Set(false)
-						}, localMusic)
+				libraryHeader(router, "/", nil)
+				ui.Dynamic(func() {
+					data := v.songs.Get()
+					if data == nil || len(data.Songs) == 0 {
 						return
 					}
 					ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
-						count := func() string {
-							if v.songs.Get() == nil {
-								if v.busy.Get() {
-									return "正在加载…"
-								}
-								return "未加载"
-							}
-							return fmt.Sprintf("%d 首", len(results.Get()))
-						}
+						count := func() string { return fmt.Sprint(len(data.Songs)) }
 						v.shuffleSongsButton(results.Get, count, collectionSelection{})
-						ui.Box().Style(s.Grow(1), s.Width(0))
-						ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(localMusic.busy).OnClick(localMusic.refresh)
-						ui.Button("音源").Style(flatControl()).OnClick(func() { router.Push("/sources") })
-						ui.Button("历史记录").Style(flatControl()).OnClick(func() { router.Push("/history") })
 					})
 				})
-				localMusic.controls()
 				ui.Dynamic(func() {
 					if err := v.libraryError.Get(); err != "" {
 						ui.Text(err).Style(s.MaxLines(2))
 					}
 				})
-				type libraryListMode struct{ searching, empty bool }
-				ui.DynamicOn(func() libraryListMode {
-					return libraryListMode{searchOpen.Get(), v.songs.Get() != nil && len(results.Get()) == 0}
-				}, func(mode libraryListMode) {
-					if mode.empty {
-						libraryRefreshPlaceholder(func() string {
-							if strings.TrimSpace(query.Get()) != "" {
-								return "没有找到匹配的歌曲"
-							}
-							return "曲库暂无歌曲"
-						}, localMusic.bindRefresh)
+				ui.DynamicOn(func() bool { return v.songs.Get() != nil && len(results.Get()) == 0 }, func(empty bool) {
+					if empty {
+						libraryRefreshPlaceholder(func() string { return "空空如也~" }, localMusic.bindRefresh)
 					} else {
-						listScroll := libraryScroll
-						if mode.searching {
-							listScroll = searchScroll
-						}
 						v.librarySongsList(results.Get, func(id string) any {
 							if ids := filteredIDs.Get(); len(ids) > 0 {
 								return filteredLibraryPlay{SongID: id, SongIDs: ids}
 							}
 							return map[string]string{"songId": id}
-						}, listScroll, localMusic.bindRefresh)
+						}, libraryScroll, localMusic.bindRefresh)
 					}
 				})
 			})
@@ -540,7 +499,12 @@ func (v *screen) songRowWithDetails(track song, subtitle string, action command,
 		}
 		return track.label()
 	}
-	ui.Button("").Label(label).Disabled(v.busy.Get).OnClick(func() { v.send(action) }).
+	ui.Button("").Label(label).Disabled(v.busy.Get).OnClick(func() {
+		if action.before != nil && !action.before() {
+			return
+		}
+		v.send(action)
+	}).
 		Style(flatControl(), s.Width(s.Fill), s.Height(64), s.Padding(10, 12), s.Radius(8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			coverID := ""

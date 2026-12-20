@@ -31,6 +31,7 @@ class LxSourceManager(
     private val runtime: LxScriptRepository,
     private val sources: SourceRepository,
     private val settings: SettingsRepository,
+    private val builtinUpdater: BuiltinLxSourceUpdater,
 ) {
     private data class PendingImport(
         val token: String,
@@ -48,18 +49,42 @@ class LxSourceManager(
         val stored = scripts.list()
         val names = sources.observeSources().first().associate { it.id to it.name }
         val builtinsEnabled = settings.builtinLxSourcesEnabled.first()
+        val loaded = runtime.loadAll().associateBy { it.scriptId }
         return buildJsonObject {
             put("builtinsEnabled", builtinsEnabled)
             putJsonArray("scripts") {
-                for (script in stored.filterNot { it.isBuiltin }) add(buildJsonObject {
-                    put("id", script.id)
-                    put("name", names[script.id] ?: script.name)
-                    put("author", script.meta.author)
-                    put("version", script.meta.version)
-                    put("enabled", script.enabled)
-                    put("canUpdate", !script.sourceUrl.isNullOrBlank())
-                })
+                for (script in stored.filterNot { it.isBuiltin }) {
+                    val runtimeScript = loaded[script.id]
+                    add(buildJsonObject {
+                        put("id", script.id)
+                        put("name", names[script.id] ?: script.name)
+                        put("author", script.meta.author)
+                        put("version", script.meta.version)
+                        put("description", script.meta.description)
+                        put("enabled", script.enabled)
+                        put("canUpdate", !script.sourceUrl.isNullOrBlank())
+                        putJsonArray("platforms") { runtimeScript?.sources?.keys?.forEach { add(it) } }
+                        if (script.enabled) runtimeScript?.loadError?.let { put("loadError", it) }
+                    })
+                }
             }
+        }
+    }
+
+    suspend fun editDetails(id: String): JsonObject = changes.withLock {
+        val script = customScript(id)
+        val name = sources.getSource(id)?.name ?: script.name
+        buildJsonObject {
+            put("name", name)
+            put("url", script.sourceUrl)
+        }
+    }
+
+    suspend fun builtinSettings(): JsonObject {
+        val enabled = settings.builtinLxSourcesEnabled.first()
+        return buildJsonObject {
+            put("enabled", enabled)
+            put("status", builtinUpdater.status.value)
         }
     }
 
@@ -204,11 +229,8 @@ class LxSourceManager(
         requireNotNull(scripts.get(id)?.takeUnless { it.isBuiltin }) { "找不到自定义在线音源" }
 
     suspend fun setBuiltins(enabled: Boolean): JsonObject = changes.withLock {
-        withContext(NonCancellable) {
-            settings.setBuiltinLxSourcesEnabled(enabled)
-            runtime.refreshFromStore()
-        }
-        buildJsonObject { put("message", if (enabled) "已启用内置音源" else "已关闭内置音源") }
+        withContext(NonCancellable) { builtinUpdater.setEnabled(enabled) }
+        builtinSettings()
     }
 
     companion object {

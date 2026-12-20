@@ -157,7 +157,14 @@ class RpcServer(
         route("/sources/scan-local") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从音源页扫描目录")
             val id = body.stringOrNull("id") ?: return@route error("缺少音源")
-            buildJsonObject { put("message", localFolders.rescanOne(id)) }
+            val (message, result) = localFolders.scanOne(id)
+            buildJsonObject {
+                put("message", message)
+                put("scanned", result.scanned)
+                put("added", result.added)
+                put("missing", result.missing)
+                put("skipped", result.skipped)
+            }
         }
         route("/sources/scan-progress") { _, body ->
             val id = body.stringOrNull("id") ?: return@route error("缺少音源")
@@ -212,6 +219,7 @@ class RpcServer(
             webDav.scan(body.stringOrNull("id").orEmpty())
         }
         route("/sources/lx-list") { _, _ -> online.list() }
+        route("/sources/lx-edit-details") { _, body -> online.editDetails(body.stringOrNull("id").orEmpty()) }
         route("/sources/lx-qualities") { _, _ -> online.qualities() }
         route("/sources/lx-validate") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页校验脚本")
@@ -231,7 +239,16 @@ class RpcServer(
         }
         route("/sources/lx-delete") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页删除脚本")
-            online.delete(body.stringOrNull("id").orEmpty())
+            val id = body.stringOrNull("id").orEmpty()
+            val cleanup = body["cleanup"]?.jsonPrimitive?.booleanOrNull == true
+            val result = online.delete(id)
+            if (!cleanup) return@route result
+            val ids = engine.removeSourceSongs(id)
+            val cleaned = ids.isEmpty() || engine.removeSourceHistory(ids)
+            buildJsonObject {
+                putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
+                put("message", if (cleaned) "删除成功" else "删除成功，部分播放记录未能清理")
+            }
         }
         route("/sources/lx-import") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页导入脚本")
@@ -243,7 +260,8 @@ class RpcServer(
             online.setEnabled(body.stringOrNull("id").orEmpty(), enabled)
         }
         route("/sources/lx-builtins") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从在线音源页修改内置音源")
+            if (ex.requestMethod == "GET") return@route online.builtinSettings()
+            require(ex.requestMethod == "POST") { "请从设置页修改内置音源" }
             val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的开关状态")
             online.setBuiltins(enabled)
         }

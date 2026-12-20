@@ -103,6 +103,8 @@ func songQualityBadge(label string) {
 var chevronRightIcon = playbackIcon("M8.7 5.4 15.3 12l-6.6 6.6 1.4 1.4 8-8-8-8z")
 var backIcon = playbackIcon("M20 11H7.8l4.6-4.6L11 5l-7 7 7 7 1.4-1.4L7.8 13H20z")
 var refreshIcon = playbackIcon("M18.3 8A7 7 0 1 0 19 14h2a9 9 0 1 1-2-7.7V3h2v7h-7V8z")
+var addIcon = playbackIcon("M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z")
+var warningIcon = playbackIcon("M12 2 1 21h22L12 2zm0 4.5L18.5 19h-13L12 6.5zM11 10h2v5h-2zm0 7h2v2h-2z")
 
 func passwordInput(value *ui.Signal[string], label string, placeholder func() string, blocked func() bool, field s.Attr) {
 	visible := ui.NewSignal(false)
@@ -145,7 +147,7 @@ func toolTopBar(router *ui.Router, title string, backBlocked func() bool, action
 	})
 }
 
-func toolActionSheet[T any](selected *ui.Signal[*T], label string, content func(*T, func())) {
+func toolActionSheet[T any](selected *ui.Signal[*T], label string, content func(*T, func()), dismissBlocked ...func() bool) {
 	safe := ui.Current().SafeArea()
 	ui.DynamicOn(selected.Get, func(item *T) {
 		if item == nil {
@@ -159,6 +161,10 @@ func toolActionSheet[T any](selected *ui.Signal[*T], label string, content func(
 		}
 		ui.Watch(open.Get, func(visible, _ bool) {
 			if !visible {
+				if len(dismissBlocked) > 0 && dismissBlocked[0]() {
+					open.Set(true)
+					return
+				}
 				closeSheet()
 			}
 		})

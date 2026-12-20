@@ -158,7 +158,7 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 				chartMessage(result.Get().Status)
 			}
 			if last := result.Get().LastSync; last > 0 {
-				chartMessage("上次同步 " + time.UnixMilli(last).Local().Format("2006-01-02 15:04"))
+				chartMessage("上次同步：" + time.UnixMilli(last).Local().Format("2006-01-02 15:04"))
 			}
 		})
 		settingsGroup("同步内容", func() {

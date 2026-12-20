@@ -198,7 +198,13 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			SongIDs []string
 			Message string
 		}
-		if err := call(ctx, "/sources/remove", cmd.body, &result); err != nil {
+		endpoint := "/sources/remove"
+		body := cmd.body
+		if args, ok := cmd.body.(map[string]string); ok && args["type"] == "ONLINE" {
+			endpoint = "/sources/lx-delete"
+			body = map[string]any{"id": args["id"], "cleanup": true}
+		}
+		if err := call(ctx, endpoint, body, &result); err != nil {
 			return err
 		}
 		p.removeSourceSongs(ctx, result.SongIDs, index)

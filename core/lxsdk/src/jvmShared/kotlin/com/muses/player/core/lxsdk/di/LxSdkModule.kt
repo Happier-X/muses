@@ -58,7 +58,7 @@ fun lxSdkModule() = module {
         )
     }
     single { BuiltinLxSourceUpdater(get(), get(), get(), get()) }
-    single { LxSourceManager(get(), get(), get(), get()) }
+    single { LxSourceManager(get(), get(), get(), get(), get()) }
     single { PlaybackPreferences(get()) }
     single<OnlineTrackResolver> { LxOnlineTrackResolver(get(), candidateProvider = getOrNull(), urlProbe = getOrNull()) }
 

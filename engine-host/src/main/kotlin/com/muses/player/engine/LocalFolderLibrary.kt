@@ -58,11 +58,15 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
         }
     }
 
-    suspend fun rescanOne(id: String): String = withContext(Dispatchers.IO) {
+    suspend fun rescanOne(id: String): String = scanOne(id).first
+
+    suspend fun scanOne(id: String): Pair<String, ScanMergeResult> = withContext(Dispatchers.IO) {
         scanLock.withLock {
             activeProgress = id to ScanProgress()
             try {
-                scanSource(localSource(id)) { current, name -> activeProgress = id to ScanProgress(current = current, currentFile = name) }
+                val source = localSource(id)
+                val result = scanResult(source) { current, name -> activeProgress = id to ScanProgress(current = current, currentFile = name) }
+                report(source, result) to result
             } finally {
                 activeProgress = null
             }
@@ -108,9 +112,12 @@ internal class LocalFolderLibrary(private val database: MusesDatabase) {
         }
     }
 
-    private suspend fun scanSource(source: Source, onTrack: ((Int, String) -> Unit)? = null): String {
+    private suspend fun scanSource(source: Source, onTrack: ((Int, String) -> Unit)? = null): String =
+        report(source, scanResult(source, onTrack))
+
+    private suspend fun scanResult(source: Source, onTrack: ((Int, String) -> Unit)? = null): ScanMergeResult {
         val root = resolveFolder(requireNotNull(source.path) { "缺少目录地址" })
-        return report(source, songRepo.replaceSourceSongs(source.id, collect(source, root, onTrack)))
+        return songRepo.replaceSourceSongs(source.id, collect(source, root, onTrack))
     }
 
     private suspend fun localSource(id: String): Source = requireNotNull(sourceRepo.getSource(id)?.takeIf { it.type == SourceType.LOCAL }) {

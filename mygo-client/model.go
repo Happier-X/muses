@@ -97,8 +97,9 @@ func (s song) subtitle() string {
 }
 
 type command struct {
-	path string
-	body any
+	path   string
+	body   any
+	before func() bool
 }
 
 type filteredLibraryPlay struct {
@@ -106,5 +107,7 @@ type filteredLibraryPlay struct {
 	SongIDs []string `json:"songIds"`
 }
 
-func play(id string) command        { return command{"/player/play", map[string]string{"songId": id}} }
-func control(action string) command { return command{"/player/" + action, struct{}{}} }
+func play(id string) command {
+	return command{path: "/player/play", body: map[string]string{"songId": id}}
+}
+func control(action string) command { return command{path: "/player/" + action, body: struct{}{}} }

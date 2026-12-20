@@ -222,7 +222,7 @@ func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool
 		if shuffle {
 			args["shuffle"] = "true"
 		}
-		return command{"/player/play", args}
+		return command{path: "/player/play", body: args}
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		count := fmt.Sprint(len(page.Songs))

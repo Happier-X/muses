@@ -9,36 +9,51 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/netimage"
 )
 
 const singleReviewPath = "/library/scrape-review"
 
 type singleReviewState struct {
-	Stage, Error, Message, NextID                    string
-	Title, Artist, Album                             string
-	ResolvedTitle, ResolvedArtist, ResolvedAlbum     string
-	TitleQuery, ArtistQuery, AlbumQuery              string
-	Revision                                         int64
-	SelectedText, SelectedCover, SelectedLyrics      int
-	HasCurrentCover, CoverApproved                   bool
-	RestoredDraft, DraftBaselineChanged              bool
-	DraftWriteFailed                                 bool
-	Text                                             []struct{ Label, Source string }
-	Covers, Lyrics, Checked, Available               []string
-	AI                                               singleReviewAI
-	Diagnostics                                      singleReviewDiagnostics
-	MetadataSource, MetadataLabel                    string
-	LyricsSource, LyricsLabel, LrcAPI                string
-	CandidateSources                                 string
-	SourcesChanged, RetryingSources, CanRetrySources bool
-	MetadataOptions, LyricsOptions                   []reviewSourceOption
-	SourceFailures                                   []string
+	Stage, Error, EmptyReason, Message, NextID, WrittenID, SongTitle string
+	Title, Artist, Album                                             string
+	ResolvedTitle, ResolvedArtist, ResolvedAlbum                     string
+	TitleQuery, ArtistQuery, AlbumQuery                              string
+	Revision                                                         int64
+	SelectedText, SelectedCover, SelectedLyrics, DefaultText         int
+	HasCurrentCover, WholeTextSelected, RequiresReview               bool
+	RestoredDraft, DraftBaselineChanged, DraftWriteFailed            bool
+	Text                                                             []singleReviewText
+	TextGroups                                                       []struct {
+		Indices  []int
+		Releases []struct{ Indices []int }
+	}
+	FieldSources []struct {
+		Index  int
+		Source string
+	}
+	Covers                                                           []struct{ URL, Source string }
+	Lyrics                                                           []struct{ Source, Kind, Snippet string }
+	Checked, Available, Reasons, Warnings                            []string
+	AI                                                               singleReviewAI
+	Diagnostics                                                      singleReviewDiagnostics
+	MetadataSource, MetadataLabel, LyricsSource, LyricsLabel, LrcAPI string
+	CandidateSources                                                 string
+	SourcesChanged, RetryingSources                                  bool
+	MetadataOptions, LyricsOptions                                   []reviewSourceOption
+	FailedSourceCount                                                int
+	SourceFailures                                                   []string
+}
+
+type singleReviewText struct {
+	Title, Artist, Album, VersionInfo, DurationLabel, Source string
+	Warnings                                                 []string
 }
 
 type reviewSourceOption struct{ Key, Label string }
 
 type singleReviewAI struct {
-	Running, Ready, Suggested       bool
+	Running, Ready                  bool
 	Error, TextReason, LyricsReason string
 	TextIndex, LyricsIndex          *int
 }
@@ -51,39 +66,67 @@ type singleReviewDiagnostics struct {
 }
 
 type singleReviewDialog struct {
-	kind, field, label, value string
+	kind, label, value string
+	index              int
 }
 
-func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[string]) {
-	ui.DynamicOn(func() string {
+type singleReviewUI struct {
+	keywords                    [3]*ui.Signal[string]
+	search, failures, aiDetails *ui.Signal[bool]
+	group                       *ui.Signal[int]
+	dialog                      *ui.Signal[*singleReviewDialog]
+}
+
+func (page singleReviewUI) query() map[string]any {
+	return map[string]any{"title": page.keywords[0].Peek(), "artist": page.keywords[1].Peek(), "album": page.keywords[2].Peek()}
+}
+
+func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[*scrapeReviewSelection]) {
+	ui.DynamicOn(func() *scrapeReviewSelection {
 		if router.Path() == "/scrape-review" {
 			return selected.Get()
 		}
-		return ""
-	}, func(id string) {
-		if id == "" {
+		return nil
+	}, func(selection *scrapeReviewSelection) {
+		if selection == nil {
 			return
 		}
+		id := selection.ID
 		ctx, cancel := context.WithCancel(context.Background())
 		ui.OnCleanup(cancel)
 		view := ui.Current()
 		state := ui.NewSignal[*singleReviewState](nil)
 		busy := ui.NewSignal(false)
-		notified := false
 		status := ui.NewSignal("")
-		dialog := ui.NewSignal[*singleReviewDialog](nil)
-		send := func(action string, extras map[string]any) {
-			if busy.Get() || ctx.Err() != nil {
+		dirtyKeywords := false
+		notified := false
+		closing := false
+		page := singleReviewUI{
+			keywords: [3]*ui.Signal[string]{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
+			search:   ui.NewSignal(false), failures: ui.NewSignal(false), aiDetails: ui.NewSignal(false),
+			group: ui.NewSignal(-1), dialog: ui.NewSignal[*singleReviewDialog](nil),
+		}
+		var send func(string, map[string]any)
+		send = func(action string, extras map[string]any) {
+			if busy.Peek() || ctx.Err() != nil {
 				return
 			}
 			busy.Set(true)
-			status.Set("")
+			if action != "" {
+				status.Set("")
+			}
 			body := map[string]any{"id": id, "action": action}
 			if data := state.Peek(); data != nil {
 				body["revision"] = data.Revision
 			}
 			for key, value := range extras {
 				body[key] = value
+			}
+			if action == "search" || action == "saveKeywords" || action == "diagnose" {
+				for key, value := range page.query() {
+					body[key] = value
+				}
+				dirtyKeywords = false
 			}
 			go func() {
 				request, stop := context.WithTimeout(ctx, 12*time.Second)
@@ -96,17 +139,29 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 					}
 					busy.Set(false)
 					if err != nil {
+						if action == "saveKeywords" {
+							dirtyKeywords = true
+						}
 						status.Set(err.Error())
+						if action != "" && action != "open" && action != "saveKeywords" {
+							send("", nil)
+						}
 						return
 					}
-					state.Set(&data)
-					switch action {
-					case "saveKeywords":
-						if !data.DraftWriteFailed {
-							view.Toast("已保存搜索词")
-						}
-					case "lrcApi":
-						view.Toast("地址已保存，下次查询生效")
+					previous := state.Peek()
+					if !dirtyKeywords && (previous == nil || previous.Stage == "searching") {
+						page.keywords[0].Set(data.TitleQuery)
+						page.keywords[1].Set(data.ArtistQuery)
+						page.keywords[2].Set(data.AlbumQuery)
+					}
+					if previous != nil && previous.SelectedText != data.SelectedText {
+						page.group.Set(-1)
+					}
+					if action != "saveKeywords" || previous == nil || previous.Revision != data.Revision || previous.AI.Running || previous.AI.Ready || previous.AI.Error != "" || previous.DraftWriteFailed != data.DraftWriteFailed {
+						state.Set(&data)
+					}
+					if action == "lrcApi" {
+						view.Toast("LrcApi 地址已保存，重新搜索后生效")
 					}
 					if data.Stage == "success" && !notified {
 						notified = true
@@ -118,228 +173,317 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[strin
 				})
 			}()
 		}
-		view.Post(func() { send("open", nil) })
+		open := func() { send("open", map[string]any{"queue": append([]string{}, selection.Queue...)}) }
+		view.Post(open)
 		var stopPoll func()
 		var poll func()
 		poll = func() {
-			if data := state.Peek(); data != nil &&
-				(data.Stage == "searching" || data.Stage == "writing" || data.AI.Running || data.Diagnostics.Running || data.RetryingSources) {
-				send("", nil)
+			if !busy.Peek() && !closing {
+				if data := state.Peek(); data != nil {
+					dialog := page.dialog.Peek()
+					if data.Diagnostics.Running && (dialog == nil || dialog.kind != "diagnostics") {
+						send("stopDiagnostics", nil)
+					} else if dirtyKeywords && status.Peek() == "" && (data.Stage == "review" || data.Stage == "empty") {
+						send("saveKeywords", nil)
+					} else if data.Stage == "searching" || data.Stage == "writing" || data.AI.Running || data.Diagnostics.Running || data.RetryingSources {
+						send("", nil)
+					}
+				}
 			}
-			stopPoll = view.After(2*time.Second, poll)
+			stopPoll = view.After(time.Second, poll)
 		}
-		stopPoll = view.After(2*time.Second, poll)
+		stopPoll = view.After(time.Second, poll)
 		ui.OnCleanup(func() { stopPoll() })
-		toolTopBar(router, "单曲审核", nil, nil)
-		ui.Dynamic(func() { chartMessage(status.Get()) })
-		ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.Padding(0, 16, 16, 16), s.Gap(12)).Children(func() {
-			ui.Dynamic(func() {
-				data := state.Get()
-				if data == nil {
-					ui.Button("读取候选").Style(flatControl()).Disabled(busy.Get).OnClick(func() { send("open", nil) })
-					return
-				}
-				chartMessage(data.Error)
-				if data.DraftWriteFailed && data.Stage != "success" {
-					chartMessage("审核草稿未能保存到设备，请重试最近一次修改。")
-				}
-				switch data.Stage {
-				case "searching":
-					chartMessage("正在搜索候选…")
-				case "writing":
-					chartMessage("正在写回歌曲标签…")
-				case "success":
-					ui.Text(data.Message).Style(s.FontWeight(s.Semibold))
-					if data.DraftWriteFailed {
-						chartMessage("歌曲已写回，审核草稿暂未清理。")
-						ui.Button("重试清理草稿").Style(flatControl()).Disabled(busy.Get).OnClick(func() { send("clearSavedDraft", nil) })
-					}
-					if data.NextID != "" {
-						ui.Button("审核下一首").OnClick(func() { selected.Set(data.NextID) })
-					}
-					ui.Button("返回刮削").Style(flatControl()).OnClick(router.Back)
-				case "empty", "review":
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Button("修改搜索词").Style(flatControl()).Disabled(busy.Get).
-							OnClick(func() { dialog.Set(&singleReviewDialog{kind: "search"}) })
-						ui.Button("搜索来源").Style(flatControl()).Disabled(busy.Get).
-							OnClick(func() { dialog.Set(&singleReviewDialog{kind: "sources"}) })
-						ui.Button("来源诊断").Style(flatControl()).Disabled(busy.Get).
-							OnClick(func() { dialog.Set(&singleReviewDialog{kind: "diagnostics"}) })
-					})
-					if data.Stage == "review" {
-						switch {
-						case data.DraftBaselineChanged:
-							chartMessage("歌曲或文件已变化，或无法核对原版本。请重新核对字段；本地文件需要重新搜索后再写回。")
-						case data.RestoredDraft:
-							chartMessage("已恢复上次审核草稿，请核对后再写回。")
-						}
-						singleReviewSourceFailures(data, busy.Get, send)
-						singleReviewAIControls(data, busy.Get, send, func() { router.Push("/recommendation-settings") })
-						singleReviewContent(data, busy.Get, send, dialog.Set)
-					}
-				}
-			})
-		})
-		ui.DialogFor(dialog, func(item *singleReviewDialog, panel ui.Element) {
-			data := state.Peek()
-			if data == nil {
+		blocked := func() bool {
+			data := state.Get()
+			return busy.Get() || data != nil && data.Stage == "writing"
+		}
+		navigate := func(next bool) {
+			if blocked() || ctx.Err() != nil {
 				return
 			}
-			submit := func(action string, body map[string]any) {
-				dialog.Set(nil)
-				send(action, body)
-			}
-			panel.Children(func() {
-				switch item.kind {
-				case "sources":
-					panel.Label("搜索来源")
-					singleReviewSources(data, dialog.Set)
-				case "metadataSource", "lyricsSource":
-					title, options, selected := "歌曲信息与封面来源", data.MetadataOptions, data.MetadataSource
-					if item.kind == "lyricsSource" {
-						title, options, selected = "歌词来源", data.LyricsOptions, data.LyricsSource
-					}
-					panel.Label(title)
-					ui.Text(title).Style(s.FontWeight(s.Semibold))
-					ui.List(options, func(option reviewSourceOption) string { return option.Key }, func(option reviewSourceOption, _ ui.ListRow) {
-						label := option.Label
-						if option.Key == selected {
-							label += "（已选）"
-						}
-						ui.Button(label).Style(flatControl(), s.Width(s.Fill), s.Height(40)).
-							Disabled(busy.Get).OnClick(func() { submit(item.kind, map[string]any{"value": option.Key}) })
-					}).RowHeight(40).Style(s.Width(s.Fill), s.Height(min(280, len(options)*40)))
-				case "lrcApi":
-					panel.Label("LrcApi 服务地址")
-					address := ui.NewSignal(data.LrcAPI)
-					ui.Text("LrcApi 服务地址").Style(s.FontWeight(s.Semibold))
-					ui.TextInput(address).Placeholder("留空恢复默认").Label("服务地址").Style(s.Width(s.Fill))
-					ui.Button("保存地址").Disabled(busy.Get).OnClick(func() {
-						submit("lrcApi", map[string]any{"value": address.Get()})
-					})
-				case "diagnostics":
-					panel.Label("来源诊断")
-					ui.Dynamic(func() {
-						if latest := state.Get(); latest != nil {
-							singleReviewDiagnosticsContent(latest, busy.Get, send)
-						}
-					})
-				case "search":
-					title := ui.NewSignal(data.TitleQuery)
-					artist := ui.NewSignal(data.ArtistQuery)
-					album := ui.NewSignal(data.AlbumQuery)
-					ui.Text("修改搜索词").Style(s.FontWeight(s.Semibold))
-					ui.TextInput(title).Placeholder("歌名").Label("歌名").Style(s.Width(s.Fill))
-					ui.TextInput(artist).Placeholder("艺术家").Label("艺术家").Style(s.Width(s.Fill))
-					ui.TextInput(album).Placeholder("专辑").Label("专辑").Style(s.Width(s.Fill))
-					query := func() map[string]any {
-						return map[string]any{"title": title.Get(), "artist": artist.Get(), "album": album.Get()}
-					}
-					if data.Stage == "review" {
-						ui.Button("保存搜索词").Style(flatControl()).Disabled(busy.Get).OnClick(func() { submit("saveKeywords", query()) })
-					}
-					ui.Button("重新搜索").Disabled(func() bool { return busy.Get() || title.Get() == "" }).OnClick(func() {
-						submit("search", query())
-					})
-				case "edit":
-					value := ui.NewSignal(item.value)
-					ui.Text(item.label).Style(s.FontWeight(s.Semibold))
-					ui.TextInput(value).Label(item.label).Style(s.Width(s.Fill))
-					ui.Button("更新审核值").OnClick(func() { submit("edit", map[string]any{"field": item.field, "value": value.Get()}) })
-				case "text", "textField", "cover", "lyrics":
-					singleReviewOptions(data, item, submit)
-				case "apply":
-					ui.Text("将已勾选的字段写入这首歌曲的文件标签和曲库记录。").Style(s.Width(s.Fill))
-					ui.Button("确认写回").Disabled(busy.Get).OnClick(func() { submit("apply", nil) })
-				case "previewLyrics", "previewCover":
-					singleReviewPreview(id, data, item.kind, func(token int64) { submit("approveCover", map[string]any{"token": token}) })
+			closing = true
+			busy.Set(true)
+			status.Set("")
+			body := map[string]any{"id": id, "action": "leave"}
+			if dirtyKeywords {
+				for key, value := range page.query() {
+					body[key] = value
 				}
-				ui.Button("关闭").Style(flatControl()).Disabled(busy.Get).OnClick(func() {
-					if item.kind == "diagnostics" && state.Peek().Diagnostics.Running {
-						send("stopDiagnostics", nil)
+			}
+			batch := map[string]any{"action": "cancelReviewQueue"}
+			if next {
+				batch = map[string]any{"action": "advanceReview", "id": state.Peek().WrittenID}
+			}
+			go func() {
+				request, stop := context.WithTimeout(ctx, 12*time.Second)
+				defer stop()
+				var data scrapeSnapshot
+				err := call(request, scrapePath, batch, &data)
+				if err == nil && !next {
+					var reply struct{}
+					err = call(request, singleReviewPath, body, &reply)
+				}
+				view.Post(func() {
+					if ctx.Err() != nil {
+						return
 					}
-					dialog.Set(nil)
+					closing = false
+					busy.Set(false)
+					if err != nil {
+						status.Set(err.Error())
+						return
+					}
+					if next && data.ReviewFirstID != "" {
+						selected.Set(&scrapeReviewSelection{ID: data.ReviewFirstID, Queue: data.ReviewQueue})
+					} else {
+						router.Back()
+					}
 				})
+			}()
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+			mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, blocked, func() { navigate(false) })
+			ui.Text("刮削审核").Style(s.FontSize(20), s.FontWeight(s.Semibold))
+		})
+		ui.Shortcut(0, ui.KeyBack, func() { navigate(false) })
+		ui.Shortcut(ui.Alt, ui.KeyLeft, func() { navigate(false) })
+		ui.Dynamic(func() { scrapeNotice(status.Get(), func() { status.Set("") }) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 16, 16, 16), s.Gap(8)).Children(func() {
+			var stage = func() string {
+				if data := state.Get(); data != nil {
+					return data.Stage
+				}
+				return ""
+			}
+			ui.DynamicOn(stage, func(stage string) {
+				switch stage {
+				case "":
+					ui.Button("读取候选").Style(flatControl()).Disabled(busy.Get).OnClick(open)
+				case "searching", "writing", "success":
+					scrapeProgress(func() {
+						ui.Dynamic(func() {
+							data := state.Get()
+							if stage != data.Stage {
+								return
+							}
+							if stage == "success" {
+								scrapeSummary(data.Message, "")
+								if data.DraftWriteFailed {
+									chartMessage("歌曲已写回，审核草稿暂未清理。")
+									ui.Button("重试清理草稿").Style(flatControl()).Disabled(busy.Get).OnClick(func() { send("clearSavedDraft", nil) })
+								}
+								if data.NextID != "" {
+									ui.Button("核对下一首").Disabled(blocked).OnClick(func() { navigate(true) })
+								}
+								ui.Button("返回").Style(flatControl()).Disabled(blocked).OnClick(func() { navigate(false) })
+								return
+							}
+							ui.Spinner().Style(s.Size(28))
+							if stage == "writing" {
+								scrapeSummary("正在写回…", "写入文件与数据库，WebDAV 曲目需数秒")
+							} else {
+								scrapeSummary("正在搜索候选…", data.SongTitle)
+							}
+						})
+					})
+				case "empty", "review":
+					singleReviewEditor(id, state, page, stage, blocked, send, func() { dirtyKeywords = true })
+				}
 			})
 		})
+		singleReviewSheets(id, state, page, busy.Get, send)
 	})
 }
 
-func singleReviewSources(data *singleReviewState, open func(*singleReviewDialog)) {
-	ui.Text("搜索来源").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-	for _, item := range []struct{ title, value, kind string }{
-		{"歌曲信息与封面来源", data.MetadataLabel, "metadataSource"},
-		{"歌词来源", data.LyricsLabel, "lyricsSource"},
-		{"LrcApi 服务地址", data.LrcAPI, "lrcApi"},
-	} {
-		ui.Text(item.title).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-		ui.Button(item.value).Label(item.title).Style(flatControl(), s.Width(s.Fill), s.SingleLine(true)).
-			OnClick(func() { open(&singleReviewDialog{kind: item.kind}) })
-	}
-	ui.Text("歌词同时查询 AMLL。修改来源后，重新搜索会更新当前候选。").Style(s.Width(s.Fill), s.FontSize(13))
-}
-
-func singleReviewSourceFailures(data *singleReviewState, busy func() bool, send func(string, map[string]any)) {
-	if data.SourcesChanged {
-		ui.Text("当前候选来自 "+data.CandidateSources+"。重新搜索后应用新的来源设置。").
-			Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-	}
-	for _, failure := range data.SourceFailures {
-		ui.Text(failure).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-	}
-	if data.RetryingSources {
-		ui.Text("正在重试失败来源…").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-	} else if data.CanRetrySources {
-		ui.Button("仅重试失败来源").Style(flatControl()).Disabled(busy).OnClick(func() { send("retrySources", nil) })
-	}
-}
-
-func singleReviewAIControls(data *singleReviewState, busy func() bool, send func(string, map[string]any), settings func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text("AI 帮我选").Style(s.Grow(1), s.FontWeight(s.Semibold))
-			if data.AI.Running {
-				ui.Button("取消").Label("取消 AI 匹配").Style(flatControl()).Disabled(busy).
-					OnClick(func() { send("cancelAi", nil) })
-			} else {
-				label := "开始匹配"
-				if data.AI.Ready || data.AI.Error != "" {
-					label = "重新匹配"
+func singleReviewEditor(id string, state *ui.Signal[*singleReviewState], page singleReviewUI, stage string, busy func() bool, send func(string, map[string]any), keywordChanged func()) {
+	scrapeScroll(func() {
+		ui.Dynamic(func() {
+			data := state.Get()
+			if data.Stage != stage {
+				return
+			}
+			chartMessage(data.Error)
+			if data.DraftWriteFailed {
+				chartMessage("审核草稿未能保存到设备，请重试最近一次修改。")
+			}
+			if stage == "empty" {
+				if data.EmptyReason != "" {
+					scrapeSummary(data.EmptyReason, "可修改下方搜索词后重新搜索")
 				}
-				ui.Button(label).Label("开始 AI 匹配").Style(flatControl()).
-					Disabled(func() bool { return busy() || data.RetryingSources || len(data.Text) == 0 && len(data.Lyrics) == 0 }).
-					OnClick(func() { send("matchAi", nil) })
+				return
+			}
+			scrapeActions(func() {
+				coverID := ""
+				if data.HasCurrentCover {
+					coverID = id
+				}
+				coverTile(coverID, 48, 8, "♪")
+				scrapeSongTitle(data.Title, scrapeJoin(data.Artist, data.Album))
+			})
+			if data.DraftBaselineChanged {
+				chartMessage("歌曲或文件已变化，或无法核对审核基准；本地文件请重新搜索并审核，其他来源请重新核对勾选")
+			} else if data.RestoredDraft {
+				chartMessage("已恢复上次审核草稿，请核对后手动应用")
+			}
+			singleReviewSourceFailures(data, page.failures, busy, send)
+			singleReviewAIControls(data, page.aiDetails, busy, send)
+			scrapeActions(func() {
+				ui.Text("搜索词").Style(s.Width(0), s.Grow(1))
+				ui.Button(func() string {
+					if page.search.Get() {
+						return "收起搜索词"
+					}
+					return "修改搜索词"
+				}).Style(flatControl()).OnClick(func() { page.search.Set(!page.search.Peek()) })
+			})
+			chartMessage("本次来源：" + data.CandidateSources)
+			if data.SourcesChanged {
+				chartMessage("来源选择已修改，重新搜索后生效")
 			}
 		})
-		switch {
-		case data.AI.Running:
-			ui.Text("正在比较歌曲信息和歌词候选…").Style(s.TextColor(s.Palette.TextMuted))
-		case data.AI.Error != "":
-			ui.Text(data.AI.Error).Style(s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
-			ui.Button("推荐设置").Label("打开 AI 服务配置").Style(flatControl()).OnClick(settings)
-		case data.AI.Ready:
-			message := "AI 未找到足够明确的候选"
-			if data.AI.Suggested {
-				message = "已更新候选选择，请核对后再写回"
+		ui.DynamicOn(func() bool { return stage == "empty" || page.search.Get() }, func(visible bool) {
+			if !visible {
+				return
 			}
-			ui.Text(message).Style(s.FontWeight(s.Semibold))
-			for _, detail := range []string{"歌曲信息：" + data.AI.TextReason, "歌词：" + data.AI.LyricsReason} {
-				ui.Text(detail).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-			}
-		default:
-			ui.Text("用已配置的 AI 服务比较歌曲信息和歌词候选。").Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			singleReviewSearch(state, page, busy, send, keywordChanged)
+		})
+		if stage == "review" {
+			ui.Dynamic(func() {
+				data := state.Get()
+				if data.Stage != "review" {
+					return
+				}
+				singleReviewTextFields(data, busy, send, page.dialog.Set)
+				singleReviewCandidates(data, page.group, busy, send)
+				singleReviewMedia(id, data, busy, send, page.dialog.Set)
+			})
+		}
+	})
+	if stage == "empty" {
+		ui.Button("重试").Style(s.Width(s.Fill)).Disabled(func() bool { return busy() || strings.TrimSpace(page.keywords[0].Get()) == "" }).OnClick(func() { send("search", nil) })
+		return
+	}
+	ui.Dynamic(func() {
+		data := state.Get()
+		if data.Stage != "review" {
+			return
+		}
+		label := "应用"
+		if count := len(data.Checked); count > 0 {
+			label = fmt.Sprintf("应用（%d）", count)
+		}
+		ui.Button(label).Style(s.Width(s.Fill), s.Shrink(0)).Disabled(func() bool {
+			return busy() || data.AI.Running || data.RetryingSources || len(data.Checked) == 0
+		}).OnClick(func() { send("apply", nil) })
+	})
+}
+
+func singleReviewSearch(state *ui.Signal[*singleReviewState], page singleReviewUI, busy func() bool, send func(string, map[string]any), changed func()) {
+	for index, input := range page.keywords {
+		label := scrapeFields[index].label
+		ui.TextInput(input).Placeholder(label).OnChange(changed).Label(label).Style(s.Width(s.Fill))
+	}
+	ui.Dynamic(func() {
+		data := state.Get()
+		for _, item := range []singleReviewDialog{
+			{kind: "metadataSource", label: "歌曲信息与封面来源", value: data.MetadataLabel},
+			{kind: "lyricsSource", label: "歌词来源", value: data.LyricsLabel},
+			{kind: "diagnostics", label: "来源诊断", value: "按当前搜索词检查各来源的结果和耗时"},
+			{kind: "lrcApi", label: "LrcApi 服务地址", value: data.LrcAPI},
+		} {
+			ui.Button(scrapeJoin(item.label, item.value)).Style(flatControl(), s.Width(s.Fill), s.SingleLine(true)).Disabled(busy).
+				OnClick(func() { page.dialog.Set(&item) })
+		}
+	})
+	chartMessage("歌词同时查询 AMLL 歌词库；修改来源后点击重新搜索生效")
+	ui.Button("重新搜索").Style(flatControl()).Disabled(func() bool { return busy() || strings.TrimSpace(page.keywords[0].Get()) == "" }).
+		OnClick(func() { send("search", nil) })
+}
+
+func singleReviewSourceFailures(data *singleReviewState, expanded *ui.Signal[bool], busy func() bool, send func(string, map[string]any)) {
+	if data.FailedSourceCount == 0 {
+		return
+	}
+	scrapeActions(func() {
+		ui.Text(fmt.Sprintf("%d 个来源失败，已有候选可用", data.FailedSourceCount)).Style(s.Width(0), s.Grow(1), s.FontSize(13))
+		if data.RetryingSources {
+			ui.Spinner().Style(s.Size(20))
+		} else {
+			ui.Button("重试").Style(flatControl()).Disabled(busy).OnClick(func() { send("retrySources", nil) })
+		}
+		singleReviewExpand(expanded, "查看失败原因", "收起失败原因")
+	})
+	ui.DynamicOn(expanded.Get, func(open bool) {
+		if open {
+			chartMessage(strings.Join(data.SourceFailures, "\n"))
 		}
 	})
 }
 
-func singleReviewDiagnosticsContent(data *singleReviewState, busy func() bool, send func(string, map[string]any)) {
+func singleReviewExpand(expanded *ui.Signal[bool], show, hide string) {
+	ui.Button(func() string {
+		if expanded.Get() {
+			return hide
+		}
+		return show
+	}).Style(flatControl()).
+		OnClick(func() { expanded.Set(!expanded.Peek()) })
+}
+
+func singleReviewAIControls(data *singleReviewState, details *ui.Signal[bool], busy func() bool, send func(string, map[string]any)) {
+	scrapeActions(func() {
+		ui.Text("AI 帮我选").Style(s.Width(0), s.Grow(1))
+		if data.AI.Running {
+			ui.Spinner().Style(s.Size(18))
+			ui.Button("取消").Style(flatControl()).Disabled(busy).OnClick(func() { send("cancelAi", nil) })
+			return
+		}
+		label := "开始匹配"
+		if data.AI.Ready || data.AI.Error != "" {
+			label = "重新匹配"
+		}
+		ui.Button(label).Style(flatControl()).Disabled(func() bool {
+			return busy() || data.RetryingSources || len(data.Text) == 0 && len(data.Lyrics) == 0
+		}).OnClick(func() { send("matchAi", nil) })
+	})
+	switch {
+	case data.AI.Running:
+		chartMessage("正在比较候选…")
+	case data.AI.Error != "":
+		chartMessage(data.AI.Error)
+	case data.AI.Ready:
+		scrapeActions(func() {
+			ui.Text("已选择候选，请核对后应用").Style(s.Width(0), s.Grow(1), s.FontSize(13))
+			singleReviewExpand(details, "查看匹配依据", "收起匹配依据")
+		})
+		ui.DynamicOn(details.Get, func(open bool) {
+			if open {
+				chartMessage("歌曲信息：" + data.AI.TextReason)
+				chartMessage("歌词：" + data.AI.LyricsReason)
+			}
+		})
+	default:
+		chartMessage("比较歌曲信息与歌词候选")
+	}
+}
+
+func singleReviewDiagnosticsContent(data *singleReviewState, page singleReviewUI, busy func() bool, send func(string, map[string]any)) {
 	report := data.Diagnostics
-	ui.Text("来源诊断").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-	ui.Text("按当前搜索词和来源逐项查询，审核选择和音频标签会保留。").Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	chartMessage("按当前搜索词和来源逐项查询，不改审核结果、曲库或音频文件。未找到候选不代表来源故障。")
+	ui.Text(func() string {
+		return "当前：" + page.keywords[0].Get() + " · " + page.keywords[1].Get() + " · " + page.keywords[2].Get()
+	}).Style(s.Width(s.Fill), s.FontSize(13))
+	chartMessage(data.MetadataLabel + " / " + data.LyricsLabel + "；歌词包含 AMLL")
+	chartMessage("AMLL 可复用已加载的索引；命中时重新请求歌词原文。封面仅检查响应头与图片签名。")
 	if report.Query != "" {
-		ui.Text(report.Query+" · "+report.Sources).Style(s.Width(s.Fill), s.FontSize(13))
-		ui.Text(fmt.Sprintf("已检查 %d / %d", report.Completed, len(report.Rows))).Style(s.FontSize(13))
+		chartMessage("本次：" + report.Query)
+		chartMessage(report.Sources)
+		label := "已停止或完成"
+		if report.Running {
+			label = "诊断中"
+		}
+		chartMessage(fmt.Sprintf("%s %d/%d", label, report.Completed, len(report.Rows)))
 	}
 	if report.Error != "" {
 		ui.Text(report.Error).Style(s.Width(s.Fill), s.FontSize(13))
@@ -347,7 +491,7 @@ func singleReviewDiagnosticsContent(data *singleReviewState, busy func() bool, s
 	if report.Running {
 		ui.Button("停止诊断").Style(flatControl()).Disabled(busy).OnClick(func() { send("stopDiagnostics", nil) })
 	} else {
-		ui.Button("开始诊断").Style(flatControl()).Disabled(func() bool { return busy() || strings.TrimSpace(data.TitleQuery) == "" }).
+		ui.Button("开始诊断").Style(flatControl()).Disabled(func() bool { return busy() || strings.TrimSpace(page.keywords[0].Get()) == "" }).
 			OnClick(func() { send("diagnose", nil) })
 	}
 	if len(report.Rows) > 0 {
@@ -362,150 +506,288 @@ func singleReviewDiagnosticsContent(data *singleReviewState, busy func() bool, s
 	}
 }
 
-func singleReviewContent(data *singleReviewState, busy func() bool, send func(string, map[string]any), dialog func(*singleReviewDialog)) {
-	ui.Text(data.Title).Style(s.FontSize(20), s.FontWeight(s.Semibold), s.SingleLine(true))
-	if len(data.Text) > 0 {
-		ui.Button(fmt.Sprintf("切换文本候选（%d）", len(data.Text))).Style(flatControl()).Disabled(busy).
-			OnClick(func() { dialog(&singleReviewDialog{kind: "text", label: "文本候选"}) })
+func singleReviewTextFields(data *singleReviewState, busy func() bool, send func(string, map[string]any), open func(*singleReviewDialog)) {
+	scrapeActions(func() {
+		ui.Text("歌曲信息").Style(s.Width(0), s.Grow(1))
+		ui.Button("全选").Style(flatControl()).Disabled(busy).OnClick(func() { send("setChecked", map[string]any{"checked": true}) })
+		ui.Button("全不选").Style(flatControl()).Disabled(busy).OnClick(func() { send("setChecked", map[string]any{"checked": false}) })
+	})
+	if len(data.Reasons) > 0 {
+		chartMessage("匹配依据：" + strings.Join(data.Reasons, " · "))
 	}
-	check := func(key, label string) {
-		if slices.Contains(data.Available, key) || slices.Contains(data.Checked, key) {
-			if slices.Contains(data.Checked, key) {
-				label = "已选 " + label
-			} else {
-				label = "选中 " + label
-			}
-			ui.Button(label).Style(flatControl()).Disabled(busy).OnClick(func() { send("toggle", map[string]any{"field": key}) })
+	if len(data.Warnings) > 0 {
+		chartMessage("请核对：" + strings.Join(data.Warnings, "；"))
+	}
+	if data.RequiresReview {
+		chartMessage("请核对后手动勾选要应用的歌曲信息")
+	}
+	current := []string{data.Title, data.Artist, data.Album}
+	resolved := []string{data.ResolvedTitle, data.ResolvedArtist, data.ResolvedAlbum}
+	for index, field := range scrapeFields[:3] {
+		original, candidate := current[index], resolved[index]
+		available := slices.Contains(data.Available, field.key)
+		changed := available && candidate != original
+		status := "有变化"
+		switch {
+		case !available:
+			status = "无候选，保持当前值"
+		case !changed:
+			status = "与当前相同"
+		case strings.TrimSpace(original) == "":
+			status = "可补全"
 		}
-	}
-	for _, field := range []struct{ key, label, old, value string }{
-		{"title", "歌名", data.Title, data.ResolvedTitle},
-		{"artist", "艺术家", data.Artist, data.ResolvedArtist},
-		{"album", "专辑", data.Album, data.ResolvedAlbum},
-	} {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(4), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-			ui.Text(field.label).Style(s.FontWeight(s.Semibold))
-			ui.Text("当前  "+field.old).Style(s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
-			if field.value != "" {
-				ui.Text("审核值  " + field.value).Style(s.Width(s.Fill))
+		if strings.TrimSpace(original) == "" {
+			original = "未填写"
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(3), s.Radius(8), s.Background(s.Palette.Surface)).Children(func() {
+			scrapeActions(func() {
+				scrapeCheck(slices.Contains(data.Checked, field.key), field.label+" · "+status, func() bool { return busy() || !available }, func() {
+					send("toggle", map[string]any{"field": field.key})
+				})
+			})
+			chartMessage("当前：" + original)
+			if changed {
+				ui.Text("候选：" + candidate).Style(s.Width(s.Fill))
 			}
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
-				check(field.key, field.label)
-				ui.Button("编辑").Style(flatControl()).Disabled(busy).
-					OnClick(func() {
-						dialog(&singleReviewDialog{kind: "edit", field: field.key, label: field.label, value: field.value})
-					})
-				if len(data.Text) > 0 {
-					ui.Button("选择来源").Style(flatControl()).Disabled(busy).
-						OnClick(func() {
-							dialog(&singleReviewDialog{kind: "textField", field: field.key, label: field.label + "候选"})
-						})
+			if index < len(data.FieldSources) && data.FieldSources[index].Source != "" {
+				chartMessage("来源：" + data.FieldSources[index].Source)
+			}
+			if slices.ContainsFunc(data.Text, func(hit singleReviewText) bool { return strings.TrimSpace(hit.field(index)) != "" }) {
+				label := "选择" + field.label + "来源"
+				ui.Button(label).Style(flatControl()).Disabled(busy).OnClick(func() { open(&singleReviewDialog{kind: "textField", label: label, index: index}) })
+			}
+		})
+	}
+	ui.Button("编辑").Style(flatControl()).Disabled(busy).OnClick(func() {
+		if data.AI.Running || data.AI.Ready {
+			send("cancelAi", nil)
+		}
+		open(&singleReviewDialog{kind: "edit", label: "编辑歌曲信息"})
+	})
+}
+
+func (hit singleReviewText) field(index int) string {
+	return [3]string{hit.Title, hit.Artist, hit.Album}[index]
+}
+
+func (hit singleReviewText) details() string {
+	var lines []string
+	if hit.VersionInfo != "" {
+		lines = append(lines, "版本："+hit.VersionInfo)
+	}
+	if hit.DurationLabel != "" {
+		lines = append(lines, hit.DurationLabel)
+	}
+	lines = append(lines, hit.Warnings...)
+	return strings.Join(lines, "\n")
+}
+
+func singleReviewCandidates(data *singleReviewState, group *ui.Signal[int], busy func() bool, send func(string, map[string]any)) {
+	if len(data.TextGroups) == 0 {
+		return
+	}
+	chartMessage(fmt.Sprintf("歌曲候选 %d · 点击替换标题、歌手和专辑", len(data.Text)))
+	ui.Dynamic(func() {
+		anchor := group.Get()
+		if anchor < 0 {
+			anchor = data.SelectedText
+		}
+		active := slices.IndexFunc(data.TextGroups, func(recording struct {
+			Indices  []int
+			Releases []struct{ Indices []int }
+		}) bool {
+			return slices.Contains(recording.Indices, anchor)
+		})
+		if active < 0 {
+			active = 0
+		}
+		if len(data.TextGroups) > 1 {
+			ui.Row().Style(s.Width(s.Fill), s.Height(42), s.Overflow(s.ScrollX), s.Gap(8)).Children(func() {
+				for index, recording := range data.TextGroups {
+					first := recording.Indices[0]
+					hit := data.Text[first]
+					label := scrapeJoin(hit.Title, hit.Artist, hit.VersionInfo)
+					if label == "" {
+						label = "（无标题）"
+					}
+					if index == active {
+						label += " · 已展开"
+					}
+					ui.Button(label).Style(flatControl(), s.Shrink(0)).OnClick(func() { group.Set(first) })
 				}
 			})
-		})
-	}
-	for _, item := range []struct {
-		kind, label, preview string
-		count, selected      int
-	}{
-		{"cover", "封面", "previewCover", len(data.Covers), data.SelectedCover},
-		{"lyrics", "歌词", "previewLyrics", len(data.Lyrics), data.SelectedLyrics},
-	} {
-		if item.count == 0 {
-			continue
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
-			ui.Button(fmt.Sprintf("%s候选（%d）", item.label, item.count)).Style(flatControl()).Disabled(busy).
-				OnClick(func() { dialog(&singleReviewDialog{kind: item.kind, label: item.label + "候选"}) })
-			if item.selected >= 0 {
-				ui.Button("查看").Label("查看候选" + item.label).Style(flatControl()).
-					OnClick(func() { dialog(&singleReviewDialog{kind: item.preview}) })
+		for _, release := range data.TextGroups[active].Releases {
+			album := "专辑未提供"
+			for _, index := range release.Indices {
+				if value := data.Text[index].Album; value != "" {
+					album = value
+					break
+				}
 			}
-			if item.kind != "cover" || data.CoverApproved || slices.Contains(data.Checked, "cover") {
-				check(item.kind, item.label)
-			}
-		})
-	}
-	ui.Button("应用所选字段").Disabled(func() bool {
-		return busy() || data.AI.Running || data.RetryingSources || len(data.Checked) == 0 || slices.Contains(data.Checked, "cover") && !data.CoverApproved
-	}).OnClick(func() { dialog(&singleReviewDialog{kind: "apply"}) })
-	if slices.Contains(data.Checked, "cover") && !data.CoverApproved {
-		chartMessage("写入封面前，请重新查看并确认候选图片。")
-	}
-}
-
-func singleReviewOptions(data *singleReviewState, item *singleReviewDialog, submit func(string, map[string]any)) {
-	var labels []string
-	var recommended *int
-	switch item.kind {
-	case "cover":
-		labels = data.Covers
-	case "lyrics":
-		labels = data.Lyrics
-		recommended = data.AI.LyricsIndex
-	default:
-		recommended = data.AI.TextIndex
-		for _, hit := range data.Text {
-			labels = append(labels, hit.Label+" · "+hit.Source)
-		}
-	}
-	indices := make([]int, len(labels))
-	for i := range indices {
-		indices[i] = i
-	}
-	ui.Text(item.label).Style(s.FontWeight(s.Semibold))
-	ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
-		label := labels[i]
-		if recommended != nil && i == *recommended {
-			label = "AI 推荐 · " + label
-		}
-		ui.Button(label).Style(flatControl(), s.Width(s.Fill), s.Height(40), s.SingleLine(true)).
-			OnClick(func() { submit(item.kind, map[string]any{"index": i, "field": item.field}) })
-	}).RowHeight(40).Style(s.Width(s.Fill), s.Height(min(280, len(labels)*40)))
-}
-
-type singleReviewPreviewData struct {
-	Cover  *ui.Bitmap
-	Token  int64
-	Lyrics string
-}
-
-func singleReviewPreview(id string, data *singleReviewState, action string, approve func(int64)) {
-	loadExplorePart(action, func(ctx context.Context, action string) (singleReviewPreviewData, error) {
-		var preview struct {
-			Image  []byte
-			Token  int64
-			Lyrics string
-		}
-		err := call(ctx, singleReviewPath, map[string]any{"id": id, "action": action, "revision": data.Revision}, &preview)
-		if err != nil || action == "previewLyrics" {
-			return singleReviewPreviewData{Lyrics: preview.Lyrics}, err
-		}
-		bitmap, err := decodeScrapeCover(preview.Image)
-		return singleReviewPreviewData{Cover: bitmap, Token: preview.Token}, err
-	}, func(preview singleReviewPreviewData) {
-		if action == "previewLyrics" {
-			ui.Column().Style(s.Width(s.Fill), s.Height(260), s.Overflow(s.Scroll)).Children(func() {
-				ui.Text(preview.Lyrics).Style(s.Width(s.Fill))
+			chartMessage(album)
+			ui.Row().Style(s.Width(s.Fill), s.Overflow(s.ScrollX), s.Align(s.Start), s.Gap(8)).Children(func() {
+				for _, index := range release.Indices {
+					hit := data.Text[index]
+					label := hit.Source
+					if data.AI.TextIndex != nil && *data.AI.TextIndex == index {
+						label += " · AI 推荐"
+					} else if data.AI.TextIndex == nil && index == data.DefaultText {
+						label += " · 推荐"
+					}
+					if data.WholeTextSelected && index == data.SelectedText {
+						label += " · 已选"
+					}
+					title := hit.Title
+					if title == "" {
+						title = "（无标题）"
+					}
+					ui.Button("").Label(scrapeJoin(title, label)).Style(flatControl(), s.Direction(s.Vertical), s.Width(210), s.Shrink(0), s.Align(s.Start), s.Gap(3)).
+						Disabled(busy).OnClick(func() { send("text", map[string]any{"index": index}) }).Children(func() {
+						ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
+						ui.Text(title).Style(s.Width(s.Fill), s.MaxLines(2))
+						chartMessage(scrapeJoin(hit.Artist, hit.Album))
+						chartMessage(hit.details())
+					})
+				}
 			})
+		}
+	})
+}
+
+func singleReviewMedia(id string, data *singleReviewState, busy func() bool, send func(string, map[string]any), open func(*singleReviewDialog)) {
+	fieldHeader := func(field, label string, count int) {
+		scrapeActions(func() {
+			scrapeCheck(slices.Contains(data.Checked, field), label, func() bool { return busy() || !slices.Contains(data.Available, field) }, func() {
+				send("toggle", map[string]any{"field": field})
+			})
+			ui.Box().Style(s.Grow(1))
+			chartMessage(fmt.Sprintf("候选 %d", count))
+		})
+	}
+	fieldHeader("cover", "封面", len(data.Covers))
+	ui.Row().Style(s.Width(s.Fill), s.Height(100), s.Overflow(s.ScrollX), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Width(76), s.Shrink(0), s.Align(s.Center)).Children(func() {
+			coverID := ""
+			if data.HasCurrentCover {
+				coverID = id
+			}
+			coverTile(coverID, 72, 8, "♪")
+			chartMessage("本地")
+		})
+		for index, cover := range data.Covers {
+			ui.Column().Style(s.Width(76), s.Shrink(0), s.Align(s.Center)).Children(func() {
+				border := s.Palette.Border
+				if index == data.SelectedCover {
+					border = s.Palette.Accent
+				}
+				ui.Button("").Label(fmt.Sprintf("封面候选 %d", index+1)).Style(flatControl(), s.Size(72), s.MinWidth(72), s.Padding(2), s.BorderWidth(2), s.BorderColor(border)).
+					Disabled(busy).OnClick(func() {
+					if index == data.SelectedCover {
+						open(&singleReviewDialog{kind: "coverImage", label: "封面预览", value: cover.URL})
+					} else {
+						send("cover", map[string]any{"index": index})
+					}
+				}).Children(func() {
+					netimage.Image(cover.URL, netimage.Options{MaxSide: 224}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(6))
+				})
+				ui.Text(cover.Source).Style(s.Width(s.Fill), s.SingleLine(true), s.FontSize(12))
+			})
+		}
+	})
+	fieldHeader("lyrics", "歌词", len(data.Lyrics))
+	if len(data.Lyrics) == 0 {
+		chartMessage("未命中歌词候选")
+	}
+	for index, lyric := range data.Lyrics {
+		label := fmt.Sprintf("%d · %s", index+1, scrapeJoin(lyric.Source, lyric.Kind))
+		if data.AI.LyricsIndex != nil && *data.AI.LyricsIndex == index {
+			label += " · AI 推荐"
+		}
+		if data.SelectedLyrics == index {
+			label += " · 已选"
+		}
+		ui.Button("").Label(label).Style(flatControl(), s.Direction(s.Vertical), s.Align(s.Start), s.Width(s.Fill), s.Gap(4)).
+			Disabled(busy).OnClick(func() { send("lyrics", map[string]any{"index": index}) }).Children(func() {
+			ui.Text(label).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.Accent))
+			ui.Text(lyric.Snippet).Style(s.Width(s.Fill), s.MaxLines(3))
+		})
+		ui.Button("查看完整歌词").Style(flatControl()).Disabled(busy).OnClick(func() {
+			open(&singleReviewDialog{kind: "lyricsText", label: "歌词预览", index: index, value: scrapeJoin(lyric.Source, lyric.Kind)})
+		})
+	}
+}
+
+func singleReviewSheets(id string, state *ui.Signal[*singleReviewState], page singleReviewUI, busy func() bool, send func(string, map[string]any)) {
+	toolActionSheet(page.dialog, "刮削审核选项", func(item *singleReviewDialog, close func()) {
+		data := state.Peek()
+		if data == nil {
 			return
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(12)).Children(func() {
-			column := s.Of(s.Width(0), s.Grow(1), s.Gap(8))
-			square := s.Of(s.Width(s.Fill), s.AspectRatio(1))
-			ui.Column().Style(column).Children(func() {
-				ui.Text("当前封面")
-				coverID := ""
-				if data.HasCurrentCover {
-					coverID = id
+		submit := func(action string, body map[string]any) { send(action, body); close() }
+		scrapeSummary(item.label, "")
+		switch item.kind {
+		case "metadataSource", "lyricsSource":
+			options, selected := data.MetadataOptions, data.MetadataSource
+			if item.kind == "lyricsSource" {
+				options, selected = data.LyricsOptions, data.LyricsSource
+			}
+			for _, option := range options {
+				label := option.Label
+				if option.Key == selected {
+					label += "（已选）"
 				}
-				collectionArtwork(coverID, "暂无封面", 8, square)
+				ui.Button(label).Style(flatControl(), s.Width(s.Fill)).Disabled(busy).OnClick(func() { submit(item.kind, map[string]any{"value": option.Key}) })
+			}
+		case "lrcApi":
+			chartMessage("默认使用官方公开服务；也可填写无需鉴权的自托管服务地址。留空恢复默认。")
+			address := ui.NewSignal(data.LrcAPI)
+			ui.TextInput(address).Label("服务地址").Style(s.Width(s.Fill))
+			ui.Button("保存地址").Disabled(busy).OnClick(func() { submit("lrcApi", map[string]any{"value": address.Peek()}) })
+		case "diagnostics":
+			ui.Dynamic(func() { singleReviewDiagnosticsContent(state.Get(), page, busy, send) })
+		case "edit":
+			values := [3]*ui.Signal[string]{}
+			original := []string{data.Title, data.Artist, data.Album}
+			for index, value := range []string{data.ResolvedTitle, data.ResolvedArtist, data.ResolvedAlbum} {
+				if value == "" {
+					value = original[index]
+				}
+				values[index] = ui.NewSignal(value)
+				label := scrapeFields[index].label + "覆写"
+				ui.TextInput(values[index]).Placeholder(label).Label(label).Style(s.Width(s.Fill))
+			}
+			ui.Button("应用编辑").Disabled(busy).OnClick(func() {
+				submit("editFields", map[string]any{"title": values[0].Peek(), "artist": values[1].Peek(), "album": values[2].Peek()})
 			})
-			ui.Column().Style(column).Children(func() {
-				ui.Text("候选封面")
-				artworkTile(func() *ui.Bitmap { return preview.Cover }, "候选封面", 8, ui.Contain, square)
-			})
+		case "textField":
+			for index, hit := range data.Text {
+				value := hit.field(item.index)
+				if strings.TrimSpace(value) == "" {
+					continue
+				}
+				if item.index < len(data.FieldSources) && index == data.FieldSources[item.index].Index {
+					value += " · 已选"
+				}
+				ui.Button("").Label(value).Style(flatControl(), s.Direction(s.Vertical), s.Align(s.Start), s.Width(s.Fill), s.Gap(4)).Disabled(busy).
+					OnClick(func() { submit("textField", map[string]any{"index": index, "field": scrapeFields[item.index].key}) }).Children(func() {
+					ui.Text(value).Style(s.Width(s.Fill))
+					chartMessage(scrapeJoin(hit.Source, hit.Title, hit.Artist, hit.Album))
+					chartMessage(hit.details())
+				})
+			}
+		case "coverImage":
+			netimage.Image(item.value, netimage.Options{Fit: ui.Contain, MaxSide: 1024}).Style(s.Width(s.Fill), s.AspectRatio(1))
+		case "lyricsText":
+			chartMessage(item.value)
+			loadExplorePart(item.index, func(ctx context.Context, index int) (string, error) {
+				var reply struct{ Text string }
+				err := call(ctx, singleReviewPath, map[string]any{"id": id, "action": "lyricsPreview", "index": index, "revision": data.Revision}, &reply)
+				return reply.Text, err
+			}, func(text string) { ui.Text(text).Style(s.Width(s.Fill)) })
+		}
+		ui.Button("关闭").Style(flatControl()).OnClick(func() {
+			close()
 		})
-		ui.Button("使用此封面").OnClick(func() { approve(preview.Token) })
 	})
 }

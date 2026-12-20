@@ -15,11 +15,12 @@ import (
 var artworkRequests = make(chan struct{}, 4)
 
 type trackArtwork struct {
-	id      string
-	bitmap  *ui.Bitmap
-	tint    s.Color
-	lights  [4]s.Color
-	pending bool
+	id       string
+	bitmap   *ui.Bitmap
+	backdrop *ui.Bitmap
+	tint     s.Color
+	lights   [4]s.Color
+	pending  bool
 }
 
 // 调用方在可见路由或条目变化时重建作用域，取消旧请求。
@@ -64,11 +65,16 @@ func (v *screen) detail(router *ui.Router, artwork func(string) trackArtwork, op
 		theme.TextMuted = tint.Alpha(.60)
 		return &theme
 	}).Style(s.Width(s.Fill), s.Height(s.Fill), playerShade).Children(func() {
-		v.detailContent(router, artwork, func() trackArtwork { return displayed.Get() }, contentColor, openQueue)
+		ui.DynamicOn(func() bool { return router.Path() == "/player" }, func(visible bool) {
+			if visible {
+				playerBackdrop(func() *ui.Bitmap { return displayed.Get().backdrop })
+			}
+		})
+		v.detailContent(router, artwork, contentColor, openQueue)
 	})
 }
 
-func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtwork, displayed func() trackArtwork,
+func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtwork,
 	contentColor func() s.Color, openQueue func(),
 ) {
 	lyrics := ui.NewSignal(false)
@@ -81,11 +87,6 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 	var dismissRegion lyricDismissRegion
 	attachPlayerDismiss(page, router, &dismissRegion, func() bool { return wide.Get() || lyrics.Get() })
 	page.Children(func() {
-		ui.DynamicOn(func() bool { return router.Path() == "/player" }, func(visible bool) {
-			if visible {
-				playerBackdrop(func() [4]s.Color { return displayed().lights })
-			}
-		})
 		ui.DynamicOn(func() string {
 			if router.Path() != "/player" {
 				return ""
@@ -98,25 +99,11 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 			}
 			cover := func() *ui.Bitmap { return artwork(id).bitmap }
 			position := v.lyricPosition(id)
-			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Button("返回曲库").Style(flatControl(), s.FontSize(14)).OnClick(router.Back)
-				ui.DynamicOn(wide.Get, func(sideBySide bool) {
-					if !sideBySide {
-						ui.Button(func() string {
-							if lyrics.Get() {
-								return "封面"
-							}
-							return "歌词"
-						}).Style(flatControl(), s.FontSize(14)).OnClick(func() { lyrics.Set(!lyrics.Get()) })
-					}
-				})
-			})
 			showHeading := func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
 						ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Semibold), s.FontSize(20), s.LineHeight(float32(26.0/20)), s.LetterSpacing(0.2), s.SingleLine(true))
 						ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-						ui.Text(func() string { return v.currentTrack().Album }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					})
 					v.playerFavoriteButton(id, contentColor)
 				})
@@ -441,6 +428,7 @@ func fetchArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwor
 	if sampleColor && cover.bitmap != nil && ctx.Err() == nil {
 		palette := coverColor(data)
 		cover.tint, cover.lights = palette.tint, palette.lights
+		cover.backdrop = blurCover(data)
 	}
 	return cover, nil
 }

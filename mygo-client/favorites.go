@@ -23,7 +23,6 @@ func mineScreen(router *ui.Router, scroll *ui.ScrollState) {
 				mineLink(router, "下载", "/downloads")
 				mineLink(router, "统计", "/statistics")
 				mineLink(router, "历史记录", "/history")
-				mineLink(router, "我喜欢", "/favorites")
 			})
 			settingsGroup("应用", func() {
 				mineLink(router, "设置", "/settings")
@@ -88,7 +87,7 @@ func (v *screen) favoritesScreen(router *ui.Router) {
 				return
 			}
 			ui.List(data.Songs, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
-				v.songRowWithActions(track, track.subtitle(), command{"/player/play", map[string]string{"songId": track.ID, "scope": "favorites"}}, true)
+				v.songRowWithActions(track, track.subtitle(), command{path: "/player/play", body: map[string]string{"songId": track.ID, "scope": "favorites"}}, true)
 			}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12))
 		})
 	})

@@ -54,12 +54,12 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 		playlistRevision := ui.NewSignal(0)
 		chartRevision := ui.NewSignal(0)
 		refreshing := ui.NewSignal(false)
-		playlists := loadExploreSection(playlistRevision.Get, "推荐歌单加载失败，请重试", func(ctx context.Context, force bool) ([]recommendedPlaylist, string, error) {
+		playlists := loadExploreSection(playlistRevision.Get, "推荐歌单暂时不可用", func(ctx context.Context, force bool) ([]recommendedPlaylist, string, error) {
 			var data featuredPlaylists
 			err := call(ctx, "/explore/playlists", map[string]bool{"refresh": force}, &data)
 			return data.Playlists, data.Message, err
 		})
-		charts := loadExploreSection(chartRevision.Get, "排行榜加载失败，请重试", fetchChartCatalog)
+		charts := loadExploreSection(chartRevision.Get, "榜单暂时不可用", fetchChartCatalog)
 		retryPlaylists := func() { playlistRevision.Set(playlistRevision.Get() + 1) }
 		retryCharts := func() { chartRevision.Set(chartRevision.Get() + 1) }
 		loadingPlaylists := func() bool { return playlists.Get().revision != playlistRevision.Get() }
@@ -77,10 +77,8 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 			}
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Padding(0, 16, 0, 26), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Padding(0, 16, 0, 26), s.Align(s.Center)).Children(func() {
 			ui.Text("首页").Style(s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold))
-			ui.Button("刷新").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-			ui.Button("搜索").Style(flatControl()).OnClick(func() { router.Push("/search") })
 		})
 		window := ui.Current().Size()
 		wide := ui.NewMemo(func() bool { return window.Get().Width >= 680 })
@@ -108,7 +106,11 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 					}
 					recommendedPlaylists(router, selected, data.items, coverSize)
 					if data.message != "" {
-						ui.Button(data.message+"，点击重试").Style(flatControl(), s.TextColor(s.Palette.TextMuted)).
+						message := "推荐歌单更新失败，点击重试"
+						if data.message != "推荐歌单暂时不可用" {
+							message = data.message + "，点击重试"
+						}
+						ui.Button(message).Style(flatControl(), s.TextColor(s.Palette.TextMuted)).
 							Disabled(loadingPlaylists).OnClick(retryPlaylists)
 					}
 				})
@@ -131,10 +133,6 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 						for _, item := range data.items[:min(4, len(data.items))] {
 							exploreChartCard(router, selected, item)
-						}
-						if data.message != "" {
-							ui.Button(data.message+"，点击重试").Style(flatControl(), s.TextColor(s.Palette.TextMuted)).
-								Disabled(loadingCharts).OnClick(retryCharts)
 						}
 					})
 				})

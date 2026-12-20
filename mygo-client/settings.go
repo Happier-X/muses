@@ -77,17 +77,7 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 		}
 	})
 	saving := v.settingsBusy
-	qualityDialog := ui.NewSignal[*struct{}](nil)
 	save := v.savePlaybackSetting
-	qualityLabel := func() string {
-		prefs := v.preferences.Get()
-		for _, quality := range prefs.Qualities {
-			if prefs.Quality == quality.Key {
-				return quality.Label
-			}
-		}
-		return initial.Quality
-	}
 	aiSummary := ui.NewAsync(func() string { return "/explore/recommendations-settings" },
 		func(ctx context.Context, path string) (string, error) {
 			request, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -101,44 +91,30 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 			}
 			return "已配置", nil
 		})
-	switchRow := func(title, key string, read func(playbackSettings) bool) {
-		settingSwitch(title, func() bool { return read(v.preferences.Get()) }, saving.Get, func(on bool) { save(key, on) })
+	switchRow := func(title, summary, key string, read func(playbackSettings) bool) {
+		settingSwitchSummary(title, summary, func() bool { return read(v.preferences.Get()) }, saving.Get, func(on bool) { save(key, on) })
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.PaddingBottom(16)).Children(func() {
 		settingsGroup("播放", func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(46), s.Align(s.Center), s.Padding(0, 12)).Children(func() {
-				ui.Text("在线播放音质").Style(s.Grow(1))
-				ui.Button(qualityLabel).Label("选择在线播放音质").Style(flatControl()).Disabled(saving.Get).
-					OnClick(func() { qualityDialog.Set(&struct{}{}) })
-			})
 			if initial.Android {
-				switchRow("音频焦点", "audioFocus", func(p playbackSettings) bool { return p.AudioFocus })
+				switchRow("音频焦点", "", "audioFocus", func(p playbackSettings) bool { return p.AudioFocus })
 			}
-			switchRow("播放控件歌词", "miniLyrics", func(p playbackSettings) bool { return p.MiniLyrics })
+			switchRow("播放控件歌词", "", "miniLyrics", func(p playbackSettings) bool { return p.MiniLyrics })
 			if initial.Android {
-				switchRow("通知栏歌词", "notificationLyrics", func(p playbackSettings) bool { return p.NotificationLyrics })
+				switchRow("通知栏歌词", "", "notificationLyrics", func(p playbackSettings) bool { return p.NotificationLyrics })
 			}
-			switchRow("桌面悬浮歌词", "desktopLyrics", func(p playbackSettings) bool { return p.DesktopLyrics })
-			ui.DynamicOn(func() bool { return v.preferences.Get().DesktopLyrics }, func(visible bool) {
-				if visible {
-					switchRow("锁定桌面歌词", "desktopLocked", func(p playbackSettings) bool { return p.DesktopLocked })
-				}
-			})
-			switchRow("显示歌词翻译", "translation", func(p playbackSettings) bool { return p.Translation })
-			switchRow("显示歌词音译", "romanization", func(p playbackSettings) bool { return p.Romanization })
-			switchRow("封面强调色", "coverContentColor", func(p playbackSettings) bool { return p.CoverContentColor })
+			switchRow("桌面歌词", "", "desktopLyrics", func(p playbackSettings) bool { return p.DesktopLyrics })
+			switchRow("锁定桌面歌词", "锁定后点击穿透，解锁后可拖动", "desktopLocked", func(p playbackSettings) bool { return p.DesktopLocked })
+			switchRow("封面强调色", "播放页文字与图标跟随封面取色", "coverContentColor", func(p playbackSettings) bool { return p.CoverContentColor })
+			switchRow("显示歌词翻译", "", "translation", func(p playbackSettings) bool { return p.Translation })
+			switchRow("显示歌词注音", "显示行音译与逐字注音", "romanization", func(p playbackSettings) bool { return p.Romanization })
 		})
 		ui.Dynamic(func() { chartMessage(v.settingsError.Get()) })
-		settingsGroup("音源", func() {
-			busy := ui.NewSignal(false)
-			loadLxSources(func(data lxListing) {
-				builtinLxSetting(data.BuiltinsEnabled, busy)
-			})
-			ui.Button("管理在线音源").Style(flatControl(), s.Width(s.Fill), s.Height(46)).Disabled(busy.Get).
-				OnClick(func() { router.Push("/online-sources") })
+		settingsGroup("音源", builtinLxSetting)
+		settingsGroup("下载", downloadPreferencesRows)
+		settingsGroup("数据同步", func() {
+			mineLinkSummary(router, "WebDAV 同步", func() string { return "同步应用数据" }, "/webdav-sync")
 		})
-		settingsGroup("下载", func() { mineLink(router, "下载设置", "/download-settings") })
-		settingsGroup("数据同步", func() { mineLink(router, "WebDAV 同步", "/webdav-sync") })
 		settingsGroup("AI 服务", func() {
 			mineLinkSummary(router, "AI 服务", aiSummary.Get, "/recommendation-settings")
 		})
@@ -147,23 +123,13 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 			feedbackSettings()
 		})
 	})
-	ui.DialogFor(qualityDialog, func(_ *struct{}, panel ui.Element) {
-		panel.Label("在线播放音质").Children(func() {
-			ui.Text("在线播放音质").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.List(initial.Qualities, func(quality playbackQuality) string { return quality.Key }, func(quality playbackQuality, _ ui.ListRow) {
-				ui.Button(quality.Label).Style(flatControl(), s.Width(s.Fill), s.Height(40)).OnClick(func() {
-					qualityDialog.Set(nil)
-					if v.preferences.Get().Quality != quality.Key {
-						save("quality", quality.Key)
-					}
-				})
-			}).RowHeight(40).Style(s.Width(s.Fill), s.Height(280))
-			ui.Button("取消").Style(flatControl()).OnClick(func() { qualityDialog.Set(nil) })
-		})
-	})
 }
 
 func settingSwitch(title string, enabled, blocked func() bool, change func(bool)) {
+	settingSwitchSummary(title, "", enabled, blocked, change)
+}
+
+func settingSwitchSummary(title, summary string, enabled, blocked func() bool, change func(bool)) {
 	on := ui.NewSignal(ui.Untrack(enabled))
 	type switchState struct{ enabled, blocked bool }
 	ui.Watch(func() switchState { return switchState{enabled(), blocked()} }, func(value, _ switchState) {
@@ -174,51 +140,91 @@ func settingSwitch(title string, enabled, blocked func() bool, change func(bool)
 	ui.Switch(on, "").Label(title).Disabled(blocked).
 		Style(s.Width(s.Fill), s.Height(s.Auto), s.MinHeight(52), s.Reverse(true), s.Padding(0, 16), s.Gap(8)).
 		OnChange(func() { change(on.Peek()) }).Children(func() {
-		ui.Text(title).Style(s.Width(0), s.Grow(1), s.FontSize(16))
+		ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
+			ui.Text(title).Style(s.FontSize(16))
+			if summary != "" {
+				ui.Text(summary).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+			}
+		})
 	})
 }
 
-func builtinLxSetting(initial bool, busy *ui.Signal[bool]) {
+type builtinLxPreferences struct {
+	Enabled bool
+	Status  string
+}
+
+func builtinLxSetting() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
-	enabled := ui.NewSignal(initial)
-	status := ui.NewSignal("")
-	save := func() {
-		if busy.Get() {
+	view := ui.Current()
+	preferences := ui.NewSignal[builtinLxPreferences](builtinLxPreferences{})
+	loaded := ui.NewSignal(false)
+	busy := ui.NewSignal(false)
+	failure := ui.NewSignal("")
+	load := func(enabled *bool) {
+		if busy.Peek() || ctx.Err() != nil {
 			return
 		}
-		next := !enabled.Get()
 		busy.Set(true)
-		status.Set("")
+		if enabled != nil || !loaded.Peek() {
+			failure.Set("")
+		}
 		go func() {
 			request, stop := context.WithTimeout(ctx, 15*time.Second)
 			defer stop()
-			var result struct{ Message string }
-			err := call(request, lxBuiltinsPath, map[string]bool{"enabled": next}, &result)
-			mygo.RunOnMain(func() {
+			var args any
+			if enabled != nil {
+				args = map[string]bool{"enabled": *enabled}
+			}
+			var data builtinLxPreferences
+			err := call(request, lxBuiltinsPath, args, &data)
+			view.Post(func() {
 				if ctx.Err() != nil {
 					return
 				}
-				busy.Set(false)
-				if err != nil {
-					status.Set(err.Error())
-					return
+				if err == nil {
+					preferences.Set(data)
+					loaded.Set(true)
+				} else if enabled != nil || !loaded.Peek() {
+					failure.Set(err.Error())
 				}
-				enabled.Set(next)
+				busy.Set(false)
 			})
 		}()
 	}
-	ui.Row().Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(8, 12), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
-			ui.Text("使用内置 LX 音源")
-			ui.Text(func() string {
-				if enabled.Get() {
-					return "每周自动检查内置音源更新"
+	view.Post(func() { load(nil) })
+	var stopPoll func()
+	var poll func()
+	poll = func() {
+		if loaded.Peek() && preferences.Peek().Enabled {
+			load(nil)
+		}
+		stopPoll = view.After(5*time.Second, poll)
+	}
+	stopPoll = view.After(5*time.Second, poll)
+	ui.OnCleanup(func() { stopPoll() })
+	ui.DynamicOn(loaded.Get, func(ready bool) {
+		if !ready {
+			ui.Dynamic(func() {
+				if message := failure.Get(); message != "" {
+					chartMessage(message)
+					ui.Button("重试").Style(flatControl()).Disabled(busy.Get).OnClick(func() { load(nil) })
+				} else {
+					chartMessage("正在读取音源设置…")
 				}
-				return "关闭后仅使用自行导入的 LX 音源"
-			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+			})
+			return
+		}
+		ui.Dynamic(func() {
+			data := preferences.Get()
+			summary := data.Status
+			if !data.Enabled {
+				summary = "关闭后仅使用自行导入的 LX 音源"
+			}
+			settingSwitchSummary("使用内置 LX 音源", summary, func() bool { return data.Enabled }, busy.Get,
+				func(enabled bool) { load(&enabled) })
 		})
-		ui.DynamicOn(enabled.Get, func(active bool) { lxToggle(active, busy.Get, save) })
+		ui.Dynamic(func() { chartMessage(failure.Get()) })
 	})
-	ui.Dynamic(func() { chartMessage(status.Get()) })
 }

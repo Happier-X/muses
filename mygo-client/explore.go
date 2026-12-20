@@ -464,7 +464,7 @@ func searchPill(label string, selected, disabled func() bool, onClick func()) {
 }
 
 func (v *screen) searchSongRow(page searchPage, track song, scope, platform string, liked func() bool) {
-	action := command{"/player/play", map[string]string{"songId": track.ID, "scope": scope, "pageId": page.PageID}}
+	action := command{path: "/player/play", body: map[string]string{"songId": track.ID, "scope": scope, "pageId": page.PageID}}
 	ui.Column().Style(s.Width(s.Fill), s.PaddingBottom(2)).Children(func() {
 		appearance := s.Of(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center))
 		if scope != "lyrics" {

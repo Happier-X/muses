@@ -108,3 +108,19 @@ func requestLocalScan(ctx context.Context, path string, body map[string]string) 
 	err := call(request, path, body, &result)
 	return result.Message, err
 }
+
+type sourceScanResult struct {
+	Message string
+	Scanned int
+	Added   int
+	Missing int
+	Skipped bool
+}
+
+func requestSourceScan(ctx context.Context, path string, body map[string]string) (sourceScanResult, error) {
+	request, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	var result sourceScanResult
+	err := call(request, path, body, &result)
+	return result, err
+}

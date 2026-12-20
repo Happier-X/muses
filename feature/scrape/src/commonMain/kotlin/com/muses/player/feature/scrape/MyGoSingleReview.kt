@@ -5,17 +5,20 @@ import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.SourceType
+import com.muses.player.core.model.scrape.OnlineTextQuery
+import com.muses.player.core.scrape.text.evaluateTextMatch
+import com.muses.player.core.scrape.text.groupTextCandidates
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
 import com.muses.player.core.scrape.editmeta.EditDimKey
 import com.muses.player.core.scrape.editmeta.EditCloudMetaResult
+import com.muses.player.core.scrape.editmeta.EditLyricsCandidate
 import com.muses.player.core.scrape.editmeta.CloudPlatformId
 import com.muses.player.core.scrape.editmeta.CloudLyricsPlatformId
 import com.muses.player.core.scrape.international.LrcApiSettingsStore
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
-import com.muses.player.core.scrape.writeback.CoverBytesFetcher
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
-import kotlin.io.encoding.Base64
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +29,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -41,7 +46,6 @@ class MyGoSingleReview(
     private val orchestrator: WritebackOrchestrator,
     private val songs: SongRepository,
     private val aiMatcher: AiScrapeMatcher,
-    private val coverFetcher: CoverBytesFetcher,
     private val drafts: ScrapeReviewDraftStore,
     private val settings: SettingsRepository,
     private val credentials: CredentialsRepository,
@@ -56,43 +60,61 @@ class MyGoSingleReview(
     private class Session(val id: String, val scope: CoroutineScope, val vm: ScrapeReviewViewModel) {
         var state: ScrapeReviewState? = null
         var revision = 0L
-        var approvedCoverUrl: String? = null
-        var approvedCover: ByteArray? = null
-        var previewedCoverUrl: String? = null
-        var previewedCover: ByteArray? = null
-        var previewToken: Long? = null
+        val saved = CompletableDeferred<Unit>()
+        var lyrics = emptyList<EditLyricsCandidate>()
+        var lyricPreviews = emptyList<LyricsCandidatePreview>()
     }
 
     suspend fun request(body: JsonObject): JsonObject = withContext(dispatcher) {
         val id = requireNotNull(body.string("id")) { "缺少曲目编号" }
         val action = body.string("action").orEmpty()
-        if (action == "previewCover") return@withContext previewCover(id, body["revision"]?.jsonPrimitive?.longOrNull)
         actions.withLock {
-            if (action == "open" && active?.id != id) {
+            if (action == "open") {
                 check(active?.vm?.state?.value != ScrapeReviewState.Writing) { "请等待当前歌曲写回完成" }
                 val song = songs.getSong(id) ?: error("歌曲已不在曲库中")
                 require(song.sourceType != SourceType.ONLINE) { "在线曲目无法写回标签" }
-                val ids = queue.load().map { it.songId }
+                val ids = body["queue"]?.jsonArray?.map { it.jsonPrimitive.content } ?: queue.load().map { it.songId }
                 active?.scope?.cancel()
                 val scope = CoroutineScope(SupervisorJob() + dispatcher)
                 val vm = ScrapeReviewViewModel(id, ids.joinToString(","), search, songs, orchestrator, queue,
-                    aiMatcher, { readScrapeAiConfig(settings, credentials) }, draftStore = drafts, workerScope = scope)
-                active = Session(id, scope, vm)
+                    aiMatcher, { readScrapeAiConfig(settings, credentials) }, draftStore = drafts, lrcApiSettings = lrcApiSettings, workerScope = scope)
+                val activeSession = Session(id, scope, vm)
+                active = activeSession
                 scope.launch {
                     vm.state.collect { state ->
-                        if (state is ScrapeReviewState.Success) onSaved(id)
+                        if (state is ScrapeReviewState.Success && !activeSession.saved.isCompleted) {
+                            try {
+                                onSaved(id)
+                            } finally {
+                                activeSession.saved.complete(Unit)
+                            }
+                        }
                     }
                 }
             }
-            val session = active?.takeIf { it.id == id } ?: error("审核页已切换，请重新打开")
+            val session = active?.takeIf { it.id == id }
+                ?: if (action == "leave") return@withLock buildJsonObject {} else error("审核页已切换，请重新打开")
             val vm = session.vm
             val state = current(session)
             val index = body["index"]?.jsonPrimitive?.intOrNull ?: -1
             val field = body.string("field").orEmpty()
             when (action) {
                 "", "open" -> Unit
+                "leave" -> {
+                    check(state != ScrapeReviewState.Writing) { "请等待当前歌曲写回完成" }
+                    if (body.string("title") != null) {
+                        vm.updateKeywords(ReviewKeyword(body.string("title").orEmpty(), body.string("artist").orEmpty(), body.string("album").orEmpty()))
+                        drafts.awaitPendingWrites(id)
+                    }
+                    session.scope.cancel()
+                    active = null
+                    return@withLock buildJsonObject {}
+                }
                 "diagnose" -> {
                     check(state is ScrapeReviewState.Review || state is ScrapeReviewState.Empty) { "请等待当前操作结束" }
+                    body.string("title")?.let { title ->
+                        vm.updateKeywords(ReviewKeyword(title, body.string("artist").orEmpty(), body.string("album").orEmpty()))
+                    }
                     check(!vm.keyword.value.titleBlank) { "请输入歌名或搜索词" }
                     vm.startSourceDiagnostics()
                 }
@@ -121,7 +143,7 @@ class MyGoSingleReview(
                     check(state != ScrapeReviewState.Writing) { "写回正在进行" }
                     val title = body.string("title").orEmpty()
                     if (action == "search") require(title.isNotBlank()) { "请输入歌名或搜索词" }
-                    else check(state is ScrapeReviewState.Review) { "请先加载审核候选" }
+                    else check(state is ScrapeReviewState.Review || state is ScrapeReviewState.Empty) { "请先加载审核候选" }
                     vm.updateKeywords(ReviewKeyword(title, body.string("artist").orEmpty(), body.string("album").orEmpty()))
                     if (action == "search") vm.search()
                 }
@@ -136,16 +158,6 @@ class MyGoSingleReview(
                             ReviewTextField.entries.firstOrNull { it.key == field } ?: error("无效字段"), index,
                         )
                         "cover" -> vm.selectCover(index)
-                        "approveCover" -> {
-                            val token = body["token"]?.jsonPrimitive?.longOrNull
-                            val url = review.selectedCover?.remoteUrl
-                            check(token != null && token == session.previewToken && url != null && url == session.previewedCoverUrl) {
-                                "封面候选已变更，请重新查看"
-                            }
-                            session.approvedCoverUrl = url
-                            session.approvedCover = requireNotNull(session.previewedCover)
-                            if ("cover" !in review.checkedFields) vm.toggleField("cover")
-                        }
                         "lyrics" -> vm.selectLyrics(index)
                         "toggle" -> vm.toggleField(field)
                         "edit" -> when (field) {
@@ -154,16 +166,26 @@ class MyGoSingleReview(
                             "album" -> vm.updateEditAlbum(body.string("value").orEmpty())
                             else -> error("无效字段")
                         }
-                        "previewLyrics" -> return@withLock buildJsonObject { put("lyrics", review.selectedLyrics?.text) }
+                        "lyricsPreview" -> {
+                            val candidate = review.lyrics.items.getOrNull(index) ?: error("歌词候选已变更，请重新查看")
+                            val preview = session.lyricPreviews.getOrNull(index)?.takeIf { session.lyrics === review.lyrics.items }
+                                ?: lyricsCandidatePreview(candidate)
+                            return@withLock buildJsonObject { put("text", preview.text ?: preview.snippet) }
+                        }
+                        "setChecked" -> {
+                            val checked = body.getValue("checked").jsonPrimitive.boolean
+                            val fields = if (checked) selectableFields(review) - review.checkedFields else review.checkedFields
+                            fields.forEach(vm::toggleField)
+                        }
+                        "editFields" -> {
+                            vm.updateEditTitle(body.string("title").orEmpty())
+                            vm.updateEditArtist(body.string("artist").orEmpty())
+                            vm.updateEditAlbum(body.string("album").orEmpty())
+                        }
                         "apply" -> {
                             check(!review.retryingFailures) { "请等待失败来源重试完成" }
                             check(vm.aiState.value != ScrapeAiState.Matching) { "请先等待或取消 AI 匹配" }
-                            val image = if ("cover" in review.checkedFields) {
-                                val url = review.selectedCover?.remoteUrl
-                                check(url != null && url == session.approvedCoverUrl) { "请先查看并确认所选封面" }
-                                requireNotNull(session.approvedCover) { "封面预览已失效" }
-                            } else null
-                            vm.apply(image)
+                            vm.apply()
                         }
                         else -> error("未知的单曲审核操作")
                     }
@@ -173,36 +195,11 @@ class MyGoSingleReview(
         }
     }
 
-    private suspend fun previewCover(id: String, expected: Long?): JsonObject {
-        val session = active?.takeIf { it.id == id } ?: error("审核页已切换")
-        val review = current(session) as? ScrapeReviewState.Review ?: error("请先等待候选加载")
-        check(session.revision == expected) { "候选已经变更，请重新查看" }
-        val url = review.selectedCover?.remoteUrl ?: error("请先选择封面候选")
-        check(url.startsWith("https://") || url.startsWith("http://")) { "候选封面地址不可用" }
-        val bytes = requireNotNull(coverFetcher.fetch(url)?.takeIf { it.isNotEmpty() }) { "候选封面无法读取" }
-        check(active === session && current(session) === review) { "候选已经变更，请重新查看" }
-        val token = Random.nextLong(1, 1L shl 51)
-        session.previewedCoverUrl = url
-        session.previewedCover = bytes
-        session.previewToken = token
-        return buildJsonObject {
-            put("image", Base64.Default.encode(bytes))
-            put("token", token)
-        }
-    }
-
     private fun current(session: Session): ScrapeReviewState {
         val state = session.vm.state.value
         if (session.state !== state) {
             session.state = state
             session.revision = ++revision
-            if (state is ScrapeReviewState.Searching) {
-                session.approvedCover = null
-                session.approvedCoverUrl = null
-                session.previewedCover = null
-                session.previewedCoverUrl = null
-                session.previewToken = null
-            }
         }
         return state
     }
@@ -210,12 +207,14 @@ class MyGoSingleReview(
     private suspend fun snapshot(session: Session): JsonObject {
         val draftWriteFailed = !drafts.awaitPendingWrites(session.id)
         val state = current(session)
+        if (state is ScrapeReviewState.Success) session.saved.await()
         val keyword = session.vm.keyword.value
         val sources = session.vm.searchSources.value
         val lrcApi = lrcApiSettings.readBaseUrl()
         val diagnostics = session.vm.diagnostics.value
         return buildJsonObject {
             put("revision", session.revision)
+            put("songTitle", session.vm.currentSong?.title)
             put("titleQuery", keyword.title)
             put("artistQuery", keyword.artist)
             put("albumQuery", keyword.album)
@@ -245,7 +244,6 @@ class MyGoSingleReview(
                     is ScrapeAiState.Failed -> put("error", ai.message)
                     is ScrapeAiState.Ready -> {
                         put("ready", true)
-                        put("suggested", ai.decision.text.index != null || ai.decision.lyrics.index != null)
                         put("textIndex", ai.decision.text.index)
                         put("lyricsIndex", ai.decision.lyrics.index)
                         put("textReason", ai.decision.text.reason)
@@ -258,7 +256,7 @@ class MyGoSingleReview(
                 put("error", diagnostics.error)
                 val query = diagnostics.query
                 if (query != null) {
-                    put("query", listOfNotNull(query.title, query.artist, query.album).joinToString(" · "))
+                    put("query", listOf(query.title, query.artist.orEmpty(), query.album.orEmpty()).joinToString(" · "))
                     put("sources", "${metadataSourceLabel(diagnostics.sources.metadata)} / ${lyricsSourceLabel(diagnostics.sources.lyrics)}")
                 }
                 put("completed", diagnostics.rows.size)
@@ -281,10 +279,11 @@ class MyGoSingleReview(
                 ScrapeReviewState.Writing -> put("stage", "writing")
                 is ScrapeReviewState.Empty -> {
                     put("stage", "empty")
-                    put("error", state.reason)
+                    if (state.reason == "暂无匹配") put("emptyReason", "未找到候选") else put("error", state.reason)
                 }
                 is ScrapeReviewState.Success -> {
                     put("stage", "success")
+                    put("writtenId", session.vm.lastWrittenSongId)
                     put("nextId", state.nextSongId)
                     put("message", state.message)
                 }
@@ -300,26 +299,83 @@ class MyGoSingleReview(
                     put("restoredDraft", state.restoredDraft)
                     put("draftBaselineChanged", state.draftBaselineChanged)
                     put("sourcesChanged", state.sources != sources)
-                    put("candidateSources", "${metadataSourceLabel(state.sources.metadata)} / ${lyricsSourceLabel(state.sources.lyrics)}")
+                    put("candidateSources", "歌曲信息与封面 · " + metadataSourceLabel(state.sources.metadata) +
+                        "；歌词 · " + lyricsSourceLabel(state.sources.lyrics) + " + AMLL")
                     put("retryingSources", state.retryingFailures)
-                    put("canRetrySources", (state.text.failedSources + state.cover.failedSources + state.lyrics.failedSources).isNotEmpty())
+                    val failedSources = (state.text.failedSources + state.cover.failedSources + state.lyrics.failedSources).distinct()
+                    put("failedSourceCount", failedSources.size)
                     putJsonArray("sourceFailures") {
                         for (message in describeScrapeFailures(EditCloudMetaResult(state.text, state.cover, state.lyrics))) add(message)
                     }
-                    put("coverApproved", state.selectedCover?.remoteUrl?.let { it == session.approvedCoverUrl } == true)
                     put("selectedText", state.selectedTextIndex)
                     put("selectedCover", state.selectedCoverIndex ?: -1)
                     put("selectedLyrics", state.selectedLyricsIndex ?: -1)
                     putJsonArray("checked") { state.checkedFields.forEach { add(it) } }
                     putJsonArray("available") { selectableFields(state).forEach { add(it) } }
-                    putJsonArray("text") {
-                        for (hit in state.text.items) add(buildJsonObject {
-                            put("label", listOfNotNull(hit.title, hit.artist, hit.album, hit.versionInfo).joinToString(" · "))
-                            put("source", hit.source.wire)
+                    put("defaultText", state.text.defaultIndex)
+                    val query = OnlineTextQuery(state.song.id, state.keyword.title,
+                        artist = state.keyword.artist, album = state.keyword.album, durationSec = state.song.reviewDurationSec())
+                    val selected = state.selectedHit?.copy(title = state.resolvedTitle(), artist = state.resolvedArtist(), album = state.resolvedAlbum())
+                    if (selected != null) {
+                        val evidence = evaluateTextMatch(selected, query)
+                        val sourceWarnings = ReviewTextField.entries.flatMap { field ->
+                            if (state.editedValue(field) != null) emptyList() else state.fieldHit(field)?.let { hit ->
+                                evaluateTextMatch(hit, query).warnings.filter { "版本" in it || field in state.textFieldIndices }
+                                    .map { field.label + "来源：" + it }
+                            }.orEmpty()
+                        }
+                        putJsonArray("reasons") { evidence.reasons.forEach { add(it) } }
+                        putJsonArray("warnings") { (evidence.warnings + sourceWarnings).distinct().forEach { add(it) } }
+                        put("requiresReview", evidence.requiresReview)
+                    }
+                    putJsonArray("fieldSources") {
+                        for (field in ReviewTextField.entries) add(buildJsonObject {
+                            val edited = state.editedValue(field) != null
+                            put("index", if (edited) -1 else state.textFieldIndices[field] ?: state.selectedTextIndex)
+                            put("source", if (edited) "手动编辑" else state.fieldHit(field)
+                                ?.takeIf { !field.value(it).isNullOrBlank() }?.let { scrapeSourceLabel(it.source.wire) })
                         })
                     }
-                    putJsonArray("covers") { state.cover.items.forEach { add(it.source.wire) } }
-                    putJsonArray("lyrics") { state.lyrics.items.forEach { add(it.source + " · " + it.format) } }
+                    put("wholeTextSelected", state.textFieldIndices.isEmpty() && ReviewTextField.entries.all { state.editedValue(it) == null })
+                    putJsonArray("text") {
+                        for (hit in state.text.items) add(buildJsonObject {
+                            put("title", hit.title)
+                            put("artist", hit.artist)
+                            put("album", hit.album)
+                            put("versionInfo", hit.versionInfo)
+                            put("durationLabel", candidateDurationLabel(hit.durationSec))
+                            put("source", scrapeSourceLabel(hit.source.wire))
+                            putJsonArray("warnings") { evaluateTextMatch(hit, query).warnings.forEach { add(it) } }
+                        })
+                    }
+                    putJsonArray("textGroups") {
+                        for (group in groupTextCandidates(state.text.items)) add(buildJsonObject {
+                            putJsonArray("indices") { group.candidateIndices.forEach { add(it) } }
+                            putJsonArray("releases") {
+                                for (release in group.releases) add(buildJsonObject {
+                                    putJsonArray("indices") { release.candidateIndices.forEach { add(it) } }
+                                })
+                            }
+                        })
+                    }
+                    putJsonArray("covers") {
+                        for (candidate in state.cover.items) add(buildJsonObject {
+                            put("url", candidate.remoteUrl)
+                            put("source", scrapeSourceLabel(candidate.source.wire))
+                        })
+                    }
+                    if (session.lyrics !== state.lyrics.items) {
+                        session.lyrics = state.lyrics.items
+                        session.lyricPreviews = state.lyrics.items.map(::lyricsCandidatePreview)
+                    }
+                    putJsonArray("lyrics") {
+                        for ((index, candidate) in state.lyrics.items.withIndex()) add(buildJsonObject {
+                            val preview = session.lyricPreviews[index]
+                            put("source", scrapeSourceLabel(candidate.source))
+                            put("kind", preview.kind)
+                            put("snippet", preview.snippet)
+                        })
+                    }
                 }
             }
         }

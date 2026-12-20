@@ -125,7 +125,13 @@ class WebDavSourceManager(
             result.scanned == 0 -> "${source.name} · 未发现支持的音频文件"
             else -> "${source.name} · 找到 ${result.scanned} 首，新增 ${result.added} 首"
         }
-        buildJsonObject { put("message", text) }
+        buildJsonObject {
+            put("message", text)
+            put("scanned", result.scanned)
+            put("added", result.added)
+            put("missing", result.missing)
+            put("skipped", result.skipped)
+        }
     }
 
     suspend fun remove(id: String, removeLibraryEntries: suspend () -> Set<String>): Set<String> = writes.withLock {

@@ -131,11 +131,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val downloadQueue by lazy { MyGoDownloads(downloads, favorites, settings) }
     private val scrape by lazy {
         val koin = getKoin()
-        MyGoScrape(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+        MyGoScrape(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
     }
     private val singleReview by lazy {
         val koin = getKoin()
-        MyGoSingleReview(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(),
+        MyGoSingleReview(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(),
             scrape::refreshAfterSingleWriteback)
     }
     private val songRepository: SongRepository by inject()
@@ -356,6 +356,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val result = withContext(Dispatchers.IO) {
                         when (method) {
                             "/sources/lx-list" -> onlineSources.list()
+                            "/sources/lx-edit-details" -> onlineSources.editDetails(args.getString("id"))
                             "/sources/lx-qualities" -> onlineSources.qualities()
                             "/sources/lx-validate" -> onlineSources.validate(args.getString("script"))
                             "/sources/lx-validate-url" -> onlineSources.validateUrl(args.getString("url"), args.optString("id").takeIf { it.isNotEmpty() })
@@ -364,7 +365,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             "/sources/lx-delete" -> onlineSources.delete(args.getString("id"))
                             "/sources/lx-import" -> onlineSources.confirmImport(args.getString("token"), args.optString("name"))
                             "/sources/lx-enabled" -> onlineSources.setEnabled(args.getString("id"), args.getBoolean("enabled"))
-                            "/sources/lx-builtins" -> onlineSources.setBuiltins(args.getBoolean("enabled"))
+                            "/sources/lx-builtins" -> if (args.has("enabled")) onlineSources.setBuiltins(args.getBoolean("enabled"))
+                                else onlineSources.builtinSettings()
                             else -> error("未知的在线音源操作")
                         }
                     }
@@ -404,11 +406,18 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
-                    val message = localSourceChanges.withLock {
+                    val outcome = localSourceChanges.withLock {
                         scanLocalMusic(host, libraryScanner, pickFolder = method == "/library/import-local",
                             sourceId = if (method == "/sources/scan-local") args.getString("id") else null)
                     }
-                    reply.success(JSONObject().put("message", message))
+                    val body = JSONObject().put("message", outcome.message)
+                    outcome.result?.let { result ->
+                        body.put("scanned", result.scanned)
+                        body.put("added", result.added)
+                        body.put("missing", result.missing)
+                        body.put("skipped", result.skipped)
+                    }
+                    reply.success(body)
                     return@launch
                 }
                 if (method == "/sources/list") {
@@ -643,13 +652,19 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         val removed = when (args.getString("type")) {
                             "LOCAL" -> localSourceChanges.withLock { database.removeLibrarySource(id, SourceType.LOCAL) }
                             "WEBDAV" -> webDav.remove(id) { database.removeLibrarySource(id, SourceType.WEBDAV) }
-                            else -> error("请选择本地或 WebDAV 音源")
+                            "ONLINE" -> {
+                                onlineSources.delete(id)
+                                val ids = dao.getBySource(id).map { it.id }.toSet()
+                                songRepository.deleteSourceSongs(id)
+                                ids
+                            }
+                            else -> error("请选择本地、WebDAV 或在线音源")
                         }
                         songs = songs.filterNot { it.id in removed }
                         player.removeFromQueue(removed)
                         val snapshotCleaned = runCatching { playbackState.removeSongs(removed) }.isSuccess
                         val historyCleaned = runCatching { history.removeSongs(removed) }.isSuccess
-                        sourceNotice = if (snapshotCleaned && historyCleaned) "已移除音源" else "已移除音源，部分播放记录未能清理"
+                        sourceNotice = if (snapshotCleaned && historyCleaned) "删除成功" else "删除成功，部分播放记录未能清理"
                     }
                     "/player/play" -> {
                         val id = args.getString("songId")

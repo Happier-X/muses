@@ -179,9 +179,6 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 			mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
 			ui.Text("下载").Style(s.Width(0), s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold))
-			ui.Button("设置").Label("下载设置").Style(flatControl()).OnClick(func() { router.Push("/download-settings") })
-			mediaButton(func() string { return "刷新下载队列" }, func() *ui.SVG { return refreshIcon }, 40, 20,
-				func() bool { return busy() || refreshing.Get() }, refresh)
 		})
 		ui.Dynamic(func() { chartMessage(actionError.Get()) })
 		ui.Watch(func() int { return len(queue.Get().ScrapeUploads) }, func(count, previous int) {
@@ -385,7 +382,10 @@ func downloadQueueContent(queue downloadQueue, playingID func() string, cover fu
 	}
 	for i, label := range []string{"进行中", "待处理", "已完成"} {
 		if tasks := groups[i]; len(tasks) > 0 {
-			ui.Text(fmt.Sprintf("%s · %d", label, len(tasks))).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.PaddingTop(10)).Children(func() {
+				ui.Text(label).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				ui.Text(fmt.Sprintf("%d", len(tasks))).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			})
 			for _, task := range tasks {
 				downloadTaskRow(task, func() bool { return task.SongID != "" && task.SongID == playingID() }, cover(task.CoverID), expanded, busy, act, more)
 			}
@@ -398,8 +398,6 @@ func scrapeUploadRow(task pendingScrapeUpload, uploading bool, busy func() bool,
 		status := "刮削 · 本地已保存，待上传"
 		if task.Uploading {
 			status = "刮削 · 上传与核验中"
-		} else if task.Queued {
-			status = "刮削 · 等待上传"
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(4)).Children(func() {
@@ -418,9 +416,9 @@ func scrapeUploadRow(task pendingScrapeUpload, uploading bool, busy func() bool,
 }
 
 var downloadStatusLabels = map[string]string{
-	"WAITING": "等待下载", "PREPARING": "正在准备", "DOWNLOADING": "正在下载", "METADATA": "正在写入元数据",
-	"SAVING": "正在保存", "UPLOADING": "正在上传", "PENDING_UPLOAD": "待补传",
-	"PAUSED": "已暂停", "FAILED": "失败", "COMPLETED": "已完成",
+	"WAITING": "待下载", "PREPARING": "准备下载", "DOWNLOADING": "下载中", "METADATA": "保存歌曲信息",
+	"SAVING": "保存中", "UPLOADING": "上传中", "PENDING_UPLOAD": "本地已保存，待上传",
+	"PAUSED": "已暂停", "FAILED": "下载失败", "COMPLETED": "已完成",
 }
 
 func downloadTaskRow(task downloadTask, playing func() bool, cover func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(downloadTask)) {
@@ -546,20 +544,17 @@ func downloadBytes(n int64) string {
 }
 
 func downloadTaskDetails(task downloadTask) {
-	quality := "所选品质：" + task.Quality
+	quality := "所选：" + task.Quality
 	switch {
 	case task.ActualQuality != "":
 		quality += " · 实际：" + task.ActualQuality
 	case task.RequestedQuality != "" && task.RequestedQuality != task.Quality:
-		quality += " · 请求：" + task.RequestedQuality + "（已降档）"
+		quality += " · 请求：" + task.RequestedQuality + "（已降档，实际音质待核实）"
 	case task.Status == "COMPLETED":
 		quality += " · 实际音质未核实"
 	}
 	ui.Text(quality).Style(s.Width(s.Fill), s.MaxLines(2), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	downloadTaskTarget(task, true)
-	if task.Location != "" {
-		ui.Text("文件位置："+task.Location).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-	}
 }
 
 func downloadTaskTarget(task downloadTask, expanded bool) {

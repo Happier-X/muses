@@ -29,15 +29,20 @@ internal object MyGoUpdateDownload {
         when (action) {
             "status" -> Unit
             "cancel" -> if (tag == progress.tag) job?.cancel() else Unit
-            "download" -> if (job == null) {
+            "download", "redownload" -> if (job == null) {
                 check(!installing) { "正在处理安装，请稍后重试" }
                 val info = requireNotNull(release?.takeIf { it.tag == tag }) { "请重新检查更新" }
                 val url = "https://github.com/Happier-X/muses/releases/download/${info.tag}/${info.name}"
-                val reuseExisting = progress.tag != tag || progress.phase != "failed"
+                val dest = File(directory, info.name)
+                val reuseExisting = action != "redownload" && (progress.tag != tag || progress.phase != "failed")
+                if (action == "redownload") {
+                    dest.delete()
+                    File(directory, "${info.name}.part").delete()
+                }
                 progress = Progress(tag, "downloading", total = info.sizeBytes)
                 readyRelease = null
                 val task = scope.launch(start = CoroutineStart.LAZY) {
-                    val result = downloadReleaseFile(url, File(directory, info.name), info.sizeBytes, reuseExisting) { bytes, total ->
+                    val result = downloadReleaseFile(url, dest, info.sizeBytes, reuseExisting) { bytes, total ->
                         progress = Progress(tag, "downloading", bytes, total)
                     }
                     if (result.isSuccess) readyRelease = info
@@ -46,9 +51,11 @@ internal object MyGoUpdateDownload {
                 job = task
                 task.invokeOnCompletion { cause ->
                     synchronized(this) {
-                        if (cause is CancellationException) progress = Progress(tag, "cancelled")
-                        else if (cause != null) progress = Progress(tag, "failed")
-                        job = null
+                        if (job === task) {
+                            if (cause is CancellationException) progress = Progress(tag, "cancelled")
+                            else if (cause != null) progress = Progress(tag, "failed")
+                            job = null
+                        }
                     }
                 }
                 task.start()

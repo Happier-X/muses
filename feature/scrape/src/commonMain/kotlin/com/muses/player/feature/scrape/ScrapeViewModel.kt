@@ -426,12 +426,14 @@ class ScrapeViewModel(
     }
 
     /** 放弃无法恢复的撤销记录（界面已确认后调用）。 */
-    fun discardPendingUndo() {
-        val info = _pendingUndo.value ?: return
-        workflowScope.launch {
+    fun discardPendingUndo() { discardPendingUndoJob() }
+
+    internal fun discardPendingUndoJob(): Job? {
+        val info = _pendingUndo.value ?: return null
+        return workflowScope.launch {
             try {
                 writebackOrchestrator.discardRollbackJournal(info.journalId)
-                reloadQueue()
+                reloadQueue().join()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

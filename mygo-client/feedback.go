@@ -49,9 +49,10 @@ func feedbackSettings() {
 	}
 	ui.Text("反馈").Style(s.FontSize(15), s.FontWeight(s.Semibold))
 	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Height(46), s.Padding(0, 12), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Button("").Label("报错日志").Style(flatControl(), s.Width(s.Fill), s.Height(46), s.Padding(0, 12),
+			s.Align(s.Center), s.Gap(8)).Disabled(busy.Get).OnClick(copyLogs).Children(func() {
 			ui.Text("报错日志").Style(s.Grow(1))
-			ui.Button("复制").Label("复制报错日志").Style(flatControl()).Disabled(busy.Get).OnClick(copyLogs)
+			ui.Icon(func() *ui.SVG { return chevronRightIcon }).Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }

@@ -6,22 +6,31 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import com.muses.player.core.data.repository.ScanMergeResult
 import com.muses.player.feature.sources.LibraryRefreshScanner
 import com.muses.player.feature.sources.resolveLocalFolderPath
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+
+internal data class LocalScanOutcome(val message: String, val result: ScanMergeResult? = null)
 
 internal suspend fun scanLocalMusic(
     host: MyGoActivity,
     scanner: LibraryRefreshScanner,
     pickFolder: Boolean,
     sourceId: String? = null,
-): String {
+): LocalScanOutcome {
     check(host.requestLocalMusicPermission()) { "需要音乐和音频访问权限才能扫描本地曲库" }
-    if (!pickFolder) return sourceId?.let { scanner.scanLocalFolder(it) } ?: scanner.refreshLocal()
+    if (!pickFolder) {
+        if (sourceId != null) {
+            val (message, result) = scanner.scanLocalFolderResult(sourceId)
+            return LocalScanOutcome(message, result)
+        }
+        return LocalScanOutcome(scanner.refreshLocal())
+    }
 
-    val path = host.pickLocalMusicDirectory() ?: return ""
-    return scanner.importLocalFolder(path)
+    val path = host.pickLocalMusicDirectory() ?: return LocalScanOutcome("")
+    return LocalScanOutcome(scanner.importLocalFolder(path))
 }
 
 internal suspend fun MyGoActivity.requestLocalMusicPermission(): Boolean {

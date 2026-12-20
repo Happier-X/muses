@@ -69,7 +69,7 @@ func (v *screen) shuffleSongsButton(songs func() []song, count func() string, sc
 			first := tracks[rand.IntN(len(tracks))]
 			args := scope.playArgs(first.ID)
 			args["shuffle"] = "true"
-			v.send(command{"/player/play", args})
+			v.send(command{path: "/player/play", body: args})
 		}
 	}).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -81,7 +81,7 @@ func (v *screen) shuffleSongsButton(songs func() []song, count func() string, sc
 
 func (v *screen) librarySongsList(results func() []song, playArgs func(string) any, scroll *ui.ScrollState, bindRefresh func(ui.Element)) {
 	v.songListWithJump(results, func(track song) {
-		v.librarySongRow(track, command{"/player/play", playArgs(track.ID)})
+		v.librarySongRow(track, command{path: "/player/play", body: playArgs(track.ID)})
 	}, scroll, func(list *ui.ListElement[song, string]) { bindRefresh(list.Element) })
 }
 
@@ -234,9 +234,6 @@ func loadCollections(ctx context.Context, path string) ([]collection, error) {
 }
 
 func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string, scan localMusicScan, scroll *ui.ScrollState) {
-	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Justify(s.End)).Children(func() {
-		ui.Button("刷新").Label("扫描并刷新曲库").Style(flatControl()).Disabled(scan.busy).OnClick(scan.refresh)
-	})
 	scan.showStatus()
 	ui.DynamicOn(func() bool { return router.Path() == path }, func(visible bool) {
 		if !visible {
@@ -279,7 +276,7 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 					if status.Get() != "" {
 						return ""
 					}
-					return "暂无" + title
+					return "空空如也~"
 				}, scan.bindRefresh)
 				return
 			}
@@ -392,20 +389,20 @@ func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collect
 				title = "艺术家"
 			}
 		}
-		detailTopBar(router, title, "刷新曲目", loading.Get, refresh)
+		toolTopBar(router, title, nil, nil)
 		ui.DynamicOn(func() bool { return len(songs.Get()) > 0 }, func(hasSongs bool) {
 			if !hasSongs {
 				refreshablePlaceholder(refreshing, refresh, func() string {
 					if loading.Get() {
 						return "正在加载…"
 					}
-					return "暂无曲目"
+					return "空空如也~"
 				}, status.Get)
 				return
 			}
 			ui.Dynamic(func() { chartMessage(status.Get()) })
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-				v.shuffleSongsButton(songs.Get, func() string { return fmt.Sprintf("%d 首", len(songs.Get())) }, scope)
+				v.shuffleSongsButton(songs.Get, func() string { return fmt.Sprint(len(songs.Get())) }, scope)
 			})
 			v.librarySongsList(songs.Get, func(id string) any { return scope.playArgs(id) }, scroll, bindRefresh)
 		})

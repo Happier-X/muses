@@ -436,7 +436,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 				prompt.Label("清空播放队列").Style(s.Width(s.Fill), s.MaxWidth(380), s.Padding(24), s.Radius(24), s.Gap(12)).
 					Children(func() {
 						ui.Text("清空播放队列").Style(s.FontSize(20), s.FontWeight(s.Semibold))
-						ui.Text("清空队列会停止当前播放。").Style(s.TextColor(s.Palette.TextMuted))
+						ui.Text("确定清空播放队列吗？").Style(s.TextColor(s.Palette.TextMuted))
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 							actionSize := s.Of(s.Width(0), s.Grow(1), s.Height(44))
 							ui.Button("取消").Style(actionSize).OnClick(func() { confirmClear.Set(nil) }).AutoFocus()
@@ -506,7 +506,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 			ui.DynamicOn(func() bool { return len(ids.Get()) == 0 }, func(empty bool) {
 				if empty {
 					ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Text("播放队列为空").Style(s.TextColor(s.Palette.TextMuted))
+						ui.Text("空空如也~").Style(s.TextColor(s.Palette.TextMuted))
 					})
 					return
 				}

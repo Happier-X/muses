@@ -114,14 +114,13 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 		ui.Text("猜你喜欢").Style(s.Grow(1), s.FontSize(18), s.FontWeight(s.Semibold))
-		ui.Button("推荐设置").Style(flatControl()).OnClick(func() { router.Push("/recommendation-settings") })
 	})
 	ui.Dynamic(func() { chartMessage(status.Get()) })
 	ui.DynamicOn(func() bool { return router.Path() == "/recommendations" }, func(visible bool) {
 		if !visible {
 			return
 		}
-		configured := ui.NewSignal(true)
+		configured := ui.NewSignal(false)
 		type configurationState struct{ ready, unavailable bool }
 		config := ui.NewAsync(func() string { return "/explore/recommendations-settings" }, func(ctx context.Context, path string) (configurationState, error) {
 			request, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -141,25 +140,6 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 			refreshing.Set(true)
 			run("/explore/recommendations-refill", struct{}{}, 185*time.Second, "正在补充推荐…", nil)
 		}
-		ui.DynamicOn(configured.Get, func(ready bool) {
-			if !ready {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(0, 12)).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(14, 16),
-						s.Radius(16), s.Background(s.Palette.Surface)).Children(func() {
-						ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(5)).Children(func() {
-							ui.Text("配置 AI 服务").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-							ui.Text("填写服务地址、模型和 API 密钥后可补充推荐").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
-						})
-						ui.Button("去配置").Style(flatControl(), s.Shrink(0)).OnClick(func() { router.Push("/recommendation-settings") })
-					})
-				})
-				return
-			}
-			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-				ui.Button("补充推荐").Style(flatControl()).Disabled(working.Get).OnClick(refill)
-			})
-			chartMessage("补充推荐会向已配置的服务发送曲库统计和部分歌曲、歌手名称。")
-		})
 
 		type loadResult struct {
 			data recommendedSongs
@@ -205,34 +185,57 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 				refill()
 			}
 		})
-		ui.Dynamic(func() {
-			if err := loadError.Get(); err != "" {
-				chartMessage(err)
-				ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
-			}
-		})
+		configCard := func(description string) {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 12)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(14, 16),
+					s.Radius(16), s.Background(s.Palette.Surface)).Children(func() {
+					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(5)).Children(func() {
+						ui.Text("配置 AI 服务").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+						ui.Text(description).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+					})
+					ui.Button("去配置").Style(flatControl(), s.Shrink(0)).OnClick(func() { router.Push("/recommendation-settings") })
+				})
+			})
+		}
 		ui.Dynamic(func() {
 			data := page.Get()
 			if len(data.Songs) == 0 {
 				ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.Scroll)).
 					PullToRefresh(refreshing, refresh).Children(func() {
 					ui.Dynamic(func() {
-						if !loaded.Get() {
+						switch {
+						case !loaded.Get():
 							chartMessage("正在加载推荐…")
-						} else if loadError.Get() == "" && configured.Get() {
+						case !configured.Get():
+							configCard("填写服务地址、模型和 API Key")
+						case loadError.Get() != "":
+							ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(24, 16), s.Gap(8)).Children(func() {
+								ui.Text(loadError.Get()).Style(s.TextColor(s.Palette.TextMuted), s.MaxLines(3))
+								ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
+							})
+						default:
 							ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(24, 16), s.Gap(8)).Children(func() {
 								ui.Text("暂时没有合适的推荐").Style(s.TextColor(s.Palette.TextMuted))
-								ui.Button("重试补充推荐").Style(flatControl()).Disabled(working.Get).OnClick(refill)
+								ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
 							})
 						}
 					})
 				})
 				return
 			}
+			if !configured.Get() {
+				configCard("配置完成后继续补充推荐")
+			}
+			if loadError.Get() != "" {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(0, 16), s.Gap(6)).Children(func() {
+					chartMessage(loadError.Get())
+					ui.Button("重试补齐").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
+				})
+			}
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
 				ui.Button("").Label("随机播放推荐歌曲").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() {
 					track := data.Songs[rand.IntN(len(data.Songs))]
-					v.send(command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, "true")})
+					v.send(command{path: "/player/play", body: recommendationPlayArgs(data.PageID, track.ID, "true")})
 				}).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Icon(shuffleIcon).Style(s.FontSize(18))
@@ -247,7 +250,7 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 						subtitle = strings.TrimPrefix(subtitle+" · "+reason, " · ")
 					}
 					ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
-						v.songRowWithDetails(track, subtitle, command{"/player/play", recommendationPlayArgs(data.PageID, track.ID, "false")},
+						v.songRowWithDetails(track, subtitle, command{path: "/player/play", body: recommendationPlayArgs(data.PageID, track.ID, "false")},
 							func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
 					})
 					v.songActionButton(songActions{
@@ -275,7 +278,7 @@ func recommendationPlayArgs(pageID, id, shuffle string) map[string]string {
 func recommendationSettings(router *ui.Router) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
-		ui.Text("推荐设置").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+		ui.Text("AI 服务").Style(s.FontSize(18), s.FontWeight(s.Semibold))
 	})
 	ui.DynamicOn(func() bool { return router.Path() == "/recommendation-settings" }, func(visible bool) {
 		if !visible {

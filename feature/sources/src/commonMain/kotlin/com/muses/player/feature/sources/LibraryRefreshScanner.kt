@@ -42,12 +42,14 @@ class LibraryRefreshScanner(
         if (directory != null && directory != source.path) "已更新音源目录，请扫描以刷新曲库" else "已更新音源名称"
     }
 
-    suspend fun scanLocalFolder(id: String): String = mutex.withLock {
+    suspend fun scanLocalFolder(id: String): String = scanLocalFolderResult(id).first
+
+    suspend fun scanLocalFolderResult(id: String): Pair<String, ScanMergeResult> = mutex.withLock {
         val source = localSource(id)
         activeLocalSource.value = id
         try {
             val result = songs.replaceSourceSongs(source.id, port.scan(source, readTags = false))
-            localReport(source, result)
+            localReport(source, result) to result
         } finally {
             activeLocalSource.value = null
         }

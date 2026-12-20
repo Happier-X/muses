@@ -267,6 +267,12 @@ class MusicEngine(
 
     suspend fun removeSourceHistory(ids: Set<String>): Boolean = runCatching { history.removeSongs(ids) }.isSuccess
 
+    suspend fun removeSourceSongs(id: String): Set<String> {
+        val ids = songDao.getBySource(id).map { it.id }.toSet()
+        RoomSongRepository(songDao, albumDao, artistDao).deleteSourceSongs(id)
+        return ids
+    }
+
     private suspend fun findPlaybackSong(songId: String): Song? =
         songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
             ?: OnlineTrackSession.find(songId)

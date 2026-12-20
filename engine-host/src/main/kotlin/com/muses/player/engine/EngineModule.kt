@@ -51,12 +51,12 @@ val engineModule: Module = module {
     single { ScrapeReviewDraftStore(get()) }
     single {
         MyGoScrape(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.textMetaMatcher,
-            DesktopScrapeGraph.coverMatcher, DesktopScrapeGraph.orchestrator, get(), DesktopScrapeGraph.coverBytesFetcher)
+            DesktopScrapeGraph.coverMatcher, DesktopScrapeGraph.orchestrator, get())
     }
     single {
         val batch = get<MyGoScrape>()
         MyGoSingleReview(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.editSearch,
-            DesktopScrapeGraph.orchestrator, get(), get(), DesktopScrapeGraph.coverBytesFetcher, get(), get(), get(),
+            DesktopScrapeGraph.orchestrator, get(), get(), get(), get(), get(),
             DesktopScrapeGraph.lrcApiSettings, batch::refreshAfterSingleWriteback)
     }
     single {

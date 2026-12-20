@@ -11,7 +11,7 @@ import (
 func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
 	track := song{ID: "track", Title: "测试曲目"}
 	v := &screen{
-		player:       ui.NewSignal(state{}),
+		player:       ui.NewSignalFunc(state{}, nil),
 		songMenu:     ui.NewSignal(&songActions{track: track}),
 		busy:         ui.NewSignal(false),
 		commandError: ui.NewSignal(""),
@@ -47,7 +47,7 @@ func TestRecommendationFeedbackBelongsToItsSongMenu(t *testing.T) {
 	track := song{ID: "recommended", Title: "推荐测试曲目"}
 	clicks := 0
 	v := &screen{
-		player:       ui.NewSignal(state{}),
+		player:       ui.NewSignalFunc(state{}, nil),
 		songMenu:     ui.NewSignal(&songActions{track: track}),
 		busy:         ui.NewSignal(false),
 		commandError: ui.NewSignal(""),
@@ -96,7 +96,7 @@ func TestWidePlayerLayoutRequiresLandscapeAndMinimumWidth(t *testing.T) {
 func TestCoverSeekDragDoesNotSwitchToLyrics(t *testing.T) {
 	lyrics := ui.NewSignal(false)
 	v := &screen{
-		player:   ui.NewSignal(state{SongID: "track", DurationMs: 120000}),
+		player:   ui.NewSignalFunc(state{SongID: "track", DurationMs: 120000}, nil),
 		busy:     ui.NewSignal(false),
 		requests: make(chan command, 1),
 	}
