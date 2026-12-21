@@ -348,7 +348,8 @@ func (v *screen) libraryShell() {
 		ui.Box().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
 			ui.DynamicOn(navigation.Get, func(router *ui.Router) {
 				router.View(func(route *ui.Route) {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
+					page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10))
+					page.Children(func() {
 						scroll := libraryScroll
 						if path := route.Path(); dockSection(path) != "" {
 							if section := librarySections[path]; section != nil {
@@ -356,14 +357,14 @@ func (v *screen) libraryShell() {
 							} else {
 								scroll = ui.NewScrollState()
 							}
-							watchDockScroll(scroll, compact, func() bool {
-								return navigation.Get() == router && router.Path() == path && canCompact() && (path != "/" || !searchOpen.Get())
+							bindDockScroll(page, func() *ui.ScrollState {
+								if path == "/" && searchOpen.Get() {
+									return searchScroll
+								}
+								return scroll
+							}, compact, func() bool {
+								return navigation.Get() == router && router.Path() == path && canCompact()
 							})
-							if path == "/" {
-								watchDockScroll(searchScroll, compact, func() bool {
-									return navigation.Get() == router && router.Path() == "/" && canCompact() && searchOpen.Get()
-								})
-							}
 						}
 						if route.Match("/albums") {
 							libraryHeader(router, "/albums", nil)

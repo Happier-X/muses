@@ -143,7 +143,9 @@ func playerDismissThreshold(height float32) float32 {
 
 func attachPlayerDismiss(page ui.Element, region *lyricDismissRegion, lyricsVisible func() bool, player *playerOverlay) func(ui.PointerEvent) {
 	size := page.Size()
+	const dragSlop = 6
 	var start ui.Point
+	var lastY, dragged float32
 	var allowed, decided bool
 	handle := func(event ui.PointerEvent) {
 		if event.Button != 0 {
@@ -152,6 +154,7 @@ func attachPlayerDismiss(page ui.Element, region *lyricDismissRegion, lyricsVisi
 		switch event.Kind {
 		case ui.PointerPress:
 			start = event.Window
+			lastY, dragged = start.Y, 0
 			scrolledLyrics := lyricsVisible() && region.scroll != nil &&
 				region.viewport.Bounds().Contains(start) && region.scroll.Y() > .5
 			allowed = player.progress.Target() == 1 &&
@@ -162,23 +165,22 @@ func attachPlayerDismiss(page ui.Element, region *lyricDismissRegion, lyricsVisi
 				return
 			}
 			dx, dy := float64(event.Window.X-start.X), float64(event.Window.Y-start.Y)
-			if !decided {
-				if math.Hypot(dx, dy) < 6 {
-					return
-				}
+			if decided {
+				dragged = max(0, dragged+event.Window.Y-lastY)
+			} else if math.Abs(dx) > dragSlop && math.Abs(dx) > math.Abs(dy) {
+				allowed = false
+				return
+			} else if dy > dragSlop && dy > math.Abs(dx) {
 				decided = true
-				allowed = dy > math.Abs(dx)
+				dragged = float32(dy) - dragSlop
+			} else {
+				return
 			}
-			if allowed {
-				player.progress.Jump(1 - min(.85, max(0, float32(dy))/max(1, size.Get().Height*.5)))
-			}
+			lastY = event.Window.Y
+			player.progress.Jump(1 - min(.999, dragged/max(1, size.Get().Height)))
 		case ui.PointerRelease, ui.PointerCancel:
 			if allowed && decided {
-				if event.Kind == ui.PointerRelease && event.Window.Y-start.Y >= playerDismissThreshold(size.Get().Height) {
-					player.close()
-				} else {
-					player.progress.Set(1)
-				}
+				player.settleDrag(event.Kind == ui.PointerRelease && dragged >= playerDismissThreshold(size.Get().Height))
 			}
 			allowed, decided = false, false
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -8,8 +9,9 @@ import (
 )
 
 var (
-	playerOpenAnimation  = ui.Animation{Duration: 380 * time.Millisecond, Ease: ui.CubicBezier(.4, 0, .2, 1)}
-	playerCloseAnimation = ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.CubicBezier(.4, 0, .2, 1)}
+	playerOpenAnimation      = ui.Animation{Duration: 380 * time.Millisecond, Ease: ui.CubicBezier(.4, 0, .2, 1)}
+	playerCloseAnimation     = ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.CubicBezier(.4, 0, .2, 1)}
+	playerDragCloseAnimation = ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 675, Damping: 2 * math.Sqrt(675)}}
 )
 
 type playerOverlay struct {
@@ -41,6 +43,15 @@ func (player *playerOverlay) close() {
 		player.mounted.Set(false)
 	}
 	player.progress.Animate(0, playerCloseAnimation)
+}
+
+func (player *playerOverlay) settleDrag(collapse bool) {
+	player.progress.Stop()
+	if collapse {
+		player.progress.Animate(0, playerDragCloseAnimation)
+	} else {
+		player.progress.Animate(1, playerMotion)
+	}
 }
 
 func (player *playerOverlay) backgroundAlpha() float32 { return min(1, player.progress.Get()/.25) }

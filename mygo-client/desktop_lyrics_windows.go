@@ -221,17 +221,7 @@ func resizeDesktopLyrics(window *mygo.Window, height int, anchor *desktopLyricAn
 	}
 }
 
-var desktopLyricSystemParameters = windows.NewLazySystemDLL("user32.dll").NewProc("SystemParametersInfoW")
-
-func desktopLyricControlsTimeout() time.Duration {
-	const spiGetMessageDuration = 0x2016
-	var seconds uint32
-	ok, _, _ := desktopLyricSystemParameters.Call(spiGetMessageDuration, 0, uintptr(unsafe.Pointer(&seconds)), 0)
-	if ok != 0 {
-		return max(8*time.Second, time.Duration(seconds)*time.Second)
-	}
-	return 8 * time.Second
-}
+const desktopLyricControlsTimeout = 8 * time.Second
 
 func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork func(string) trackArtwork, window func() *mygo.Window, snapshot func() *desktopLyricSnapshot) {
 	ctx := ui.Current()
@@ -247,7 +237,7 @@ func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork f
 	scheduleHide := func() {
 		stopHide()
 		if panel.Peek() == desktopLyricControls {
-			cancelHide = ctx.After(desktopLyricControlsTimeout(), func() {
+			cancelHide = ctx.After(desktopLyricControlsTimeout, func() {
 				cancelHide = nil
 				if panel.Peek() == desktopLyricControls && !v.preferences.Peek().DesktopLocked {
 					panel.Set(desktopLyricClosed)

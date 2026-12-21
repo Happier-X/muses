@@ -65,12 +65,16 @@ func TestDockNavigationFromDetails(t *testing.T) {
 
 func TestDetailScrollCompactsAndExpandsDock(t *testing.T) {
 	var compact *ui.Signal[bool]
+	var scroll *ui.ScrollState
 	tt := ui.NewTester(func() {
 		compact = ui.NewSignal(false)
-		scroll := ui.NewScrollState()
-		watchDockScroll(scroll, compact, func() bool { return dockSection("/collection") == "/" })
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(scroll).Children(func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(1200), s.Shrink(0))
+		scroll = ui.NewScrollState()
+		page := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		bindDockScroll(page, func() *ui.ScrollState { return scroll }, compact, func() bool { return dockSection("/collection") == "/" })
+		page.Children(func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(scroll).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(1200), s.Shrink(0))
+			})
 		})
 	}, 400, 600)
 	defer tt.Close()
@@ -85,6 +89,44 @@ func TestDetailScrollCompactsAndExpandsDock(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	if compact.Peek() {
 		t.Fatal("详情页向上滚动后应展开底栏")
+	}
+	scroll.ScrollTo(0, 300, ui.Smooth)
+	tt.Advance(time.Second)
+	if scroll.Y() < 299 || compact.Peek() {
+		t.Fatal("程序滚动应移动列表且不改变底栏状态")
+	}
+}
+
+func TestPlayerDismissDragFollowsPageHeightAndSettles(t *testing.T) {
+	var player *playerOverlay
+	var handle func(ui.PointerEvent)
+	tt := ui.NewTester(func() {
+		player = newPlayerOverlay()
+		page := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		handle = attachPlayerDismiss(page, &lyricDismissRegion{}, func() bool { return false }, player)
+	}, 400, 600)
+	defer tt.Close()
+	player.open(ui.Rect{}, false)
+	tt.Advance(time.Second)
+	gesture := func(kind ui.PointerEventKind, y float32) {
+		handle(ui.PointerEvent{Kind: kind, Window: ui.Point{X: 100, Y: y}})
+	}
+	gesture(ui.PointerPress, 100)
+	gesture(ui.PointerMove, 166)
+	if progress := player.progress.Peek(); progress < .899 || progress > .901 {
+		t.Fatalf("拖动 60 像素应收起整页的十分之一，当前进度为 %f", progress)
+	}
+	gesture(ui.PointerRelease, 166)
+	tt.Advance(playerMotion.Duration)
+	if player.progress.Peek() != 1 {
+		t.Fatal("未达到阈值的拖动应在 220 毫秒后回到展开状态")
+	}
+	gesture(ui.PointerPress, 100)
+	gesture(ui.PointerMove, 250)
+	gesture(ui.PointerRelease, 250)
+	tt.Advance(time.Second)
+	if player.mounted.Peek() {
+		t.Fatal("超过阈值的拖动应收起播放页")
 	}
 }
 

@@ -104,38 +104,54 @@ func dockCircle(label string, icon *ui.SVG, selected func() bool, action func())
 	})
 }
 
-func watchDockScroll(scroll *ui.ScrollState, compact *ui.Signal[bool], enabled func() bool) {
+func bindDockScroll(page ui.Element, scroll func() *ui.ScrollState, compact *ui.Signal[bool], enabled func() bool) {
+	update := func(dy float32) {
+		switch {
+		case dy > 12:
+			compact.Set(true)
+		case dy < -16:
+			compact.Set(false)
+		}
+	}
+	page.OnScroll(func(event ui.ScrollEvent) bool {
+		if enabled() && !event.Momentum && event.Mods&(ui.Shift|ui.Ctrl) == 0 &&
+			max(event.DY, -event.DY) > max(event.DX, -event.DX) {
+			update(event.DY)
+		}
+		return false
+	})
+	// 移动端框架把触屏拖动作为原生滚动处理。只在手指按住时跟随实际位移，抬手后的惯性不参与融合。
+	touching := ui.NewSignal(false)
+	page.ObserveInput(func(event ui.InputEvent) {
+		if event.Kind == ui.InputPointerDown && event.Pointer == ui.PointerTouch {
+			touching.Set(true)
+		} else if event.Kind == ui.InputPointerUp && (event.Pointer == ui.PointerTouch || event.Canceled) {
+			touching.Set(false)
+		}
+	})
 	type position struct {
-		y, end  float32
-		enabled bool
+		scroll *ui.ScrollState
+		y, end float32
+		active bool
 	}
 	var travel float32
-	var lastMove time.Time
 	ui.Watch(func() position {
-		return position{scroll.Y(), scroll.MaxY(), enabled()}
+		current := scroll()
+		return position{current, current.Y(), current.MaxY(), enabled() && touching.Get() && !current.Scrolling()}
 	}, func(current, previous position) {
 		dy := current.y - previous.y
 		// 切换底栏高度时，列表末尾会随可视区域变化而调整位置。
 		clamped := current.end != previous.end && current.y == current.end && previous.y >= current.end
-		if !current.enabled || !previous.enabled || clamped {
+		if !current.active || !previous.active || current.scroll != previous.scroll || clamped {
 			travel = 0
 			return
 		}
-		if dy == 0 {
-			return
-		}
-		now := time.Now()
-		if now.Sub(lastMove) > 180*time.Millisecond || (travel > 0 && dy < 0) || (travel < 0 && dy > 0) {
+		if (travel > 0 && dy < 0) || (travel < 0 && dy > 0) {
 			travel = 0
 		}
-		lastMove = now
 		travel += dy
-		switch {
-		case travel > 12:
-			compact.Set(true)
-			travel = 0
-		case travel < -16:
-			compact.Set(false)
+		if travel > 12 || travel < -16 {
+			update(travel)
 			travel = 0
 		}
 	})
