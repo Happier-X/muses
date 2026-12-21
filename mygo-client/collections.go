@@ -80,12 +80,11 @@ func (v *screen) shuffleSongsButton(songs func() []song, count func() string, sc
 }
 
 func (v *screen) librarySongsList(results func() []song, playArgs func(string) any, scroll *ui.ScrollState, bindRefresh func(ui.Element), floatingInset func() float32) {
-	safe := ui.Current().SafeArea()
 	v.songListWithJump(results, func(track song) {
 		v.librarySongRow(track, command{path: "/player/play", body: playArgs(track.ID)})
 	}, scroll, func(list *ui.ListElement[song, string]) {
 		if floatingInset != nil {
-			list.Style(s.PaddingBottom(func() float32 { return dockScrollSpace + safe.Get().Bottom })).Overscan(4)
+			list.Style(dockListPadding(8)).Overscan(4)
 		}
 		bindRefresh(list.Element)
 	}, floatingInset)
@@ -320,7 +319,7 @@ func browseCollections(router *ui.Router, path, title, field string, scan localM
 					})
 				})
 			}).CellSize(140, 194).OnActivate(open).ItemLabel(collection.label).
-				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(gap), s.Padding(0, padding, dockScrollSpace, padding))
+				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Gap(gap), s.Padding(0, padding), dockListPadding(8))
 			scan.bindRefresh(grid.Element)
 			grid.TrackScroll(scroll)
 			viewport := grid.Size()

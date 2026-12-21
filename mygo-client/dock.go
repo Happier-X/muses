@@ -11,6 +11,11 @@ import (
 
 const dockScrollSpace = 136
 
+func dockListPadding(spacing float32) s.Attr {
+	safe := ui.Current().SafeArea()
+	return s.PaddingBottom(func() float32 { return dockScrollSpace + spacing + safe.Get().Bottom })
+}
+
 // 列表末尾始终预留展开态空间，定位按钮则紧贴当前可见的迷你条。
 func dockVisibleInset(compact bool, safeBottom float32) float32 {
 	if compact {

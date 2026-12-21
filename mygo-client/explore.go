@@ -433,7 +433,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			list := ui.List(rows, func(row searchResultRow) string { return row.key }, func(row searchResultRow, _ ui.ListRow) {
 				row.show()
 			}).EstimatedRowHeight(songRowHeight).Overscan(6).KeepOffset(func() bool { return scroll.Y() <= 0 }).
-				Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12, dockScrollSpace))
+				Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12), dockListPadding(8))
 			list.TrackScroll(scroll).PullToRefresh(refreshing, refresh)
 		})
 	})

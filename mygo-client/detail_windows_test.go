@@ -187,10 +187,12 @@ func TestDetailRoundTrip(t *testing.T) {
 		t.Fatal("触屏下滑过阈值应收起播放页")
 	}
 	click("我的")
+	const safeBottom = 32
+	tt.SetInsets(0, 0, safeBottom, 0)
 	tt.Scroll(ui.Point{X: 160, Y: 245}, 0, 1200)
 	tt.Advance(350 * time.Millisecond)
 	settings, found := tt.Find("设置")
-	if !found || settings.Y+settings.H > 540-dockScrollSpace+8 {
+	if !found || settings.Y+settings.H > 540-dockScrollSpace-safeBottom+8 {
 		t.Fatalf("滚到底时应在悬浮导航上方露出最后一个入口，实际为 %+v", settings)
 	}
 	click("设置")

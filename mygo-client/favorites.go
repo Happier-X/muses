@@ -16,7 +16,7 @@ func mineScreen(router *ui.Router, scroll *ui.ScrollState) {
 			ui.Text("我的").Style(s.FontSize(20), s.FontWeight(s.Semibold))
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.Scroll),
-			s.Padding(8, 0, dockScrollSpace)).TrackScroll(scroll).Children(func() {
+			s.PaddingTop(8), dockListPadding(8)).TrackScroll(scroll).Children(func() {
 			settingsGroup("曲库工具", func() {
 				mineLink(router, "音源", "/sources")
 				mineLink(router, "刮削", "/scrape")
