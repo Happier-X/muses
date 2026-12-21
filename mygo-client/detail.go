@@ -256,7 +256,7 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 	if !transition {
 		bar.Style(s.Background(s.Palette.Surface), dockShadow)
 	}
-	bar.Style(s.Opacity(func() float32 {
+	bar.IgnoreInput(func() bool { return player != nil && player.mounted.Get() }).Style(s.Opacity(func() float32 {
 		if player != nil && player.mounted.Get() {
 			return 0
 		}

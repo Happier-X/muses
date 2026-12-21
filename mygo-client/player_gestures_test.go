@@ -153,6 +153,39 @@ func TestPlayerArtworkMovesBetweenMiniBarAndCoverStage(t *testing.T) {
 	}
 }
 
+func TestCurrentSongJumpTracksVisibleDock(t *testing.T) {
+	compact := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			rows := make([]int, 32)
+			for i := range rows {
+				rows[i] = i
+			}
+			list := ui.List(rows, func(i int) int { return i }, func(_ int, _ ui.ListRow) {
+				ui.Text("歌曲")
+			}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill))
+			scroll := ui.NewScrollState()
+			list.TrackScroll(scroll)
+			currentSongJump(list, scroll, func() int { return 25 }, func() float32 {
+				return dockVisibleInset(compact.Get(), 24)
+			})
+		})
+	}, 400, 600)
+	defer tt.Close()
+	const label = "跳转到当前播放"
+	tt.Advance(350 * time.Millisecond)
+	expanded, found := tt.Find(label)
+	if !found || expanded.Y+expanded.H != 600-16-136-24 {
+		t.Fatalf("展开时定位按钮应避开底栏和安全区，实际位置为 %+v", expanded)
+	}
+	compact.Set(true)
+	tt.Frame()
+	fused, found := tt.Find(label)
+	if !found || fused.Y+fused.H != 600-16-64-24 {
+		t.Fatalf("融合后定位按钮应贴近迷你条，实际位置为 %+v", fused)
+	}
+}
+
 func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
 	track := song{ID: "track", Title: "测试曲目"}
 	v := &screen{

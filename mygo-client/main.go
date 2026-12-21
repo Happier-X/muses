@@ -511,7 +511,9 @@ func (v *screen) libraryShell() {
 										return filteredLibraryPlay{SongID: id, SongIDs: ids}
 									}
 									return map[string]string{"songId": id}
-								}, libraryScroll, localMusic.bindRefresh, true)
+								}, libraryScroll, localMusic.bindRefresh, func() float32 {
+									return dockVisibleInset(fusedDock(), safe.Get().Bottom)
+								})
 							}
 						})
 					})

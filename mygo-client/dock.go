@@ -11,6 +11,14 @@ import (
 
 const dockScrollSpace = 136
 
+// 列表末尾始终预留展开态空间，定位按钮则紧贴当前可见的迷你条。
+func dockVisibleInset(compact bool, safeBottom float32) float32 {
+	if compact {
+		return 56 + 8 + safeBottom
+	}
+	return dockScrollSpace + safeBottom
+}
+
 func dockRoute(path string) string {
 	switch path {
 	case "/", "/albums", "/artists":

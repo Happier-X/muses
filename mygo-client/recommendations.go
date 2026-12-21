@@ -265,7 +265,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 				})
 			}, scroll, func(list *ui.ListElement[song, string]) {
 				list.PullToRefresh(refreshing, refresh)
-			}, 0)
+			}, nil)
 		})
 	})
 }

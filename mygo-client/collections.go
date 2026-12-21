@@ -79,19 +79,16 @@ func (v *screen) shuffleSongsButton(songs func() []song, count func() string, sc
 	})
 }
 
-func (v *screen) librarySongsList(results func() []song, playArgs func(string) any, scroll *ui.ScrollState, bindRefresh func(ui.Element), floatingDock bool) {
-	bottomInset := float32(0)
-	if floatingDock {
-		bottomInset = dockScrollSpace
-	}
+func (v *screen) librarySongsList(results func() []song, playArgs func(string) any, scroll *ui.ScrollState, bindRefresh func(ui.Element), floatingInset func() float32) {
+	safe := ui.Current().SafeArea()
 	v.songListWithJump(results, func(track song) {
 		v.librarySongRow(track, command{path: "/player/play", body: playArgs(track.ID)})
 	}, scroll, func(list *ui.ListElement[song, string]) {
-		if floatingDock {
-			list.Style(s.PaddingBottom(dockScrollSpace)).Overscan(4)
+		if floatingInset != nil {
+			list.Style(s.PaddingBottom(func() float32 { return dockScrollSpace + safe.Get().Bottom })).Overscan(4)
 		}
 		bindRefresh(list.Element)
-	}, bottomInset)
+	}, floatingInset)
 }
 
 func libraryRefreshPlaceholder(text func() string, bindRefresh func(ui.Element)) {
@@ -102,7 +99,7 @@ func libraryRefreshPlaceholder(text func() string, bindRefresh func(ui.Element))
 	})
 }
 
-func (v *screen) songListWithJump(results func() []song, row func(song), scroll *ui.ScrollState, configure func(*ui.ListElement[song, string]), bottomInset float32) {
+func (v *screen) songListWithJump(results func() []song, row func(song), scroll *ui.ScrollState, configure func(*ui.ListElement[song, string]), bottomInset func() float32) {
 	ui.Box().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
 		list := ui.List(results, func(t song) string { return t.ID }, func(t song, _ ui.ListRow) {
 			row(t)
@@ -122,7 +119,10 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 
 var currentSongIcon = playbackIcon("M11 2h2v2.1a8 8 0 0 1 6.9 6.9H22v2h-2.1a8 8 0 0 1-6.9 6.9V22h-2v-2.1a8 8 0 0 1-6.9-6.9H2v-2h2.1A8 8 0 0 1 11 4.1z M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6z")
 
-func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui.ScrollState, currentIndex func() int, bottomInset float32) {
+func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui.ScrollState, currentIndex func() int, bottomInset func() float32) {
+	if bottomInset == nil {
+		bottomInset = func() float32 { return 0 }
+	}
 	viewport := list.Size()
 	view := ui.Current()
 	settled := ui.NewSignal(true)
@@ -145,7 +145,7 @@ func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui
 		}
 	})
 	ui.DynamicOn(func() bool {
-		index, height := currentIndex(), viewport.Get().Height-bottomInset
+		index, height := currentIndex(), viewport.Get().Height-bottomInset()
 		if index < 0 || height <= 0 || !settled.Get() {
 			return false
 		}
@@ -154,7 +154,7 @@ func currentSongJump[T any, K comparable](list *ui.ListElement[T, K], scroll *ui
 		return start+songRowHeight <= top || start >= top+height
 	}, func(visible bool) {
 		if visible {
-			ui.Button("").Label("跳转到当前播放").Style(flatControl(), s.Position(s.Absolute), s.Right(16), s.Bottom(16+bottomInset),
+			ui.Button("").Label("跳转到当前播放").Style(flatControl(), s.Position(s.Absolute), s.Right(16), s.Bottom(func() float32 { return 16 + bottomInset() }),
 				s.Background(s.Palette.Surface), s.Radius(22), s.Size(44), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), dockShadow).OnClick(func() {
 				if index := currentIndex(); index >= 0 {
 					list.ScrollTo(index, s.Start, ui.Smooth)
@@ -411,7 +411,7 @@ func (v *screen) collectionDetail(router *ui.Router, scroll *ui.ScrollState) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
 				v.shuffleSongsButton(songs.Get, func() string { return fmt.Sprint(len(songs.Get())) }, scope)
 			})
-			v.librarySongsList(songs.Get, func(id string) any { return scope.playArgs(id) }, scroll, bindRefresh, false)
+			v.librarySongsList(songs.Get, func(id string) any { return scope.playArgs(id) }, scroll, bindRefresh, nil)
 		})
 	})
 }
