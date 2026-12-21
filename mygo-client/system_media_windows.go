@@ -176,6 +176,7 @@ func serveSystemMediaControls(ctx context.Context, hwnd uintptr, updates <-chan 
 	}
 
 	var previous state
+	var previousStatus uintptr
 	for {
 		select {
 		case <-ctx.Done():
@@ -190,14 +191,9 @@ func serveSystemMediaControls(ctx context.Context, hwnd uintptr, updates <-chan 
 					controls.call(slot, enabled)
 				}
 			}
-			if current.IsPlaying != previous.IsPlaying || current.SongID != previous.SongID {
-				status := uintptr(2) // 已停止
-				if current.IsPlaying {
-					status = 3
-				} else if current.SongID != "" {
-					status = 4
-				}
+			if status := systemMediaPlaybackStatus(current); status != previousStatus {
 				controls.call(7, status)
+				previousStatus = status
 			}
 			if current.Song != nil && music != nil && (previous.Song == nil || *current.Song != *previous.Song) {
 				setMediaText(music, 7, current.Song.Title)
@@ -211,12 +207,24 @@ func serveSystemMediaControls(ctx context.Context, hwnd uintptr, updates <-chan 
 				(current.PositionMs != previous.PositionMs || current.DurationMs != previous.DurationMs || current.SongID != previous.SongID) {
 				duration := uintptr(current.DurationMs * 10_000)
 				timeline.call(9, duration)
+				timeline.call(11, 0)
 				timeline.call(13, duration)
-				timeline.call(15, uintptr(min(current.PositionMs, current.DurationMs)*10_000))
+				timeline.call(15, uintptr(min(max(current.PositionMs, 0), current.DurationMs)*10_000))
 				controls2.call(12, uintptr(unsafe.Pointer(timeline)))
 			}
 			previous = current
 		}
+	}
+}
+
+func systemMediaPlaybackStatus(current state) uintptr {
+	switch {
+	case current.Song == nil:
+		return 2 // 已停止
+	case current.IsPlaying:
+		return 3 // 正在播放
+	default:
+		return 4 // 已暂停
 	}
 }
 
