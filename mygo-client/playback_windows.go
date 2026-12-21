@@ -288,18 +288,16 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			}
 		}
 	case "/player/next", "/player/previous":
-		canSeek := p.native != nil && (p.native.decoder == nil || !p.native.decoder.failed.Load()) &&
+		canSeek := p.native != nil && !p.native.ended.Load() && (p.native.decoder == nil || !p.native.decoder.failed.Load()) &&
 			p.current.PlaybackError == "" && audio.Err() == nil
-		if canSeek && ((cmd.path == "/player/previous" && p.native.player.Position().Milliseconds() > 3000) ||
-			(index == 0 && len(p.queue) == 1 && !p.native.ended.Load())) {
+		if cmd.path == "/player/previous" && canSeek && p.native.player.Position().Milliseconds() > 3000 {
 			p.seekNative(0)
 		} else if len(p.queue) > 0 {
 			target := (index + 1) % len(p.queue)
 			if cmd.path == "/player/previous" {
 				target = (max(index, 0) + len(p.queue) - 1) % len(p.queue)
 			}
-			paused := !p.current.IsPlaying && !p.ended && p.current.PlaybackError == ""
-			p.switchTo(ctx, p.queue[target], paused)
+			p.switchTo(ctx, p.queue[target], false)
 		}
 	case "/player/queue-play", "/player/queue-remove":
 		args := cmd.body.(map[string]any)

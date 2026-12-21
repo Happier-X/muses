@@ -61,7 +61,7 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	}
 	webDavStatus := 0
 	var loaded []string
-	missing := map[string]bool{"b": true}
+	missing := map[string]bool{}
 	previous := local
 	t.Cleanup(func() { local = previous })
 	local = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
@@ -91,6 +91,8 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 			}
 		case req.URL.Path == "/library/playback-failure":
 			result = map[string]int{"status": webDavStatus}
+		case req.URL.Path == "/library/history-record":
+			result = struct{}{}
 		default:
 			return nil, fmt.Errorf("收到未预期的请求 %s", req.URL.Path)
 		}
@@ -122,10 +124,17 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	}
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(3000)}})
 	request(command{path: "/player/previous"})
-	if current.SongID != "b" || !slices.Equal(loaded, []string{"a", "b"}) {
-		t.Fatalf("恰好三秒时按上一首应切到上一曲：%+v，请求顺序 %v", current, loaded)
+	if current.SongID != "b" || playback.native == nil || !playback.native.started || !slices.Equal(loaded, []string{"a", "b"}) {
+		t.Fatalf("暂停在恰好三秒时按上一首应切歌并开始播放：%+v，请求顺序 %v", current, loaded)
 	}
+	request(command{path: "/player/pause"})
+	request(command{path: "/player/next"})
+	if current.SongID != "a" || playback.native == nil || !playback.native.started || !slices.Equal(loaded, []string{"a", "b", "a"}) {
+		t.Fatalf("暂停时按下一首应切歌并开始播放：%+v，请求顺序 %v", current, loaded)
+	}
+	missing["b"] = true
 	missing["a"] = true
+	playback.switchTo(context.Background(), "b", true)
 	loaded = nil
 	request(command{path: "/player/resume"})
 	request(command{path: "/player/state"})
