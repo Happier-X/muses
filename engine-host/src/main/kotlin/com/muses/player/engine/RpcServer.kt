@@ -178,6 +178,13 @@ class RpcServer(
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
         }
+        route("/library/playback-failure") { _, body ->
+            engine.playbackFailure(body.stringOrNull("songId").orEmpty())
+        }
+        route("/library/playback-tags") { ex, body ->
+            require(ex.requestMethod == "POST") { "无效的标签扫描请求" }
+            engine.refreshPlaybackTags(body.stringOrNull("songId").orEmpty())
+        }
         route("/settings/error-log") { _, _ ->
             val text = errorLog.dumpWithVersion(EngineHost.version)
             buildJsonObject { put("text", text.orEmpty()) }
@@ -268,6 +275,19 @@ class RpcServer(
         route("/library/queue-track") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少曲目编号")
             engine.queueTrack(songId)
+        }
+        route("/player/session") { ex, body ->
+            if (ex.requestMethod == "GET") return@route engine.restorePlayback()
+            require(ex.requestMethod == "POST") { "无效的播放会话请求" }
+            engine.savePlayback(
+                body["original"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
+                body["queue"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
+                body.stringOrNull("songId").orEmpty(),
+                body["positionMs"]?.jsonPrimitive?.longOrNull ?: 0,
+                body["shuffleEnabled"]?.jsonPrimitive?.booleanOrNull ?: false,
+                body.stringOrNull("repeatMode").orEmpty(),
+            )
+            emptyJson()
         }
         route("/library/queue-tracks") { _, body ->
             engine.search.queueTracks(body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })

@@ -8,6 +8,7 @@ import com.muses.player.core.data.repository.clientStatistics
 import com.muses.player.core.data.repository.awaitRepositoryRevision
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
+import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.data.repository.RoomSongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJson
@@ -22,12 +23,24 @@ import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
+import com.muses.player.core.model.playback.PlayerConfig
+import com.muses.player.core.model.playback.QueueItem
+import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.toRecentPlayEntry
+import com.muses.player.core.model.playback.toSavedOnlineSong
+import com.muses.player.core.model.scrape.LyricsSource
 import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.core.search.OnlineChartSession
 import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.core.search.http.SearchHttp
 import com.muses.player.desktop.playback.DesktopWebDavStreamProxy
+import com.muses.player.core.data.platform.PlatformDirs
+import com.muses.player.core.media.scanner.PlaybackLazyScan
+import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.security.MessageDigest
 import com.muses.player.download.MyGoDownloads
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -59,6 +73,9 @@ class MusicEngine(
     downloads: (FavoriteSongsStore) -> MyGoDownloads,
 ) {
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
+    private data class CachedPlaybackFile(val songId: String, val sourcePath: String, val file: File)
+    @Volatile private var cachedPlaybackFile: CachedPlaybackFile? = null
+    private val playbackState by lazy { PlaybackStateRepository(DesktopContainer.settingsStore) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val favorites by lazy {
         FavoriteSongsStore(DesktopContainer.settingsStore, RoomSongRepository(songDao, albumDao, artistDao), scope)
@@ -259,6 +276,53 @@ class MusicEngine(
 
     private suspend fun playbackSong(songId: String): Song = findPlaybackSong(songId) ?: error("曲目不存在")
 
+    suspend fun restorePlayback(): JsonObject {
+        val snapshot = playbackState.readSnapshot()
+        val config = playbackState.readConfig()
+        val items = snapshot?.items.orEmpty()
+        val ids = items.map(QueueItem::songId)
+        val saved = snapshot?.restoreOnlineSongs(history.load()).orEmpty()
+        OnlineTrackSession.remember(saved)
+        val available = songDao.getPlayableInOrder(ids).map { it.id }.toSet() + saved.map { it.id }
+        val original = snapshot?.originalOrder.orEmpty().ifEmpty { items }
+        val ordered = if (config.shuffleEnabled) snapshot?.shuffleOrder ?: items else original
+        val queue = ordered.map(QueueItem::songId).filter { it in available }
+        val previous = snapshot?.currentSongId ?: items.getOrNull(snapshot?.currentIndex ?: -1)?.songId
+        val current = previous?.takeIf { it in queue } ?: queue.firstOrNull()
+        return buildJsonObject {
+            put("songId", current)
+            put("positionMs", if (current == previous) snapshot?.positionMs ?: 0L else 0L)
+            put("repeatMode", config.repeatMode.wire)
+            put("shuffleEnabled", config.shuffleEnabled)
+            putJsonArray("original") { original.filter { it.songId in available }.forEach { add(JsonPrimitive(it.songId)) } }
+            putJsonArray("queue") { queue.forEach { add(JsonPrimitive(it)) } }
+        }
+    }
+
+    suspend fun savePlayback(
+        original: List<String>, queue: List<String>, songId: String, positionMs: Long,
+        shuffle: Boolean, repeat: String,
+    ) {
+        val onlineIds = queue.filter { it.startsWith("online:") }
+        val saved = if (onlineIds.isEmpty()) emptyList() else {
+            val previous = playbackState.readSnapshot()?.onlineSongs.orEmpty().associateBy { it.id }
+            val session = OnlineTrackSession.findAll(onlineIds)
+            onlineIds.mapNotNull { session[it]?.toSavedOnlineSong() ?: previous[it] }
+        }
+        playbackState.writeSession(
+            PlaybackStateRepository.PlaybackSnapshot(
+                items = queue.map(::QueueItem),
+                originalOrder = original.map(::QueueItem),
+                shuffleOrder = queue.takeIf { shuffle }?.map(::QueueItem),
+                currentIndex = queue.indexOf(songId),
+                currentSongId = songId.takeIf { it in queue },
+                positionMs = positionMs.coerceAtLeast(0),
+                onlineSongs = saved,
+            ),
+            PlayerConfig(RepeatMode.entries.firstOrNull { it.wire == repeat } ?: RepeatMode.ALL, shuffle),
+        )
+    }
+
     suspend fun queueTrack(songId: String): JsonObject {
         val track = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
         OnlineTrackSession.remember(listOf(track))
@@ -317,12 +381,75 @@ class MusicEngine(
             }
             SourceType.LOCAL -> "file" to song.path
         }
+        cachedPlaybackFile = if (song.sourceType == SourceType.WEBDAV && kind == "file") {
+            CachedPlaybackFile(songId, song.path, File(target))
+        } else null
         return buildJsonObject {
             put("song", song.toJson())
+            put("sourceType", song.sourceType.name)
             putJsonObject("location") {
                 put("kind", kind)
                 put(if (kind == "file") "path" else "url", target)
             }
+        }
+    }
+
+    suspend fun playbackFailure(songId: String): JsonObject {
+        val song = songDao.getById(songId)
+        val status = song?.takeIf { it.sourceType == SourceType.WEBDAV.name }
+            ?.let { webDav.lastFailureStatus(it.path) }
+        return buildJsonObject { put("status", status) }
+    }
+
+    suspend fun refreshPlaybackTags(songId: String): JsonObject = withContext(Dispatchers.IO) {
+        val entity = songDao.getById(songId)?.takeUnless { it.missing } ?: return@withContext buildJsonObject {}
+        val song = entity.toDomain()
+        val cached = cachedPlaybackFile?.takeIf { it.songId == songId && it.sourcePath == song.path }?.file
+        val probe = if (song.sourceType == SourceType.WEBDAV && cached == null) webDav.tagFile(song.path) else null
+        val file = when (song.sourceType) {
+            SourceType.LOCAL -> File(song.path)
+            SourceType.WEBDAV -> cached ?: probe
+            else -> null
+        } ?: return@withContext buildJsonObject {}
+        try {
+            val tags = JaudiotaggerTagPort.readTags(file) ?: return@withContext buildJsonObject {}
+            if (songDao.getById(songId) != entity) return@withContext buildJsonObject {}
+            val cover = tags.cover?.takeIf { it.isNotEmpty() && song.metaSources?.cover == null }?.let { bytes ->
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                val directory = File(PlatformDirs.cacheDir(), "covers").apply { mkdirs() }
+                val target = File(directory, "$digest.jpg")
+                if (!target.isFile) {
+                    val staged = Files.createTempFile(directory.toPath(), "playback-cover-", ".partial")
+                    try {
+                        Files.write(staged, bytes)
+                        Files.move(staged, target.toPath(), REPLACE_EXISTING)
+                    } finally {
+                        Files.deleteIfExists(staged)
+                    }
+                }
+                "file:///" + target.absolutePath.replace('\\', '/')
+            }
+            val merged = PlaybackLazyScan.merge(song, PlaybackLazyScan.FileTags(
+                title = tags.title, artist = tags.artist, album = tags.album, lyrics = tags.lyrics,
+                coverUri = cover, durationMs = tags.durationMs, audioQuality = tags.audioQuality,
+            )) ?: PlaybackLazyScan.coverBackfill(song, cover) ?: return@withContext buildJsonObject {}
+            val chosen = song.metaSources
+            val keepLyrics = tags.lyrics.isNullOrBlank() && song.lyricsSource != LyricsSource.EMBEDDED
+            val refreshed = merged.copy(
+                title = if (chosen?.title != null) song.title else merged.title,
+                artist = if (chosen?.artist != null) song.artist else merged.artist,
+                album = if (chosen?.album != null) song.album else merged.album,
+                coverUri = if (chosen?.cover != null) song.coverUri else cover ?: song.coverUri,
+                lyrics = if (keepLyrics) song.lyrics else merged.lyrics,
+                lyricsFormat = if (keepLyrics) song.lyricsFormat else merged.lyricsFormat,
+                lyricsSource = if (keepLyrics) song.lyricsSource else merged.lyricsSource,
+                metaSources = chosen,
+            )
+            if (refreshed == song || songDao.getById(songId) != entity) return@withContext buildJsonObject {}
+            RoomSongRepository(songDao, albumDao, artistDao).upsert(refreshed)
+            buildJsonObject { put("song", refreshed.toJson()) }
+        } finally {
+            probe?.delete()
         }
     }
 

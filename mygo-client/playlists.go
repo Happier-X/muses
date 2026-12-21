@@ -92,9 +92,9 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 			TrackScroll(scroll).PullToRefresh(refreshing, refresh).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(960), s.Gap(16), s.Dynamic(func() s.Attr {
 				if wide.Get() {
-					return s.Padding(8, 24, 24, 24)
+					return s.Padding(8, 24, dockScrollSpace, 24)
 				}
-				return s.Padding(8, 16, 24, 16)
+				return s.Padding(8, 16, dockScrollSpace, 16)
 			})).Children(func() {
 				recommendationPreview(router)
 				ui.Text("推荐歌单").Style(s.PaddingTop(4), s.FontSize(19), s.FontWeight(s.Semibold))

@@ -24,6 +24,9 @@ type nativeTrack struct {
 	recorded       bool
 	heard          bool
 	listenPosition time.Duration
+	sourceType     string
+	tagResult      chan *song
+	cancelTags     context.CancelFunc
 }
 
 // 播放协程统一管理队列和 MyGo 播放器。
@@ -36,6 +39,12 @@ type windowsPlayback struct {
 	historyRevision int64
 	pendingListen   time.Duration
 	onOpening       func()
+	sessionRead     bool
+	savedSession    playbackSession
+	lastSessionSave time.Time
+	failedSongs     map[string]bool
+	skipFailure     bool
+	tagsRevision    int64
 }
 
 func newPlayback(onOpening func()) *windowsPlayback {
@@ -46,6 +55,9 @@ func newPlayback(onOpening func()) *windowsPlayback {
 func (p *windowsPlayback) close() {
 	if p.native != nil {
 		p.sampleListenTime()
+		if p.native.cancelTags != nil {
+			p.native.cancelTags()
+		}
 		if p.native.decoder != nil {
 			p.native.decoder.cancel()
 		}
@@ -56,6 +68,12 @@ func (p *windowsPlayback) close() {
 }
 
 func (p *windowsPlayback) finish() {
+	if p.native != nil {
+		p.sampleNative()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	p.saveSession(ctx)
+	cancel()
 	p.close()
 	p.flushListenTime(context.Background())
 }
@@ -98,6 +116,7 @@ func (p *windowsPlayback) reorder() {
 }
 
 func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
+	p.skipFailure = false
 	if id != "" && p.onOpening != nil {
 		p.onOpening()
 	}
@@ -108,13 +127,15 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 	}
 	args := map[string]string{"songId": id}
 	var item struct {
-		Song     *song
-		Location struct {
+		Song       *song
+		SourceType string
+		Location   struct {
 			Kind, Path, URL string
 		}
 	}
 	if err := call(ctx, "/library/playback-source", args, &item); err != nil {
 		p.current.PlaybackError = err.Error()
+		p.skipFailure = !paused && ctx.Err() == nil
 		return
 	}
 	p.current.Song = item.Song
@@ -122,8 +143,13 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 		p.current.DurationMs = item.Song.DurationMs
 	}
 
-	track := &nativeTrack{}
+	track := &nativeTrack{sourceType: item.SourceType}
 	if item.Location.Kind == "file" {
+		if _, err := os.Stat(item.Location.Path); err != nil {
+			p.current.PlaybackError = "本地音频文件不可访问，请重新扫描或重新授权。"
+			p.skipFailure = !paused
+			return
+		}
 		switch strings.ToLower(filepath.Ext(item.Location.Path)) {
 		case ".wav", ".mp3":
 			if file, err := os.Open(item.Location.Path); err == nil {
@@ -174,12 +200,18 @@ func (p *windowsPlayback) switchTo(ctx context.Context, id string, paused bool) 
 }
 
 func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) error {
+	if !p.sessionRead {
+		p.restoreSession(ctx)
+	}
 	p.sampleListenTime()
 	previousTrack := p.native
+	p.collectPlaybackTags()
 	if track := p.native; track != nil && track.heard && !track.recorded &&
 		(track.decoder == nil || !track.decoder.failed.Load()) &&
 		audio.Err() == nil {
 		track.recorded = true
+		p.failedSongs = nil
+		p.scanPlaybackTags(track)
 		recording, cancel := context.WithTimeout(ctx, 2*time.Second)
 		var response struct{}
 		err := call(recording, "/library/history-record", map[string]string{"songId": p.current.SongID}, &response)
@@ -191,6 +223,13 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		}
 	}
 	index := slices.Index(p.queue, p.current.SongID)
+	switch cmd.path {
+	case "/player/play", "/player/queue-play", "/player/next", "/player/previous", "/player/retry",
+		"/player/queue-clear", "/player/resume", "/player/toggle":
+		p.failedSongs = nil
+	case "/player/pause", "/player/clear-error":
+		p.skipFailure = false
+	}
 	sourceNotice := ""
 	switch cmd.path {
 	case "/player/source-remove":
@@ -288,6 +327,14 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		p.current.RepeatMode = cmd.body.(map[string]string)["mode"]
 	case "/player/toggle":
 		p.toggle(ctx)
+	case "/player/resume":
+		if !p.current.IsPlaying {
+			p.toggle(ctx)
+		}
+	case "/player/pause":
+		if p.native != nil && p.native.player.Playing() {
+			p.native.player.Pause()
+		}
 	case "/player/retry", "/player/clear-error":
 		id := cmd.body.(map[string]string)["songId"]
 		if id == p.current.SongID {
@@ -304,9 +351,10 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		if p.native != nil {
 			p.sampleNative()
 			if p.native.decoder != nil && p.native.decoder.failed.Load() {
+				webDav := p.native.sourceType == "WEBDAV"
 				p.close()
 				p.current.IsPlaying = false
-				p.current.PlaybackError = "音源读取或解码失败"
+				p.current.PlaybackError, p.skipFailure = p.classifyPlaybackFailure(ctx, webDav)
 			} else if err := audio.Err(); err != nil && (p.current.IsPlaying || p.ended) {
 				p.close()
 				p.current.IsPlaying = false
@@ -328,9 +376,23 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	if p.native != nil {
 		p.sampleNative()
 	}
+	if p.skipFailure && ctx.Err() == nil {
+		p.skipFailure = false
+		if p.failedSongs == nil {
+			p.failedSongs = make(map[string]bool)
+		}
+		p.failedSongs[p.current.SongID] = true
+		if next := nextPlayableAfterFailure(p.queue, p.current.SongID, p.failedSongs); next != "" {
+			p.switchTo(ctx, next, false)
+		}
+	}
+	if cmd.path != "/player/state" || time.Since(p.lastSessionSave) >= 5*time.Second {
+		p.saveSession(ctx)
+	}
 	*out = p.current
 	out.SourceNotice = sourceNotice
 	out.HistoryRevision = p.historyRevision
+	out.TagsRevision = p.tagsRevision
 	out.Queue = slices.Clone(p.queue)
 	if index := slices.Index(p.queue, p.current.SongID); index >= 0 {
 		out.QueueIndex = &index
@@ -404,7 +466,15 @@ func (p *windowsPlayback) toggle(ctx context.Context) {
 		return
 	}
 	if p.current.SongID != "" {
-		p.switchTo(ctx, p.current.SongID, false)
+		position := p.current.PositionMs
+		p.switchTo(ctx, p.current.SongID, true)
+		if p.native != nil {
+			p.seekNative(time.Duration(position) * time.Millisecond)
+			p.native.started = true
+			p.native.player.Play()
+		} else {
+			p.current.PositionMs = position
+		}
 	}
 }
 

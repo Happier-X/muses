@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -51,6 +52,9 @@ func TestDetailRoundTrip(t *testing.T) {
 	old := local
 	defer func() { local = old }()
 	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/settings/playback" && r.Method == "GET" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		}
 		if r.Method != "GET" || r.Host != "127.0.0.1:2345" || r.Header.Get("Authorization") != "Bearer test" || r.URL.Query().Get("songId") != id || len(r.URL.Query()) != 1 {
 			return nil, fmt.Errorf("曲目请求不匹配")
 		}
@@ -119,4 +123,46 @@ func TestDetailRoundTrip(t *testing.T) {
 		tt.Frame()
 	}
 	waitText(t, tt, "首页")
+	if _, open := tt.Find("无封面"); open {
+		t.Fatal("返回键应收起播放页")
+	}
+	click("播放详情")
+	waitText(t, tt, "无封面")
+	tt.Drag(ui.Point{X: 160, Y: 90}, ui.Point{X: 160, Y: 260})
+	for range 30 {
+		tt.Frame()
+	}
+	if _, open := tt.Find("无封面"); open {
+		t.Fatal("向下拖过阈值应收起播放页")
+	}
+	click("播放详情")
+	waitText(t, tt, "无封面")
+	tt.FingerDown(ui.Point{X: 160, Y: 90})
+	tt.FingerMove(ui.Point{X: 160, Y: 130})
+	tt.FingerUp(ui.Point{X: 160, Y: 130})
+	for range 30 {
+		tt.Frame()
+	}
+	if _, open := tt.Find("无封面"); !open {
+		t.Fatal("向下拖未过阈值应保留播放页")
+	}
+	tt.FingerDown(ui.Point{X: 160, Y: 90})
+	tt.FingerMove(ui.Point{X: 160, Y: 160})
+	tt.FingerMove(ui.Point{X: 160, Y: 265})
+	tt.FingerUp(ui.Point{X: 160, Y: 265})
+	for range 30 {
+		tt.Frame()
+	}
+	if _, open := tt.Find("无封面"); open {
+		t.Fatal("触屏下滑过阈值应收起播放页")
+	}
+	click("我的")
+	tt.Scroll(ui.Point{X: 160, Y: 245}, 0, 1200)
+	tt.Advance(350 * time.Millisecond)
+	settings, found := tt.Find("设置")
+	if !found || settings.Y+settings.H > 540-dockScrollSpace+8 {
+		t.Fatalf("滚到底时应在悬浮导航上方露出最后一个入口，实际为 %+v", settings)
+	}
+	click("设置")
+	waitText(t, tt, "播放控件歌词")
 }

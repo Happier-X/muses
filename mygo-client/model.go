@@ -42,6 +42,7 @@ type state struct {
 	PlaybackError          string
 	SourceNotice           string
 	HistoryRevision        int64
+	TagsRevision           int64
 	SampledAt              time.Time `json:"-"`
 }
 

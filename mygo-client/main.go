@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -17,9 +18,26 @@ func main() {
 	mygo.App.SetName("Muses")
 	var playbackDone <-chan struct{}
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{Title: "Muses · 曲库", Width: 760, Height: 680, MinWidth: 340, MinHeight: 400, Content: ui.View(func() {
-			playbackDone = view()
-		})})
+		var window *mygo.Window
+		var active *screen
+		install := func() {
+			if window != nil && active != nil {
+				installDesktopControls(window, active)
+				active = nil
+			}
+		}
+		options := mygo.WindowOptions{Title: "Muses", Width: 760, Height: 680, MinWidth: 340, MinHeight: 400}
+		if runtime.GOOS == "windows" {
+			options.Width, options.Height, options.Frameless = 1280, 800, true
+		}
+		options.Content = ui.View(func() {
+			playbackDone = view(func() *mygo.Window { return window }, func(v *screen) {
+				active = v
+				install()
+			})
+		})
+		window = mygo.NewWindow(options)
+		install()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -34,6 +52,8 @@ func main() {
 }
 
 type screen struct {
+	window                                  func() *mygo.Window
+	windowMaximized                         *ui.Signal[bool]
 	songs                                   *ui.Signal[*library]
 	player                                  *ui.Signal[state]
 	preferences                             *ui.Signal[playbackSettings]
@@ -52,6 +72,10 @@ type screen struct {
 	nativeOpening                           *ui.Signal[bool]
 	requests                                chan command
 	reload                                  chan struct{}
+	onPlayback                              func(state)
+	openPlaybackSettings                    func()
+	lyricsVisible                           *ui.Signal[bool]
+	onLyricsVisible                         func(bool)
 }
 
 func (v *screen) send(cmd command) {
@@ -109,14 +133,14 @@ func (v *screen) run(ctx context.Context) {
 		if current.path == "/player/source-remove" {
 			timeout = 2 * time.Minute
 		}
+		if current.path == "/library/songs" && !startedUpdateCheck {
+			startedUpdateCheck = true
+			go v.checkStartupUpdate(ctx)
+		}
 		request, cancel := context.WithTimeout(ctx, timeout)
 		if current.path == "/library/songs" {
 			var data library
 			err := call(request, current.path, nil, &data)
-			if err == nil && !startedUpdateCheck {
-				startedUpdateCheck = true
-				go v.checkStartupUpdate(ctx)
-			}
 			var preferences *playbackSettings
 			if err == nil && !loadedPreferences {
 				var prefs playbackSettings
@@ -163,7 +187,17 @@ func (v *screen) run(ctx context.Context) {
 							}
 						}
 					}
+					previousTagsRevision := v.player.Get().TagsRevision
 					v.player.Set(data)
+					if data.TagsRevision != previousTagsRevision {
+						select {
+						case v.reload <- struct{}{}:
+						default:
+						}
+					}
+					if v.onPlayback != nil {
+						v.onPlayback(data)
+					}
 					v.playerError.Set("")
 					if current.path == "/player/source-remove" {
 						v.sourceRemoval.Set(data.SourceNotice)
@@ -198,8 +232,12 @@ func (v *screen) run(ctx context.Context) {
 	}
 }
 
-func view() <-chan struct{} {
+func view(window func() *mygo.Window, ready func(*screen)) <-chan struct{} {
 	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignalFunc(state{}, nil), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
+	v.window = window
+	if runtime.GOOS == "windows" {
+		v.windowMaximized = ui.NewSignal(false)
+	}
 	v.preferences = ui.NewSignalFunc(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true}, nil)
 	v.settingsBusy = ui.NewSignal(false)
 	v.settingsError = ui.NewSignal("")
@@ -208,6 +246,7 @@ func view() <-chan struct{} {
 	v.favoritesRevision = ui.NewSignal(0)
 	v.trackCommandPending = ui.NewSignal(false)
 	v.nativeOpening = ui.NewSignal(false)
+	v.lyricsVisible = ui.NewSignal(false)
 	v.sourceRemoval = ui.NewSignal("")
 	v.queueAdded = make(map[string]song)
 	v.reload = make(chan struct{}, 1)
@@ -220,6 +259,7 @@ func view() <-chan struct{} {
 		v.run(ctx)
 	}()
 	v.content()
+	ready(v)
 	return done
 }
 
@@ -231,7 +271,12 @@ func (v *screen) content() {
 			return base
 		}
 		return musesTheme(base)
-	}).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(v.libraryShell)
+	}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical)).Children(func() {
+		if v.windowMaximized != nil {
+			desktopTitleBar(v.window, v.windowMaximized)
+		}
+		ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(1)).Children(v.libraryShell)
+	})
 }
 
 func (v *screen) libraryShell() {
@@ -278,6 +323,13 @@ func (v *screen) libraryShell() {
 		selectedReview := ui.NewSignal[*scrapeReviewSelection](nil)
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
+		playerOverlay := newPlayerOverlay()
+		v.openPlaybackSettings = func() {
+			playerOverlay.close()
+			if router.Path() != "/settings" {
+				router.Push("/settings")
+			}
+		}
 		compact := ui.NewSignal(false)
 		window := ui.Current().Size()
 		canCompact := func() bool {
@@ -307,10 +359,6 @@ func (v *screen) libraryShell() {
 							return router.Path() == "/" && canCompact() && searchOpen.Get()
 						})
 					}
-				}
-				if route.Match("/player") {
-					v.detail(router, artwork, openQueue)
-					return
 				}
 				if route.Match("/albums") {
 					libraryHeader(router, "/albums", nil)
@@ -430,7 +478,7 @@ func (v *screen) libraryShell() {
 								return filteredLibraryPlay{SongID: id, SongIDs: ids}
 							}
 							return map[string]string{"songId": id}
-						}, libraryScroll, localMusic.bindRefresh)
+						}, libraryScroll, localMusic.bindRefresh, true)
 					}
 				})
 			})
@@ -443,19 +491,23 @@ func (v *screen) libraryShell() {
 				}
 			}
 		})
-		ui.DynamicOn(func() bool { return compact.Get() && canCompact() }, func(fused bool) {
-			if fused {
-				v.compactPlayerDock(router, query.Get, artwork, func() { compact.Set(false) })
-				return
+		ui.DynamicOn(func() bool { return dockRoute(router.Path()) != "" }, func(floating bool) {
+			dock := ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.PaddingBottom(func() float32 { return safe.Get().Bottom + 8 }))
+			if floating {
+				dock.Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0))
 			}
-			ui.DynamicOn(func() bool { return router.Path() != "/player" }, func(visible bool) {
-				if visible {
-					v.miniPlayer(router, artwork, openQueue)
-				}
+			dock.Children(func() {
+				ui.DynamicOn(func() bool { return compact.Get() && canCompact() }, func(fused bool) {
+					if fused {
+						v.compactPlayerDock(router, query.Get, artwork, playerOverlay, func() { compact.Set(false) })
+						return
+					}
+					v.miniPlayer(artwork, openQueue, playerOverlay)
+					bottomNavigation(router, query.Get)
+				})
 			})
-			bottomNavigation(router, query.Get)
 		})
-		ui.Box().Style(s.Height(func() float32 { return safe.Get().Bottom + 8 }))
+		v.immersivePlayer(artwork, openQueue, playerOverlay)
 		v.queueSheet(queueOpen)
 		v.songActionsSheet(router)
 		downloadDuplicateDialog()

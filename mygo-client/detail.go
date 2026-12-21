@@ -15,12 +15,12 @@ import (
 var artworkRequests = make(chan struct{}, 4)
 
 type trackArtwork struct {
-	id       string
-	bitmap   *ui.Bitmap
-	backdrop *ui.Bitmap
-	tint     s.Color
-	lights   [4]s.Color
-	pending  bool
+	id      string
+	bitmap  *ui.Bitmap
+	flow    *flowCover
+	tint    s.Color
+	lights  [4]s.Color
+	pending bool
 }
 
 // 调用方在可见路由或条目变化时重建作用域，取消旧请求。
@@ -37,7 +37,7 @@ func loadPart[T any](id string, fetch func(context.Context, string) (T, error), 
 	})
 }
 
-func (v *screen) detail(router *ui.Router, artwork func(string) trackArtwork, openQueue func()) {
+func (v *screen) detail(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {
 	ctx := ui.Current()
 	playerTheme := ui.DarkTheme()
 	playerTheme.Background = s.Hex("#05070d")
@@ -65,17 +65,13 @@ func (v *screen) detail(router *ui.Router, artwork func(string) trackArtwork, op
 		theme.TextMuted = tint.Alpha(.60)
 		return &theme
 	}).Style(s.Width(s.Fill), s.Height(s.Fill), playerShade).Children(func() {
-		ui.DynamicOn(func() bool { return router.Path() == "/player" }, func(visible bool) {
-			if visible {
-				playerBackdrop(func() *ui.Bitmap { return displayed.Get().backdrop })
-			}
-		})
-		v.detailContent(router, artwork, contentColor, openQueue)
+		playerBackdrop(displayed.Get)
+		v.detailContent(artwork, contentColor, openQueue, player)
 	})
 }
 
-func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtwork,
-	contentColor func() s.Color, openQueue func(),
+func (v *screen) detailContent(artwork func(string) trackArtwork,
+	contentColor func() s.Color, openQueue func(), player *playerOverlay,
 ) {
 	lyrics := ui.NewSignal(false)
 	window := ui.Current().Size()
@@ -85,14 +81,9 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 	})
 	page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8, 24, 16, 24), s.Gap(8))
 	var dismissRegion lyricDismissRegion
-	attachPlayerDismiss(page, router, &dismissRegion, func() bool { return wide.Get() || lyrics.Get() })
+	dismissPointer := attachPlayerDismiss(page, &dismissRegion, func() bool { return wide.Get() || lyrics.Get() }, player)
 	page.Children(func() {
-		ui.DynamicOn(func() string {
-			if router.Path() != "/player" {
-				return ""
-			}
-			return v.player.Get().SongID
-		}, func(id string) {
+		ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
 			if id == "" {
 				ui.Text("未选曲")
 				return
@@ -136,16 +127,19 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 				})
 			}
 			showLyrics := func() {
-				loadPart(id, loadLyrics, func(lines []lyricLine) {
-					lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, &dismissRegion, func(ms int64) {
-						player := v.player.Peek()
-						if player.SongID != id || v.busy.Peek() {
-							return
-						}
-						if player.DurationMs > 0 {
-							ms = min(ms, player.DurationMs)
-						}
-						v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
+				epoch := ui.NewMemo(func() int64 { return v.player.Get().TagsRevision })
+				ui.DynamicOn(epoch.Get, func(_ int64) {
+					loadPart(id, loadLyrics, func(lines []lyricLine) {
+						lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, &dismissRegion, func(ms int64) {
+							player := v.player.Peek()
+							if player.SongID != id || v.busy.Peek() {
+								return
+							}
+							if player.DurationMs > 0 {
+								ms = min(ms, player.DurationMs)
+							}
+							v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
+						})
 					})
 				})
 			}
@@ -169,15 +163,10 @@ func (v *screen) detailContent(router *ui.Router, artwork func(string) trackArtw
 						showCover()
 						controls()
 					})
-				}, showLyrics)
+				}, showLyrics, dismissPointer)
 			})
 		})
-		ui.DynamicOn(func() string {
-			if router.Path() != "/player" {
-				return ""
-			}
-			return v.player.Get().PlaybackError
-		}, func(failure string) {
+		ui.DynamicOn(func() string { return v.player.Get().PlaybackError }, func(failure string) {
 			if failure == "" {
 				return
 			}
@@ -236,21 +225,32 @@ func (v *screen) currentTrack() song {
 	return song{ID: p.SongID, Title: p.SongID}
 }
 
-func (v *screen) miniPlayer(router *ui.Router, artwork func(string) trackArtwork, openQueue func()) {
+func (v *screen) miniPlayer(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 18, 8), coverMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
-		v.miniPlayerBar(router, artwork, openQueue, false)
+		v.miniPlayerBar(artwork, openQueue, false, player)
 	})
 }
 
-func (v *screen) miniPlayerBar(router *ui.Router, artwork func(string) trackArtwork, openQueue func(), compact bool) {
+func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func(), compact bool, player *playerOverlay) {
 	coverSize := float32(40)
 	if compact {
 		coverSize = 38
 	}
 	noTrack := func() bool { return v.player.Get().SongID == "" }
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28), s.Background(s.Palette.Surface), dockShadow).Children(func() {
+	bar := ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28), s.Background(s.Palette.Surface), dockShadow)
+	bar.Style(s.Opacity(func() float32 {
+		if player != nil && player.mounted.Get() {
+			return 0
+		}
+		return 1
+	}))
+	bar.Children(func() {
 		currentSong := func() string { return v.player.Get().SongID }
-		openPlayer := func() { router.Push("/player") }
+		openPlayer := func() {
+			if player != nil {
+				player.open(bar.Bounds(), compact)
+			}
+		}
 		ui.Button("").Label("打开播放详情的封面").Disabled(noTrack).OnClick(openPlayer).
 			Style(flatControl(), s.Size(coverSize), s.Shrink(0), s.Padding(0), s.Radius(12)).Children(func() {
 			ui.DynamicOn(currentSong, func(id string) {
@@ -287,7 +287,7 @@ func (v *screen) miniPlayerBar(router *ui.Router, artwork func(string) trackArtw
 				}
 				mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
 			})
-			if !compact {
+			if !compact && openQueue != nil {
 				queueButton(40, openQueue)
 			}
 		})
@@ -321,12 +321,18 @@ func (v *screen) miniPlayerSubtitle(compact bool) {
 		fallback()
 		return
 	}
-	ui.DynamicOn(func() string {
+	type lyricRequest struct {
+		id       string
+		revision int64
+	}
+	ui.DynamicOn(func() lyricRequest {
+		player := v.player.Get()
 		if v.preferences.Get().MiniLyrics {
-			return v.player.Get().SongID
+			return lyricRequest{player.SongID, player.TagsRevision}
 		}
-		return ""
-	}, func(id string) {
+		return lyricRequest{}
+	}, func(request lyricRequest) {
+		id := request.id
 		if id == "" {
 			fallback()
 			return
@@ -372,6 +378,7 @@ func (v *screen) miniPlayerSubtitle(compact bool) {
 func (v *screen) playingArtwork() func(string) trackArtwork {
 	result := ui.NewSignal(trackArtwork{})
 	current := ui.NewMemo(func() string { return v.player.Get().SongID })
+	revision := ui.NewMemo(func() int64 { return v.player.Get().TagsRevision })
 	var cancel context.CancelFunc
 	ui.OnCleanup(func() {
 		if cancel != nil {
@@ -380,6 +387,7 @@ func (v *screen) playingArtwork() func(string) trackArtwork {
 	})
 	ui.Effect(func() {
 		id := current.Get()
+		_ = revision.Get()
 		if cancel != nil {
 			cancel()
 		}
@@ -428,7 +436,7 @@ func fetchArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwor
 	if sampleColor && cover.bitmap != nil && ctx.Err() == nil {
 		palette := coverColor(data)
 		cover.tint, cover.lights = palette.tint, palette.lights
-		cover.backdrop = blurCover(data)
+		cover.flow = preprocessFlowCover(data)
 	}
 	return cover, nil
 }

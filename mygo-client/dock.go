@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const dockScrollSpace = 136
+
 func dockRoute(path string) string {
 	switch path {
 	case "/", "/albums", "/artists":
@@ -25,7 +27,7 @@ var compactDockMotion = ui.Animate(&ui.Transition{
 	Opacity:   true, ExitDuration: -1,
 })
 
-func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string, artwork func(string) trackArtwork, expand func()) {
+func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string, artwork func(string) trackArtwork, player *playerOverlay, expand func()) {
 	path := dockRoute(router.Path())
 	icon := dockSearchIcon
 	for _, tab := range dockTabs {
@@ -38,7 +40,7 @@ func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string
 		compactDockMotion, s.Enter(s.Opacity(0))).Children(func() {
 		dockCircle("展开导航", icon, func() bool { return false }, expand)
 		ui.Box().Style(s.Width(0), s.Grow(1), s.Height(s.Fill)).Children(func() {
-			v.miniPlayerBar(router, artwork, nil, true)
+			v.miniPlayerBar(artwork, nil, true, player)
 		})
 		dockSearchButton(router, libraryQuery)
 	})
@@ -56,7 +58,7 @@ func dockSearchButton(router *ui.Router, libraryQuery func() string) {
 				target += "?keyword=" + url.QueryEscape(keyword)
 			}
 		}
-		router.Push(target)
+		router.Replace(target)
 	})
 }
 

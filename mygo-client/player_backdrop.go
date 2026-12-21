@@ -1,138 +1,157 @@
 package main
 
 import (
-	"bytes"
-	"image"
-	stddraw "image/draw"
-	_ "image/jpeg"
-	_ "image/png"
+	"context"
+	"sync/atomic"
+	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	xdraw "golang.org/x/image/draw"
 )
 
-// playerBackdrop 复刻原版播放页背景：封面铺满、缩放 1.08、模糊后以 0.75 透明度压在深色底上。
-func playerBackdrop(cover func() *ui.Bitmap) {
-	view := ui.Current()
+// playerBackdrop 对齐原版播放页的动态流光背景：从封面取样四乘四色场，
+// 每 50 毫秒生成一帧低分辨率色场，切换封面时用 500 毫秒交叉淡化。
+func playerBackdrop(artwork func() trackArtwork) {
 	layer := ui.Box().Style(
 		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill),
 		s.Background(s.Hex("#05070d")), s.Overflow(s.Clip),
 	)
+	current := ui.NewSignal[*ui.Bitmap](nil)
+	previous := ui.NewSignal[*ui.Bitmap](nil)
+	fadeAnimation := ui.Animation{
+		Duration: 500 * time.Millisecond, Ease: ui.CubicBezier(0, 0, .58, 1), NonMotion: true,
+	}
+	fade := ui.NewAnimated(1, fadeAnimation)
+	previousFade := ui.NewAnimated(0, fadeAnimation)
+
+	var cover atomic.Pointer[flowCover]
+	var generation atomic.Uint64
+	var frameWidth, frameHeight atomic.Int32
+	var rendering atomic.Bool
+	var displayedCover *flowCover
+	var displayedBitmap *ui.Bitmap
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	viewport := layer.Size()
+	ui.Watch(viewport.Get, func(size, _ ui.Size) {
+		frameWidth.Store(int32(size.Width))
+		frameHeight.Store(int32(size.Height))
+	})
+	ui.Watch(func() *flowCover { return artwork().flow }, func(next, old *flowCover) {
+		if next == nil {
+			if old != nil {
+				generation.Add(1)
+				cover.Store(nil)
+				current.Set(nil)
+				previous.Set(nil)
+				fade.Jump(1)
+				previousFade.Jump(0)
+				displayedCover = nil
+				displayedBitmap = nil
+			}
+			return
+		}
+		generation.Add(1)
+		cover.Store(next)
+	})
+
+	go func() {
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+		started := time.Now()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			frameCover := cover.Load()
+			width, height := int(frameWidth.Load()), int(frameHeight.Load())
+			if frameCover == nil || width <= 0 || height <= 0 || !rendering.CompareAndSwap(false, true) {
+				continue
+			}
+			frameGeneration := generation.Load()
+			frame := renderFlowFrame(frameCover, width, height, time.Since(started).Seconds()*2)
+			if frame == nil {
+				rendering.Store(false)
+				continue
+			}
+			mygo.RunOnMain(func() {
+				defer rendering.Store(false)
+				if ctx.Err() != nil || generation.Load() != frameGeneration {
+					return
+				}
+				if displayedCover != frameCover || displayedBitmap == nil {
+					outgoing := current.Peek()
+					previous.Set(outgoing)
+					bitmap := ui.NewBitmap(frame)
+					current.Set(bitmap)
+					displayedCover = frameCover
+					displayedBitmap = bitmap
+					if outgoing == nil {
+						fade.Jump(1)
+						previousFade.Jump(0)
+					} else {
+						previousFade.Jump(1)
+						fade.Jump(0)
+						previousFade.Set(0)
+						fade.Set(1)
+					}
+					return
+				}
+				displayedBitmap.Update(frame)
+			})
+		}
+	}()
+
 	layer.Children(func() {
-		ui.Dynamic(func() {
-			bitmap := cover()
-			if bitmap == nil {
-				ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).
+		ui.DynamicOn(func() bool { return current.Get() == nil && previous.Get() == nil }, func(empty bool) {
+			if empty {
+				ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).
 					Draw(func(p *ui.Painter, bounds ui.Rect) {
 						if bounds.Empty() {
 							return
 						}
 						p.FillGradient(bounds, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-							{At: 0, Color: s.Hex("#1a1e2e")},
-							{At: .55, Color: s.Hex("#0d0f1a")},
+							{At: 0, Color: s.Hex("#171b2b")},
+							{At: .5, Color: s.Hex("#0a0c14")},
 							{At: 1, Color: s.Hex("#05070d")},
 						}}, 0)
+						p.FillRadialGradient(bounds, ui.RadialGradient{
+							Center: ui.Point{X: .5, Y: .18}, Radius: bounds.W * .9,
+							Stops: []ui.GradientStop{{At: 0, Color: s.RGBA(0x94, 0x78, 0xff, .28)}, {At: 1, Color: s.Transparent}},
+						}, 0)
 					})
-				return
 			}
-			ui.Image(bitmap).Fit(ui.Cover).Style(
-				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill),
-				s.Scale(1.08), s.Opacity(.75),
-			)
-			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).
-				Draw(func(p *ui.Painter, bounds ui.Rect) {
-					if bounds.Empty() {
-						return
-					}
-					p.FillGradient(bounds, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-						{At: 0, Color: s.RGBA(0, 0, 0, .165)},
-						{At: .55, Color: s.RGBA(5, 7, 13, .4125)},
-						{At: 1, Color: s.RGBA(5, 7, 13, .69)},
-					}}, 0)
-					if view.Preferences().HighContrast {
-						return
-					}
-					p.FillRadialGradient(bounds, ui.RadialGradient{
-						Center: ui.Point{X: .5, Y: .28}, Radius: max(bounds.W, bounds.H) * .84,
-						Stops: []ui.GradientStop{{At: 0, Color: s.RGBA(255, 255, 255, .0525)}, {At: 1, Color: s.Transparent}},
-					}, 0)
-				})
 		})
+		ui.Dynamic(func() {
+			if bitmap := previous.Get(); bitmap != nil {
+				ui.Image(bitmap).Fit(ui.FillBox).IgnoreInput(true).Style(
+					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill),
+					ui.LiveOpacity(previousFade),
+				)
+			}
+		})
+		ui.Dynamic(func() {
+			if bitmap := current.Get(); bitmap != nil {
+				ui.Image(bitmap).Fit(ui.FillBox).IgnoreInput(true).Style(
+					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill),
+					ui.LiveOpacity(fade),
+				)
+			}
+		})
+		ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).
+			Draw(func(p *ui.Painter, bounds ui.Rect) {
+				if bounds.Empty() {
+					return
+				}
+				p.FillGradient(bounds, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+					{At: 0, Color: s.RGBA(5, 7, 13, .45)},
+					{At: .5, Color: s.RGBA(5, 7, 13, .56)},
+					{At: 1, Color: s.RGBA(5, 7, 13, .88)},
+				}}, 0)
+			})
 	})
-}
-
-// blurCover 先用约 160 像素做三次盒式模糊，再放大铺满，得到原版 28dp 的柔和背景。
-func blurCover(data []byte) *ui.Bitmap {
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
-	}
-	bounds := src.Bounds()
-	if bounds.Empty() {
-		return nil
-	}
-	side := max(bounds.Dx(), bounds.Dy())
-	w, h := max(1, bounds.Dx()*160/side), max(1, bounds.Dy()*160/side)
-	small := image.NewRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(small, small.Bounds(), src, bounds, stddraw.Over, nil)
-	blurRGBA(small, 4, 3)
-	return ui.NewBitmap(small)
-}
-
-func blurRGBA(img *image.RGBA, radius, passes int) {
-	width, height := img.Bounds().Dx(), img.Bounds().Dy()
-	if width < 2 || height < 2 || radius <= 0 {
-		return
-	}
-	row := make([]byte, width*4)
-	column := make([]byte, height*4)
-	for range passes {
-		for y := range height {
-			start := y * img.Stride
-			blurLine(row, img.Pix[start:start+width*4], width, radius)
-			copy(img.Pix[start:start+width*4], row)
-		}
-		for x := range width {
-			for y := range height {
-				copy(column[y*4:y*4+4], img.Pix[y*img.Stride+x*4:y*img.Stride+x*4+4])
-			}
-			blurLine(column, column, height, radius)
-			for y := range height {
-				copy(img.Pix[y*img.Stride+x*4:y*img.Stride+x*4+4], column[y*4:y*4+4])
-			}
-		}
-	}
-}
-
-func blurLine(dst, src []byte, n, radius int) {
-	if n <= 0 {
-		return
-	}
-	radius = min(radius, n)
-	var sum [4]int
-	count := 0
-	for i := 0; i <= radius && i < n; i++ {
-		for k := range 4 {
-			sum[k] += int(src[i*4+k])
-		}
-		count++
-	}
-	for i := range n {
-		for k := range 4 {
-			dst[i*4+k] = byte(sum[k] / count)
-		}
-		if add := i + radius + 1; add < n {
-			for k := range 4 {
-				sum[k] += int(src[add*4+k])
-			}
-			count++
-		}
-		if drop := i - radius; drop >= 0 {
-			for k := range 4 {
-				sum[k] -= int(src[drop*4+k])
-			}
-			count--
-		}
-	}
 }

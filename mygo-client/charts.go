@@ -245,7 +245,7 @@ func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool
 		})
 	}, scroll, func(list *ui.ListElement[song, string]) {
 		list.PullToRefresh(refreshing, refresh)
-	})
+	}, 0)
 }
 
 func loadExplorePart[K comparable, T any](key K, fetch func(context.Context, K) (T, error), show func(T)) {

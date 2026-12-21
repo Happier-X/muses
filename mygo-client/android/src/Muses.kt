@@ -71,6 +71,7 @@ import com.muses.player.sync.MyGoWebDavSync
 import com.muses.player.sync.WebDavSyncManager
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,6 +108,7 @@ internal fun registerPlugins() {
 }
 
 private class MusesPlugin : MyGoPlugin, KoinComponent {
+    private var startupPermissionsHost: WeakReference<MyGoActivity>? = null
     private val dao: SongDao by inject()
     private val database: MusesDatabase by inject()
     private val playbackState: PlaybackStateRepository by inject()
@@ -629,6 +631,13 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/library/songs") {
+                    if (!isScoped(args) && startupPermissionsHost?.get() !== host) {
+                        startupPermissionsHost = WeakReference(host)
+                        host.lifecycleScope.launch {
+                            host.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                            host.requestStartupPermissions()
+                        }
+                    }
                     val (queue, result) = withContext(Dispatchers.IO) {
                         val list = librarySongs(args).map { it.toDomain() }
                         val rows = JSONArray()

@@ -11,6 +11,10 @@ import com.muses.player.feature.sources.LibraryRefreshScanner
 import com.muses.player.feature.sources.resolveLocalFolderPath
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+private val permissionRequests = Mutex()
 
 internal data class LocalScanOutcome(val message: String, val result: ScanMergeResult? = null)
 
@@ -33,13 +37,22 @@ internal suspend fun scanLocalMusic(
     return LocalScanOutcome(scanner.importLocalFolder(path))
 }
 
-internal suspend fun MyGoActivity.requestLocalMusicPermission(): Boolean {
+internal suspend fun MyGoActivity.requestStartupPermissions() = permissionRequests.withLock {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withLock
+    val missing = listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    if (missing.isNotEmpty()) {
+        awaitResult(ActivityResultContracts.RequestMultiplePermissions(), missing.toTypedArray())
+    }
+}
+
+internal suspend fun MyGoActivity.requestLocalMusicPermission(): Boolean = permissionRequests.withLock {
     val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
-    return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
+    checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
         awaitResult(ActivityResultContracts.RequestPermission(), permission)
 }
 

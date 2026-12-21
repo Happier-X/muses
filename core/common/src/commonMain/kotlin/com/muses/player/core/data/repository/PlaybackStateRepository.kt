@@ -187,13 +187,22 @@ class PlaybackStateRepository constructor(private val dataStore: DataStore<Prefe
         decodeConfig(dataStore.data.first()[CONFIG_KEY]) ?: PlayerConfig()
 
     suspend fun writeConfig(config: PlayerConfig) {
+        dataStore.edit { prefs -> prefs[CONFIG_KEY] = encodeConfig(config) }
+    }
+
+    suspend fun writeSession(snapshot: PlaybackSnapshot, config: PlayerConfig) {
+        dataStore.edit { prefs ->
+            prefs[SNAPSHOT_KEY] = encodeSnapshot(snapshot)
+            prefs[CONFIG_KEY] = encodeConfig(config)
+        }
+    }
+
+    private fun encodeConfig(config: PlayerConfig): String {
         val body = buildJsonObject {
             put("version", JsonPrimitive(SNAPSHOT_VERSION.toString()))
             put("repeatMode", JsonPrimitive(config.repeatMode.wire))
             put("shuffleEnabled", JsonPrimitive(config.shuffleEnabled.toString()))
         }
-        dataStore.edit { prefs ->
-            prefs[CONFIG_KEY] = json.encodeToString(JsonObject.serializer(), body)
-        }
+        return json.encodeToString(JsonObject.serializer(), body)
     }
 }

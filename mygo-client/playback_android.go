@@ -1,6 +1,10 @@
 package main
 
-import "context"
+import (
+	"context"
+
+	"github.com/egoist/mygo"
+)
 
 type androidPlayback struct{}
 
@@ -11,3 +15,5 @@ func (androidPlayback) request(ctx context.Context, cmd command, out *state) err
 }
 
 func (androidPlayback) finish() {}
+
+func installDesktopControls(*mygo.Window, *screen) {}

@@ -96,7 +96,11 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 	filterScroll := ui.NewScrollState()
 	qualityScroll := ui.NewScrollState()
 	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
-		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
+		ui.DynamicOn(router.CanGoBack, func(canGoBack bool) {
+			if canGoBack {
+				mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
+			}
+		})
 		ui.Text("搜索").Style(s.FontSize(20), s.FontWeight(s.Semibold))
 	})
 	ui.DynamicOn(func() bool { return router.Path() == "/search" }, func(visible bool) {
@@ -428,8 +432,8 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 			}
 			list := ui.List(rows, func(row searchResultRow) string { return row.key }, func(row searchResultRow, _ ui.ListRow) {
 				row.show()
-			}).EstimatedRowHeight(songRowHeight).KeepOffset(func() bool { return scroll.Y() <= 0 }).
-				Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12, 16))
+			}).EstimatedRowHeight(songRowHeight).Overscan(6).KeepOffset(func() bool { return scroll.Y() <= 0 }).
+				Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12, dockScrollSpace))
 			list.TrackScroll(scroll).PullToRefresh(refreshing, refresh)
 		})
 	})

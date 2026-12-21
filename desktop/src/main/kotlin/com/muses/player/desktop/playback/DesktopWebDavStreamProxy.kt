@@ -15,14 +15,16 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** 将带认证的 WebDAV 音频转发给播放进程，使未缓存歌曲无需等待整曲下载。 */
 class DesktopWebDavStreamProxy(private val cache: DesktopWebDavAudioCache) {
-    private data class Stream(val token: String, val url: String, val authorization: String)
+    private class Stream(val token: String, val url: String, val authorization: String) {
+        val failureStatus = AtomicReference<Int?>(null)
+    }
 
     private val active = AtomicReference<Stream?>(null)
-    private val failureStatus = AtomicReference<Int?>(null)
     private var server: HttpServer? = null
     private var executor: ExecutorService? = null
 
-    fun lastFailureStatus(): Int? = failureStatus.get()
+    fun lastFailureStatus(url: String): Int? =
+        active.get()?.takeIf { it.url == url }?.failureStatus?.get()
 
     /** 已有缓存只在远端版本相符时复用；没有版本信息时走实时播放。 */
     fun validatedCache(url: String, authorization: String): File? {
@@ -92,14 +94,12 @@ class DesktopWebDavStreamProxy(private val cache: DesktopWebDavAudioCache) {
             server = created
         }
         val stream = Stream(UUID.randomUUID().toString(), url, authorization)
-        failureStatus.set(null)
         active.set(stream)
         return "http://127.0.0.1:${http.address.port}/audio/${stream.token}"
     }
 
     fun clear() {
         active.set(null)
-        failureStatus.set(null)
     }
 
     @Synchronized
@@ -136,7 +136,7 @@ class DesktopWebDavStreamProxy(private val cache: DesktopWebDavAudioCache) {
                 exchange.requestHeaders.getFirst("If-Range")?.let { setRequestProperty("If-Range", it) }
             }
             val status = upstream.responseCode
-            if (status >= 400 && active.get() == stream) failureStatus.set(status)
+            if (status >= 400) stream.failureStatus.set(status)
             for (name in listOf("Content-Type", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified")) {
                 upstream.getHeaderField(name)?.let { exchange.responseHeaders.set(name, it) }
             }
@@ -146,8 +146,9 @@ class DesktopWebDavStreamProxy(private val cache: DesktopWebDavAudioCache) {
                 return
             }
             exchange.sendResponseHeaders(status, if (length > 0) length else 0)
-            val canCache = method == "GET" && status == 200 && length in 1..cache.maxCacheBytes()
-                && exchange.requestHeaders.getFirst("Range") == null
+            val fullRange = status == 206 && length > 0 &&
+                upstream.getHeaderField("Content-Range") == "bytes 0-${length - 1}/$length"
+            val canCache = method == "GET" && (status == 200 || fullRange) && length in 1..cache.maxCacheBytes()
             if (canCache) cacheFile = runCatching {
                 File.createTempFile("muses-dav-stream-", ".partial")
             }.getOrNull()
@@ -172,7 +173,7 @@ class DesktopWebDavStreamProxy(private val cache: DesktopWebDavAudioCache) {
             }
         } catch (_: Exception) {
             // VLC 关闭旧连接或切歌时会主动断开；错误由 VLC 的 error 事件处理。
-            if (active.get() == stream) failureStatus.set(502)
+            stream.failureStatus.compareAndSet(null, 502)
             runCatching { exchange.sendResponseHeaders(502, -1) }
         } finally {
             upstream?.disconnect()

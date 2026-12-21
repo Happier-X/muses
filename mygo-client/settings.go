@@ -97,7 +97,7 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.PaddingBottom(16)).Children(func() {
 		settingsGroup("播放", func() {
 			if initial.Android {
-				switchRow("音频焦点", "", "audioFocus", func(p playbackSettings) bool { return p.AudioFocus })
+				switchRow("音频焦点", "关闭后可与其他应用同时播放", "audioFocus", func(p playbackSettings) bool { return p.AudioFocus })
 			}
 			switchRow("播放控件歌词", "", "miniLyrics", func(p playbackSettings) bool { return p.MiniLyrics })
 			if initial.Android {

@@ -8,6 +8,28 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestDockSearchIsTopLevelAndPreservesLibraryKeyword(t *testing.T) {
+	var router *ui.Router
+	tt := ui.NewTester(func() {
+		router = ui.NewRouter("/")
+		router.View(func(_ *ui.Route) {
+			dockSearchButton(router, func() string { return " 春雨 +" })
+		})
+	}, 400, 600)
+	defer tt.Close()
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	if router.Path() != "/search" || router.Query("keyword") != "春雨 +" || router.CanGoBack() {
+		t.Fatalf("底栏搜索应替换一级页面并带入曲库搜索词，实际为 %q", router.Location())
+	}
+	router.Push("/collection")
+	router.Back()
+	if router.Path() != "/search" || router.CanGoBack() {
+		t.Fatalf("搜索详情应返回搜索首页，实际为 %q", router.Location())
+	}
+}
+
 func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
 	track := song{ID: "track", Title: "测试曲目"}
 	v := &screen{
@@ -104,7 +126,7 @@ func TestCoverSeekDragDoesNotSwitchToLyrics(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			playerPager(lyrics, func() {
 				v.seekBar("track", func() int64 { return 0 })
-			}, func() { ui.Text("歌词页面") })
+			}, func() { ui.Text("歌词页面") }, nil)
 		})
 	}, 360, 600)
 	defer tt.Close()

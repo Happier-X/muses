@@ -42,23 +42,69 @@ func (panel desktopLyricPanel) height() int {
 }
 
 type lyricWindowState struct {
-	enabled, locked bool
-	panel           desktopLyricPanel
-	font            int
+	enabled, visible, locked bool
+	panel                    desktopLyricPanel
+	font                     int
+}
+
+type desktopLyricRequest struct {
+	songID   string
+	revision int64
+}
+
+type desktopLyricSnapshot struct {
+	request desktopLyricRequest
+	lines   []lyricLine
+}
+
+func (snapshot *desktopLyricSnapshot) matches(request desktopLyricRequest) bool {
+	return request.songID != "" && snapshot != nil && snapshot.request == request
 }
 
 func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 	panel := ui.NewSignal(desktopLyricClosed)
+	request := ui.NewMemo(func() desktopLyricRequest {
+		if !v.preferences.Get().DesktopLyrics {
+			return desktopLyricRequest{}
+		}
+		player := v.player.Get()
+		return desktopLyricRequest{player.SongID, player.TagsRevision}
+	})
+	snapshot := ui.NewSignal[*desktopLyricSnapshot](nil)
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	ui.Watch(request.Get, func(key, _ desktopLyricRequest) {
+		stop()
+		if key.songID == "" {
+			snapshot.Set(nil)
+			return
+		}
+		snapshot.Set(&desktopLyricSnapshot{request: key})
+		ctx, cancel := context.WithCancel(v.viewContext)
+		stop = cancel
+		go func() {
+			lookup, finish := context.WithTimeout(ctx, 12*time.Second)
+			defer finish()
+			lines, _ := loadLyrics(lookup, key.songID)
+			mygo.RunOnMain(func() {
+				if ctx.Err() == nil && request.Peek() == key {
+					snapshot.Set(&desktopLyricSnapshot{request: key, lines: lines})
+				}
+			})
+		}()
+	})
 	wanted := ui.NewMemo(func() lyricWindowState {
 		prefs := v.preferences.Get()
-		visible := panel.Get()
-		if !prefs.DesktopLyrics || prefs.DesktopLocked {
-			visible = desktopLyricClosed
+		visible := snapshot.Get().matches(request.Get())
+		activePanel := panel.Get()
+		if !visible || prefs.DesktopLocked {
+			activePanel = desktopLyricClosed
 		}
 		return lyricWindowState{
 			enabled: prefs.DesktopLyrics,
+			visible: visible,
 			locked:  prefs.DesktopLocked,
-			panel:   visible,
+			panel:   activePanel,
 			font:    desktopLyricSize(prefs),
 		}
 	})
@@ -73,6 +119,12 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 	}
 	ui.OnCleanup(destroy)
 	ui.Watch(wanted.Get, func(target, _ lyricWindowState) {
+		if v.lyricsVisible != nil {
+			v.lyricsVisible.Set(target.visible)
+		}
+		if v.onLyricsVisible != nil {
+			v.onLyricsVisible(target.visible)
+		}
 		// 在主窗口本次渲染结束后创建或销毁独立窗口。
 		go mygo.RunOnMain(func() {
 			if v.viewContext.Err() != nil || target != wanted.Peek() {
@@ -80,6 +132,13 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 			}
 			if !target.enabled {
 				destroy()
+				panel.Set(desktopLyricClosed)
+				return
+			}
+			if !target.visible {
+				if window != nil {
+					window.Hide()
+				}
 				panel.Set(desktopLyricClosed)
 				return
 			}
@@ -96,7 +155,7 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 					Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true,
 					DisableResize: true, DisableMaximize: true, DisableMinimize: true, DisableShadow: true,
 					IgnoreMouseEvents: target.locked, StateKey: "desktop-lyrics",
-					Content: ui.View(func() { v.desktopLyricView(panel, artwork, func() *mygo.Window { return window }) }),
+					Content: ui.View(func() { v.desktopLyricView(panel, artwork, func() *mygo.Window { return window }, snapshot.Get) }),
 				})
 				window = created
 				anchor = desktopLyricAnchor{}
@@ -109,6 +168,9 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 			} else {
 				window.SetIgnoreMouseEvents(target.locked)
 				resizeDesktopLyrics(window, height, &anchor)
+				if !window.IsVisible() {
+					window.ShowInactive()
+				}
 			}
 		})
 	})
@@ -171,7 +233,7 @@ func desktopLyricControlsTimeout() time.Duration {
 	return 8 * time.Second
 }
 
-func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork func(string) trackArtwork, window func() *mygo.Window) {
+func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork func(string) trackArtwork, window func() *mygo.Window, snapshot func() *desktopLyricSnapshot) {
 	ctx := ui.Current()
 	ctx.Root().Style(s.Background(s.Transparent))
 	var cancelHide func()
@@ -269,24 +331,10 @@ func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork f
 				panel.Set(desktopLyricClosed)
 			}
 		}).Children(func() {
-			ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
-				show := func(lines []lyricLine) {
-					v.desktopLyricLines(id, lines, artwork, ctx.Preferences)
+			ui.DynamicOn(snapshot, func(data *desktopLyricSnapshot) {
+				if data != nil {
+					v.desktopLyricLines(data.request.songID, data.lines, artwork, ctx.Preferences)
 				}
-				if id == "" {
-					show(nil)
-					return
-				}
-				ui.Errored(func(error, func()) { show(nil) }, func() {
-					ui.Loading(func() { show(nil) }, func() {
-						result := ui.NewAsync(func() string { return id }, func(ctx context.Context, key string) ([]lyricLine, error) {
-							ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-							defer cancel()
-							return loadLyrics(ctx, key)
-						})
-						ui.Dynamic(func() { show(result.Get()) })
-					})
-				})
 			})
 		})
 		ui.DynamicOn(func() bool { return panel.Get() != desktopLyricClosed && !v.preferences.Get().DesktopLocked }, func(visible bool) {
@@ -328,11 +376,12 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 		prefs := v.preferences.Get()
 		return selectDesktopLyric(lines, position(), v.currentTrack(), prefs.Translation)
 	})
-	tint := func() s.Color {
+	tint := func(hasWords bool) s.Color {
 		if preferences().HighContrast {
 			return s.RGB(255, 255, 255)
 		}
-		return desktopLyricTint(v.preferences.Get().DesktopColor, artwork(id).tint)
+		prefs := v.preferences.Get()
+		return desktopLyricTint(prefs.DesktopColor, artwork(id).tint, prefs.CoverContentColor, hasWords)
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10), s.Gap(2)).Children(func() {
 		ui.DynamicOn(line.Get, func(current desktopLyricLine) {
@@ -340,29 +389,35 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 			if current.line != nil {
 				primary = *current.line
 			}
-			desktopLyricMarquee(primary, font, s.FontWeight(s.Semibold), tint, position)
+			desktopLyricMarquee(primary, font, s.FontWeight(s.Semibold), func() s.Color {
+				return tint(len(primary.Syllables) > 0)
+			}, position)
 			if current.secondary != "" {
-				desktopLyricMarquee(lyricLine{Text: current.secondary}, func() float32 { return font() * .64 }, s.Attr{}, tint, position)
+				desktopLyricMarquee(lyricLine{Text: current.secondary}, func() float32 { return font() * .64 }, s.Attr{},
+					func() s.Color { return tint(false) }, position)
 			}
 		})
 	})
 }
 
-func desktopLyricTint(argb uint32, accent s.Color) s.Color {
+func desktopLyricTint(argb uint32, accent s.Color, coverAccent, hasWords bool) s.Color {
 	if argb != 0 {
 		return s.RGB(uint8(argb>>16), uint8(argb>>8), uint8(argb))
 	}
-	if !accent.IsSet() {
-		return s.RGB(255, 255, 255)
+	if coverAccent && accent.IsSet() {
+		recoverChannel := func(value uint8) float64 { return max(0, min(1, (float64(value)/255-.78)/.22)) }
+		r, g, b := recoverChannel(accent.R), recoverChannel(accent.G), recoverChannel(accent.B)
+		peak := max(r, g, b)
+		if peak <= .02 {
+			return s.RGB(255, 255, 255)
+		}
+		vivid := func(channel float64) uint8 { return uint8(math.Round(255 * (.18 + .82*channel/peak))) }
+		return s.RGB(vivid(r), vivid(g), vivid(b))
 	}
-	recoverChannel := func(value uint8) float64 { return max(0, min(1, (float64(value)/255-.78)/.22)) }
-	r, g, b := recoverChannel(accent.R), recoverChannel(accent.G), recoverChannel(accent.B)
-	peak := max(r, g, b)
-	if peak <= .02 {
-		return s.RGB(255, 255, 255)
+	if hasWords {
+		return s.RGB(0x7f, 0xd4, 0xff)
 	}
-	vivid := func(channel float64) uint8 { return uint8(math.Round(255 * (.18 + .82*channel/peak))) }
-	return s.RGB(vivid(r), vivid(g), vivid(b))
+	return s.RGB(255, 255, 255)
 }
 
 var (
@@ -458,7 +513,7 @@ func (v *screen) desktopLyricStyleControls() {
 					}
 					return s.Palette.Border
 				})).Children(func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(9), s.Background(desktopLyricTint(choice.argb, s.Color{})))
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(9), s.Background(desktopLyricTint(choice.argb, s.Color{}, false, false)))
 				})
 			})
 		}

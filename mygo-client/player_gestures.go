@@ -78,14 +78,14 @@ func miniPlayerSwipeDirection(offset, velocity float32) string {
 	}
 }
 
-func playerPager(lyrics *ui.Signal[bool], showCover, showLyrics func()) {
+func playerPager(lyrics *ui.Signal[bool], showCover, showLyrics func(), dismissPointer func(ui.PointerEvent)) {
 	viewport := ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.Clip))
 	size := viewport.Size()
 	limits := &ui.Rect{}
 	offset := ui.NewSignal(ui.Point{})
 	shown := ui.NewSignal(ui.Point{})
 	viewport.Children(func() {
-		ui.Row().Style(s.Width(s.Percent(200)), s.Height(s.Fill), s.Align(s.Stretch)).Draggable(offset, ui.DraggableOptions{
+		pager := ui.Row().Style(s.Width(s.Percent(200)), s.Height(s.Fill), s.Align(s.Stretch)).Draggable(offset, ui.DraggableOptions{
 			Axis: s.Horizontal, Bounds: limits, Rigid: true, Animation: playerMotion, Shown: shown,
 			Snap: func(projected ui.Point) ui.Point {
 				width := size.Get().Width
@@ -96,7 +96,11 @@ func playerPager(lyrics *ui.Signal[bool], showCover, showLyrics func()) {
 				}
 				return ui.Point{}
 			},
-		}).Children(func() {
+		})
+		if dismissPointer != nil {
+			pager.OnPointer(dismissPointer)
+		}
+		pager.Children(func() {
 			panel := s.Of(s.Width(s.Percent(50)), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center))
 			ui.Column().Style(panel).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
@@ -137,25 +141,11 @@ func playerDismissThreshold(height float32) float32 {
 	return float32(min(160, max(96, float64(height)*.18)))
 }
 
-func attachPlayerDismiss(page ui.Element, router *ui.Router, region *lyricDismissRegion, lyricsVisible func() bool) {
+func attachPlayerDismiss(page ui.Element, region *lyricDismissRegion, lyricsVisible func() bool, player *playerOverlay) func(ui.PointerEvent) {
 	size := page.Size()
-	limits := &ui.Rect{}
-	shown := ui.NewSignal(ui.Point{})
 	var start ui.Point
-	var allowed, decided, dismiss bool
-	page.Draggable(nil, ui.DraggableOptions{
-		Axis: s.Vertical, Bounds: limits, Rigid: true, Animation: playerMotion, Shown: shown,
-		Snap: func(ui.Point) ui.Point {
-			dismiss = allowed && shown.Peek().Y >= playerDismissThreshold(size.Get().Height)
-			return ui.Point{}
-		},
-		OnDragEnd: func(ui.Point) {
-			if dismiss && router.Path() == "/player" {
-				router.Back()
-			}
-			dismiss = false
-		},
-	}).OnPointer(func(event ui.PointerEvent) {
+	var allowed, decided bool
+	handle := func(event ui.PointerEvent) {
 		if event.Button != 0 {
 			return
 		}
@@ -164,22 +154,37 @@ func attachPlayerDismiss(page ui.Element, router *ui.Router, region *lyricDismis
 			start = event.Window
 			scrolledLyrics := lyricsVisible() && region.scroll != nil &&
 				region.viewport.Bounds().Contains(start) && region.scroll.Y() > .5
-			allowed = canStartPlayerDismiss(event.Y, size.Get().Height, scrolledLyrics)
-			decided, dismiss = false, false
-			limits.H = 0
+			allowed = player.progress.Target() == 1 &&
+				canStartPlayerDismiss(start.Y-page.Bounds().Y, size.Get().Height, scrolledLyrics)
+			decided = false
 		case ui.PointerMove:
-			if !allowed || decided {
+			if !allowed {
 				return
 			}
 			dx, dy := float64(event.Window.X-start.X), float64(event.Window.Y-start.Y)
-			if math.Hypot(dx, dy) < 6 {
-				return
+			if !decided {
+				if math.Hypot(dx, dy) < 6 {
+					return
+				}
+				decided = true
+				allowed = dy > math.Abs(dx)
 			}
-			decided = true
-			allowed = dy > math.Abs(dx)
 			if allowed {
-				limits.H = size.Get().Height
+				player.progress.Jump(1 - min(.85, max(0, float32(dy))/max(1, size.Get().Height*.5)))
 			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if allowed && decided {
+				if event.Kind == ui.PointerRelease && event.Window.Y-start.Y >= playerDismissThreshold(size.Get().Height) {
+					player.close()
+				} else {
+					player.progress.Set(1)
+				}
+			}
+			allowed, decided = false, false
 		}
-	})
+	}
+	// 保留竖向拖拽识别，让触屏能在横向翻页和下滑之间按方向选择。
+	page.Draggable(nil, ui.DraggableOptions{Axis: s.Vertical, Bounds: &ui.Rect{}, Rigid: true, Animation: playerMotion}).
+		OnPointer(handle)
+	return handle
 }
