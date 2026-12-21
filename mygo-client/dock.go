@@ -142,12 +142,12 @@ func dockSwipeBack(page ui.Element, router *ui.Router, path string, back func())
 		})
 }
 
-var compactDockMotion = ui.Animate(&ui.Transition{
-	Animation: ui.Animation{Duration: 140 * time.Millisecond},
-	Opacity:   true, ExitDuration: -1,
+var dockLayoutMotion = ui.Animate(&ui.Transition{
+	Animation: ui.Animation{Duration: 180 * time.Millisecond},
+	Opacity:   true, ExitDuration: 140 * time.Millisecond,
 })
 
-func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string, navigate func(string), artwork func(string) trackArtwork, player *playerOverlay, expand func()) {
+func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string, navigate func(string), artwork func(string) trackArtwork, player *playerOverlay, iconScale func() float32, expand func()) {
 	path := dockSection(router.Path())
 	icon := dockSearchIcon
 	for _, tab := range dockTabs {
@@ -156,19 +156,26 @@ func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string
 			break
 		}
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 18), s.Align(s.Center), s.Gap(8),
-		compactDockMotion, s.Enter(s.Opacity(0))).Children(func() {
-		dockCircle("展开导航", icon, func() bool { return false }, expand)
+	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 18), s.Align(s.Center), s.Gap(8)).Children(func() {
+		dockCircle("展开导航", icon, 22, iconScale, func() bool { return false }, expand)
 		ui.Box().Style(s.Width(0), s.Grow(1), s.Height(s.Fill)).Children(func() {
 			v.miniPlayerBar(artwork, nil, true, player, false)
 		})
-		dockSearchButton(router, libraryQuery, navigate)
+		dockSearchPill(router, libraryQuery, navigate, true, iconScale)
 	})
 }
 
 func dockSearchButton(router *ui.Router, libraryQuery func() string, navigate func(string)) {
+	dockSearchPill(router, libraryQuery, navigate, false, func() float32 { return 1 })
+}
+
+func dockSearchPill(router *ui.Router, libraryQuery func() string, navigate func(string), compact bool, scale func() float32) {
 	searching := func() bool { return router.Path() == "/search" }
-	dockCircle("搜索", dockSearchIcon, searching, func() {
+	size := float32(24)
+	if compact {
+		size = 22
+	}
+	dockCircle("搜索", dockSearchIcon, size, scale, func() bool { return !compact && searching() }, func() {
 		if searching() {
 			return
 		}
@@ -182,7 +189,7 @@ func dockSearchButton(router *ui.Router, libraryQuery func() string, navigate fu
 	})
 }
 
-func dockCircle(label string, icon *ui.SVG, selected func() bool, action func()) {
+func dockCircle(label string, icon *ui.SVG, size float32, scale func() float32, selected func() bool, action func()) {
 	view := ui.Current()
 	ui.Button("").Label(label).Checked(selected).
 		Style(flatControl(), s.Size(56), s.Shrink(0), s.Padding(0), s.Radius(28), s.Align(s.Center), s.Justify(s.Center),
@@ -193,7 +200,7 @@ func dockCircle(label string, icon *ui.SVG, selected func() bool, action func())
 				}
 				return s.Palette.Surface
 			}), dockShadow).OnClick(action).Children(func() {
-		ui.Icon(icon).Style(s.FontSize(24), s.TextColor(func() s.Color {
+		ui.Icon(icon).Style(s.FontSize(size), s.Scale(scale), s.TextColor(func() s.Color {
 			if selected() {
 				return s.Palette.Accent
 			}

@@ -362,6 +362,14 @@ func (v *screen) libraryShell() {
 				compact.Set(false)
 			}
 		})
+		fusedDock := func() bool { return compact.Get() && canCompact() }
+		compactProgress := ui.Spring(func() float32 {
+			if fusedDock() {
+				return 1
+			}
+			return 0
+		}, ui.SpringOptions{Stiffness: 520, Damping: 40.13})
+		compactIconScale := func() float32 { return 1 - .14*min(1, max(0, compactProgress.Get())) }
 		ui.Box().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
 			ui.DynamicOn(navigation.Get, func(router *ui.Router) {
 				router.View(func(route *ui.Route) {
@@ -530,13 +538,15 @@ func (v *screen) libraryShell() {
 					dock.Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0))
 				}
 				dock.Children(func() {
-					ui.DynamicOn(func() bool { return compact.Get() && canCompact() }, func(fused bool) {
-						if fused {
-							v.compactPlayerDock(router, query.Get, navigate, artwork, playerOverlay, func() { compact.Set(false) })
-							return
-						}
-						v.miniPlayer(artwork, openQueue, playerOverlay)
-						bottomNavigation(router, query.Get, navigate)
+					ui.DynamicOn(fusedDock, func(fused bool) {
+						ui.Column().Style(s.Width(s.Fill), dockLayoutMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
+							if fused {
+								v.compactPlayerDock(router, query.Get, navigate, artwork, playerOverlay, compactIconScale, func() { compact.Set(false) })
+								return
+							}
+							v.miniPlayer(artwork, openQueue, playerOverlay)
+							bottomNavigation(router, query.Get, navigate)
+						})
 					})
 				})
 			})

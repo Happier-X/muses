@@ -554,10 +554,10 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 										}
 										v.songRowWithSubtitle(track, artist+" - "+album, action, func() bool { return currentIndex.Get() == i })
 									})
-									ui.Button("×").Label("从队列移除 "+track.label()).Style(flatControl(), s.Size(36), s.FontSize(18)).
-										Disabled(v.busy.Get).OnClick(func() {
-										v.send(command{path: "/player/queue-remove", body: target})
-									})
+									mediaButton(func() string { return "从队列移除 " + track.label() }, func() *ui.SVG { return titleCloseIcon }, 36, 18,
+										v.busy.Get, func() {
+											v.send(command{path: "/player/queue-remove", body: target})
+										})
 								})
 							}
 						})
