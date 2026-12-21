@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"runtime"
@@ -17,7 +18,17 @@ import (
 func main() {
 	mygo.App.SetName("Muses")
 	var playbackDone <-chan struct{}
+	var navigationSnapshot dockSnapshot
+	if runtime.GOOS == "android" {
+		mygo.App.OnSaveState(func() []byte {
+			data, _ := json.Marshal(navigationSnapshot)
+			return data
+		})
+	}
 	mygo.App.WhenReady(func() {
+		if runtime.GOOS == "android" {
+			navigationSnapshot = decodeDockSnapshot(mygo.App.RestoredState())
+		}
 		var window *mygo.Window
 		var active *screen
 		install := func() {
@@ -32,7 +43,7 @@ func main() {
 			options.Position = &mygo.Point{X: 100, Y: 100}
 		}
 		options.Content = ui.View(func() {
-			playbackDone = view(func() *mygo.Window { return window }, func(v *screen) {
+			playbackDone = view(func() *mygo.Window { return window }, &navigationSnapshot, func(v *screen) {
 				active = v
 				install()
 			})
@@ -75,6 +86,7 @@ type screen struct {
 	reload                                  chan struct{}
 	onPlayback                              func(state)
 	openPlaybackSettings                    func()
+	navigationSnapshot                      *dockSnapshot
 	lyricsVisible                           *ui.Signal[bool]
 	onLyricsVisible                         func(bool)
 }
@@ -233,9 +245,10 @@ func (v *screen) run(ctx context.Context) {
 	}
 }
 
-func view(window func() *mygo.Window, ready func(*screen)) <-chan struct{} {
+func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen)) <-chan struct{} {
 	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignalFunc(state{}, nil), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
 	v.window = window
+	v.navigationSnapshot = snapshot
 	if runtime.GOOS == "windows" {
 		v.windowMaximized = ui.NewSignal(false)
 	}
@@ -314,8 +327,10 @@ func (v *screen) libraryShell() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
 		startupUpdateDialog(v.startupUpdate)
-		snapshotPath := dockSnapshotPath()
-		snapshot := readDockSnapshot(snapshotPath)
+		snapshot := v.navigationSnapshot
+		if snapshot == nil {
+			snapshot = &dockSnapshot{}
+		}
 		navigation := ui.NewSignal(snapshot.router())
 		navigate := func(target string) {
 			v.songMenu.Set(nil)
@@ -326,7 +341,7 @@ func (v *screen) libraryShell() {
 		selected := ui.NewSignal(collectionSelection{field: snapshot.Collection.Field, id: snapshot.Collection.ID, title: snapshot.Collection.Title})
 		selectedSet := ui.NewSignal(exploreCollection{id: snapshot.Chart.ID, title: snapshot.Chart.Title, ranked: snapshot.Chart.Ranked})
 		selectedReview := ui.NewSignal(snapshot.Review)
-		rememberDockNavigation(snapshotPath, snapshot, navigation, selected, selectedSet, selectedReview)
+		rememberDockNavigation(snapshot, navigation, selected, selectedSet, selectedReview)
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
 		playerOverlay := newPlayerOverlay()
@@ -356,7 +371,7 @@ func (v *screen) libraryShell() {
 					page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10))
 					page.Children(func() {
 						if dockSwipePage(route.Path()) {
-							dockSwipeBack(router, route.Path(), nil)
+							dockSwipeBack(page, router, route.Path(), nil)
 						}
 						scroll := libraryScroll
 						if path := route.Path(); dockSection(path) != "" {
@@ -424,7 +439,7 @@ func (v *screen) libraryShell() {
 							return
 						}
 						if route.Match("/scrape-review") {
-							v.singleScrapeReview(router, selectedReview, scroll)
+							v.singleScrapeReview(page, router, selectedReview, scroll)
 							return
 						}
 						if route.Match("/mine") {

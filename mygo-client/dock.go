@@ -54,14 +54,50 @@ func dockSwipePage(path string) bool {
 	return false
 }
 
-func dockSwipeBack(router *ui.Router, path string, back func()) {
-	if back == nil {
-		back = router.Back
-	}
+func dockSwipeBack(page ui.Element, router *ui.Router, path string, back func()) {
 	view := ui.Current()
+	width := page.Size()
+	offset := ui.NewAnimated(0, playerMotion)
+	page.Style(ui.LivePose(ui.AnimatedPose{X: offset}))
 	var start ui.Point
 	var location string
-	var tracking bool
+	var tracking, committed bool
+	var disposed bool
+	var cancelReset func()
+	ui.OnCleanup(func() {
+		disposed = true
+		if cancelReset != nil {
+			cancelReset()
+		}
+	})
+	ui.Watch(router.Location, func(_, _ string) {
+		tracking = false
+		if !committed {
+			if cancelReset != nil {
+				cancelReset()
+				cancelReset = nil
+			}
+			offset.Jump(0)
+		}
+	})
+	ui.Watch(offset.Settled, func(settled, _ bool) {
+		if !settled || !committed {
+			return
+		}
+		view.Post(func() {
+			if disposed || !committed {
+				return
+			}
+			if router.Location() == location && router.CanGoBack() {
+				router.Back()
+			}
+			committed = false
+			cancelReset = view.After(playerMotion.Duration, func() {
+				cancelReset = nil
+				offset.Jump(0)
+			})
+		})
+	})
 	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(16), s.ZIndex(1)).
 		IgnoreInput(func() bool { return router.Path() != path || !router.CanGoBack() }).
 		Draggable(nil, ui.DraggableOptions{Axis: s.Horizontal, Bounds: &ui.Rect{}, Rigid: true}).
@@ -71,15 +107,37 @@ func dockSwipeBack(router *ui.Router, path string, back func()) {
 			}
 			switch event.Kind {
 			case ui.PointerPress:
-				tracking, start, location = true, event.Window, router.Location()
+				tracking, start, location = !committed, event.Window, router.Location()
+			case ui.PointerMove:
+				if tracking {
+					dx, dy := event.Window.X-start.X, event.Window.Y-start.Y
+					if max(dy, -dy) > 8 && max(dy, -dy) > max(dx, -dx) {
+						tracking = false
+						offset.Set(0)
+					} else {
+						offset.Jump(min(width.Get().Width, max(0, dx)))
+					}
+				}
 			case ui.PointerRelease:
 				dx, dy := event.Window.X-start.X, event.Window.Y-start.Y
-				if tracking && dx >= 64 && dx > 2*max(dy, -dy) && router.Location() == location && router.CanGoBack() {
-					view.Post(back)
-				}
+				accepted := tracking && dx >= 64 && dx > 2*max(dy, -dy) && router.Location() == location && router.CanGoBack()
 				tracking = false
+				if accepted && back == nil {
+					committed = true
+					offset.Set(width.Get().Width)
+					return
+				}
+				offset.Set(0)
+				if accepted {
+					view.Post(func() {
+						if !disposed && router.Path() == path {
+							back()
+						}
+					})
+				}
 			case ui.PointerCancel:
 				tracking = false
+				offset.Set(0)
 			}
 		})
 }

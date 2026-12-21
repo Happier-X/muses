@@ -3,12 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net/url"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,22 +18,9 @@ type dockSnapshot struct {
 	Review *scrapeReviewSelection
 }
 
-func dockSnapshotPath() string {
-	if runtime.GOOS == "android" {
-		if dir, err := mygo.App.Path(mygo.PathUserData); err == nil && dir != "" {
-			return filepath.Join(dir, "navigation.json")
-		}
-	}
-	return ""
-}
-
-func readDockSnapshot(path string) dockSnapshot {
+func decodeDockSnapshot(data []byte) dockSnapshot {
 	var snapshot dockSnapshot
-	if path == "" {
-		return snapshot
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &snapshot) != nil || len(snapshot.Stack) > 100 {
+	if json.Unmarshal(data, &snapshot) != nil || len(snapshot.Stack) > 100 {
 		return dockSnapshot{}
 	}
 	for i, location := range snapshot.Stack {
@@ -67,26 +50,7 @@ func (snapshot dockSnapshot) router() *ui.Router {
 	return router
 }
 
-func saveDockSnapshot(path string, snapshot dockSnapshot) {
-	data, err := json.Marshal(snapshot)
-	if err != nil {
-		return
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".navigation-*")
-	if err != nil {
-		return
-	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(data)
-	if closeErr := file.Close(); writeErr == nil && closeErr == nil {
-		_ = os.Rename(file.Name(), path)
-	}
-}
-
-func rememberDockNavigation(path string, initial dockSnapshot, navigation *ui.Signal[*ui.Router], selected *ui.Signal[collectionSelection], chart *ui.Signal[exploreCollection], review *ui.Signal[*scrapeReviewSelection]) {
-	if path == "" {
-		return
-	}
+func rememberDockNavigation(saved *dockSnapshot, navigation *ui.Signal[*ui.Router], selected *ui.Signal[collectionSelection], chart *ui.Signal[exploreCollection], review *ui.Signal[*scrapeReviewSelection]) {
 	type entry struct {
 		router        *ui.Router
 		location      string
@@ -95,7 +59,7 @@ func rememberDockNavigation(path string, initial dockSnapshot, navigation *ui.Si
 		chart         exploreCollection
 		review        *scrapeReviewSelection
 	}
-	stack := slices.Clone(initial.Stack)
+	stack := slices.Clone(saved.Stack)
 	ui.Watch(func() entry {
 		router := navigation.Get()
 		return entry{router, router.Location(), router.CanGoBack(), router.CanGoForward(), selected.Get(), chart.Get(), review.Get()}
@@ -128,6 +92,6 @@ func rememberDockNavigation(path string, initial dockSnapshot, navigation *ui.Si
 		snapshot.Collection.Field, snapshot.Collection.ID, snapshot.Collection.Title = collection.field, collection.id, collection.title
 		item := current.chart
 		snapshot.Chart.ID, snapshot.Chart.Title, snapshot.Chart.Ranked = item.id, item.title, item.ranked
-		saveDockSnapshot(path, snapshot)
+		*saved = snapshot
 	})
 }

@@ -81,7 +81,7 @@ func (page singleReviewUI) query() map[string]any {
 	return map[string]any{"title": page.keywords[0].Peek(), "artist": page.keywords[1].Peek(), "album": page.keywords[2].Peek()}
 }
 
-func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[*scrapeReviewSelection], scroll *ui.ScrollState) {
+func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, selected *ui.Signal[*scrapeReviewSelection], scroll *ui.ScrollState) {
 	ui.DynamicOn(func() *scrapeReviewSelection {
 		if router.Path() == "/scrape-review" {
 			return selected.Get()
@@ -242,7 +242,7 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[*scra
 				})
 			}()
 		}
-		dockSwipeBack(router, "/scrape-review", func() {
+		dockSwipeBack(container, router, "/scrape-review", func() {
 			if !blocked() {
 				navigate(false)
 			}
