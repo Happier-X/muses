@@ -5,7 +5,10 @@ import com.muses.player.core.webdav.WebDavItem
 import com.muses.player.core.webdav.WebDavRequestException
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.*
 
 class PendingScrapeUploadsTest {
@@ -35,6 +38,50 @@ class PendingScrapeUploadsTest {
         override suspend fun delete(url: String) = error("禁止删除远端文件")
         override suspend fun move(source: String, dest: String) = error("禁止移动远端文件")
         override suspend fun getString(url: String): String? = null
+    }
+
+    @Test fun exportUsesIndependentCopyWhileAnotherTaskUploads() = runBlocking {
+        val root = Files.createTempDirectory("pending-scrape-test").toFile()
+        try {
+            val prepared = File(root, "prepared.mp3").apply { writeText("已更新的音频") }
+            val store = PendingScrapeUploads(File(root, "persistent"))
+            suspend fun prepare(id: String) = store.prepare(
+                id, "source", "https://example.test", "https://example.test/$id.mp3",
+                id, prepared, audioFileHash(prepared),
+            )
+            val active = prepare("active")
+            val waiting = prepare("waiting")
+            val server = Server(prepared.readBytes())
+            val uploading = CompletableDeferred<Unit>()
+            val finishUpload = CompletableDeferred<Unit>()
+            val running = async {
+                store.upload(active, server) {
+                    uploading.complete(Unit)
+                    finishUpload.await()
+                }
+            }
+            try {
+                withTimeout(5_000) { uploading.await() }
+                assertFailsWith<IllegalStateException> { store.exportCopy(active.id) { fail("不应导出当前上传任务") } }
+                var snapshot: File? = null
+                store.exportCopy(waiting.id) { copy ->
+                    snapshot = copy
+                    assertNotEquals(store.file(waiting), copy)
+                    assertEquals(waiting.fileName, copy.name)
+                    finishUpload.complete(Unit)
+                    assertTrue(running.await())
+                    assertTrue(store.upload(waiting, server))
+                    assertFalse(store.file(waiting).exists())
+                    assertContentEquals(prepared.readBytes(), copy.readBytes())
+                }
+                assertFalse(assertNotNull(snapshot).exists())
+            } finally {
+                finishUpload.complete(Unit)
+                running.await()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test fun failedUploadSurvivesRestartAndRetriesPreparedFile() = runBlocking {

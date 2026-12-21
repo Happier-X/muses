@@ -405,7 +405,7 @@ func scrapeUploadRow(task pendingScrapeUpload, uploading bool, busy func() bool,
 				ui.Text(status+" · "+task.Source).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
 			})
 			mediaButton(func() string { return "导出到本地 " + task.Title }, func() *ui.SVG { return downloadIcon }, 36, 18,
-				func() bool { return busy() || uploading || task.Queued }, func() { act("exportScrapeUpload", task.ID) })
+				func() bool { return busy() || task.Uploading }, func() { act("exportScrapeUpload", task.ID) })
 			mediaButton(func() string { return "补传 " + task.Title }, func() *ui.SVG { return uploadIcon }, 36, 18,
 				func() bool { return busy() || uploading || task.Queued }, func() { act("retryScrapeUpload", task.ID) })
 		})

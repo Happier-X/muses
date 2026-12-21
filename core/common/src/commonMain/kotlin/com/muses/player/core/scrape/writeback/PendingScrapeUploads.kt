@@ -82,14 +82,22 @@ class PendingScrapeUploads(private val directory: File) {
     fun forSong(songId: String) = state.value.firstOrNull { it.songId == songId }
 
     suspend fun exportCopy(id: String, save: suspend (File) -> Unit) = withContext(Dispatchers.IO) {
-        check(uploadMutex.tryLock()) { "正在上传，请等待上传结束后再导出" }
+        var staging: File? = null
         try {
-            val task = state.value.firstOrNull { it.id == id } ?: error("待补传任务已不存在")
-            val audio = file(task)
-            check(audio.isFile && audioFileHash(audio) == task.preparedHash) { "本地音频完整性核验失败" }
-            save(audio)
+            val (copy, expectedHash) = mutex.withLock {
+                check(uploadingState.value != id) { "此任务正在上传，请等待上传结束后再导出" }
+                val task = state.value.firstOrNull { it.id == id } ?: error("待补传任务已不存在")
+                val audio = file(task)
+                check(audio.isFile) { "本地音频完整性核验失败" }
+                // 导出使用独立副本，后续补传可以照常清理原文件。
+                val folder = Files.createTempDirectory(directory.toPath(), ".export-").toFile()
+                staging = folder
+                audio.copyTo(File(folder, audio.name)) to task.preparedHash
+            }
+            check(audioFileHash(copy) == expectedHash) { "本地音频完整性核验失败" }
+            save(copy)
         } finally {
-            uploadMutex.unlock()
+            staging?.deleteRecursively()
         }
     }
 
@@ -132,8 +140,10 @@ class PendingScrapeUploads(private val directory: File) {
     suspend fun upload(task: PendingScrapeUpload, client: WebDavClient,
         onUploaded: suspend (PendingScrapeUpload) -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
         uploadMutex.withLock {
-            if (state.value.none { it.id == task.id }) return@withLock true
-            uploadingState.value = task.id
+            val pending = mutex.withLock {
+                (state.value.any { it.id == task.id }).also { if (it) uploadingState.value = task.id }
+            }
+            if (!pending) return@withLock true
             val probe = File(directory, "${task.id}/remote.part")
             try {
                 val audio = file(task)

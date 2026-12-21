@@ -125,7 +125,7 @@ func (v *screen) statisticsScreen(router *ui.Router, scroll *ui.ScrollState) {
 		toolTopBar(router, "统计", nil, nil)
 		ui.DynamicOn(func() bool {
 			data := snapshot.Get()
-			return loaded.Get() && (data.TotalPlayCount != 0 || data.TotalListenMS != 0)
+			return loaded.Get() && data.TotalPlayCount > 0
 		}, func(hasData bool) {
 			if !hasData {
 				refreshablePlaceholder(refreshing, refresh, func() string {
