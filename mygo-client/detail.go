@@ -90,6 +90,7 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 			}
 			cover := func() *ui.Bitmap { return artwork(id).bitmap }
 			position := v.lyricPosition(id)
+			var coverBottom func() float32
 			showHeading := func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Y(player.collapseOffsetY), ui.LiveOpacity(player.headingAlpha)).Children(func() {
 					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
@@ -118,8 +119,12 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 					return min(limit, bounds.Width, bounds.Height)
 				}
 				stage.Children(func() {
-					artworkTile(cover, "无封面", 12, ui.Cover, s.Width(side), s.Height(side),
+					tile := artworkTile(cover, "无封面", 12, ui.Cover, s.Width(side), s.Height(side),
 						ui.LivePose(func() s.Transform { return player.artworkPose(stage, side()) }))
+					coverBottom = func() float32 {
+						bounds := tile.Bounds()
+						return bounds.Y + bounds.H
+					}
 				})
 			}
 			showLyrics := func() {
@@ -143,7 +148,11 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 			}
 			ui.DynamicOn(wide.Get, func(sideBySide bool) {
 				controls := func() {
-					ui.Box().Style(s.Width(s.Fill), ui.LiveOpacity(player.contentAlpha)).Children(func() {
+					layer := ui.Box().Style(s.Width(s.Fill), ui.LiveOpacity(player.contentAlpha))
+					if !sideBySide && coverBottom != nil {
+						bindPlayerControlsReveal(layer, player, coverBottom)
+					}
+					layer.Children(func() {
 						v.playerControls(id, position, openQueue, sideBySide)
 					})
 				}
@@ -470,8 +479,8 @@ func collectionArtwork[R s.CornersValue](id string, placeholder string, radius R
 	artworkTile(cover.Get, placeholder, radius, ui.Cover, size)
 }
 
-func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string, radius R, fit ui.Fit, size ...s.Attr) {
-	ui.Box().Style(s.Of(size...), s.Radius(radius), s.Background(s.Palette.Background), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string, radius R, fit ui.Fit, size ...s.Attr) ui.Element {
+	return ui.Box().Style(s.Of(size...), s.Radius(radius), s.Background(s.Palette.Background), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		fallback := func() { ui.Text(placeholder).Style(s.TextColor(s.Palette.TextMuted)) }
 		ui.Loading(fallback, func() {
 			ui.Dynamic(func() {

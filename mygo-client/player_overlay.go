@@ -6,7 +6,39 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 )
+
+var playerControlsMask = shader.MustCompile(`
+package main
+var RevealY float
+func ColorEffect(pos vec2, color vec4) vec4 {
+    return color * clamp((pos.y - RevealY) / 18.0, 0.0, 1.0)
+}
+`)
+
+type playerControlsReveal struct {
+	start func() float32
+}
+
+func (playerControlsReveal) EffectMargin() ui.Point { return ui.Point{} }
+
+func (reveal playerControlsReveal) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
+	playerControlsMask.Effect(shader.Options{Uniforms: map[string]any{"RevealY": reveal.start()}}).
+		PaintEffect(p, box, content, inset)
+}
+
+func bindPlayerControlsReveal(layer ui.Element, player *playerOverlay, coverBottom func() float32) {
+	effect := playerControlsReveal{start: func() float32 { return coverBottom() + 8 - layer.Bounds().Y }}
+	ui.Watch(func() bool { return player.progress.Get() < 1 }, func(moving, _ bool) {
+		if moving {
+			layer.Effect(effect)
+		} else {
+			layer.Effect(nil)
+		}
+	})
+	ui.Watch(player.progress.Get, func(_, _ float32) { layer.Repaint() })
+}
 
 var (
 	playerOpenAnimation      = ui.Animation{Duration: 380 * time.Millisecond, Ease: ui.CubicBezier(.4, 0, .2, 1)}

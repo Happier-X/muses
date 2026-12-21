@@ -44,6 +44,46 @@ func newDockRouter(target string) *ui.Router {
 	return router
 }
 
+func dockSwipePage(path string) bool {
+	switch path {
+	case "/collection", "/chart", "/charts", "/recommendations", "/online-sources",
+		"/sources/lx", "/sources/webdav", "/statistics", "/downloads", "/history",
+		"/settings", "/recommendation-settings", "/webdav-sync":
+		return true
+	}
+	return false
+}
+
+func dockSwipeBack(router *ui.Router, path string, back func()) {
+	if back == nil {
+		back = router.Back
+	}
+	view := ui.Current()
+	var start ui.Point
+	var location string
+	var tracking bool
+	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(16), s.ZIndex(1)).
+		IgnoreInput(func() bool { return router.Path() != path || !router.CanGoBack() }).
+		Draggable(nil, ui.DraggableOptions{Axis: s.Horizontal, Bounds: &ui.Rect{}, Rigid: true}).
+		OnPointer(func(event ui.PointerEvent) {
+			if event.Button != 0 {
+				return
+			}
+			switch event.Kind {
+			case ui.PointerPress:
+				tracking, start, location = true, event.Window, router.Location()
+			case ui.PointerRelease:
+				dx, dy := event.Window.X-start.X, event.Window.Y-start.Y
+				if tracking && dx >= 64 && dx > 2*max(dy, -dy) && router.Location() == location && router.CanGoBack() {
+					view.Post(back)
+				}
+				tracking = false
+			case ui.PointerCancel:
+				tracking = false
+			}
+		})
+}
+
 var compactDockMotion = ui.Animate(&ui.Transition{
 	Animation: ui.Animation{Duration: 140 * time.Millisecond},
 	Opacity:   true, ExitDuration: -1,

@@ -242,6 +242,11 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[*scra
 				})
 			}()
 		}
+		dockSwipeBack(router, "/scrape-review", func() {
+			if !blocked() {
+				navigate(false)
+			}
+		})
 		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Shrink(0), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 			mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, blocked, func() { navigate(false) })
 			ui.Text("刮削审核").Style(s.FontSize(20), s.FontWeight(s.Semibold))

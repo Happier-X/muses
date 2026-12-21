@@ -314,16 +314,19 @@ func (v *screen) libraryShell() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
 		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
 		startupUpdateDialog(v.startupUpdate)
-		navigation := ui.NewSignal(newDockRouter("/explore"))
+		snapshotPath := dockSnapshotPath()
+		snapshot := readDockSnapshot(snapshotPath)
+		navigation := ui.NewSignal(snapshot.router())
 		navigate := func(target string) {
 			v.songMenu.Set(nil)
 			navigation.Set(newDockRouter(target))
 		}
 		artwork := v.playingArtwork()
 		v.desktopLyrics(artwork)
-		selected := ui.NewSignal(collectionSelection{})
-		selectedSet := ui.NewSignal(exploreCollection{})
-		selectedReview := ui.NewSignal[*scrapeReviewSelection](nil)
+		selected := ui.NewSignal(collectionSelection{field: snapshot.Collection.Field, id: snapshot.Collection.ID, title: snapshot.Collection.Title})
+		selectedSet := ui.NewSignal(exploreCollection{id: snapshot.Chart.ID, title: snapshot.Chart.Title, ranked: snapshot.Chart.Ranked})
+		selectedReview := ui.NewSignal(snapshot.Review)
+		rememberDockNavigation(snapshotPath, snapshot, navigation, selected, selectedSet, selectedReview)
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
 		playerOverlay := newPlayerOverlay()
@@ -352,6 +355,9 @@ func (v *screen) libraryShell() {
 				router.View(func(route *ui.Route) {
 					page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10))
 					page.Children(func() {
+						if dockSwipePage(route.Path()) {
+							dockSwipeBack(router, route.Path(), nil)
+						}
 						scroll := libraryScroll
 						if path := route.Path(); dockSection(path) != "" {
 							if section := librarySections[path]; section != nil {
