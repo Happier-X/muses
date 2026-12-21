@@ -91,7 +91,7 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 			cover := func() *ui.Bitmap { return artwork(id).bitmap }
 			position := v.lyricPosition(id)
 			showHeading := func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), ui.LiveOpacity(player.headingAlpha)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Y(player.collapseOffsetY), ui.LiveOpacity(player.headingAlpha)).Children(func() {
 					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
 						ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Semibold), s.FontSize(20), s.LineHeight(float32(26.0/20)), s.LetterSpacing(0.2), s.SingleLine(true))
 						ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
@@ -118,16 +118,12 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 					return min(limit, bounds.Width, bounds.Height)
 				}
 				stage.Children(func() {
-					artworkTile(cover, "无封面", 12, ui.Cover, s.Width(side), s.Height(side), s.Dynamic(func() s.Attr {
-						if !wide.Get() && lyrics.Get() {
-							return s.Attr{}
-						}
-						return matchArtwork(id)
-					}))
+					artworkTile(cover, "无封面", 12, ui.Cover, s.Width(side), s.Height(side),
+						ui.LivePose(func() s.Transform { return player.artworkPose(stage, side()) }))
 				})
 			}
 			showLyrics := func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(player.contentAlpha)).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Y(player.collapseOffsetY), ui.LiveOpacity(player.contentAlpha)).Children(func() {
 					epoch := ui.NewMemo(func() int64 { return v.player.Get().TagsRevision })
 					ui.DynamicOn(epoch.Get, func(_ int64) {
 						loadPart(id, loadLyrics, func(lines []lyricLine) {
@@ -233,17 +229,24 @@ func (v *screen) currentTrack() song {
 
 func (v *screen) miniPlayer(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 18, 8), coverMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
-		v.miniPlayerBar(artwork, openQueue, false, player)
+		v.miniPlayerBar(artwork, openQueue, false, player, false)
 	})
 }
 
-func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func(), compact bool, player *playerOverlay) {
-	coverSize := float32(40)
+func miniPlayerCoverSize(compact bool) float32 {
 	if compact {
-		coverSize = 38
+		return 38
 	}
+	return 40
+}
+
+func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func(), compact bool, player *playerOverlay, transition bool) {
+	coverSize := miniPlayerCoverSize(compact)
 	noTrack := func() bool { return v.player.Get().SongID == "" }
-	bar := ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28), s.Background(s.Palette.Surface), dockShadow)
+	bar := ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28))
+	if !transition {
+		bar.Style(s.Background(s.Palette.Surface), dockShadow)
+	}
 	bar.Style(s.Opacity(func() float32 {
 		if player != nil && player.mounted.Get() {
 			return 0
@@ -257,12 +260,16 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 				player.open(bar.Bounds(), compact)
 			}
 		}
-		ui.Button("").Label("打开播放详情的封面").Disabled(noTrack).OnClick(openPlayer).
-			Style(flatControl(), s.Size(coverSize), s.Shrink(0), s.Padding(0), s.Radius(12)).Children(func() {
-			ui.DynamicOn(currentSong, func(id string) {
-				artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 12, ui.Cover, s.Size(coverSize), matchArtwork(id))
+		if transition {
+			ui.Box().Style(s.Size(coverSize), s.Shrink(0))
+		} else {
+			ui.Button("").Label("打开播放详情的封面").Disabled(noTrack).OnClick(openPlayer).
+				Style(flatControl(), s.Size(coverSize), s.Shrink(0), s.Padding(0), s.Radius(12)).Children(func() {
+				ui.DynamicOn(currentSong, func(id string) {
+					artworkTile(func() *ui.Bitmap { return artwork(id).bitmap }, "♪", 12, ui.Cover, s.Size(coverSize))
+				})
 			})
-		})
+		}
 		showInfo := func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 				ui.DynamicOn(func() string {
@@ -445,14 +452,6 @@ func fetchArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwor
 		cover.flow = preprocessFlowCover(data)
 	}
 	return cover, nil
-}
-
-func matchArtwork(id string) s.Attr {
-	if id == "" {
-		return s.Attr{}
-	}
-	type coverKey string
-	return ui.Animate(&ui.Transition{Animation: playerMotion, Match: coverKey(id), Fly: true, ScaleContent: true})
 }
 
 func coverTile(id string, size, radius float32, placeholder string) {

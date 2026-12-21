@@ -62,7 +62,7 @@ func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string
 		compactDockMotion, s.Enter(s.Opacity(0))).Children(func() {
 		dockCircle("展开导航", icon, func() bool { return false }, expand)
 		ui.Box().Style(s.Width(0), s.Grow(1), s.Height(s.Fill)).Children(func() {
-			v.miniPlayerBar(artwork, nil, true, player)
+			v.miniPlayerBar(artwork, nil, true, player, false)
 		})
 		dockSearchButton(router, libraryQuery, navigate)
 	})

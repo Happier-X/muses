@@ -21,7 +21,7 @@ func installDesktopControls(window *mygo.Window, v *screen) {
 		window.Focus()
 	}
 	dispatch := func(action string) {
-		if v.viewContext.Err() == nil && v.player.Get().SongID != "" {
+		if v.viewContext.Err() == nil {
 			v.send(control(action))
 		}
 	}
@@ -59,9 +59,6 @@ func installDesktopControls(window *mygo.Window, v *screen) {
 		go runSystemMediaControls(v.viewContext, hwnd, updates, dispatch)
 	}
 	v.onPlayback = func(current state) {
-		toggle.SetEnabled(current.SongID != "")
-		previous.SetEnabled(len(current.Queue) > 0)
-		next.SetEnabled(len(current.Queue) > 0)
 		if v.lyricsVisible != nil {
 			lyrics.SetEnabled(v.lyricsVisible.Get())
 		}

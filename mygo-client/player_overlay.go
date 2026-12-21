@@ -15,10 +15,12 @@ var (
 )
 
 type playerOverlay struct {
-	mounted  *ui.Signal[bool]
-	progress *ui.Animated
-	anchor   ui.Rect
-	compact  bool
+	mounted     *ui.Signal[bool]
+	progress    *ui.Animated
+	anchor      ui.Rect
+	compact     bool
+	panel       ui.Element
+	titleHeight float32
 }
 
 func newPlayerOverlay() *playerOverlay {
@@ -64,6 +66,29 @@ func (player *playerOverlay) headingAlpha() float32 {
 	return min(1, max(0, (player.progress.Get()-.75)/.25))
 }
 
+func (player *playerOverlay) collapseOffsetY() float32 {
+	return (player.anchor.Y - player.titleHeight) * (1 - player.progress.Get())
+}
+
+func (player *playerOverlay) artworkPose(stage ui.Element, side float32) s.Transform {
+	remaining := 1 - player.progress.Get()
+	if remaining <= 0 || side <= 0 {
+		return s.Transform{Scale: 1}
+	}
+	panel, target := player.panel.LayoutBounds(), stage.LayoutBounds()
+	if panel.Empty() || target.Empty() {
+		return s.Transform{Scale: 1}
+	}
+	coverSize := miniPlayerCoverSize(player.compact)
+	// 面板本身已经移动，封面只需补足相对于面板的位移。
+	return s.Transform{
+		X:       (12 + coverSize/2 - (target.X - panel.X + target.W/2)) * remaining,
+		Y:       (player.anchor.H/2 - (target.Y - panel.Y + target.H/2)) * remaining,
+		Scale:   1 + (coverSize/side-1)*remaining,
+		OriginX: s.Frac(.5), OriginY: s.Frac(.5),
+	}
+}
+
 func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {
 	window := ui.Current().Size()
 	safe := ui.Current().SafeArea()
@@ -71,6 +96,7 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 	if v.windowMaximized != nil {
 		titleHeight = desktopTitleBarHeight
 	}
+	player.titleHeight = titleHeight
 	ui.DynamicOn(player.mounted.Get, func(mounted bool) {
 		if !mounted {
 			return
@@ -80,7 +106,7 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 				OverlayShortcut(0, ui.KeyBack, player.close).
 				Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill),
 					s.Background(func() s.Color { return s.RGBA(0, 0, 0, .28*player.progress.Get()) })).Children(func() {
-				ui.Box().Style(s.Position(s.Absolute), s.Overflow(s.Clip), s.Background(s.Palette.Surface),
+				panel := ui.Box().Style(s.Position(s.Absolute), s.Overflow(s.Clip), s.Background(s.Palette.Surface),
 					s.Left(func() float32 { return player.anchor.X * (1 - player.progress.Get()) }),
 					s.Top(func() float32 { return player.anchor.Y + (titleHeight-player.anchor.Y)*player.progress.Get() }),
 					s.Width(func() float32 {
@@ -90,15 +116,20 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 						return player.anchor.H + (window.Get().Height-titleHeight-player.anchor.H)*player.progress.Get()
 					}),
 					s.Radius(func() float32 { return 28 * (1 - player.progress.Get()) }),
-				).Children(func() {
+				)
+				player.panel = panel
+				panel.Children(func() {
 					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0),
 						s.Width(func() float32 { return window.Get().Width }), s.Height(func() float32 { return window.Get().Height - titleHeight }),
 						s.Dynamic(func() s.Attr { return s.Padding(safe.Get().Top, 0, safe.Get().Bottom, 0) }),
 					).Children(func() { v.detail(artwork, openQueue, player) })
-					ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Width(s.Fill),
+					ui.Box().Style(s.Position(s.Absolute),
+						s.Left(func() float32 { return player.anchor.X * player.progress.Get() }),
+						s.Top(func() float32 { return player.anchor.Y - titleHeight - player.collapseOffsetY() }),
+						s.Width(player.anchor.W), s.Height(player.anchor.H),
 						s.Opacity(func() float32 { return max(0, 1-player.progress.Get()/.16) }),
 					).Hidden(func() bool { return player.progress.Get() >= .16 }).IgnoreInput(true).Children(func() {
-						v.miniPlayerBar(artwork, openQueue, player.compact, nil)
+						v.miniPlayerBar(artwork, openQueue, player.compact, nil, true)
 					})
 				})
 				if v.windowMaximized != nil {

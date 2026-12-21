@@ -130,6 +130,29 @@ func TestPlayerDismissDragFollowsPageHeightAndSettles(t *testing.T) {
 	}
 }
 
+func TestPlayerArtworkMovesBetweenMiniBarAndCoverStage(t *testing.T) {
+	var player *playerOverlay
+	var stage ui.Element
+	tt := ui.NewTester(func() {
+		player = newPlayerOverlay()
+		player.panel = ui.Box().Style(s.Width(400), s.Height(600))
+		player.panel.Children(func() {
+			stage = ui.Box().Style(s.Position(s.Absolute), s.Left(50), s.Top(100), s.Width(300), s.Height(200))
+		})
+	}, 400, 600)
+	defer tt.Close()
+	player.anchor = ui.Rect{X: 18, Y: 520, W: 364, H: 56}
+	player.titleHeight = 40
+	player.progress.Jump(.5)
+	pose := player.artworkPose(stage, 200)
+	if pose.X != -84 || pose.Y != -86 || pose.Scale < .599 || pose.Scale > .601 {
+		t.Fatalf("封面应位于迷你条与沉浸页封面的中间位置和尺寸，实际为 %+v", pose)
+	}
+	if offset := player.collapseOffsetY(); offset != 240 {
+		t.Fatalf("标题和歌词应跟随面板顶部移动，实际位移为 %f", offset)
+	}
+}
+
 func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
 	track := song{ID: "track", Title: "测试曲目"}
 	v := &screen{
