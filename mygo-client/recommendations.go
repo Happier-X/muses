@@ -77,7 +77,7 @@ func loadRecommendationConfig(ctx context.Context, path string) (recommendationC
 	return data, err
 }
 
-func (v *screen) recommendationScreen(router *ui.Router) {
+func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop)
 	reload := ui.NewSignal(0)
@@ -149,7 +149,6 @@ func (v *screen) recommendationScreen(router *ui.Router) {
 		liked := v.onlineLikedSongs(func() string { return page.Get().PageID })
 		loaded := ui.NewSignal(false)
 		loadError := ui.NewSignal("")
-		scroll := ui.NewScrollState()
 		result := ui.NewAsync(reload.Get, func(ctx context.Context, _ int) (loadResult, error) {
 			request, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
@@ -275,7 +274,7 @@ func recommendationPlayArgs(pageID, id, shuffle string) map[string]string {
 	return map[string]string{"songId": id, "pageId": pageID, "scope": "search", "shuffle": shuffle}
 }
 
-func recommendationSettings(router *ui.Router) {
+func recommendationSettings(router *ui.Router, scroll *ui.ScrollState) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
 		ui.Text("AI 服务").Style(s.FontSize(18), s.FontWeight(s.Semibold))
@@ -390,7 +389,7 @@ func recommendationSettings(router *ui.Router) {
 				}()
 			}
 			field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Surface), s.Radius(10))
-			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.Padding(0, 16), s.Gap(10)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.Padding(0, 16), s.Gap(10)).TrackScroll(scroll).Children(func() {
 				ui.Text("名称")
 				ui.TextInput(name).ReadOnly(saving.Get).Label("名称").Style(field)
 				ui.Text("服务地址")

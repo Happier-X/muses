@@ -81,7 +81,7 @@ func (page singleReviewUI) query() map[string]any {
 	return map[string]any{"title": page.keywords[0].Peek(), "artist": page.keywords[1].Peek(), "album": page.keywords[2].Peek()}
 }
 
-func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[*scrapeReviewSelection]) {
+func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[*scrapeReviewSelection], scroll *ui.ScrollState) {
 	ui.DynamicOn(func() *scrapeReviewSelection {
 		if router.Path() == "/scrape-review" {
 			return selected.Get()
@@ -288,7 +288,7 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[*scra
 						})
 					})
 				case "empty", "review":
-					singleReviewEditor(id, state, page, stage, blocked, send, func() { dirtyKeywords = true })
+					singleReviewEditor(id, state, page, stage, scroll, blocked, send, func() { dirtyKeywords = true })
 				}
 			})
 		})
@@ -296,8 +296,8 @@ func (v *screen) singleScrapeReview(router *ui.Router, selected *ui.Signal[*scra
 	})
 }
 
-func singleReviewEditor(id string, state *ui.Signal[*singleReviewState], page singleReviewUI, stage string, busy func() bool, send func(string, map[string]any), keywordChanged func()) {
-	scrapeScroll(func() {
+func singleReviewEditor(id string, state *ui.Signal[*singleReviewState], page singleReviewUI, stage string, scroll *ui.ScrollState, busy func() bool, send func(string, map[string]any), keywordChanged func()) {
+	scrapeScroll(scroll, func() {
 		ui.Dynamic(func() {
 			data := state.Get()
 			if data.Stage != stage {

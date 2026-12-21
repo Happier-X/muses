@@ -36,7 +36,7 @@ suspend fun myGoAppUpdate(
         if (release != null) {
             put("tag", release.tag)
             put("assetName", release.name)
-            put("notes", release.notes.trim().take(600))
+            put("notes", release.notes)
             put("releasePage", "https://github.com/Happier-X/muses/releases/tag/${release.tag}")
             put("sizeBytes", release.sizeBytes)
         }

@@ -42,7 +42,7 @@ type downloadQueue struct {
 	ScrapeUploads      []pendingScrapeUpload
 }
 
-func (v *screen) downloadsScreen(router *ui.Router) {
+func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/downloads" }, func(visible bool) {
 		if !visible {
 			return
@@ -190,7 +190,7 @@ func (v *screen) downloadsScreen(router *ui.Router) {
 			}
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Align(s.Center)).
-			PullToRefresh(refreshing, refresh).Children(func() {
+			TrackScroll(scroll).PullToRefresh(refreshing, refresh).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(840), s.Padding(8, 16, 16), s.Gap(8)).Children(func() {
 				ui.Dynamic(func() {
 					if err := loadError.Get(); err != "" {

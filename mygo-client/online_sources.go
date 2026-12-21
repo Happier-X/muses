@@ -31,15 +31,15 @@ const (
 
 type lxListing struct{ Scripts []lxScript }
 
-func onlineSourcesScreen(router *ui.Router) {
+func onlineSourcesScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/online-sources" }, func(visible bool) {
 		if visible {
-			visibleOnlineSources(router)
+			visibleOnlineSources(router, scroll)
 		}
 	})
 }
 
-func visibleOnlineSources(router *ui.Router) {
+func visibleOnlineSources(router *ui.Router, scroll *ui.ScrollState) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	view := ui.Current()
@@ -101,7 +101,6 @@ func visibleOnlineSources(router *ui.Router) {
 		}
 		revision.Set(revision.Peek() + 1)
 	}
-	scroll := ui.NewScrollState()
 	ui.DynamicOn(func() bool { return len(scripts.Get().items) > 0 }, func(hasScripts bool) {
 		if !hasScripts {
 			refreshablePlaceholder(refreshing, refresh, func() string {
@@ -452,7 +451,7 @@ func openLxSourceEditor(router *ui.Router, id string) {
 
 type lxEditDetails struct{ Name, URL string }
 
-func lxSourceEditor(router *ui.Router, route *ui.Route) {
+func lxSourceEditor(router *ui.Router, route *ui.Route, scroll *ui.ScrollState) {
 	type editorRoute struct {
 		active bool
 		id     string
@@ -472,19 +471,19 @@ func lxSourceEditor(router *ui.Router, route *ui.Route) {
 		}
 		toolTopBar(router, title, nil, nil)
 		if editor.id == "" {
-			lxSourceForm(router, "", lxEditDetails{})
+			lxSourceForm(router, "", lxEditDetails{}, scroll)
 			return
 		}
 		loadExplorePart(editor.id, func(ctx context.Context, id string) (lxEditDetails, error) {
 			var details lxEditDetails
 			err := call(ctx, "/sources/lx-edit-details", map[string]string{"id": id}, &details)
 			return details, err
-		}, func(details lxEditDetails) { lxSourceForm(router, editor.id, details) })
+		}, func(details lxEditDetails) { lxSourceForm(router, editor.id, details, scroll) })
 	})
 }
 
-func lxSourceForm(router *ui.Router, id string, details lxEditDetails) {
-	sourceEditorBody(func() {
+func lxSourceForm(router *ui.Router, id string, details lxEditDetails, scroll *ui.ScrollState) {
+	sourceEditorBody(scroll, func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		ui.OnCleanup(cancel)
 		view := ui.Current()

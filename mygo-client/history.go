@@ -52,7 +52,7 @@ func historyRows(entries []historyEntry, now time.Time) []historyRow {
 	return rows
 }
 
-func (v *screen) historyScreen(router *ui.Router) {
+func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/history" }, func(visible bool) {
 		if !visible {
 			return
@@ -131,7 +131,6 @@ func (v *screen) historyScreen(router *ui.Router) {
 				return
 			}
 			ui.Dynamic(func() { chartMessage(status.Get()) })
-			scroll := ui.NewScrollState()
 			list := ui.List(rows, func(row historyRow) string { return row.key }, func(row historyRow, _ ui.ListRow) {
 				if row.heading != "" {
 					ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Padding(0, 12), s.Background(s.Palette.Background)).Children(func() {

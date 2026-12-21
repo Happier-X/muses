@@ -11,9 +11,11 @@ import (
 func TestDockSearchIsTopLevelAndPreservesLibraryKeyword(t *testing.T) {
 	var router *ui.Router
 	tt := ui.NewTester(func() {
-		router = ui.NewRouter("/")
-		router.View(func(_ *ui.Route) {
-			dockSearchButton(router, func() string { return " 春雨 +" })
+		navigation := ui.NewSignal(newDockRouter("/"))
+		ui.DynamicOn(navigation.Get, func(current *ui.Router) {
+			router = current
+			current.View(func(_ *ui.Route) {})
+			dockSearchButton(current, func() string { return " 春雨 +" }, func(target string) { navigation.Set(newDockRouter(target)) })
 		})
 	}, 400, 600)
 	defer tt.Close()
@@ -27,6 +29,62 @@ func TestDockSearchIsTopLevelAndPreservesLibraryKeyword(t *testing.T) {
 	router.Back()
 	if router.Path() != "/search" || router.CanGoBack() {
 		t.Fatalf("搜索详情应返回搜索首页，实际为 %q", router.Location())
+	}
+}
+
+func TestDockNavigationFromDetails(t *testing.T) {
+	var router *ui.Router
+	tt := ui.NewTester(func() {
+		navigation := ui.NewSignal(newDockRouter("/explore"))
+		ui.DynamicOn(navigation.Get, func(current *ui.Router) {
+			router = current
+			current.View(func(_ *ui.Route) {})
+			bottomNavigation(current, func() string { return "" }, func(target string) { navigation.Set(newDockRouter(target)) })
+		})
+	}, 400, 600)
+	defer tt.Close()
+
+	router.Push("/charts")
+	router.Push("/chart")
+	if err := tt.Click("首页"); err != nil {
+		t.Fatal(err)
+	}
+	if router.Path() != "/explore" || router.CanGoBack() || router.CanGoForward() {
+		t.Fatalf("详情页点击所属栏目应返回其首页，实际为 %q", router.Location())
+	}
+
+	router.Push("/charts")
+	router.Push("/chart")
+	if err := tt.Click("我的"); err != nil {
+		t.Fatal(err)
+	}
+	if router.Path() != "/mine" || router.CanGoBack() || router.CanGoForward() {
+		t.Fatalf("从详情页切换栏目后应清空旧栏目的前进与后退记录，实际为 %q", router.Location())
+	}
+}
+
+func TestDetailScrollCompactsAndExpandsDock(t *testing.T) {
+	var compact *ui.Signal[bool]
+	tt := ui.NewTester(func() {
+		compact = ui.NewSignal(false)
+		scroll := ui.NewScrollState()
+		watchDockScroll(scroll, compact, func() bool { return dockSection("/collection") == "/" })
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(scroll).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(1200), s.Shrink(0))
+		})
+	}, 400, 600)
+	defer tt.Close()
+
+	point := ui.Point{X: 100, Y: 100}
+	tt.Scroll(point, 0, 120)
+	tt.Advance(300 * time.Millisecond)
+	if !compact.Peek() {
+		t.Fatal("详情页向下滚动后应融合底栏")
+	}
+	tt.Scroll(point, 0, -120)
+	tt.Advance(300 * time.Millisecond)
+	if compact.Peek() {
+		t.Fatal("详情页向上滚动后应展开底栏")
 	}
 }
 

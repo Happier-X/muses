@@ -32,7 +32,7 @@ type playStatistics struct {
 	TopSongs       []rankedSong
 }
 
-func (v *screen) statisticsScreen(router *ui.Router) {
+func (v *screen) statisticsScreen(router *ui.Router, scroll *ui.ScrollState) {
 	latest := ui.NewSignal(statisticsMonth(time.Now()))
 	month := ui.NewSignal(latest.Peek())
 	ui.DynamicOn(func() bool { return router.Path() == "/statistics" }, func(visible bool) {
@@ -137,7 +137,7 @@ func (v *screen) statisticsScreen(router *ui.Router) {
 				return
 			}
 			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Padding(0, 12, 16, 12), s.Gap(12)).
-				PullToRefresh(refreshing, refresh).Children(func() {
+				TrackScroll(scroll).PullToRefresh(refreshing, refresh).Children(func() {
 				ui.Dynamic(func() {
 					if status.Get() != "" {
 						chartMessage(status.Get())

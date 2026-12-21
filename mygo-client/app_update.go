@@ -165,6 +165,17 @@ func appUpdateSettings() {
 
 func appUpdatePanel(session *appUpdateSession) {
 	view := ui.Current()
+	notifiedReady := false
+	ui.Watch(func() string { return session.state.Get().Stage }, func(stage, _ string) {
+		if stage == "ready" {
+			if !notifiedReady {
+				notifiedReady = true
+				view.Toast("下载完成，点击安装")
+			}
+		} else {
+			notifiedReady = false
+		}
+	})
 	iconBox := func(icon *ui.SVG) {
 		ui.Row().Style(s.Width(36), s.Height(36), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center), s.Radius(10),
 			s.Background(func() s.Color { return view.Theme().Resolve(s.Palette.Accent).Alpha(.12) })).Children(func() {
@@ -503,6 +514,18 @@ func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
 		ctx, cancel := context.WithCancel(context.Background())
 		sessionCancel = cancel
 		session = newAppUpdateSession(ctx, appUpdateState{Stage: "available", Info: *info})
+		view := ui.Current()
+		notifiedReady := false
+		ui.Watch(func() string { return session.state.Get().Stage }, func(stage, _ string) {
+			if stage == "ready" {
+				if !notifiedReady {
+					notifiedReady = true
+					view.Toast("下载完成，点击安装")
+				}
+			} else {
+				notifiedReady = false
+			}
+		})
 		panel.Label("应用更新").Style(s.Width(s.Fill), s.MaxWidth(440), s.Padding(24), s.Radius(24), s.Gap(12)).Children(func() {
 			ui.Dynamic(func() {
 				st := session.state.Get()

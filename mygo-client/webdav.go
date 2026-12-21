@@ -33,7 +33,7 @@ func openWebDavEditor(router *ui.Router, id string) {
 	router.Push(target)
 }
 
-func webDavEditor(router *ui.Router, route *ui.Route) {
+func webDavEditor(router *ui.Router, route *ui.Route, scroll *ui.ScrollState) {
 	view := ui.Current()
 	type editorRoute struct {
 		active bool
@@ -61,18 +61,18 @@ func webDavEditor(router *ui.Router, route *ui.Route) {
 			router.Back()
 		}
 		if id == "" {
-			webDavForm(webDavSettings{}, close)
+			webDavForm(webDavSettings{}, close, scroll)
 			return
 		}
 		loadPart(id, func(ctx context.Context, id string) (webDavSettings, error) {
 			var data webDavSettings
 			err := call(ctx, "/sources/webdav-settings", map[string]string{"id": id}, &data)
 			return data, err
-		}, func(settings webDavSettings) { webDavForm(settings, close) })
+		}, func(settings webDavSettings) { webDavForm(settings, close, scroll) })
 	})
 }
 
-func webDavForm(initial webDavSettings, close func(string)) {
+func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollState) {
 	const readingDirectory = "正在读取目录…"
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
@@ -207,7 +207,7 @@ func webDavForm(initial webDavSettings, close func(string)) {
 			}, err
 		})
 	}
-	sourceEditorBody(func() {
+	sourceEditorBody(scroll, func() {
 		field := s.Of(s.Width(s.Fill), s.Height(44), s.Background(s.Palette.Background), s.Radius(10))
 		ui.Text("音源名称")
 		ui.TextInput(name).ReadOnly(working.Get).Label("音源名称").Style(field)

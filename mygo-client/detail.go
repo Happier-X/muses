@@ -64,8 +64,8 @@ func (v *screen) detail(artwork func(string) trackArtwork, openQueue func(), pla
 		theme.Text = tint.Alpha(.95)
 		theme.TextMuted = tint.Alpha(.60)
 		return &theme
-	}).Style(s.Width(s.Fill), s.Height(s.Fill), playerShade).Children(func() {
-		playerBackdrop(displayed.Get)
+	}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Children(func() {
+		playerBackdrop(displayed.Get, player.backgroundAlpha)
 		v.detailContent(artwork, contentColor, openQueue, player)
 	})
 }
@@ -91,7 +91,7 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 			cover := func() *ui.Bitmap { return artwork(id).bitmap }
 			position := v.lyricPosition(id)
 			showHeading := func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), ui.LiveOpacity(player.headingAlpha)).Children(func() {
 					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
 						ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Semibold), s.FontSize(20), s.LineHeight(float32(26.0/20)), s.LetterSpacing(0.2), s.SingleLine(true))
 						ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
@@ -127,24 +127,30 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 				})
 			}
 			showLyrics := func() {
-				epoch := ui.NewMemo(func() int64 { return v.player.Get().TagsRevision })
-				ui.DynamicOn(epoch.Get, func(_ int64) {
-					loadPart(id, loadLyrics, func(lines []lyricLine) {
-						lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, &dismissRegion, func(ms int64) {
-							player := v.player.Peek()
-							if player.SongID != id || v.busy.Peek() {
-								return
-							}
-							if player.DurationMs > 0 {
-								ms = min(ms, player.DurationMs)
-							}
-							v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(player.contentAlpha)).Children(func() {
+					epoch := ui.NewMemo(func() int64 { return v.player.Get().TagsRevision })
+					ui.DynamicOn(epoch.Get, func(_ int64) {
+						loadPart(id, loadLyrics, func(lines []lyricLine) {
+							lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, &dismissRegion, func(ms int64) {
+								player := v.player.Peek()
+								if player.SongID != id || v.busy.Peek() {
+									return
+								}
+								if player.DurationMs > 0 {
+									ms = min(ms, player.DurationMs)
+								}
+								v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
+							})
 						})
 					})
 				})
 			}
 			ui.DynamicOn(wide.Get, func(sideBySide bool) {
-				controls := func() { v.playerControls(id, position, openQueue, sideBySide) }
+				controls := func() {
+					ui.Box().Style(s.Width(s.Fill), ui.LiveOpacity(player.contentAlpha)).Children(func() {
+						v.playerControls(id, position, openQueue, sideBySide)
+					})
+				}
 				if sideBySide {
 					ui.Row().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Gap(24)).Children(func() {
 						panel := s.Of(s.Width(0), s.Grow(1), s.Height(s.Fill))

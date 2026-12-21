@@ -29,23 +29,23 @@ func (source musicSource) subtitle() string {
 	}
 }
 
-func (v *screen) sourcesScreen(router *ui.Router, localScan localMusicScan) {
+func (v *screen) sourcesScreen(router *ui.Router, localScan localMusicScan, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/sources" }, func(visible bool) {
 		if visible {
-			v.visibleSources(router, localScan)
+			v.visibleSources(router, localScan, scroll)
 		}
 	})
 }
 
-func sourceEditorBody(content func()) {
+func sourceEditorBody(scroll *ui.ScrollState, content func()) {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Align(s.Center)).
-		Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(12, 16, 16), s.Gap(10),
-				s.Radius(16), s.Background(s.Palette.Surface)).Children(content)
-		})
+		TrackScroll(scroll).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(12, 16, 16), s.Gap(10),
+			s.Radius(16), s.Background(s.Palette.Surface)).Children(content)
+	})
 }
 
-func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
+func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan, scroll *ui.ScrollState) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	status := ui.NewSignal("")
@@ -184,7 +184,6 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan) {
 			}, loadError.Get)
 			return
 		}
-		scroll := ui.NewScrollState()
 		list := ui.List(sources, func(source musicSource) string { return source.ID }, func(source musicSource, _ ui.ListRow) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Padding(8, 12), s.Gap(6), s.Align(s.Center),
 				s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {

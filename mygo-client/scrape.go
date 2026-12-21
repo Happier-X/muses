@@ -51,7 +51,7 @@ var scrapeFields = []struct{ key, label string }{
 	{"title", "标题"}, {"artist", "歌手"}, {"album", "专辑"}, {"cover", "封面"}, {"lyrics", "歌词"},
 }
 
-func (v *screen) scrapeScreen(router *ui.Router, openReview func(scrapeReviewSelection)) {
+func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openReview func(scrapeReviewSelection)) {
 	ui.DynamicOn(func() bool { return router.Path() == "/scrape" }, func(visible bool) {
 		if !visible {
 			return
@@ -63,7 +63,6 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(scrapeReviewSel
 		busy := ui.NewSignal(false)
 		refreshing := ui.NewSignal(true)
 		status := ui.NewSignal("")
-		scroll := ui.NewScrollState()
 		discard := ui.NewSignal[*scrapeUndo](nil)
 		selection := ui.NewSignal[*struct{}](nil)
 		history := ui.NewSignal[*struct{}](nil)
@@ -158,7 +157,7 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(scrapeReviewSel
 							ui.Button("忽略").Style(flatControl()).Disabled(block).OnClick(func() { discard.Set(undo) })
 						})
 					}
-					scrapeQueueContent(data.Tracks, block, act, func(element ui.Element) { element.PullToRefresh(refreshing, refresh) })
+					scrapeQueueContent(data.Tracks, scroll, block, act, func(element ui.Element) { element.PullToRefresh(refreshing, refresh) })
 				case "matching":
 					message := data.ThrottleMessage
 					if message == "" {
@@ -181,7 +180,7 @@ func (v *screen) scrapeScreen(router *ui.Router, openReview func(scrapeReviewSel
 						ui.Button("停止写回").Style(flatControl()).Disabled(block).OnClick(func() { act("stopWriteback", "") })
 					})
 				case "result":
-					scrapeWritebackResult(data, block, act)
+					scrapeWritebackResult(data, scroll, block, act)
 				}
 			})
 		})
@@ -236,8 +235,8 @@ func scrapeProgress(content func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Justify(s.Center), s.Align(s.Center), s.Padding(16), s.Gap(12)).Children(content)
 }
 
-func scrapeScroll(content func()) ui.Element {
-	return ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.Scroll), s.Gap(10)).Children(content)
+func scrapeScroll(scroll *ui.ScrollState, content func()) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Overflow(s.Scroll), s.Gap(10)).TrackScroll(scroll).Children(content)
 }
 
 func scrapeJoin(parts ...string) string {
@@ -253,7 +252,7 @@ func scrapeSongTitle(title, subtitle string) {
 	})
 }
 
-func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string), bindRefresh func(ui.Element)) {
+func scrapeQueueContent(tracks []song, scroll *ui.ScrollState, busy func() bool, act func(string, string), bindRefresh func(ui.Element)) {
 	if len(tracks) == 0 {
 		libraryRefreshPlaceholder(func() string { return "空空如也~" }, bindRefresh)
 		return
@@ -271,6 +270,7 @@ func scrapeQueueContent(tracks []song, busy func() bool, act func(string, string
 				OnClick(func() { act("remove", track.ID) })
 		})
 	}).RowHeight(60).Style(s.Width(s.Fill), s.Height(0), s.Grow(1))
+	list.TrackScroll(scroll)
 	bindRefresh(list.Element)
 	scrapeActions(func() {
 		ui.Button("清空队列").Style(flatControl(), s.Width(0), s.Grow(1)).Disabled(busy).OnClick(func() { act("clear", "") })
@@ -296,7 +296,7 @@ func scrapePreviewContent(data *scrapeSnapshot, scroll *ui.ScrollState, expanded
 	for _, item := range data.NetworkFailed {
 		pending[item.ID] = true
 	}
-	scrapeScroll(func() {
+	scrapeScroll(scroll, func() {
 		scrapeSummary("匹配结果", fmt.Sprintf("候选 %d · 未匹配 %d · 失败 %d", len(data.Candidates), len(data.Unmatched), len(data.NetworkFailed)))
 		if len(pending) == 0 {
 			scrapeSummary("暂无可核对结果", "返回队列可继续匹配尚未处理的歌曲。")
@@ -319,7 +319,7 @@ func scrapePreviewContent(data *scrapeSnapshot, scroll *ui.ScrollState, expanded
 			ui.Button("重试这些歌曲").Style(flatControl()).Disabled(busy).OnClick(func() { act("retryThrottled", "") })
 			scrapeRetryRows(data.NetworkFailed, busy, act, openReview)
 		}
-	}).TrackScroll(scroll)
+	})
 	label := "应用变更"
 	if len(selected) == 0 {
 		chartMessage("尚未选择变更")
@@ -465,8 +465,8 @@ func scrapeSelectionSheet(data *scrapeSnapshot, busy func() bool, send func(map[
 	ui.Button("完成选择").OnClick(close)
 }
 
-func scrapeWritebackResult(data *scrapeSnapshot, busy func() bool, act func(string, string)) {
-	scrapeScroll(func() {
+func scrapeWritebackResult(data *scrapeSnapshot, scroll *ui.ScrollState, busy func() bool, act func(string, string)) {
+	scrapeScroll(scroll, func() {
 		scrapeSummary("本次更新完成", data.Summary)
 		for _, result := range data.Results {
 			status := "更新失败"

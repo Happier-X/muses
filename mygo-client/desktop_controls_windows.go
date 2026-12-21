@@ -28,6 +28,7 @@ func installDesktopControls(window *mygo.Window, v *screen) {
 	menu := func(label string, action func()) *mygo.MenuItem {
 		return &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { action() }}
 	}
+	separator := func() *mygo.MenuItem { return &mygo.MenuItem{Type: mygo.MenuItemSeparator} }
 	toggle := menu("播放", func() { dispatch("toggle") })
 	previous := menu("上一首", func() { dispatch("previous") })
 	next := menu("下一首", func() { dispatch("next") })
@@ -39,7 +40,7 @@ func installDesktopControls(window *mygo.Window, v *screen) {
 	})
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID: "muses-playback", Icon: trayIcon, ToolTip: "Muses",
-		Menu: mygo.NewMenu([]*mygo.MenuItem{menu("显示主窗口", show), toggle, previous, next, lyrics, menu("退出", mygo.App.Quit)}),
+		Menu: mygo.NewMenu([]*mygo.MenuItem{menu("显示主窗口", show), toggle, previous, next, separator(), lyrics, separator(), menu("退出", mygo.App.Quit)}),
 	})
 	if err != nil {
 		log.Printf("创建系统托盘失败：%v", err)

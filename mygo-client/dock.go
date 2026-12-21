@@ -22,13 +22,35 @@ func dockRoute(path string) string {
 	}
 }
 
+func dockSection(path string) string {
+	switch path {
+	case "/collection":
+		return "/"
+	case "/charts", "/chart", "/recommendations":
+		return "/explore"
+	case "/sources", "/sources/webdav", "/sources/lx", "/online-sources",
+		"/history", "/statistics", "/downloads", "/scrape", "/scrape-review",
+		"/settings", "/webdav-sync", "/recommendation-settings", "/favorites":
+		return "/mine"
+	default:
+		return dockRoute(path)
+	}
+}
+
+func newDockRouter(target string) *ui.Router {
+	router := ui.NewRouter(target)
+	router.Animation = &playerMotion
+	router.Transition = ui.PageAuto
+	return router
+}
+
 var compactDockMotion = ui.Animate(&ui.Transition{
 	Animation: ui.Animation{Duration: 140 * time.Millisecond},
 	Opacity:   true, ExitDuration: -1,
 })
 
-func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string, artwork func(string) trackArtwork, player *playerOverlay, expand func()) {
-	path := dockRoute(router.Path())
+func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string, navigate func(string), artwork func(string) trackArtwork, player *playerOverlay, expand func()) {
+	path := dockSection(router.Path())
 	icon := dockSearchIcon
 	for _, tab := range dockTabs {
 		if tab.path == path {
@@ -42,11 +64,11 @@ func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string
 		ui.Box().Style(s.Width(0), s.Grow(1), s.Height(s.Fill)).Children(func() {
 			v.miniPlayerBar(artwork, nil, true, player)
 		})
-		dockSearchButton(router, libraryQuery)
+		dockSearchButton(router, libraryQuery, navigate)
 	})
 }
 
-func dockSearchButton(router *ui.Router, libraryQuery func() string) {
+func dockSearchButton(router *ui.Router, libraryQuery func() string, navigate func(string)) {
 	searching := func() bool { return router.Path() == "/search" }
 	dockCircle("搜索", dockSearchIcon, searching, func() {
 		if searching() {
@@ -58,7 +80,7 @@ func dockSearchButton(router *ui.Router, libraryQuery func() string) {
 				target += "?keyword=" + url.QueryEscape(keyword)
 			}
 		}
-		router.Replace(target)
+		navigate(target)
 	})
 }
 

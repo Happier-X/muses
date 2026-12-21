@@ -53,7 +53,7 @@ func (v *screen) savePlaybackSetting(key string, value any) {
 	}()
 }
 
-func (v *screen) settingsScreen(router *ui.Router) {
+func (v *screen) settingsScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Padding(0, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 		mediaButton(func() string { return "返回" }, func() *ui.SVG { return backIcon }, 40, 22, func() bool { return false }, router.Back)
 		ui.Text("设置").Style(s.Grow(1), s.FontSize(20), s.FontWeight(s.Semibold))
@@ -66,11 +66,13 @@ func (v *screen) settingsScreen(router *ui.Router) {
 			var data playbackSettings
 			err := call(ctx, path, nil, &data)
 			return data, err
-		}, func(initial playbackSettings) { v.playbackSettingsForm(router, initial) })
+		}, func(initial playbackSettings) {
+			v.playbackSettingsForm(router, initial, scroll)
+		})
 	})
 }
 
-func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSettings) {
+func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSettings, scroll *ui.ScrollState) {
 	ui.Current().Post(func() {
 		if v.viewContext.Err() == nil && v.preferences.Peek().Quality == "" {
 			v.preferences.Set(initial)
@@ -94,7 +96,7 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 	switchRow := func(title, summary, key string, read func(playbackSettings) bool) {
 		settingSwitchSummary(title, summary, func() bool { return read(v.preferences.Get()) }, saving.Get, func(on bool) { save(key, on) })
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.PaddingBottom(16)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.PaddingBottom(16)).TrackScroll(scroll).Children(func() {
 		settingsGroup("播放", func() {
 			if initial.Android {
 				switchRow("音频焦点", "关闭后可与其他应用同时播放", "audioFocus", func(p playbackSettings) bool { return p.AudioFocus })

@@ -12,10 +12,10 @@ import (
 
 // playerBackdrop 对齐原版播放页的动态流光背景：从封面取样四乘四色场，
 // 每 50 毫秒生成一帧低分辨率色场，切换封面时用 500 毫秒交叉淡化。
-func playerBackdrop(artwork func() trackArtwork) {
+func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
 	layer := ui.Box().Style(
 		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill),
-		s.Background(s.Hex("#05070d")), s.Overflow(s.Clip),
+		s.Background(s.Hex("#05070d")), s.Overflow(s.Clip), ui.LiveOpacity(opacity),
 	)
 	current := ui.NewSignal[*ui.Bitmap](nil)
 	previous := ui.NewSignal[*ui.Bitmap](nil)

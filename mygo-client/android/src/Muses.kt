@@ -39,6 +39,7 @@ import com.muses.player.core.lyrics.DesktopLyricsState
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJsonText
+import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.lxsdk.lyricLines
@@ -174,7 +175,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         } catch (_: ActivityNotFoundException) {
             error("无法打开悬浮窗授权页，请在系统设置中授权")
         }
-        check(Settings.canDrawOverlays(host)) { "请允许显示在其他应用上层后开启桌面悬浮歌词" }
+        check(Settings.canDrawOverlays(host)) { "请允许显示在其他应用上层后开启桌面歌词" }
     }
 
     private suspend fun favorite(args: JSONObject): JSONObject {
@@ -260,10 +261,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         installMyGoUpdate(args.optString("tag"), directory) { file ->
                             if (host.packageManager.canRequestPackageInstalls()) {
                                 withContext(Dispatchers.IO) { submitUpdateApk(host, file, myGo = true) }
-                                "已提交系统安装器，请按提示确认"
+                                "已提交系统安装器，按提示确认即可"
                             } else {
                                 host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}")))
-                                "请允许 Muses 安装未知应用，返回后再次点击安装"
+                                "请先允许 Muses 安装未知应用，返回后重试"
                             }
                         }
                     } else if (action.isNotEmpty()) {
@@ -636,6 +637,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         host.lifecycleScope.launch {
                             host.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                             host.requestStartupPermissions()
+                        }
+                        host.lifecycleScope.launch {
+                            runCatching { songRepository.rebuildDerivedIndexes() }
+                        }
+                        host.lifecycleScope.launch {
+                            getKoin().get<BuiltinLxSourceUpdater>().runPeriodicChecks()
                         }
                     }
                     val (queue, result) = withContext(Dispatchers.IO) {

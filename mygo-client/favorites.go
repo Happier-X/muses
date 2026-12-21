@@ -61,7 +61,7 @@ func mineLinkSummary(router *ui.Router, title string, summary func() string, pat
 	})
 }
 
-func (v *screen) favoritesScreen(router *ui.Router) {
+func (v *screen) favoritesScreen(router *ui.Router, scroll *ui.ScrollState) {
 	refresh := v.favoritesRevision
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 16), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Button("返回").Style(flatControl()).OnClick(router.Back)
@@ -88,7 +88,7 @@ func (v *screen) favoritesScreen(router *ui.Router) {
 			}
 			ui.List(data.Songs, func(track song) string { return track.ID }, func(track song, _ ui.ListRow) {
 				v.songRowWithActions(track, track.subtitle(), command{path: "/player/play", body: map[string]string{"songId": track.ID, "scope": "favorites"}}, true)
-			}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12))
+			}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Padding(0, 12)).TrackScroll(scroll)
 		})
 	})
 }
@@ -165,6 +165,7 @@ func (editor favoriteEditor) label() string {
 func (v *screen) editFavorite(id string, initial favoriteState, onSaved func()) favoriteEditor {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop)
+	view := ui.Current()
 	editor := favoriteEditor{value: ui.NewSignal(initial), saving: ui.NewSignal(false), failed: ui.NewSignal(false)}
 	editor.toggle = func() {
 		if editor.saving.Peek() || editor.value.Peek().Fixed || v.busy.Peek() {
@@ -172,6 +173,7 @@ func (v *screen) editFavorite(id string, initial favoriteState, onSaved func()) 
 		}
 		editor.saving.Set(true)
 		editor.failed.Set(false)
+		before := editor.value.Peek().Liked
 		liked := !editor.value.Peek().Liked
 		go func() {
 			request, cancel := context.WithTimeout(ctx, 12*time.Second)
@@ -188,6 +190,13 @@ func (v *screen) editFavorite(id string, initial favoriteState, onSaved func()) 
 				}
 				editor.value.Set(result)
 				v.favoritesRevision.Set(v.favoritesRevision.Get() + 1)
+				if result.Liked != before {
+					if result.Liked {
+						view.Toast("已标记我喜欢")
+					} else {
+						view.Toast("已取消我喜欢")
+					}
+				}
 				if onSaved != nil {
 					onSaved()
 				}

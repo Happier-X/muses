@@ -22,8 +22,7 @@ func openChart(router *ui.Router, selected *ui.Signal[exploreCollection], item c
 	router.Push("/chart")
 }
 
-func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection]) {
-	scroll := ui.NewScrollState()
+func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection], scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/charts" }, func(visible bool) {
 		if !visible {
 			return
@@ -148,7 +147,7 @@ func fetchChartCatalog(ctx context.Context, force bool) ([]chart, string, error)
 	return result.Charts, result.Message, err
 }
 
-func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[exploreCollection]) {
+func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[exploreCollection], scroll *ui.ScrollState) {
 	view := ui.Current()
 	ui.DynamicOn(func() exploreCollection {
 		if router.Path() != "/chart" {
@@ -164,7 +163,6 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[
 		status := ui.NewSignal("")
 		page := ui.NewSignalFunc(searchPage{}, nil)
 		liked := v.onlineLikedSongs(func() string { return page.Get().PageID })
-		scroll := ui.NewScrollState()
 		type collectionResult struct {
 			page searchPage
 			err  string

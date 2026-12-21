@@ -347,7 +347,7 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 	})
 }
 
-func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collectionSelection]) {
+func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collectionSelection], scroll *ui.ScrollState) {
 	ui.DynamicOn(func() collectionSelection {
 		if router.Path() != "/collection" {
 			return collectionSelection{}
@@ -362,7 +362,6 @@ func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collect
 		refreshing := ui.NewSignal(false)
 		status := ui.NewSignal("")
 		songs := ui.NewSignalFunc([]song(nil), nil)
-		scroll := ui.NewScrollState()
 		refresh := func() {
 			if loading.Peek() {
 				return

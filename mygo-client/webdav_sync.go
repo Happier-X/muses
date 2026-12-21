@@ -24,7 +24,7 @@ type webdavSyncState struct {
 	Busy      bool
 }
 
-func (v *screen) webdavSyncScreen(router *ui.Router) {
+func (v *screen) webdavSyncScreen(router *ui.Router, scroll *ui.ScrollState) {
 	toolTopBar(router, "WebDAV 同步", nil, nil)
 	ui.DynamicOn(func() bool { return router.Path() == "/webdav-sync" }, func(visible bool) {
 		if !visible {
@@ -34,11 +34,11 @@ func (v *screen) webdavSyncScreen(router *ui.Router) {
 			var state webdavSyncState
 			err := call(ctx, path, nil, &state)
 			return state, err
-		}, v.webdavSyncForm)
+		}, func(initial webdavSyncState) { v.webdavSyncForm(initial, scroll) })
 	})
 }
 
-func (v *screen) webdavSyncForm(initial webdavSyncState) {
+func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState) {
 	ctx, cancel := context.WithCancel(v.viewContext)
 	ui.OnCleanup(cancel)
 	view := ui.Current()
@@ -119,7 +119,7 @@ func (v *screen) webdavSyncForm(initial webdavSyncState) {
 		return selection.Preferences || selection.Sources || selection.History || selection.Stats
 	}
 	field := s.Of(s.Width(s.Fill), s.Height(42))
-	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.PaddingBottom(16)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Overflow(s.Scroll), s.PaddingBottom(16)).TrackScroll(scroll).Children(func() {
 		settingsGroup("连接配置", func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
 				for _, item := range []struct {

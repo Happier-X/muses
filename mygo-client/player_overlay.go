@@ -1,8 +1,15 @@
 package main
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	playerOpenAnimation  = ui.Animation{Duration: 380 * time.Millisecond, Ease: ui.CubicBezier(.4, 0, .2, 1)}
+	playerCloseAnimation = ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.CubicBezier(.4, 0, .2, 1)}
 )
 
 type playerOverlay struct {
@@ -13,7 +20,7 @@ type playerOverlay struct {
 }
 
 func newPlayerOverlay() *playerOverlay {
-	player := &playerOverlay{mounted: ui.NewSignal(false), progress: ui.NewAnimated(0, playerMotion)}
+	player := &playerOverlay{mounted: ui.NewSignal(false), progress: ui.NewAnimated(0, playerOpenAnimation)}
 	ui.Watch(player.progress.Get, func(value, _ float32) {
 		if value <= 0 && player.progress.Target() == 0 {
 			player.mounted.Set(false)
@@ -33,7 +40,17 @@ func (player *playerOverlay) close() {
 	if player.progress.Peek() == 0 {
 		player.mounted.Set(false)
 	}
-	player.progress.Set(0)
+	player.progress.Animate(0, playerCloseAnimation)
+}
+
+func (player *playerOverlay) backgroundAlpha() float32 { return min(1, player.progress.Get()/.25) }
+
+func (player *playerOverlay) contentAlpha() float32 {
+	return min(1, max(0, (player.progress.Get()-.05)/.2))
+}
+
+func (player *playerOverlay) headingAlpha() float32 {
+	return min(1, max(0, (player.progress.Get()-.75)/.25))
 }
 
 func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {
@@ -66,11 +83,10 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0),
 						s.Width(func() float32 { return window.Get().Width }), s.Height(func() float32 { return window.Get().Height - titleHeight }),
 						s.Dynamic(func() s.Attr { return s.Padding(safe.Get().Top, 0, safe.Get().Bottom, 0) }),
-						s.Opacity(func() float32 { return min(1, player.progress.Get()*1.6) }),
 					).Children(func() { v.detail(artwork, openQueue, player) })
 					ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Width(s.Fill),
-						s.Opacity(func() float32 { return max(0, 1-player.progress.Get()*2.5) }),
-					).Hidden(func() bool { return player.progress.Get() >= .4 }).Children(func() {
+						s.Opacity(func() float32 { return max(0, 1-player.progress.Get()/.16) }),
+					).Hidden(func() bool { return player.progress.Get() >= .16 }).IgnoreInput(true).Children(func() {
 						v.miniPlayerBar(artwork, openQueue, player.compact, nil)
 					})
 				})

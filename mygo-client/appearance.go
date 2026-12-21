@@ -15,9 +15,6 @@ var (
 	lyricMotion  = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}})
 	coverMotion  = ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}, ExitDuration: 140 * time.Millisecond})
 	dockShadow   = s.Shadow(s.BoxShadow{Blur: 10, Color: s.RGBA(0, 0, 0, 0.2)})
-	playerShade  = ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{At: 0, Color: s.Hex("#1a1e2e")}, {At: 0.5, Color: s.Hex("#0d0f1a")}, {At: 1, Color: s.Hex("#05070d")},
-	}})
 )
 
 // 对应原 KMP 使用的 Miuix 0.9.4 默认明暗主题。

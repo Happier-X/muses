@@ -148,14 +148,14 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 			height := desktopLyricHeight(target)
 			if window == nil {
 				area := mygo.Screen.PrimaryDisplay().WorkArea
-				width := min(680, max(320, area.Width-32))
-				position := &mygo.Point{X: area.X + (area.Width-width)/2, Y: max(area.Y, area.Y+area.Height-height-64)}
+				width := min(600, max(320, area.Width-32))
+				position := &mygo.Point{X: area.X + (area.Width-width)/2, Y: max(area.Y, area.Y+area.Height-height)}
 				created := mygo.NewWindow(mygo.WindowOptions{
-					Title: "桌面歌词", Width: width, Height: height, Position: position,
+					Title: "Muses 桌面歌词", Width: width, Height: height, Position: position,
 					Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true,
-					DisableResize: true, DisableMaximize: true, DisableMinimize: true, DisableShadow: true,
-					IgnoreMouseEvents: target.locked, StateKey: "desktop-lyrics",
-					Content: ui.View(func() { v.desktopLyricView(panel, artwork, func() *mygo.Window { return window }, snapshot.Get) }),
+					DisableResize: true, DisableMaximize: true, DisableMinimize: true, DisableFocus: true, DisableShadow: true,
+					IgnoreMouseEvents: target.locked,
+					Content:           ui.View(func() { v.desktopLyricView(panel, artwork, func() *mygo.Window { return window }, snapshot.Get) }),
 				})
 				window = created
 				anchor = desktopLyricAnchor{}

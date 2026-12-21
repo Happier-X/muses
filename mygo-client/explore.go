@@ -693,8 +693,8 @@ type dockTab struct {
 }
 
 var dockTabs = []dockTab{
-	{"/explore", "探索", playbackIcon("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M16.5 7.5l-2.9 6.1-6.1 2.9 2.9-6.1z")},
-	{"/", "曲库", playbackIcon("M3 4h3v16H3z M8 4h3v16H8z M14 5l3-1 5 15-3 1z")},
+	{"/explore", "首页", playbackIcon("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M16.5 7.5l-2.9 6.1-6.1 2.9 2.9-6.1z")},
+	{"/", "曲库", titleMusicIcon},
 	{"/mine", "我的", playbackIcon("M12 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10z M3 21a9 9 0 0 1 18 0z")},
 }
 
@@ -702,8 +702,8 @@ var dockSearchIcon = playbackIcon("M10 3a7 7 0 1 0 4.8 12.1l5 5 1.4-1.4-5-5A7 7 
 var dockSelectionMotion = ui.Animate(&ui.Transition{Pose: true,
 	Animation: ui.Animation{Spring: ui.SpringOptions{Stiffness: 520, Damping: 39}}})
 
-func bottomNavigation(router *ui.Router, libraryQuery func() string) {
-	active := ui.NewMemo(func() string { return dockRoute(router.Path()) })
+func bottomNavigation(router *ui.Router, libraryQuery func() string, navigate func(string)) {
+	active := ui.NewMemo(func() string { return dockSection(router.Path()) })
 	ui.DynamicOn(func() bool { return active.Get() != "" }, func(visible bool) {
 		if !visible {
 			return
@@ -737,8 +737,8 @@ func bottomNavigation(router *ui.Router, libraryQuery func() string) {
 							Style(flatControl(), s.Width(0), s.Grow(1), s.Height(48), s.Padding(0), s.Radius(24),
 								s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(1)).
 							OnClick(func() {
-								if !onTab() {
-									router.Replace(tab.path)
+								if router.Path() != tab.path {
+									navigate(tab.path)
 								}
 							}).Children(func() {
 							ui.Icon(tab.icon).Style(s.FontSize(24), s.TextColor(color))
@@ -747,7 +747,7 @@ func bottomNavigation(router *ui.Router, libraryQuery func() string) {
 					}
 				})
 			})
-			dockSearchButton(router, libraryQuery)
+			dockSearchButton(router, libraryQuery, navigate)
 		})
 	})
 }
