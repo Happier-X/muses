@@ -111,6 +111,7 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 	})
 	var window *mygo.Window
 	var anchor desktopLyricAnchor
+	var lastPosition *mygo.Point
 	destroy := func() {
 		if window != nil {
 			old := window
@@ -132,6 +133,12 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 				return
 			}
 			if !target.enabled {
+				if window != nil {
+					bounds := window.Bounds()
+					if bounds.Width > 0 {
+						lastPosition = &mygo.Point{X: bounds.X, Y: anchor.preferredY(bounds.Y)}
+					}
+				}
 				destroy()
 				panel.Set(desktopLyricClosed)
 				return
@@ -149,10 +156,12 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 			height := desktopLyricHeight(target)
 			if window == nil {
 				area := mygo.Screen.PrimaryDisplay().WorkArea
-				width := min(600, max(320, area.Width-32))
-				position := &mygo.Point{X: area.X + (area.Width-width)/2, Y: max(area.Y, area.Y+area.Height-height)}
+				if lastPosition != nil {
+					area = mygo.Screen.DisplayNearestPoint(*lastPosition).WorkArea
+				}
+				width, position := desktopLyricPlacement(area, height, lastPosition)
 				created := mygo.NewWindow(mygo.WindowOptions{
-					Title: "Muses 桌面歌词", Width: width, Height: height, Position: position,
+					Title: "Muses 桌面歌词", Width: width, Height: height, Position: &position,
 					Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true,
 					DisableResize: true, DisableMaximize: true, DisableMinimize: true, DisableFocus: true, DisableShadow: true,
 					IgnoreMouseEvents: target.locked,
@@ -197,10 +206,25 @@ type desktopLyricAnchor struct {
 	adjusted  bool
 }
 
-func (anchor *desktopLyricAnchor) place(current, height, top, bottom int) int {
-	if !anchor.adjusted || current != anchor.placed {
-		anchor.y = current
+func desktopLyricPlacement(area mygo.Rectangle, height int, previous *mygo.Point) (int, mygo.Point) {
+	width := min(600, max(1, area.Width), max(320, area.Width-32))
+	position := mygo.Point{X: area.X + (area.Width-width)/2, Y: area.Y + max(0, area.Height-height)}
+	if previous != nil {
+		position.X = min(max(area.X, previous.X), area.X+max(0, area.Width-width))
+		position.Y = min(max(area.Y, previous.Y), position.Y)
 	}
+	return width, position
+}
+
+func (anchor desktopLyricAnchor) preferredY(current int) int {
+	if anchor.adjusted && current == anchor.placed {
+		return anchor.y
+	}
+	return current
+}
+
+func (anchor *desktopLyricAnchor) place(current, height, top, bottom int) int {
+	anchor.y = anchor.preferredY(current)
 	anchor.placed = min(max(top, bottom-height), max(top, anchor.y))
 	anchor.adjusted = anchor.placed != anchor.y
 	return anchor.placed

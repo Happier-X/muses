@@ -4,8 +4,24 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 )
+
+func TestDesktopLyricsReopenAtDraggedPosition(t *testing.T) {
+	area := mygo.Rectangle{X: -1280, Width: 1280, Height: 800}
+	var anchor desktopLyricAnchor
+	adjusted := anchor.place(700, 240, 0, 800)
+	previous := mygo.Point{X: -800, Y: anchor.preferredY(adjusted)}
+	width, got := desktopLyricPlacement(area, 68, &previous)
+	if width != 600 || got != (mygo.Point{X: -800, Y: 700}) {
+		t.Fatalf("重新开启应恢复拖动位置，实际宽度 %d，位置 %+v", width, got)
+	}
+	_, got = desktopLyricPlacement(mygo.Rectangle{Width: 1000, Height: 600}, 68, &previous)
+	if got != (mygo.Point{X: 0, Y: 532}) {
+		t.Fatalf("显示器变化后歌词应留在工作区内，实际位置 %+v", got)
+	}
+}
 
 func TestDesktopTimedLyricRequiresMatchingTextAndValidTimes(t *testing.T) {
 	line := lyricLine{Text: "你好", Syllables: []lyricWord{
