@@ -145,8 +145,8 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 
 	track := &nativeTrack{sourceType: item.SourceType}
 	if item.Location.Kind == "file" {
-		if _, err := os.Stat(item.Location.Path); err != nil {
-			p.current.PlaybackError = "本地音频文件不可访问，请重新扫描或重新授权。"
+		if failure := localPlaybackFileError(item.Location.Path); failure != "" {
+			p.current.PlaybackError = failure
 			p.skipFailure = !paused
 			return
 		}

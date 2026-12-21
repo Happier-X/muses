@@ -14,6 +14,22 @@ import (
 	"testing"
 )
 
+func TestLocalPlaybackDistinguishesMissingAudioFromAccessFailure(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "test.wav")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if message := localPlaybackFileError(file); message != "" {
+		t.Fatalf("存在的普通文件应继续交给解码器，实际提示为 %q", message)
+	}
+	for _, path := range []string{filepath.Join(dir, "missing.wav"), dir} {
+		if message := localPlaybackFileError(path); message != "音频文件不存在或已失效，请重新扫描音源。" {
+			t.Fatalf("缺失或不是普通文件的路径应提示重新扫描，实际为 %q", message)
+		}
+	}
+}
+
 func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LOCALAPPDATA", dir)

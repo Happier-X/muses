@@ -2,9 +2,23 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
 	"slices"
 	"time"
 )
+
+func localPlaybackFileError(path string) string {
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist), err == nil && !info.Mode().IsRegular():
+		return "音频文件不存在或已失效，请重新扫描音源。"
+	case err != nil:
+		return "本地音频文件不可访问，请重新扫描或重新授权。"
+	}
+	return ""
+}
 
 func nextPlayableAfterFailure(queue []string, current string, failed map[string]bool) string {
 	index := slices.Index(queue, current)
