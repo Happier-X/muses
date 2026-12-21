@@ -81,13 +81,14 @@ func (page singleReviewUI) query() map[string]any {
 	return map[string]any{"title": page.keywords[0].Peek(), "artist": page.keywords[1].Peek(), "album": page.keywords[2].Peek()}
 }
 
-func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, selected *ui.Signal[*scrapeReviewSelection], scroll *ui.ScrollState) {
-	ui.DynamicOn(func() *scrapeReviewSelection {
+func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scroll *ui.ScrollState) {
+	ui.DynamicOn(func() string {
 		if router.Path() == "/scrape-review" {
-			return selected.Get()
+			return router.Location()
 		}
-		return nil
-	}, func(selection *scrapeReviewSelection) {
+		return ""
+	}, func(location string) {
+		selection := reviewFromLocation(location)
 		if selection == nil {
 			return
 		}
@@ -235,7 +236,7 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, sel
 						return
 					}
 					if next && data.ReviewFirstID != "" {
-						selected.Set(&scrapeReviewSelection{ID: data.ReviewFirstID, Queue: data.ReviewQueue})
+						router.Replace((scrapeReviewSelection{ID: data.ReviewFirstID, Queue: data.ReviewQueue}).location())
 					} else {
 						router.Back()
 					}

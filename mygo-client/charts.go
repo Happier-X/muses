@@ -17,12 +17,11 @@ type exploreCollection struct {
 	ranked    bool
 }
 
-func openChart(router *ui.Router, selected *ui.Signal[exploreCollection], item chart) {
-	selected.Set(exploreCollection{id: item.ID, title: item.Name, ranked: true})
-	router.Push("/chart")
+func openChart(router *ui.Router, item chart) {
+	router.Push((exploreCollection{id: item.ID, title: item.Name, ranked: true}).location())
 }
 
-func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection], scroll *ui.ScrollState) {
+func chartCatalog(router *ui.Router, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/charts" }, func(visible bool) {
 		if !visible {
 			return
@@ -54,7 +53,7 @@ func chartCatalog(router *ui.Router, selected *ui.Signal[exploreCollection], scr
 				return
 			}
 			ui.Dynamic(func() { chartMessage(catalog.Get().message) })
-			open := func(item chart) { openChart(router, selected, item) }
+			open := func(item chart) { openChart(router, item) }
 			const gap, padding, columns = 12, 16, 3
 			cardWidth := ui.NewSignal[float32](100)
 			grid := ui.GridView(items, func(item chart) string { return item.ID }, func(item chart, _ ui.ListRow) {
@@ -148,13 +147,13 @@ func fetchChartCatalog(ctx context.Context, force bool) ([]chart, string, error)
 	return result.Charts, result.Message, err
 }
 
-func (v *screen) exploreCollectionScreen(router *ui.Router, selected *ui.Signal[exploreCollection], scroll *ui.ScrollState) {
+func (v *screen) exploreCollectionScreen(router *ui.Router, scroll *ui.ScrollState) {
 	view := ui.Current()
 	ui.DynamicOn(func() exploreCollection {
 		if router.Path() != "/chart" {
 			return exploreCollection{}
 		}
-		return selected.Get()
+		return chartFromLocation(router.Location())
 	}, func(item exploreCollection) {
 		if item.id == "" {
 			return

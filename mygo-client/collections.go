@@ -242,7 +242,7 @@ func loadCollections(ctx context.Context, path string) ([]collection, error) {
 	return result.Artists, err
 }
 
-func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelection], path, title, field string, scan localMusicScan, scroll *ui.ScrollState) {
+func browseCollections(router *ui.Router, path, title, field string, scan localMusicScan, scroll *ui.ScrollState) {
 	scan.showStatus()
 	ui.DynamicOn(func() bool { return router.Path() == path }, func(visible bool) {
 		if !visible {
@@ -290,8 +290,7 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 				return
 			}
 			open := func(item collection) {
-				selected.Set(collectionSelection{field: field, id: item.ID, title: item.label()})
-				router.Push("/collection")
+				router.Push((collectionSelection{field: field, id: item.ID, title: item.label()}).location())
 			}
 			const gap, padding = 16, 16
 			artist := field == "artistId"
@@ -347,12 +346,12 @@ func browseCollections(router *ui.Router, selected *ui.Signal[collectionSelectio
 	})
 }
 
-func (v *screen) collectionDetail(router *ui.Router, selected *ui.Signal[collectionSelection], scroll *ui.ScrollState) {
+func (v *screen) collectionDetail(router *ui.Router, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() collectionSelection {
 		if router.Path() != "/collection" {
 			return collectionSelection{}
 		}
-		return selected.Get()
+		return collectionFromLocation(router.Location())
 	}, func(scope collectionSelection) {
 		if scope.id == "" {
 			return

@@ -12,14 +12,11 @@ import (
 func TestDockRestoresDetailAndParent(t *testing.T) {
 	var saved dockSnapshot
 	router := newDockRouter("/search?keyword=春雨")
-	selected := ui.NewSignal(collectionSelection{})
 	tt := ui.NewTester(func() {
-		rememberDockNavigation(&saved, ui.NewSignal(router), selected,
-			ui.NewSignal(exploreCollection{}), ui.NewSignal[*scrapeReviewSelection](nil))
+		rememberDockNavigation(&saved, ui.NewSignal(router))
 	}, 400, 600)
 	defer tt.Close()
-	selected.Set(collectionSelection{field: "albumId", id: "album-1", title: "专辑"})
-	router.Push("/collection")
+	router.Push((collectionSelection{field: "albumId", id: "album-1", title: "专辑"}).location())
 	tt.Frame()
 	data, err := json.Marshal(saved)
 	if err != nil {
@@ -27,12 +24,45 @@ func TestDockRestoresDetailAndParent(t *testing.T) {
 	}
 	snapshot := decodeDockSnapshot(data)
 	restored := snapshot.router()
-	if snapshot.Collection.ID != "album-1" || restored.Path() != "/collection" || !restored.CanGoBack() {
+	if collectionFromLocation(restored.Location()).id != "album-1" || restored.Path() != "/collection" || !restored.CanGoBack() {
 		t.Fatalf("详情页和专辑编号应一起恢复，实际导航记录为 %v", snapshot.Stack)
 	}
 	restored.Back()
 	if restored.Path() != "/search" || restored.Query("keyword") != "春雨" {
 		t.Fatalf("返回后应恢复搜索词，实际为 %q", restored.Location())
+	}
+}
+
+func TestDockKeepsEachDetailAndReplacesReviewTrack(t *testing.T) {
+	var saved dockSnapshot
+	router := newDockRouter("/explore")
+	tt := ui.NewTester(func() { rememberDockNavigation(&saved, ui.NewSignal(router)) }, 400, 600)
+	defer tt.Close()
+	first := exploreCollection{id: "1", title: "榜单甲", ranked: true}
+	second := exploreCollection{id: "playlist:2", title: "歌单乙 + &"}
+	router.Push(first.location())
+	router.Push(second.location())
+	router.Back()
+	if current := chartFromLocation(router.Location()); current != first {
+		t.Fatalf("后退应打开前一张榜单，实际为 %+v", current)
+	}
+	router.Forward()
+	if current := chartFromLocation(router.Location()); current != second {
+		t.Fatalf("前进应打开原歌单，实际为 %+v", current)
+	}
+	router.Push((scrapeReviewSelection{ID: "曲目甲", Queue: []string{"曲目甲", "曲目乙"}}).location())
+	router.Replace((scrapeReviewSelection{ID: "曲目乙", Queue: []string{"曲目乙"}}).location())
+	data, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := decodeDockSnapshot(data).router()
+	if review := reviewFromLocation(restored.Location()); review == nil || review.ID != "曲目乙" || len(review.Queue) != 1 {
+		t.Fatalf("应恢复到审核中的曲目及其队列，实际为 %+v", review)
+	}
+	restored.Back()
+	if current := chartFromLocation(restored.Location()); current != second {
+		t.Fatalf("审核下一首后返回应回到上一页，实际为 %q", restored.Location())
 	}
 }
 

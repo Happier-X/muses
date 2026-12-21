@@ -79,7 +79,7 @@ type librarySearchResult struct {
 	err             string
 }
 
-func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected *ui.Signal[collectionSelection], scroll *ui.ScrollState) {
+func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *ui.ScrollState) {
 	query := ui.NewSignal("")
 	entryKeyword := ""
 	platform := ui.NewSignal("")
@@ -427,7 +427,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, selected
 				if savedQualityHere.Get() {
 					quality.saveError = v.settingsError.Get()
 				}
-				return v.combinedSearchRows(router, selected, library, library.request != libraryRequest.Get(),
+				return v.combinedSearchRows(router, library, library.request != libraryRequest.Get(),
 					online, quality, filterScroll, platform, loadMore)
 			}
 			list := ui.List(rows, func(row searchResultRow) string { return row.key }, func(row searchResultRow, _ ui.ListRow) {
@@ -511,7 +511,7 @@ func (v *screen) searchSongRow(page searchPage, track song, scope, platform stri
 	})
 }
 
-func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[collectionSelection],
+func (v *screen) combinedSearchRows(router *ui.Router,
 	library librarySearchResult, localLoading bool, online groupedSearchResults, quality searchQualityControls,
 	filterScroll *ui.ScrollState, platform *ui.Signal[string], loadMore func(searchPlatform),
 ) []searchResultRow {
@@ -532,8 +532,7 @@ func (v *screen) combinedSearchRows(router *ui.Router, selected *ui.Signal[colle
 		for _, item := range items {
 			rows = append(rows, searchResultRow{field + item.ID, func() {
 				searchCollectionRow(item, field == "artistId", func() {
-					selected.Set(collectionSelection{field: field, id: item.ID, title: item.label()})
-					router.Push("/collection")
+					router.Push((collectionSelection{field: field, id: item.ID, title: item.label()}).location())
 				})
 			}})
 		}

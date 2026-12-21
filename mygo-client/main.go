@@ -338,10 +338,7 @@ func (v *screen) libraryShell() {
 		}
 		artwork := v.playingArtwork()
 		v.desktopLyrics(artwork)
-		selected := ui.NewSignal(collectionSelection{field: snapshot.Collection.Field, id: snapshot.Collection.ID, title: snapshot.Collection.Title})
-		selectedSet := ui.NewSignal(exploreCollection{id: snapshot.Chart.ID, title: snapshot.Chart.Title, ranked: snapshot.Chart.Ranked})
-		selectedReview := ui.NewSignal(snapshot.Review)
-		rememberDockNavigation(snapshot, navigation, selected, selectedSet, selectedReview)
+		rememberDockNavigation(snapshot, navigation)
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
 		playerOverlay := newPlayerOverlay()
@@ -391,16 +388,16 @@ func (v *screen) libraryShell() {
 						}
 						if route.Match("/albums") {
 							libraryHeader(router, "/albums", nil)
-							browseCollections(router, selected, "/albums", "专辑", "albumId", localMusic, scroll)
+							browseCollections(router, "/albums", "专辑", "albumId", localMusic, scroll)
 							return
 						}
 						if route.Match("/artists") {
 							libraryHeader(router, "/artists", nil)
-							browseCollections(router, selected, "/artists", "艺术家", "artistId", localMusic, scroll)
+							browseCollections(router, "/artists", "艺术家", "artistId", localMusic, scroll)
 							return
 						}
 						if route.Match("/collection") {
-							v.collectionDetail(router, selected, scroll)
+							v.collectionDetail(router, scroll)
 							return
 						}
 						if route.Match("/sources") {
@@ -433,13 +430,12 @@ func (v *screen) libraryShell() {
 						}
 						if route.Match("/scrape") {
 							v.scrapeScreen(router, scroll, func(selection scrapeReviewSelection) {
-								selectedReview.Set(&selection)
-								router.Push("/scrape-review")
+								router.Push(selection.location())
 							})
 							return
 						}
 						if route.Match("/scrape-review") {
-							v.singleScrapeReview(page, router, selectedReview, scroll)
+							v.singleScrapeReview(page, router, scroll)
 							return
 						}
 						if route.Match("/mine") {
@@ -455,7 +451,7 @@ func (v *screen) libraryShell() {
 							return
 						}
 						if route.Match("/explore") {
-							exploreLanding(router, selectedSet, scroll)
+							exploreLanding(router, scroll)
 							return
 						}
 						if route.Match("/recommendations") {
@@ -467,15 +463,15 @@ func (v *screen) libraryShell() {
 							return
 						}
 						if route.Match("/charts") {
-							chartCatalog(router, selectedSet, scroll)
+							chartCatalog(router, scroll)
 							return
 						}
 						if route.Match("/search") {
-							v.onlineSearchScreen(router, route, selected, scroll)
+							v.onlineSearchScreen(router, route, scroll)
 							return
 						}
 						if route.Match("/chart") {
-							v.exploreCollectionScreen(router, selectedSet, scroll)
+							v.exploreCollectionScreen(router, scroll)
 							return
 						}
 						if route.Match("/favorites") {

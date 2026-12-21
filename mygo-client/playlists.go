@@ -46,7 +46,7 @@ func loadExploreSection[T any](revision func() int, failure string, fetch func(c
 	return section
 }
 
-func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], scroll *ui.ScrollState) {
+func exploreLanding(router *ui.Router, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/explore" }, func(visible bool) {
 		if !visible {
 			return
@@ -104,7 +104,7 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 						exploreEmptyCard("正在加载推荐歌单…", "推荐歌单暂时不可用", data, loadingPlaylists, retryPlaylists)
 						return
 					}
-					recommendedPlaylists(router, selected, data.items, coverSize)
+					recommendedPlaylists(router, data.items, coverSize)
 					if data.message != "" {
 						message := "推荐歌单更新失败，点击重试"
 						if data.message != "推荐歌单暂时不可用" {
@@ -132,7 +132,7 @@ func exploreLanding(router *ui.Router, selected *ui.Signal[exploreCollection], s
 					}
 					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 						for _, item := range data.items[:min(4, len(data.items))] {
-							exploreChartCard(router, selected, item)
+							exploreChartCard(router, item)
 						}
 					})
 				})
@@ -180,12 +180,12 @@ func exploreCoverBackground(artwork func() *ui.Bitmap) {
 	})
 }
 
-func exploreChartCard(router *ui.Router, selected *ui.Signal[exploreCollection], item chart) {
+func exploreChartCard(router *ui.Router, item chart) {
 	cover := exploreArtwork(func() string { return item.CoverID })
 	view := ui.Current()
 	ui.Button("").Label(item.Name).Style(flatControl(), s.Width(s.Fill), s.MinHeight(100),
 		s.Padding(12, 14, 12, 18), s.Radius(18), s.Overflow(s.Clip), s.Background(s.Palette.Surface)).
-		OnClick(func() { openChart(router, selected, item) }).Children(func() {
+		OnClick(func() { openChart(router, item) }).Children(func() {
 		exploreCoverBackground(cover.Get)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(6)).Children(func() {
@@ -205,7 +205,7 @@ func exploreChartCard(router *ui.Router, selected *ui.Signal[exploreCollection],
 	})
 }
 
-func recommendedPlaylists(router *ui.Router, selected *ui.Signal[exploreCollection], playlists []recommendedPlaylist, coverSize func() float32) {
+func recommendedPlaylists(router *ui.Router, playlists []recommendedPlaylist, coverSize func() float32) {
 	shade := ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
 		{At: 0, Color: s.Transparent},
 		{At: .4, Color: s.Transparent},
@@ -216,8 +216,7 @@ func recommendedPlaylists(router *ui.Router, selected *ui.Signal[exploreCollecti
 		for _, playlist := range playlists {
 			ui.Button("").Label(playlist.Title).Style(flatControl(), s.Width(coverSize), s.MinWidth(coverSize), s.Padding(0)).
 				OnClick(func() {
-					selected.Set(exploreCollection{id: playlist.ID, title: playlist.Title})
-					router.Push("/chart")
+					router.Push((exploreCollection{id: playlist.ID, title: playlist.Title}).location())
 				}).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(coverSize), s.Radius(12)).Children(func() {
