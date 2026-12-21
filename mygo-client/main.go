@@ -342,6 +342,7 @@ func (v *screen) libraryShell() {
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
 		playerOverlay := newPlayerOverlay()
+		playerOverlay.miniLyric = v.observeMiniLyrics(loadLyrics)
 		v.openPlaybackSettings = func() {
 			playerOverlay.close()
 			router := navigation.Peek()

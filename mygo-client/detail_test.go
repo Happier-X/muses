@@ -42,6 +42,34 @@ func TestPlaybackLoading(t *testing.T) {
 	}
 }
 
+func TestMiniLyricsReuseLoadedLineDuringTransition(t *testing.T) {
+	v := &screen{
+		player:      ui.NewSignalFunc(state{SongID: "first", PositionMs: 2500}, nil),
+		preferences: ui.NewSignalFunc(playbackSettings{MiniLyrics: true}, nil),
+	}
+	transition := ui.NewSignal(false)
+	requests := make(chan string, 8)
+	tt := ui.NewTester(func() {
+		lyric := v.observeMiniLyrics(func(_ context.Context, id string) ([]lyricLine, error) {
+			requests <- id
+			return []lyricLine{{MS: 1000, Text: "歌词 " + id}}, nil
+		})
+		ui.DynamicOn(transition.Get, func(moving bool) { v.miniPlayerSubtitle(false, moving, lyric) })
+	}, 400, 600)
+	defer tt.Close()
+	waitText(t, tt, "歌词 first")
+	transition.Set(true)
+	tt.Frame()
+	if !tt.HasExactText("歌词 first") || len(requests) != 1 {
+		t.Fatal("转场应立即沿用已经加载的歌词，不重复请求")
+	}
+	v.player.Set(state{SongID: "second", PositionMs: 2500})
+	waitText(t, tt, "歌词 second")
+	if tt.HasExactText("歌词 first") || len(requests) != 2 {
+		t.Fatal("切歌后应显示新歌词，每首歌只请求一次")
+	}
+}
+
 func TestLyrics(t *testing.T) {
 	lines := parseLyrics("\ufeff[ar:人]\r\n[offset:+100]\n[00:02.345][00:01.2]风\n[00:01.20]Wind\n[00:03]<00:03.00>雨")
 	want := []lyricLine{{MS: 1100, Text: "风\nWind"}, {MS: 2245, Text: "风"}, {MS: 2900, Text: "雨"}}

@@ -53,6 +53,7 @@ type playerOverlay struct {
 	compact     bool
 	panel       ui.Element
 	titleHeight float32
+	miniLyric   func() miniLyricSubtitle
 }
 
 func newPlayerOverlay() *playerOverlay {
@@ -161,7 +162,7 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 						s.Width(player.anchor.W), s.Height(player.anchor.H),
 						s.Opacity(func() float32 { return max(0, 1-player.progress.Get()/.16) }),
 					).Hidden(func() bool { return player.progress.Get() >= .16 }).IgnoreInput(true).Children(func() {
-						v.miniPlayerBar(artwork, openQueue, player.compact, nil, true)
+						v.miniPlayerBar(artwork, openQueue, player.compact, player, true)
 					})
 				})
 				if v.windowMaximized != nil {

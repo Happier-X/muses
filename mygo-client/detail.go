@@ -251,21 +251,28 @@ func miniPlayerCoverSize(compact bool) float32 {
 
 func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func(), compact bool, player *playerOverlay, transition bool) {
 	coverSize := miniPlayerCoverSize(compact)
+	var lyric func() miniLyricSubtitle
+	if player != nil {
+		lyric = player.miniLyric
+	}
 	noTrack := func() bool { return v.player.Get().SongID == "" }
 	bar := ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28))
 	if !transition {
 		bar.Style(s.Background(s.Palette.Surface), dockShadow)
 	}
-	bar.IgnoreInput(func() bool { return player != nil && player.mounted.Get() }).Style(s.Opacity(func() float32 {
-		if player != nil && player.mounted.Get() {
-			return 0
-		}
-		return 1
-	}))
+	if !transition {
+		hidden := func() bool { return player != nil && player.mounted.Get() }
+		bar.IgnoreInput(hidden).Style(s.Opacity(func() float32 {
+			if hidden() {
+				return 0
+			}
+			return 1
+		}))
+	}
 	bar.Children(func() {
 		currentSong := func() string { return v.player.Get().SongID }
 		openPlayer := func() {
-			if player != nil {
+			if player != nil && !transition {
 				player.open(bar.Bounds(), compact)
 			}
 		}
@@ -290,7 +297,7 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 					repeatingText(title, 15, 18.75, func() s.Color { return s.Palette.Text },
 						func() bool { return !noTrack() }, s.Width(s.Fill), s.FontWeight(s.Semibold))
 				})
-				v.miniPlayerSubtitle(compact, transition)
+				v.miniPlayerSubtitle(compact, transition, lyric)
 			})
 		}
 		if compact {
@@ -316,7 +323,7 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 	})
 }
 
-func (v *screen) miniPlayerSubtitle(compact, transition bool) {
+func (v *screen) miniPlayerSubtitle(compact, transition bool, lyric func() miniLyricSubtitle) {
 	const size, height = 13, 16.9
 	textColor := func() s.Color { return s.Palette.TextMuted }
 	window := ui.Current().Size()
@@ -339,62 +346,72 @@ func (v *screen) miniPlayerSubtitle(compact, transition bool) {
 			repeatingText(subtitle, size, height, textColor, func() bool { return true }, s.Width(s.Fill), s.Attr{})
 		})
 	}
-	if compact && !transition {
+	if lyric == nil || (compact && !transition) {
 		fallback()
 		return
 	}
+	ui.DynamicOn(func() string { return lyric().text }, func(text string) {
+		if text == "" {
+			fallback()
+			return
+		}
+		timedLyricText(text, size, height, textColor, func() float32 { return lyric().progress })
+	})
+}
+
+type miniLyricSubtitle struct {
+	text     string
+	progress float32
+}
+
+// 壳层保留歌词和滚动进度，展开态与转场中的迷你条共用同一来源。
+func (v *screen) observeMiniLyrics(load func(context.Context, string) ([]lyricLine, error)) func() miniLyricSubtitle {
+	subtitle := ui.NewSignal(miniLyricSubtitle{})
 	type lyricRequest struct {
 		id       string
 		revision int64
 	}
-	ui.DynamicOn(func() lyricRequest {
+	request := ui.NewMemo(func() lyricRequest {
 		player := v.player.Get()
 		if v.preferences.Get().MiniLyrics {
 			return lyricRequest{player.SongID, player.TagsRevision}
 		}
 		return lyricRequest{}
-	}, func(request lyricRequest) {
-		id := request.id
-		if id == "" {
-			fallback()
+	})
+	ui.Watch(request.Get, func(key, _ lyricRequest) {
+		subtitle.Set(miniLyricSubtitle{})
+		if key.id == "" {
 			return
 		}
-		ui.Errored(func(error, func()) { fallback() }, func() {
-			ui.Loading(fallback, func() {
-				result := ui.NewAsync(func() string { return id }, func(ctx context.Context, id string) ([]lyricLine, error) {
-					ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-					defer cancel()
-					return loadLyrics(ctx, id)
-				})
-				ui.Dynamic(func() {
-					lines := result.Get()
-					if len(lines) == 0 || lines[0].MS < 0 {
-						fallback()
-						return
-					}
-					position := v.lyricPosition(id)
-					current := ui.NewMemo(func() int { return activeLine(lines, position()) })
-					ui.DynamicOn(current.Get, func(index int) {
-						if index < 0 || lines[index].Text == "" {
-							fallback()
-							return
-						}
-						line := lines[index]
-						duration := line.DurationMS
-						if index+1 < len(lines) {
-							duration = lines[index+1].MS - line.MS
-						}
-						if duration <= 0 {
-							duration = 5000
-						}
-						timedLyricText(line.Text, size, height, textColor, func() float32 {
-							return timedLyricProgress(position()-line.MS, duration)
-						})
-					})
-				})
-			})
+		result := ui.NewAsync(func() string { return key.id }, func(ctx context.Context, id string) ([]lyricLine, error) {
+			ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			lines, _ := load(ctx, id)
+			return lines, nil
+		})
+		position := v.lyricPosition(key.id)
+		ui.Watch(func() miniLyricSubtitle {
+			lines, ms := result.Get(), position()
+			index := activeLine(lines, ms)
+			if index < 0 || lines[index].Text == "" {
+				return miniLyricSubtitle{}
+			}
+			line := lines[index]
+			duration := line.DurationMS
+			if index+1 < len(lines) {
+				duration = lines[index+1].MS - line.MS
+			}
+			if duration <= 0 {
+				duration = 5000
+			}
+			return miniLyricSubtitle{line.Text, timedLyricProgress(ms-line.MS, duration)}
+		}, func(value, _ miniLyricSubtitle) {
+			if request.Peek() == key {
+				subtitle.Set(value)
+			}
 		})
 	})
+	return subtitle.Get
 }
 
 func (v *screen) playingArtwork() func(string) trackArtwork {
