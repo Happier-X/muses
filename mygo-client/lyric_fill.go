@@ -156,6 +156,7 @@ type lyricStaggeredGlyph struct {
 
 type lyricFillOptions struct {
 	motion, singleLine bool
+	orderedWords       bool
 	unsung             s.Color
 	shadow             s.Attr
 }
@@ -176,7 +177,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 	var baseStarts []int
 	hasShadow := options.shadow != (s.Attr{})
 	offset := 0
-	visitLyricFragments(line, func(text string, word *lyricWord) {
+	visit := func(text string, word *lyricWord) {
 		if options.singleLine {
 			// 先匹配原文，再按实际显示的文本记录字形位置。
 			text = marqueeLineBreaks.Replace(text)
@@ -195,7 +196,23 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 			words = append(words, timed)
 		}
 		offset = end
-	})
+	}
+	if options.orderedWords && len(line.Syllables) > 0 {
+		// 桌面歌词已验证音节按顺序拼成整行。无效时间只影响当前音节。
+		for i := range line.Syllables {
+			word := &line.Syllables[i]
+			if word.Text == "" {
+				continue
+			}
+			if word.EndTimeMS < word.StartTimeMS {
+				visit(word.Text, nil)
+			} else {
+				visit(word.Text, word)
+			}
+		}
+	} else {
+		visitLyricFragments(line, visit)
+	}
 	text := line.Text
 	if options.singleLine {
 		text = display.String()

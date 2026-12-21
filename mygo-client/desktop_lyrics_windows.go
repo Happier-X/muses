@@ -345,7 +345,7 @@ func selectDesktopLyric(lines []lyricLine, position int64, track song, translati
 	if idx := lyricLineAtStart(lines, position); idx >= 0 && strings.TrimSpace(lines[idx].Text) != "" {
 		active := &lines[idx]
 		var secondary string
-		if translation {
+		if translation && strings.TrimSpace(active.Translation) != "" {
 			secondary = active.Translation
 		}
 		return desktopLyricLine{active.Text, secondary, active}
@@ -354,7 +354,11 @@ func selectDesktopLyric(lines []lyricLine, position int64, track song, translati
 	if strings.TrimSpace(title) == "" {
 		title = "Muses"
 	}
-	return desktopLyricLine{primary: title, secondary: track.Artist}
+	artist := track.Artist
+	if strings.TrimSpace(artist) == "" {
+		artist = ""
+	}
+	return desktopLyricLine{primary: title, secondary: artist}
 }
 
 func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(string) trackArtwork, preferences func() ui.Preferences) {
@@ -378,7 +382,7 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 		ui.DynamicOn(line.Get, func(current desktopLyricLine) {
 			primary := lyricLine{Text: current.primary}
 			if current.line != nil {
-				primary = *current.line
+				primary = desktopTimedLyric(*current.line)
 			}
 			desktopLyricMarquee(primary, font, s.FontWeight(s.Semibold), func() s.Color {
 				return tint(len(primary.Syllables) > 0)

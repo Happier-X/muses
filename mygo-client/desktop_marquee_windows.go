@@ -1,9 +1,47 @@
 package main
 
 import (
+	"slices"
+	"strings"
+	"unicode"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func desktopTimedLyric(line lyricLine) lyricLine {
+	var joined strings.Builder
+	for _, word := range line.Syllables {
+		joined.WriteString(word.Text)
+	}
+	raw := joined.String()
+	if raw != line.Text && strings.TrimSpace(raw) != line.Text {
+		line.Syllables = nil
+		return line
+	}
+	if raw != line.Text {
+		start := len(raw) - len(strings.TrimLeftFunc(raw, unicode.IsSpace))
+		end := start + len(line.Text)
+		var words []lyricWord
+		var cursor int
+		for _, word := range line.Syllables {
+			next := cursor + len(word.Text)
+			from, to := max(start, cursor), min(end, next)
+			if from < to {
+				word.Text = raw[from:to]
+				words = append(words, word)
+			}
+			cursor = next
+		}
+		line.Syllables = words
+	}
+	if !slices.ContainsFunc(line.Syllables, func(word lyricWord) bool {
+		return word.Text != "" && word.EndTimeMS >= word.StartTimeMS
+	}) {
+		line.Syllables = nil
+	}
+	return line
+}
 
 func desktopLyricMarquee(line lyricLine, font func() float32, weight s.Attr, tint func() s.Color, position func() int64) {
 	ctx := ui.Current()
@@ -20,9 +58,10 @@ func desktopLyricMarquee(line lyricLine, font func() float32, weight s.Attr, tin
 		paint         lyricFillPainter
 	}
 	options := lyricFillOptions{
-		singleLine: true,
-		unsung:     s.RGBA(255, 255, 255, .45),
-		shadow:     ui.TextShadow(0, .75, 3, s.RGBA(0, 0, 0, .55)),
+		singleLine:   true,
+		orderedWords: true,
+		unsung:       s.RGBA(255, 255, 255, .45),
+		shadow:       ui.TextShadow(0, .75, 3, s.RGBA(0, 0, 0, .55)),
 	}
 	layout := ui.NewMemoFunc(func() desktopLyricLayout {
 		look := s.Of(s.Font(ctx.Theme().Font), s.FontSize(fontSize.Get()), weight)

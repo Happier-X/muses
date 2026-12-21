@@ -1,10 +1,31 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
 )
+
+func TestDesktopTimedLyricRequiresMatchingTextAndValidTimes(t *testing.T) {
+	line := lyricLine{Text: "你好", Syllables: []lyricWord{
+		{Text: "  你", StartTimeMS: 100, EndTimeMS: 200},
+		{Text: "好　", StartTimeMS: 200, EndTimeMS: 200},
+	}}
+	want := []lyricWord{{Text: "你", StartTimeMS: 100, EndTimeMS: 200}, {Text: "好", StartTimeMS: 200, EndTimeMS: 200}}
+	if got := desktopTimedLyric(line); !reflect.DeepEqual(got.Syllables, want) || line.Syllables[0].Text != "  你" {
+		t.Fatalf("应裁掉首尾空白并保留合法音节时序，实际为 %+v", got.Syllables)
+	}
+	line.Text = "你好啊"
+	if got := desktopTimedLyric(line); len(got.Syllables) != 0 || got.Text != "你好啊" {
+		t.Fatal("音节与原文不匹配时应保留原文并关闭逐字高亮")
+	}
+	line.Text = "你好"
+	line.Syllables[0].EndTimeMS, line.Syllables[1].EndTimeMS = 50, 150
+	if got := desktopTimedLyric(line); len(got.Syllables) != 0 {
+		t.Fatal("所有音节都为负时长时应按普通歌词显示")
+	}
+}
 
 func TestDesktopLyricsRequireCurrentSnapshot(t *testing.T) {
 	key := desktopLyricRequest{songID: "曲目甲", revision: 3}
