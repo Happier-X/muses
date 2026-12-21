@@ -42,14 +42,15 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	}
 	var wav bytes.Buffer
 	wav.WriteString("RIFF")
-	wav.Write(binary.LittleEndian.AppendUint32(nil, 16036))
+	const sampleBytes = 64000
+	wav.Write(binary.LittleEndian.AppendUint32(nil, sampleBytes+36))
 	wav.WriteString("WAVEfmt ")
 	for _, value := range []uint32{16, 0x00010001, 8000, 16000, 0x00100002} {
 		wav.Write(binary.LittleEndian.AppendUint32(nil, value))
 	}
 	wav.WriteString("data")
-	wav.Write(binary.LittleEndian.AppendUint32(nil, 16000))
-	wav.Write(make([]byte, 16000))
+	wav.Write(binary.LittleEndian.AppendUint32(nil, sampleBytes))
+	wav.Write(make([]byte, sampleBytes))
 	trackPath := filepath.Join(dir, "测试.wav")
 	if err := os.WriteFile(trackPath, wav.Bytes(), 0600); err != nil {
 		t.Fatal(err)
@@ -59,6 +60,8 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		PositionMs: 400, RepeatMode: "one", ShuffleEnabled: true,
 	}
 	webDavStatus := 0
+	var loaded []string
+	missing := map[string]bool{"b": true}
 	previous := local
 	t.Cleanup(func() { local = previous })
 	local = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
@@ -72,9 +75,19 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 			}
 			result = struct{}{}
 		case req.URL.Path == "/library/playback-source":
+			var args map[string]string
+			if err := json.NewDecoder(req.Body).Decode(&args); err != nil {
+				return nil, err
+			}
+			id := args["songId"]
+			loaded = append(loaded, id)
+			path := trackPath
+			if missing[id] {
+				path = filepath.Join(dir, id+".wav")
+			}
 			result = map[string]any{
-				"song":     song{ID: "a", Title: "测试曲目", DurationMs: 1000},
-				"location": map[string]string{"kind": "file", "path": trackPath},
+				"song":     song{ID: id, Title: "测试曲目", DurationMs: 4000},
+				"location": map[string]string{"kind": "file", "path": path},
 			}
 		case req.URL.Path == "/library/playback-failure":
 			result = map[string]int{"status": webDavStatus}
@@ -101,6 +114,23 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
 	if session.PositionMs != 750 {
 		t.Fatalf("会话未保存新的进度：%+v", session)
+	}
+	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(3001)}})
+	request(command{path: "/player/previous"})
+	if current.SongID != "a" || current.PositionMs != 0 || current.IsPlaying || !slices.Equal(loaded, []string{"a"}) {
+		t.Fatalf("超过三秒时按上一首应回到当前歌曲开头并保持暂停：%+v，请求顺序 %v", current, loaded)
+	}
+	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(3000)}})
+	request(command{path: "/player/previous"})
+	if current.SongID != "b" || !slices.Equal(loaded, []string{"a", "b"}) {
+		t.Fatalf("恰好三秒时按上一首应切到上一曲：%+v，请求顺序 %v", current, loaded)
+	}
+	missing["a"] = true
+	loaded = nil
+	request(command{path: "/player/resume"})
+	request(command{path: "/player/state"})
+	if current.SongID != "a" || current.IsPlaying || current.PlaybackError == "" || !slices.Equal(loaded, []string{"b", "a"}) {
+		t.Fatalf("恢复时应尝试下一候选，并在所有候选失败后停止：%+v，请求顺序 %v", current, loaded)
 	}
 	request(command{path: "/player/queue-clear", body: map[string][]string{"expected": {"b", "a"}}})
 	if len(session.Queue) != 0 || session.SongID != "" || session.PositionMs != 0 {

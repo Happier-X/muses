@@ -288,8 +288,10 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			}
 		}
 	case "/player/next", "/player/previous":
-		if index == 0 && len(p.queue) == 1 && p.native != nil && !p.native.ended.Load() &&
-			(p.native.decoder == nil || !p.native.decoder.failed.Load()) && p.current.PlaybackError == "" && audio.Err() == nil {
+		canSeek := p.native != nil && (p.native.decoder == nil || !p.native.decoder.failed.Load()) &&
+			p.current.PlaybackError == "" && audio.Err() == nil
+		if canSeek && ((cmd.path == "/player/previous" && p.native.player.Position().Milliseconds() > 3000) ||
+			(index == 0 && len(p.queue) == 1 && !p.native.ended.Load())) {
 			p.seekNative(0)
 		} else if index >= 0 {
 			step := 1
@@ -474,6 +476,7 @@ func (p *windowsPlayback) toggle(ctx context.Context) {
 			p.native.player.Play()
 		} else {
 			p.current.PositionMs = position
+			p.skipFailure = ctx.Err() == nil && p.current.PlaybackError != ""
 		}
 	}
 }
