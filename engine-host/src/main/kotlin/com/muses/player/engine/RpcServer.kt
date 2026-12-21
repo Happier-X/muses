@@ -158,6 +158,7 @@ class RpcServer(
             if (ex.requestMethod != "POST") return@route error("请从音源页扫描目录")
             val id = body.stringOrNull("id") ?: return@route error("缺少音源")
             val (message, result) = localFolders.scanOne(id)
+            scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
             buildJsonObject {
                 put("message", message)
                 put("scanned", result.scanned)
@@ -223,7 +224,9 @@ class RpcServer(
         }
         route("/sources/webdav-scan") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从音源页开始扫描")
-            webDav.scan(body.stringOrNull("id").orEmpty())
+            val result = webDav.scan(body.stringOrNull("id").orEmpty())
+            scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
+            result
         }
         route("/sources/lx-list") { _, _ -> online.list() }
         route("/sources/lx-edit-details") { _, body -> online.editDetails(body.stringOrNull("id").orEmpty()) }

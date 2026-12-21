@@ -486,34 +486,28 @@ func (s *screen) checkStartupUpdate(ctx context.Context) {
 }
 
 func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
-	var session *appUpdateSession
-	var sessionCancel context.CancelFunc
-	ui.OnCleanup(func() {
-		if sessionCancel != nil {
-			sessionCancel()
-		}
-	})
-	ui.Watch(update.Get, func(info, _ *appUpdateInfo) {
-		if info != nil || session == nil {
+	ui.DynamicOn(update.Get, func(info *appUpdateInfo) {
+		if info == nil {
 			return
 		}
-		session.cancelDownload()
-		if sessionCancel != nil {
-			sessionCancel()
-			sessionCancel = nil
-		}
-		session = nil
-	})
-	ui.DialogFor(update, func(info *appUpdateInfo, panel ui.Element) {
-		if sessionCancel != nil {
-			if session != nil {
-				session.cancelDownload()
-			}
-			sessionCancel()
-		}
 		ctx, cancel := context.WithCancel(context.Background())
-		sessionCancel = cancel
-		session = newAppUpdateSession(ctx, appUpdateState{Stage: "available", Info: *info})
+		session := newAppUpdateSession(ctx, appUpdateState{Stage: "available", Info: *info})
+		ui.OnCleanup(func() {
+			session.cancelDownload()
+			cancel()
+		})
+		open := ui.NewSignal(true)
+		ui.Watch(open.Get, func(visible, _ bool) {
+			if visible {
+				return
+			}
+			if session.state.Peek().Stage == "downloading" {
+				session.cancelDownload()
+				open.Set(true)
+				return
+			}
+			update.Set(nil)
+		})
 		view := ui.Current()
 		notifiedReady := false
 		ui.Watch(func() string { return session.state.Get().Stage }, func(stage, _ string) {
@@ -526,41 +520,43 @@ func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
 				notifiedReady = false
 			}
 		})
-		panel.Label("应用更新").Style(s.Width(s.Fill), s.MaxWidth(440), s.Padding(24), s.Radius(24), s.Gap(12)).Children(func() {
-			ui.Dynamic(func() {
-				st := session.state.Get()
-				switch st.Stage {
-				case "downloading":
-					ui.Text("正在下载更新").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-					ui.Text(appUpdateDownloadText(st.Bytes, st.Total)).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-						ui.PrimaryButton("取消下载").OnClick(session.cancelDownload)
-					})
-				case "ready":
-					ui.Text("更新包已就绪").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-					ui.Text(st.Info.AssetName).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-					ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-						buttonSize := s.Of(s.Width(0), s.Grow(1), s.Height(44))
-						ui.Button("稍后").Style(buttonSize).OnClick(func() { update.Set(nil) })
-						ui.PrimaryButton("立即安装").Style(buttonSize).Disabled(session.installing.Get).OnClick(session.install)
-					})
-				default:
-					ui.Text("发现新版本 "+st.Info.Tag).Style(s.FontSize(18), s.FontWeight(s.Semibold))
-					notes := takeRunes(plainUpdateNotes(st.Info.Notes), 1500)
-					if notes == "" {
-						ui.Text("暂无更新日志，可前往下载页查看。").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-					} else {
-						ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(200)).Children(func() {
-							ui.Text(notes).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.Dialog(open, func(panel ui.Element) {
+			panel.Label("应用更新").Style(s.Width(s.Fill), s.MaxWidth(440), s.Padding(24), s.Radius(24), s.Gap(12)).Children(func() {
+				ui.Dynamic(func() {
+					st := session.state.Get()
+					switch st.Stage {
+					case "downloading":
+						ui.Text("正在下载更新").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+						ui.Text(appUpdateDownloadText(st.Bytes, st.Total)).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+							ui.PrimaryButton("取消下载").OnClick(session.cancelDownload)
+						})
+					case "ready":
+						ui.Text("更新包已就绪").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+						ui.Text(st.Info.AssetName).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+							buttonSize := s.Of(s.Width(0), s.Grow(1), s.Height(44))
+							ui.Button("稍后").Style(buttonSize).OnClick(func() { update.Set(nil) })
+							ui.PrimaryButton("立即安装").Style(buttonSize).Disabled(session.installing.Get).OnClick(session.install)
+						})
+					default:
+						ui.Text("发现新版本 "+st.Info.Tag).Style(s.FontSize(18), s.FontWeight(s.Semibold))
+						notes := takeRunes(plainUpdateNotes(st.Info.Notes), 1500)
+						if notes == "" {
+							ui.Text("暂无更新日志，可前往下载页查看。").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+						} else {
+							ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(200)).Children(func() {
+								ui.Text(notes).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+							})
+						}
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+							ui.Button("稍后").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(func() { update.Set(nil) })
+							ui.PrimaryButton("立即更新").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(session.download)
 						})
 					}
-					ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-						ui.Button("稍后").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(func() { update.Set(nil) })
-						ui.PrimaryButton("立即更新").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(session.download)
-					})
-				}
+				})
+				ui.Dynamic(func() { chartMessage(session.state.Get().Status) })
 			})
-			ui.Dynamic(func() { chartMessage(session.state.Get().Status) })
 		})
 	})
 }

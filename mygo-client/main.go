@@ -29,6 +29,7 @@ func main() {
 		options := mygo.WindowOptions{Title: "Muses", Width: 760, Height: 680, MinWidth: 340, MinHeight: 400}
 		if runtime.GOOS == "windows" {
 			options.Width, options.Height, options.Frameless = 1280, 800, true
+			options.Position = &mygo.Point{X: 100, Y: 100}
 		}
 		options.Content = ui.View(func() {
 			playbackDone = view(func() *mygo.Window { return window }, func(v *screen) {
@@ -333,6 +334,7 @@ func (v *screen) libraryShell() {
 				router.Push("/settings")
 			}
 		}
+		v.bindPlatformNavigation()
 		compact := ui.NewSignal(false)
 		window := ui.Current().Size()
 		canCompact := func() bool {

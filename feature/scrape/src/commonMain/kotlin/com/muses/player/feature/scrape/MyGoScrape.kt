@@ -1,5 +1,7 @@
 package com.muses.player.feature.scrape
 
+import com.muses.player.core.data.dao.SongDao
+import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.scrape.cover.CoverMatcher
@@ -11,6 +13,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -49,6 +52,12 @@ class MyGoScrape(
     private var historyRestoring = false
     private var historyVersion = 0
     private var historyMessage: String? = null
+
+    suspend fun enqueueUntaggedAfterScan(settings: SettingsRepository, dao: SongDao) {
+        if (!settings.autoScrapeEnabled.first()) return
+        val ids = dao.getUntaggedSongIds()
+        if (ids.isNotEmpty()) store.enqueue(ids)
+    }
 
     suspend fun request(body: JsonObject): JsonObject {
         val action = body["action"]?.jsonPrimitive?.contentOrNull

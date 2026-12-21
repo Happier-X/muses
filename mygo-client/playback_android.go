@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 type androidPlayback struct{}
@@ -17,3 +19,25 @@ func (androidPlayback) request(ctx context.Context, cmd command, out *state) err
 func (androidPlayback) finish() {}
 
 func installDesktopControls(*mygo.Window, *screen) {}
+
+func (v *screen) bindPlatformNavigation() {
+	view := ui.Current()
+	ctx, cancel := context.WithCancel(v.viewContext)
+	ui.OnCleanup(cancel)
+	consumeRequest := func() {
+		go func() {
+			request, stop := context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+			var result struct{ Open bool }
+			if call(request, "/navigation/playback-settings", nil, &result) == nil && result.Open {
+				view.Post(func() {
+					if ctx.Err() == nil {
+						v.openPlaybackSettings()
+					}
+				})
+			}
+		}()
+	}
+	ui.OnCleanup(mygo.Native("muses").On("openPlaybackSettings", func(_ []byte) { consumeRequest() }))
+	view.Post(consumeRequest)
+}

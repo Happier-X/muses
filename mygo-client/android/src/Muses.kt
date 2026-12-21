@@ -13,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.muses.player.BuildConfig
+import com.muses.player.OPEN_SETTINGS_ACTION
 import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.appupdate.installMyGoUpdate
 import com.muses.player.core.appupdate.myGoAppUpdate
@@ -73,6 +74,7 @@ import com.muses.player.sync.WebDavSyncManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,13 +101,25 @@ import org.koin.core.component.inject
 class MusesLauncher : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        startActivity(Intent(this, MyGoActivity::class.java))
+        val launch = Intent(this, MyGoActivity::class.java)
+        if (intent?.action == OPEN_SETTINGS_ACTION) launch.action = OPEN_SETTINGS_ACTION
+        startActivity(launch)
         finish()
     }
 }
 
+private val pendingPlaybackSettings = AtomicBoolean(false)
+
 internal fun registerPlugins() {
     PluginHost.register("muses", MusesPlugin())
+    PluginHost.onIntent = { intent ->
+        PluginHost.activity?.window?.isNavigationBarContrastEnforced = false
+        if (intent.action == OPEN_SETTINGS_ACTION) {
+            pendingPlaybackSettings.set(true)
+            intent.action = null
+            PluginHost.emit("muses", "openPlaybackSettings")
+        }
+    }
 }
 
 private class MusesPlugin : MyGoPlugin, KoinComponent {
@@ -148,12 +162,16 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private var songs = emptyList<Song>()
     private var historyCovers = emptyMap<String, String>()
     private var statisticsCovers = emptyMap<String, String>()
-    private var desktopLyricsObserver: Job? = null
+    private var activityObserver: Job? = null
+    private var observedHost: WeakReference<MyGoActivity>? = null
 
-    private fun observeDesktopLyrics(host: MyGoActivity) {
-        if (desktopLyricsObserver?.isActive == true) return
-        desktopLyricsObserver = host.lifecycleScope.launch {
+    private fun observeActivity(host: MyGoActivity) {
+        if (observedHost?.get() === host && activityObserver?.isActive == true) return
+        activityObserver?.cancel()
+        observedHost = WeakReference(host)
+        activityObserver = host.lifecycleScope.launch {
             host.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                player.connect()
                 if (!Settings.canDrawOverlays(host) && settings.desktopLyricsEnabled.first()) {
                     settings.setDesktopLyricsEnabled(false)
                 }
@@ -243,6 +261,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     }
 
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
+        if (method == "/navigation/playback-settings") {
+            reply.success(JSONObject().put("open", pendingPlaybackSettings.getAndSet(false)))
+            return
+        }
         val host = PluginHost.activity as? MyGoActivity
             ?: return reply.failure(PluginFailure("Inactive", "界面未就绪"))
         host.lifecycleScope.launch {
@@ -331,7 +353,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/settings/playback") {
-                    observeDesktopLyrics(host)
+                    observeActivity(host)
                     val result = if (args.has("key")) {
                         val key = args.getString("key")
                         val value = when (val raw = args.opt("value")) {
@@ -389,7 +411,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                 val paths = args.getJSONArray("paths")
                                 webDav.save(connection, args.optString("name"), List(paths.length()) { paths.getString(it) })
                             }
-                            "/sources/webdav-scan" -> webDav.scan(id)
+                            "/sources/webdav-scan" -> webDav.scan(id).also {
+                                scrape.enqueueUntaggedAfterScan(settings, dao)
+                            }
                             else -> error("未知的 WebDAV 操作")
                         }
                     }
@@ -415,6 +439,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     }
                     val body = JSONObject().put("message", outcome.message)
                     outcome.result?.let { result ->
+                        if (method == "/sources/scan-local") scrape.enqueueUntaggedAfterScan(settings, dao)
                         body.put("scanned", result.scanned)
                         body.put("added", result.added)
                         body.put("missing", result.missing)
@@ -634,6 +659,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/library/songs") {
                     if (!isScoped(args) && startupPermissionsHost?.get() !== host) {
                         startupPermissionsHost = WeakReference(host)
+                        observeActivity(host)
                         host.lifecycleScope.launch {
                             host.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                             host.requestStartupPermissions()

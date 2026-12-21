@@ -10,6 +10,8 @@ import (
 //go:embed tray-icon.png
 var trayIcon []byte
 
+func (*screen) bindPlatformNavigation() {}
+
 func installDesktopControls(window *mygo.Window, v *screen) {
 	v.windowMaximized.Set(window.IsMaximized())
 	window.OnMaximize(func() { v.windowMaximized.Set(true) })

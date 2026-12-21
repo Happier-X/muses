@@ -15,14 +15,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (BuildConfig.MYGO_RELEASE_ENTRY) {
-            (application as MusesApplication).myGoLaunchIntent()?.let { launch ->
-                startActivity(launch)
-                finish()
-                return
-            }
-        }
-        if (intent?.action == "com.muses.player.OPEN_SETTINGS") openSettingsRequest.longValue++
+        if (launchMyGo(intent)) return
+        if (intent?.action == OPEN_SETTINGS_ACTION) openSettingsRequest.longValue++
         enableEdgeToEdge()
         // 底部安全区（手势条 / 三键导航）默认会被系统叠一层「对比度 scrim」——
         // 浅色页面下就是一条白/浅色带，看起来像「为了适配 inset 凭空多出一块白」。
@@ -41,6 +35,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == "com.muses.player.OPEN_SETTINGS") openSettingsRequest.longValue++
+        if (launchMyGo(intent)) return
+        if (intent.action == OPEN_SETTINGS_ACTION) openSettingsRequest.longValue++
+    }
+
+    private fun launchMyGo(source: Intent?): Boolean {
+        if (!BuildConfig.MYGO_RELEASE_ENTRY) return false
+        val launch = (application as MusesApplication).myGoLaunchIntent() ?: return false
+        if (source?.action == OPEN_SETTINGS_ACTION) launch.action = OPEN_SETTINGS_ACTION
+        startActivity(launch)
+        finish()
+        return true
     }
 }
+
+const val OPEN_SETTINGS_ACTION = "com.muses.player.OPEN_SETTINGS"

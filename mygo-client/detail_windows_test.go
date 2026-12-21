@@ -38,6 +38,36 @@ func TestCoverBytes(t *testing.T) {
 	}
 }
 
+func TestStartupUpdateDismissDuringDownloadKeepsOffer(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("LOCALAPPDATA", base)
+	dir := filepath.Join(base, "Muses")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "engine.json"), []byte(`{"port":2345,"token":"test"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := local
+	defer func() { local = old }()
+	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"tag":"v9.9.9","phase":"downloading"}`))}, nil
+	})}
+	update := ui.NewSignal(&appUpdateInfo{Tag: "v9.9.9"})
+	tt := ui.NewTester(func() { startupUpdateDialog(update) }, 500, 500)
+	defer tt.Close()
+	if err := tt.Click("立即更新"); err != nil {
+		t.Fatal(err)
+	}
+	waitText(t, tt, "正在下载更新")
+	tt.Key(0, ui.KeyEscape)
+	waitText(t, tt, "发现新版本 v9.9.9")
+	tt.Key(0, ui.KeyEscape)
+	if update.Peek() != nil {
+		t.Fatal("退出版本提示后应关闭弹窗")
+	}
+}
+
 func TestDetailRoundTrip(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("LOCALAPPDATA", base)
