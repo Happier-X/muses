@@ -44,7 +44,7 @@ func TestPlaybackLoading(t *testing.T) {
 
 func TestMiniLyricsReuseLoadedLineDuringTransition(t *testing.T) {
 	v := &screen{
-		player:      ui.NewSignalFunc(state{SongID: "first", PositionMs: 2500}, nil),
+		player:      ui.NewSignalFunc(state{SongID: "first", PositionMs: 1000}, nil),
 		preferences: ui.NewSignalFunc(playbackSettings{MiniLyrics: true}, nil),
 	}
 	transition := ui.NewSignal(false)
@@ -52,7 +52,10 @@ func TestMiniLyricsReuseLoadedLineDuringTransition(t *testing.T) {
 	tt := ui.NewTester(func() {
 		lyric := v.observeMiniLyrics(func(_ context.Context, id string) ([]lyricLine, error) {
 			requests <- id
-			return []lyricLine{{MS: 1000, Text: "歌词 " + id}}, nil
+			return []lyricLine{
+				{MS: 500, Text: "引子"},
+				{MS: 1000, Text: "歌词 " + id, Syllables: []lyricWord{{StartTimeMS: 3000}}},
+			}, nil
 		})
 		ui.DynamicOn(transition.Get, func(moving bool) { v.miniPlayerSubtitle(false, moving, lyric) })
 	}, 400, 600)
@@ -63,7 +66,7 @@ func TestMiniLyricsReuseLoadedLineDuringTransition(t *testing.T) {
 	if !tt.HasExactText("歌词 first") || len(requests) != 1 {
 		t.Fatal("转场应立即沿用已经加载的歌词，不重复请求")
 	}
-	v.player.Set(state{SongID: "second", PositionMs: 2500})
+	v.player.Set(state{SongID: "second", PositionMs: 1000})
 	waitText(t, tt, "歌词 second")
 	if tt.HasExactText("歌词 first") || len(requests) != 2 {
 		t.Fatal("切歌后应显示新歌词，每首歌只请求一次")
@@ -110,6 +113,14 @@ func TestTimedLyricsWireAndClock(t *testing.T) {
 	if activeLine(lines, 1100) != 0 || activeLine(lines, 1200) != 1 {
 		t.Fatal("提前切换了有前奏的歌词行")
 	}
+	if lyricLineAtStart(lines, 1000) != 1 {
+		t.Fatal("迷你条和桌面歌词应在行时间到达时切换")
+	}
+	lines[1].RomanizationSyllables, lines[1].Syllables = lines[1].Syllables, nil
+	if activeLine(lines, 1100) != 0 || activeLine(lines, 1200) != 1 {
+		t.Fatal("原文没有音节时间时，沉浸页应按首个注音音节切换")
+	}
+	lines[1].Syllables, lines[1].RomanizationSyllables = lines[1].RomanizationSyllables, nil
 	if word := lines[1].Syllables[0]; word.progress(1100) != 0 || word.progress(1300) != 0.5 || word.progress(1400) != 1 {
 		t.Fatal(word)
 	}

@@ -251,12 +251,23 @@ func romanizedLine(line lyricLine) lyricLine {
 	return lyricLine{Text: text, Syllables: line.RomanizationSyllables}
 }
 
-func activeLine(lines []lyricLine, ms int64) int {
+func lyricLineAtStart(lines []lyricLine, ms int64) int {
 	if len(lines) == 0 || lines[0].MS < 0 {
 		return -1
 	}
-	i := sort.Search(len(lines), func(i int) bool { return lines[i].MS > ms }) - 1
-	if i > 0 && len(lines[i].Syllables) > 0 && ms < lines[i].Syllables[0].StartTimeMS {
+	return sort.Search(len(lines), func(i int) bool { return lines[i].MS > ms }) - 1
+}
+
+func activeLine(lines []lyricLine, ms int64) int {
+	i := lyricLineAtStart(lines, ms)
+	if i <= 0 {
+		return i
+	}
+	words := lines[i].Syllables
+	if len(words) == 0 {
+		words = lines[i].RomanizationSyllables
+	}
+	if len(words) > 0 && words[0].StartTimeMS >= 0 && ms < words[0].StartTimeMS {
 		return i - 1
 	}
 	return i

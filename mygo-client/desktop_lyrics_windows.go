@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -341,7 +342,7 @@ type desktopLyricLine struct {
 }
 
 func selectDesktopLyric(lines []lyricLine, position int64, track song, translation bool) desktopLyricLine {
-	if idx := activeLine(lines, position); idx >= 0 && lines[idx].Text != "" {
+	if idx := lyricLineAtStart(lines, position); idx >= 0 && strings.TrimSpace(lines[idx].Text) != "" {
 		active := &lines[idx]
 		var secondary string
 		if translation {
@@ -350,7 +351,7 @@ func selectDesktopLyric(lines []lyricLine, position int64, track song, translati
 		return desktopLyricLine{active.Text, secondary, active}
 	}
 	title := track.Title
-	if title == "" {
+	if strings.TrimSpace(title) == "" {
 		title = "Muses"
 	}
 	return desktopLyricLine{primary: title, secondary: track.Artist}

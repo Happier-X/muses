@@ -392,8 +392,8 @@ func (v *screen) observeMiniLyrics(load func(context.Context, string) ([]lyricLi
 		position := v.lyricPosition(key.id)
 		ui.Watch(func() miniLyricSubtitle {
 			lines, ms := result.Get(), position()
-			index := activeLine(lines, ms)
-			if index < 0 || lines[index].Text == "" {
+			index := lyricLineAtStart(lines, ms)
+			if index < 0 || strings.TrimSpace(lines[index].Text) == "" {
 				return miniLyricSubtitle{}
 			}
 			line := lines[index]
