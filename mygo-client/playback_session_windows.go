@@ -50,7 +50,11 @@ func (p *windowsPlayback) saveSession(ctx context.Context) {
 		return
 	}
 	last := p.savedSession
-	if p.current.SongID == last.SongID && p.current.PositionMs == last.PositionMs &&
+	songID, position := p.current.SongID, p.current.PositionMs
+	if !slices.Contains(p.queue, songID) {
+		songID, position = "", 0
+	}
+	if songID == last.SongID && position == last.PositionMs &&
 		p.current.ShuffleEnabled == last.ShuffleEnabled && p.current.RepeatMode == last.RepeatMode &&
 		slices.Equal(p.original, last.Original) && slices.Equal(p.queue, last.Queue) {
 		return
@@ -58,7 +62,7 @@ func (p *windowsPlayback) saveSession(ctx context.Context) {
 	p.lastSessionSave = time.Now()
 	snapshot := playbackSession{
 		Original: append([]string{}, p.original...), Queue: append([]string{}, p.queue...),
-		SongID: p.current.SongID, PositionMs: p.current.PositionMs,
+		SongID: songID, PositionMs: position,
 		ShuffleEnabled: p.current.ShuffleEnabled, RepeatMode: p.current.RepeatMode,
 	}
 	request, cancel := context.WithTimeout(ctx, time.Second)

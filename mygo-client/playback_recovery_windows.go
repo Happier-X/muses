@@ -22,12 +22,9 @@ func localPlaybackFileError(path string) string {
 
 func nextPlayableAfterFailure(queue []string, current string, failed map[string]bool) string {
 	index := slices.Index(queue, current)
-	if index < 0 {
-		return ""
-	}
-	for offset := 1; offset < len(queue); offset++ {
+	for offset := 1; offset <= len(queue); offset++ {
 		id := queue[(index+offset)%len(queue)]
-		if !failed[id] {
+		if id != current && !failed[id] {
 			return id
 		}
 	}

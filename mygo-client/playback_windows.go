@@ -293,13 +293,13 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		if canSeek && ((cmd.path == "/player/previous" && p.native.player.Position().Milliseconds() > 3000) ||
 			(index == 0 && len(p.queue) == 1 && !p.native.ended.Load())) {
 			p.seekNative(0)
-		} else if index >= 0 {
-			step := 1
+		} else if len(p.queue) > 0 {
+			target := (index + 1) % len(p.queue)
 			if cmd.path == "/player/previous" {
-				step = len(p.queue) - 1
+				target = (max(index, 0) + len(p.queue) - 1) % len(p.queue)
 			}
 			paused := !p.current.IsPlaying && !p.ended && p.current.PlaybackError == ""
-			p.switchTo(ctx, p.queue[(index+step)%len(p.queue)], paused)
+			p.switchTo(ctx, p.queue[target], paused)
 		}
 	case "/player/queue-play", "/player/queue-remove":
 		args := cmd.body.(map[string]any)
@@ -310,15 +310,15 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		if cmd.path == "/player/queue-play" {
 			p.switchTo(ctx, id, false)
 		} else {
-			p.remove(ctx, target, id)
+			p.queue = slices.Delete(p.queue, target, target+1)
+			p.original = slices.DeleteFunc(p.original, func(songID string) bool { return songID == id })
 		}
 	case "/player/queue-clear":
 		if !slices.Equal(p.queue, cmd.body.(map[string][]string)["expected"]) {
 			return errors.New("播放队列已变化，请重新确认")
 		}
-		p.close()
 		p.original, p.queue = nil, nil
-		p.clearCurrent()
+		p.skipFailure = false
 	case "/player/shuffle":
 		enabled := cmd.body.(map[string]bool)["enabled"]
 		if enabled != p.current.ShuffleEnabled {
@@ -363,11 +363,12 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 				p.current.PlaybackError = "无法打开音频输出：" + err.Error()
 			}
 		}
-		if p.ended && index >= 0 {
-			if p.current.RepeatMode != "one" {
-				index = (index + 1) % len(p.queue)
+		if p.ended {
+			if p.current.RepeatMode == "one" {
+				p.switchTo(ctx, p.current.SongID, false)
+			} else if len(p.queue) > 0 {
+				p.switchTo(ctx, p.queue[(index+1)%len(p.queue)], false)
 			}
-			p.switchTo(ctx, p.queue[index], false)
 		}
 	default:
 		return errors.New("不支持的播放操作")
@@ -434,23 +435,6 @@ func (p *windowsPlayback) removeSourceSongs(ctx context.Context, ids []string, c
 
 func (p *windowsPlayback) clearCurrent() {
 	p.current = state{ShuffleEnabled: p.current.ShuffleEnabled, RepeatMode: p.current.RepeatMode}
-}
-
-func (p *windowsPlayback) remove(ctx context.Context, index int, id string) {
-	current := id == p.current.SongID
-	paused := !p.current.IsPlaying && !p.ended && p.current.PlaybackError == ""
-	if current {
-		p.close()
-	}
-	p.queue = slices.Delete(p.queue, index, index+1)
-	p.original = slices.DeleteFunc(p.original, func(songID string) bool { return songID == id })
-	if current {
-		if len(p.queue) == 0 {
-			p.clearCurrent()
-		} else {
-			p.load(ctx, p.queue[index%len(p.queue)], paused)
-		}
-	}
 }
 
 func (p *windowsPlayback) toggle(ctx context.Context) {

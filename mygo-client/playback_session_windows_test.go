@@ -132,9 +132,37 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	if current.SongID != "a" || current.IsPlaying || current.PlaybackError == "" || !slices.Equal(loaded, []string{"b", "a"}) {
 		t.Fatalf("恢复时应尝试下一候选，并在所有候选失败后停止：%+v，请求顺序 %v", current, loaded)
 	}
-	request(command{path: "/player/queue-clear", body: map[string][]string{"expected": {"b", "a"}}})
+	delete(missing, "a")
+	playback.switchTo(context.Background(), "a", true)
+	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
+	playingTrack := playback.native
+	request(command{path: "/player/queue-remove", body: map[string]any{"songId": "a", "index": 1}})
+	if playback.native != playingTrack || current.SongID != "a" || current.PositionMs != 750 ||
+		current.currentQueueIndex() != -1 || !slices.Equal(current.Queue, []string{"b"}) ||
+		session.SongID != "" || session.PositionMs != 0 {
+		t.Fatalf("移除当前曲应保留播放器和进度，同时取消队列选中：%+v，已保存会话 %+v", current, session)
+	}
+	request(command{path: "/player/queue-clear", body: map[string][]string{"expected": {"b"}}})
 	if len(session.Queue) != 0 || session.SongID != "" || session.PositionMs != 0 {
 		t.Fatalf("清空后仍保存了旧曲目：%+v", session)
+	}
+	if playback.native != playingTrack || current.SongID != "a" || current.PositionMs != 750 || len(current.Queue) != 0 {
+		t.Fatalf("清空队列应保留当前播放器和进度：%+v", current)
+	}
+	request(command{path: "/player/repeat", body: map[string]string{"mode": "all"}})
+	loaded = nil
+	playingTrack.ended.Store(true)
+	request(command{path: "/player/state"})
+	if current.IsPlaying || current.SongID != "a" || len(loaded) != 0 {
+		t.Fatalf("空队列在当前曲播完后应停止：%+v，请求顺序 %v", current, loaded)
+	}
+	restored := newPlayback(nil)
+	defer restored.close()
+	if err := restored.request(context.Background(), command{path: "/player/state"}, &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.SongID != "" || len(current.Queue) != 0 || len(loaded) != 0 {
+		t.Fatalf("重启后不应恢复已清空队列中的曲目：%+v，请求顺序 %v", current, loaded)
 	}
 	for _, status := range []int{401, 403, 429, 404, 502} {
 		webDavStatus = status
@@ -154,5 +182,8 @@ func TestNextPlayableAfterFailureWrapsAndStopsAfterAllCandidates(t *testing.T) {
 	failed["a"] = true
 	if got := nextPlayableAfterFailure(queue, "a", failed); got != "" {
 		t.Fatalf("全部候选失败后应停止，实际为 %q", got)
+	}
+	if got := nextPlayableAfterFailure(queue, "已移除的歌曲", map[string]bool{"a": true}); got != "b" {
+		t.Fatalf("当前曲不在队列时，应从头查找可播放条目，实际为 %q", got)
 	}
 }
