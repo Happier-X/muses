@@ -346,8 +346,8 @@ class RpcServer(
         route("/explore/search-lyrics") { _, body ->
             engine.searchLibraryLyrics(body.stringOrNull("keyword").orEmpty())
         }
-        route("/library/history") { _, body -> engine.historyEntries(body.stringOrNull("after")) }
-        route("/library/statistics") { _, body -> engine.statistics(body.stringOrNull("after")) }
+        route("/library/history-data") { _, body -> engine.historyEntries(body.stringOrNull("after")) }
+        route("/library/statistics-data") { _, body -> engine.statistics(body.stringOrNull("after")) }
         route("/settings/webdav-sync") { ex, body ->
             if (ex.requestMethod == "POST") sync().request(body) else sync().request()
         }
@@ -381,7 +381,7 @@ class RpcServer(
             val listenMs = requireNotNull(body["listenMs"]?.jsonPrimitive?.longOrNull) { "无效的听歌时长" }
             engine.addListenTime(listenMs)
         }
-        route("/library/favorites") { _, _ -> engine.favoritesList() }
+        route("/library/favorite-data") { _, _ -> engine.favoritesList() }
         route("/library/favorite") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过播放器操作喜欢标记")
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")

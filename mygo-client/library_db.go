@@ -71,7 +71,7 @@ func loadLibrary(ctx context.Context, out *library) error { return collectionSon
 // 搜索、收藏和历史仍有各自的会话。普通曲库与专辑、艺术家沿用界面的排序。
 func libraryQueue(ctx context.Context, body any) (string, []string, error) {
 	args, ok := body.(map[string]string)
-	if !ok || args["scope"] != "" {
+	if !ok || (args["scope"] != "" && args["scope"] != "favorites") {
 		return "", nil, nil
 	}
 	field := ""
@@ -81,7 +81,13 @@ func libraryQueue(ctx context.Context, body any) (string, []string, error) {
 		field = "artistId"
 	}
 	var list library
-	if err := collectionSongs(ctx, field, args[field], &list); err != nil {
+	var err error
+	if args["scope"] == "favorites" {
+		list, err = loadFavorites(ctx, "")
+	} else {
+		err = collectionSongs(ctx, field, args[field], &list)
+	}
+	if err != nil {
 		return "", nil, err
 	}
 	ids := make([]string, len(list.Songs))
@@ -109,6 +115,8 @@ func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error
 	var args []any
 	switch field {
 	case "":
+	case "favorites":
+		query += " AND sourceType<>'ONLINE' ORDER BY title COLLATE NOCASE"
 	case "albumId":
 		query += " AND id IN (SELECT songId FROM song_album_cross_ref WHERE albumId=?)"
 		args = []any{id}
@@ -131,7 +139,7 @@ func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error
 		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.DurationMs, &cover, &quality, &path, &source); err != nil {
 			return nil, err
 		}
-		t.HasCover = cover.Valid && (runtime.GOOS != "android" || strings.TrimSpace(cover.String) != "")
+		t.HasCover = cover.Valid && (runtime.GOOS != "android" && field != "favorites" || strings.TrimSpace(cover.String) != "")
 		if source != "ONLINE" || runtime.GOOS == "android" {
 			t.QualityLabel = quality.String
 			if !quality.Valid {
@@ -143,7 +151,7 @@ func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if field != "" {
+	if field == "albumId" || field == "artistId" {
 		slices.SortFunc(tracks, func(a, b song) int {
 			if c := strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)); c != 0 {
 				return c

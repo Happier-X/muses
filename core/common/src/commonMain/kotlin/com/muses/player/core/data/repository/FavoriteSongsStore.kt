@@ -76,6 +76,7 @@ class FavoriteSongsStore(
     private val json = Json { ignoreUnknownKeys = true }
     private fun decode(prefs: Preferences): List<FavoriteSelection> =
         prefs[key]?.let { json.decodeFromString(it) } ?: emptyList()
+    internal suspend fun selections(): List<FavoriteSelection> = decode(dataStore.data.first())
     private val snapshots = combine(dataStore.data, songs.observeSongs()) { prefs, library ->
         FavoriteSongsState(decode(prefs), library.filter { it.sourceType != SourceType.ONLINE }, loaded = true)
     }

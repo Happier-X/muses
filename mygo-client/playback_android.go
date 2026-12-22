@@ -20,7 +20,11 @@ func (androidPlayback) request(ctx context.Context, cmd command, out *state) err
 		}
 		if ids != nil {
 			body := map[string]any{"songId": id, "songIds": ids}
-			if shuffle, ok := cmd.body.(map[string]string)["shuffle"]; ok {
+			args := cmd.body.(map[string]string)
+			if args["scope"] == "favorites" {
+				body["scope"] = "favorites"
+			}
+			if shuffle, ok := args["shuffle"]; ok {
 				body["shuffle"] = shuffle == "true"
 			}
 			cmd.body = body

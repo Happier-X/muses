@@ -4,8 +4,9 @@ import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlayStatsDay
 import com.muses.player.core.data.repository.PlayStatsRepository
-import com.muses.player.core.data.repository.clientStatistics
-import com.muses.player.core.data.repository.awaitRepositoryRevision
+import com.muses.player.core.data.repository.statisticsData
+import com.muses.player.core.data.repository.historyData
+import com.muses.player.core.data.repository.favoriteData
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.PlaybackStateRepository
@@ -198,25 +199,7 @@ class MusicEngine(
         return if (file.isFile) file.readBytes() else null
     }
 
-    suspend fun historyEntries(after: String?): JsonObject {
-        val revision = history.updated.awaitRepositoryRevision(after)
-            ?: return buildJsonObject { put("revision", after) }
-        val entries = history.load().sortedByDescending { it.playedAt }
-        return buildJsonObject {
-            put("revision", revision)
-            putJsonArray("entries") {
-                for (entry in entries) add(buildJsonObject {
-                    putJsonObject("song") {
-                        put("id", entry.songId)
-                        put("title", entry.title)
-                        put("hasCover", !entry.coverUri.isNullOrBlank())
-                    }
-                    put("subtitle", entry.subtitle)
-                    put("playedAt", entry.playedAt)
-                })
-            }
-        }
-    }
+    suspend fun historyEntries(after: String?): JsonObject = history.historyData(after)
 
     suspend fun recordHistory(songId: String): JsonObject {
         val song = playbackSong(songId)
@@ -228,7 +211,7 @@ class MusicEngine(
         return buildJsonObject { }
     }
 
-    suspend fun statistics(after: String?): JsonObject = playStats.clientStatistics(after)
+    suspend fun statistics(after: String?): JsonObject = playStats.statisticsData(after)
 
     suspend fun addListenTime(listenMs: Long): JsonObject {
         require(listenMs > 0) { "无效的听歌时长" }
@@ -236,14 +219,11 @@ class MusicEngine(
         return buildJsonObject { }
     }
 
-    private suspend fun historyQueue(): List<String> {
-        val entries = history.load().sortedByDescending { it.playedAt }
-        val available = entries.map { it.songId }.chunked(900)
-            .flatMap { songDao.getByIds(it) }.filterNot { it.missing }.map { it.id }.toHashSet()
-        val online = OnlineTrackSession.findAll(entries.map { it.songId })
-        return entries.mapNotNull { entry ->
-            entry.songId.takeIf { it in available || it in online || entry.onlineSong() != null }
-        }
+    private suspend fun historyQueue(ids: List<String>): List<String> {
+        val available = songDao.getPlayableInOrder(ids).mapTo(hashSetOf()) { it.id }
+        val online = OnlineTrackSession.findAll(ids)
+        val entries = history.load().associateBy { it.songId }
+        return ids.filter { it in available || it in online || entries[it]?.onlineSong() != null }
     }
 
     suspend fun searchLibrary(keyword: String): JsonObject = search.searchLibrary(keyword, songDao, albumDao, artistDao)
@@ -257,7 +237,7 @@ class MusicEngine(
         songIds: List<String>? = null,
     ): JsonObject {
         val queue = when (scope) {
-            "history" -> historyQueue()
+            "history" -> historyQueue(requireNotNull(songIds))
             "favorites" -> favorites.snapshot().playableSongs.map { it.id }
             "search" -> search.queue(pageId.orEmpty(), songId).also(OnlineTrackSession::remember).map { it.id }
             "lyrics", "library-search" -> search.libraryQueue(pageId.orEmpty(), songId, songDao).map { it.id }
@@ -345,10 +325,7 @@ class MusicEngine(
             ?: favorites.snapshot().savedOnlineSong(songId)
             ?: history.load().firstOrNull { it.songId == songId }?.onlineSong()
 
-    suspend fun favoritesList(): JsonObject {
-        val songs = favorites.snapshot().playableSongs
-        return buildJsonObject { putJsonArray("songs") { songs.forEach { add(it.toJson()) } } }
-    }
+    suspend fun favoritesList(): JsonObject = favorites.favoriteData()
 
     suspend fun favorite(songId: String, liked: Boolean?): JsonObject {
         val song = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")

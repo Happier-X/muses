@@ -1,0 +1,8 @@
+{
+  "history": {"entries":[{"songId":"s","title":"回声","subtitle":"甲","playedAt":4102444800000,"hasCover":true}]},
+  "statistics": {"devices":[
+    {"totalListenMs":1200,"totalPlayCount":1,"days":{"2026-12-01":{"listenMs":1200,"playCount":1}},"songs":[{"songId":"s","title":"回声","subtitle":"甲","playCount":1,"hasCover":true}]},
+    {"totalListenMs":700,"totalPlayCount":0,"days":{"2026-12-01":{"listenMs":700}},"songs":[]}
+  ]},
+  "favorites": {"selections":[{"id":"online","title":"线上","artist":"甲","album":"专辑","durationMs":2000,"hasCover":true}]}
+}

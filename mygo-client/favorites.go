@@ -77,11 +77,7 @@ func (v *screen) favoritesScreen(router *ui.Router, scroll *ui.ScrollState) {
 		if revision < 0 {
 			return
 		}
-		loadPart("/library/favorites", func(ctx context.Context, path string) (library, error) {
-			var data library
-			err := call(ctx, path, nil, &data)
-			return data, err
-		}, func(data library) {
+		loadPart("favorites", loadFavorites, func(data library) {
 			if len(data.Songs) == 0 {
 				ui.Text("暂无喜欢的音乐").Style(s.Padding(0, 16), s.TextColor(s.Palette.TextMuted))
 				return

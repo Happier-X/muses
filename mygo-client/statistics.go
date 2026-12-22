@@ -65,8 +65,7 @@ func (v *screen) statisticsScreen(router *ui.Router, scroll *ui.ScrollState) {
 			}
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			var result playStatistics
-			err := call(ctx, "/library/statistics", body, &result)
+			result, err := loadStatistics(ctx, body, key.after)
 			return statisticsResult{request: key, data: result, err: message(err)}, nil
 		})
 		snapshot := ui.NewSignalFunc(playStatistics{}, func(a, b playStatistics) bool {

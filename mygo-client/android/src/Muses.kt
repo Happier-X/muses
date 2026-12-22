@@ -26,8 +26,9 @@ import com.muses.player.core.data.repository.PlayStatsRepository
 import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.data.repository.clientStatistics
-import com.muses.player.core.data.repository.awaitRepositoryRevision
+import com.muses.player.core.data.repository.statisticsData
+import com.muses.player.core.data.repository.historyData
+import com.muses.player.core.data.repository.favoriteData
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
@@ -44,7 +45,6 @@ import com.muses.player.core.media.scanner.toJson
 import com.muses.player.core.media.scanner.scanLibrarySources
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
-import com.muses.player.core.model.libraryQualityLabel
 import com.muses.player.core.model.download.DownloadTargetKind
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
@@ -204,12 +204,17 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         return JSONObject().put("liked", state.isLiked(song)).put("fixed", state.isInLibrary(song))
     }
 
-    private suspend fun historyQueue(): List<Song> {
-        val entries = history.load().sortedByDescending { it.playedAt }
-        val ids = entries.map { it.songId }
-        val librarySongs = songRepository.getSongs(ids)
-        val onlineSongs = OnlineTrackSession.findAll(ids)
-        return entries.mapNotNull { librarySongs[it.songId] ?: onlineSongs[it.songId] ?: it.onlineSong() }
+    private suspend fun personalQueue(args: JSONObject): List<Song> {
+        val ids = args.getJSONArray("songIds")
+        val ordered = List(ids.length()) { ids.getString(it) }
+        val local = dao.getPlayableInOrder(ordered).associate { it.id to it.toDomain() }
+        if (args.optString("scope") == "favorites") {
+            val saved = favorites.snapshot()
+            return ordered.mapNotNull { local[it] ?: saved.savedOnlineSong(it) }
+        }
+        val entries = history.load().associateBy { it.songId }
+        val online = OnlineTrackSession.findAll(ordered)
+        return ordered.mapNotNull { local[it] ?: online[it] ?: entries[it]?.onlineSong() }
     }
 
     private suspend fun cover(uri: String?): String {
@@ -481,34 +486,17 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     !host.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     return@launch reply.failure(PluginFailure("Inactive", "等待返回前台"))
                 }
-                if (method == "/library/history") {
+                if (method == "/library/history-data" || method == "/library/statistics-data") {
                     val after = args.optString("after").takeIf { it.isNotEmpty() }
-                    val revision = history.updated.awaitRepositoryRevision(after)
-                    if (revision == null) {
-                        reply.success(JSONObject().put("revision", after))
-                        return@launch
+                    var covers: Map<String, String>? = null
+                    val recent = method == "/library/history-data"
+                    val result = withContext(Dispatchers.IO) {
+                        val data = if (recent) history.historyData(after) { covers = it }
+                            else playStats.statisticsData(after) { covers = it }
+                        JSONObject(data.toString())
                     }
-                    val (covers, rows) = withContext(Dispatchers.IO) {
-                        val entries = history.load().sortedByDescending { it.playedAt }
-                        val covers = entries.mapNotNull { entry -> entry.coverUri?.let { entry.songId to it } }.toMap()
-                        val rows = JSONArray()
-                        for (entry in entries) {
-                            val song = JSONObject().put("id", entry.songId).put("title", entry.title)
-                                .put("hasCover", !entry.coverUri.isNullOrBlank())
-                            rows.put(JSONObject().put("song", song).put("subtitle", entry.subtitle)
-                                .put("playedAt", entry.playedAt))
-                        }
-                        covers to rows
-                    }
-                    historyCovers = covers
-                    reply.success(JSONObject().put("revision", revision).put("entries", rows))
-                    return@launch
-                }
-                if (method == "/library/statistics") {
-                    val result = playStats.clientStatistics(args.optString("after").takeIf { it.isNotEmpty() }) { top ->
-                        statisticsCovers = top.mapNotNull { row -> row.coverUri?.let { row.songId to it } }.toMap()
-                    }
-                    reply.success(JSONObject(result.toString()))
+                    covers?.let { if (recent) historyCovers = it else statisticsCovers = it }
+                    reply.success(result)
                     return@launch
                 }
                 if (method == "/explore/platforms") {
@@ -589,18 +577,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(result)
                     return@launch
                 }
-                if (method == "/library/favorites") {
-                    val result = withContext(Dispatchers.IO) {
-                        val rows = JSONArray()
-                        for (song in favorites.snapshot().playableSongs) {
-                            rows.put(JSONObject().put("id", song.id).put("title", song.title)
-                                .put("artist", song.artist).put("album", song.album)
-                                .put("durationMs", song.durationMs).put("hasCover", !song.coverUri.isNullOrBlank())
-                                .put("qualityLabel", if (song.sourceType == SourceType.ONLINE) null else song.libraryQualityLabel))
-                        }
-                        JSONObject().put("songs", rows)
-                    }
-                    reply.success(result)
+                if (method == "/library/favorite-data") {
+                    reply.success(withContext(Dispatchers.IO) { JSONObject(favorites.favoriteData().toString()) })
                     return@launch
                 }
                 if (method == "/library/open") {
@@ -646,10 +624,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     "/player/play" -> {
                         val id = args.getString("songId")
                         val queue = when {
-                            args.optString("scope") == "history" -> withContext(Dispatchers.IO) { historyQueue() }
-                            args.optString("scope") == "favorites" -> withContext(Dispatchers.IO) {
-                                favorites.snapshot().playableSongs
-                            }
+                            args.optString("scope") in setOf("history", "favorites") ->
+                                withContext(Dispatchers.IO) { personalQueue(args) }
                             args.optString("scope") == "search" -> search.queue(args.getString("pageId"), id)
                             args.optString("scope") in setOf("lyrics", "library-search") ->
                                 search.libraryQueue(args.getString("pageId"), id, dao)

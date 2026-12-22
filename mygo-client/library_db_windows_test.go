@@ -75,6 +75,14 @@ func testRoomLibrary(t *testing.T) (*sql.DB, string) {
 	if err = os.WriteFile(filepath.Join(root, "Muses", "engine.json"), []byte(`{"port":47821,"token":""}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	raw, err = os.ReadFile("../core/common/src/jvmTest/resources/mygo-personal.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples map[string]map[string]any
+	if err = json.Unmarshal(raw, &samples); err != nil {
+		t.Fatal(err)
+	}
 	old := local
 	t.Cleanup(func() { local = old })
 	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
@@ -82,6 +90,17 @@ func testRoomLibrary(t *testing.T) (*sql.DB, string) {
 		switch r.URL.Path {
 		case "/health":
 			data = []byte(`{"ok":true,"app":"muses-engine"}`)
+		case "/library/favorite-data":
+			data, _ = json.Marshal(samples["favorites"])
+		case "/library/history-data", "/library/statistics-data":
+			key := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/library/"), "-data")
+			payload := map[string]any{"revision": "v1"}
+			if r.Method == http.MethodGet {
+				for k, v := range samples[key] {
+					payload[k] = v
+				}
+			}
+			data, _ = json.Marshal(payload)
 		case "/library/open":
 			data, _ = json.Marshal(map[string]string{"path": path})
 		default:
@@ -164,5 +183,42 @@ func TestLibraryRoomWrites(t *testing.T) {
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Fatal("创建了空曲库")
+	}
+}
+
+func TestFavoritesRoomQueue(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	if _, err := db.Exec("UPDATE songs SET sourceType='ONLINE' WHERE id='x'"); err != nil {
+		t.Fatal(err)
+	}
+	id, ids, err := libraryQueue(t.Context(), map[string]string{"scope": "favorites", "songId": "online"})
+	if err != nil || id != "online" || !slices.Equal(ids, []string{"z", "a", "online"}) {
+		t.Fatal(id, ids, err)
+	}
+}
+
+func TestPersonalDataContract(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	rev, entries, err := loadRecent(ctx, nil, "")
+	if err != nil || rev != "v1" || len(entries) != 1 || entries[0].Song.ID != "s" || entries[0].PlayedAt != 4102444800000 || !entries[0].Song.HasCover {
+		t.Fatal(rev, entries, err)
+	}
+	stats, err := loadStatistics(ctx, nil, "")
+	if err != nil || stats.TotalListenMS != 1900 || stats.Days["2026-12-01"].ListenMS != 1900 || len(stats.TopSongs) != 1 || stats.TopSongs[0].Title != "回声" {
+		t.Fatal(stats, err)
+	}
+	after := map[string]string{"after": rev}
+	if same, _, err := loadRecent(ctx, after, rev); err != nil || same != rev {
+		t.Fatal(same, err)
+	}
+	if same, err := loadStatistics(ctx, after, rev); err != nil || same.Revision != rev {
+		t.Fatal(same, err)
+	}
+	if _, _, err := loadRecent(ctx, after, "other"); err == nil {
+		t.Fatal("不应接受缺少历史数据的新版本")
+	}
+	if _, err := loadStatistics(ctx, after, "other"); err == nil {
+		t.Fatal("不应接受缺少统计数据的新版本")
 	}
 }

@@ -19,6 +19,7 @@ type historyEntry struct {
 type historyRow struct {
 	key, heading string
 	entry        historyEntry
+	queue        []string
 }
 
 func historyRows(entries []historyEntry, now time.Time) []historyRow {
@@ -26,6 +27,10 @@ func historyRows(entries []historyEntry, now time.Time) []historyRow {
 	today := now.Format("2006-01-02")
 	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
 	dayAt := func(i int) time.Time { return time.UnixMilli(entries[i].PlayedAt).In(now.Location()) }
+	queue := make([]string, len(entries))
+	for i, entry := range entries {
+		queue[i] = entry.Song.ID
+	}
 	rows := make([]historyRow, 0, len(entries))
 	for start := 0; start < len(entries); {
 		played := dayAt(start)
@@ -45,7 +50,7 @@ func historyRows(entries []historyEntry, now time.Time) []historyRow {
 		}
 		rows = append(rows, historyRow{key: "day:" + day, heading: fmt.Sprintf("%s · %d 首", label, end-start)})
 		for _, entry := range entries[start:end] {
-			rows = append(rows, historyRow{key: "song:" + entry.Song.ID, entry: entry})
+			rows = append(rows, historyRow{key: "song:" + entry.Song.ID, entry: entry, queue: queue})
 		}
 		start = end
 	}
@@ -88,12 +93,8 @@ func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 			}
 			ctx, stop := context.WithTimeout(ctx, timeout)
 			defer stop()
-			var data struct {
-				Revision string
-				Entries  []historyEntry
-			}
-			err := call(ctx, "/library/history", body, &data)
-			return historyResult{key, data.Revision, historyRows(data.Entries, time.Now()), message(err)}, nil
+			revision, entries, err := loadRecent(ctx, body, key.after)
+			return historyResult{key, revision, historyRows(entries, time.Now()), message(err)}, nil
 		})
 		view := ui.Current()
 		ui.WatchFunc(result.Get, func(value, _ historyResult) {
@@ -144,7 +145,7 @@ func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 					subtitle = "未知艺术家"
 				}
 				subtitle += " · " + time.UnixMilli(row.entry.PlayedAt).Local().Format("15:04")
-				action := command{path: "/player/play", body: map[string]string{"songId": track.ID, "scope": "history"}}
+				action := command{path: "/player/play", body: map[string]any{"songId": track.ID, "scope": "history", "songIds": row.queue}}
 				v.songRowWithSubtitle(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID })
 			}).EstimatedRowHeight(songRowHeight).
 				KeepOffset(func() bool { return scroll.Y() <= 0 }).
