@@ -298,6 +298,11 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	case "/player/next", "/player/previous":
 		canSeek := p.native != nil && !p.native.ended.Load() && (p.native.decoder == nil || !p.native.decoder.failed.Load()) &&
 			p.current.PlaybackError == "" && audio.Err() == nil
+		if cmd.path == "/player/previous" && p.native == nil && p.current.SongID != "" &&
+			p.current.PlaybackError == "" && p.current.PositionMs > 3000 {
+			p.current.PositionMs = 0
+			break
+		}
 		if cmd.path == "/player/previous" && canSeek && p.native.player.Position().Milliseconds() > 3000 {
 			p.seekNative(0)
 		} else if len(p.queue) > 0 {
@@ -467,6 +472,9 @@ func (p *windowsPlayback) toggle(ctx context.Context) {
 		position := p.current.PositionMs
 		p.switchTo(ctx, p.current.SongID, true)
 		if p.native != nil {
+			if p.current.DurationMs > 0 {
+				position = min(position, p.current.DurationMs)
+			}
 			p.seekNative(time.Duration(position) * time.Millisecond)
 			p.native.started = true
 			p.native.player.Play()
@@ -482,14 +490,18 @@ func (p *windowsPlayback) seek(cmd command) error {
 	if id, _ := args["songId"].(string); id != "" && p.current.SongID != id {
 		return errors.New("歌曲已切换，请重新调整进度")
 	}
-	if p.native == nil {
+	if p.native == nil && (p.current.SongID == "" || p.current.PlaybackError != "") {
 		return errors.New("当前歌曲尚未就绪")
 	}
 	target := max(0, args["positionMs"].(int64))
 	if p.current.DurationMs > 0 {
 		target = min(target, p.current.DurationMs)
 	}
-	p.seekNative(time.Duration(target) * time.Millisecond)
+	if p.native == nil {
+		p.current.PositionMs = target
+	} else {
+		p.seekNative(time.Duration(target) * time.Millisecond)
+	}
 	return nil
 }
 

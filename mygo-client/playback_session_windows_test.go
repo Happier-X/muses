@@ -76,6 +76,12 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 				return nil, err
 			}
 			result = struct{}{}
+		case req.URL.Path == "/library/queue-track":
+			var args map[string]string
+			if err := json.NewDecoder(req.Body).Decode(&args); err != nil {
+				return nil, err
+			}
+			result = song{ID: args["songId"], Title: "测试曲目", DurationMs: 4000}
 		case req.URL.Path == "/library/playback-source":
 			var args map[string]string
 			if err := json.NewDecoder(req.Body).Decode(&args); err != nil {
@@ -124,7 +130,8 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		}
 	}
 	request(command{path: "/player/state"})
-	if current.IsPlaying || current.PlaybackError != "" || current.SongID != "a" || current.PositionMs != 400 ||
+	if playback.native != nil || len(loaded) != 0 || current.Song == nil || current.DurationMs != 4000 ||
+		current.IsPlaying || current.PlaybackError != "" || current.SongID != "a" || current.PositionMs != 400 ||
 		!slices.Equal(current.Queue, []string{"b", "a"}) || current.RepeatMode != "one" || !current.ShuffleEnabled {
 		t.Fatalf("播放会话恢复不正确：%+v", current)
 	}
@@ -134,9 +141,15 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	}
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(3001)}})
 	request(command{path: "/player/previous"})
-	if current.SongID != "a" || current.PositionMs != 0 || current.IsPlaying || !slices.Equal(loaded, []string{"a"}) {
+	if current.SongID != "a" || current.PositionMs != 0 || current.IsPlaying || len(loaded) != 0 {
 		t.Fatalf("超过三秒时按上一首应回到当前歌曲开头并保持暂停：%+v，请求顺序 %v", current, loaded)
 	}
+	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
+	request(command{path: "/player/resume"})
+	if !slices.Equal(loaded, []string{"a"}) || playback.native == nil || !playback.native.started || current.PositionMs < 750 {
+		t.Fatalf("首次播放应解析音源并从调整后的进度继续：%+v，请求顺序 %v", current, loaded)
+	}
+	request(command{path: "/player/pause"})
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(3000)}})
 	request(command{path: "/player/previous"})
 	if current.SongID != "b" || playback.native == nil || !playback.native.started || !slices.Equal(loaded, []string{"a", "b"}) {

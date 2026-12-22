@@ -33,15 +33,16 @@ func (p *windowsPlayback) restoreSession(ctx context.Context) {
 	p.original, p.queue = slices.Clone(saved.Original), slices.Clone(saved.Queue)
 	p.current.ShuffleEnabled, p.current.RepeatMode = saved.ShuffleEnabled, saved.RepeatMode
 	if saved.SongID != "" {
-		p.load(ctx, saved.SongID, true)
-		position := max(0, saved.PositionMs)
-		if p.current.DurationMs > 0 {
-			position = min(position, p.current.DurationMs)
+		p.current.SongID = saved.SongID
+		p.current.PositionMs = max(0, saved.PositionMs)
+		var track song
+		if err := call(request, "/library/queue-track", map[string]string{"songId": saved.SongID}, &track); err == nil && track.ID == saved.SongID {
+			p.current.Song = &track
+			p.current.DurationMs = track.DurationMs
+			if track.DurationMs > 0 {
+				p.current.PositionMs = min(p.current.PositionMs, track.DurationMs)
+			}
 		}
-		if p.native != nil && position > 0 {
-			p.seekNative(time.Duration(position) * time.Millisecond)
-		}
-		p.current.PositionMs = position
 	}
 }
 
