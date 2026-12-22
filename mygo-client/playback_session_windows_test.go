@@ -313,6 +313,24 @@ func TestPlaybackSourceErrorForMissingWebDAVCredentials(t *testing.T) {
 	}
 }
 
+func TestWindowsSkipClearsPlaybackErrorWithEmptyQueue(t *testing.T) {
+	for _, path := range []string{"/player/next", "/player/previous"} {
+		playback := &windowsPlayback{
+			current:        state{SongID: "a", PlaybackError: playbackFileMissing},
+			sessionRead:    true,
+			skipFailure:    true,
+			attemptedSongs: map[string]bool{"a": true},
+		}
+		var current state
+		if err := playback.request(context.Background(), command{path: path}, &current); err != nil {
+			t.Fatal(err)
+		}
+		if current.PlaybackError != "" || current.SongID != "a" || playback.skipFailure || len(playback.attemptedSongs) != 0 {
+			t.Fatalf("空队列切歌应清除旧错误并保留当前曲：%+v", current)
+		}
+	}
+}
+
 func TestNextPlayableAfterFailureWrapsAndStopsAfterAllCandidates(t *testing.T) {
 	queue := []string{"a", "b", "c"}
 	failed := map[string]bool{"b": true, "c": true}

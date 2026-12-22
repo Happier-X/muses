@@ -294,6 +294,10 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			}
 		}
 	case "/player/next", "/player/previous":
+		p.skipFailure = false
+		if len(p.queue) == 0 {
+			p.current.PlaybackError = ""
+		}
 		canSeek := p.native != nil && !p.native.ended.Load() && (p.native.decoder == nil || !p.native.decoder.failed.Load()) &&
 			p.current.PlaybackError == "" && audio.Err() == nil
 		if cmd.path == "/player/previous" && p.native == nil && p.current.SongID != "" &&
