@@ -233,7 +233,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	index := slices.Index(p.queue, p.current.SongID)
 	switch cmd.path {
 	case "/player/play", "/player/queue-play", "/player/next", "/player/previous", "/player/retry",
-		"/player/queue-clear", "/player/resume", "/player/toggle":
+		"/player/queue-clear":
 		p.attemptedSongs = nil
 	case "/player/pause", "/player/clear-error":
 		p.skipFailure = false
@@ -449,17 +449,18 @@ func (p *windowsPlayback) clearCurrent() {
 }
 
 func (p *windowsPlayback) toggle(ctx context.Context) {
+	if p.native != nil && !p.native.ended.Load() && p.native.player.Playing() {
+		p.native.player.Pause()
+		return
+	}
+	p.attemptedSongs = nil
 	if p.native != nil {
 		if p.native.ended.Load() {
 			p.switchTo(ctx, p.current.SongID, false)
 			return
 		}
-		if p.native.player.Playing() {
-			p.native.player.Pause()
-		} else {
-			p.native.started = true
-			p.native.player.Play()
-		}
+		p.native.started = true
+		p.native.player.Play()
 		return
 	}
 	if p.current.SongID != "" {
