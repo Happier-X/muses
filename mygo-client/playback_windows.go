@@ -42,7 +42,8 @@ type windowsPlayback struct {
 	sessionRead     bool
 	savedSession    playbackSession
 	lastSessionSave time.Time
-	failedSongs     map[string]bool
+	attemptedSongs  map[string]bool
+	queueCycleEnded bool
 	skipFailure     bool
 	tagsRevision    int64
 }
@@ -65,6 +66,7 @@ func (p *windowsPlayback) close() {
 		p.native = nil
 	}
 	p.ended = false
+	p.queueCycleEnded = false
 }
 
 func (p *windowsPlayback) finish() {
@@ -217,7 +219,6 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		(track.decoder == nil || !track.decoder.failed.Load()) &&
 		audio.Err() == nil {
 		track.recorded = true
-		p.failedSongs = nil
 		p.scanPlaybackTags(track)
 		recording, cancel := context.WithTimeout(ctx, 2*time.Second)
 		var response struct{}
@@ -233,7 +234,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	switch cmd.path {
 	case "/player/play", "/player/queue-play", "/player/next", "/player/previous", "/player/retry",
 		"/player/queue-clear", "/player/resume", "/player/toggle":
-		p.failedSongs = nil
+		p.attemptedSongs = nil
 	case "/player/pause", "/player/clear-error":
 		p.skipFailure = false
 	}
@@ -368,11 +369,19 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 				p.current.PlaybackError = "无法打开音频输出：" + err.Error()
 			}
 		}
-		if p.ended {
+		if p.ended && !p.queueCycleEnded {
+			if index >= 0 {
+				p.recordPlaybackAttempt(p.current.SongID)
+			}
 			if p.current.RepeatMode == "one" {
 				p.switchTo(ctx, p.current.SongID, false)
 			} else if len(p.queue) > 0 {
-				p.switchTo(ctx, p.queue[(index+1)%len(p.queue)], false)
+				if len(p.queue) > 1 && p.allQueueSongsAttempted() {
+					p.queueCycleEnded = true
+					p.attemptedSongs = nil
+				} else {
+					p.switchTo(ctx, p.queue[(index+1)%len(p.queue)], false)
+				}
 			}
 		}
 	default:
@@ -386,11 +395,8 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	}
 	if p.skipFailure && ctx.Err() == nil {
 		p.skipFailure = false
-		if p.failedSongs == nil {
-			p.failedSongs = make(map[string]bool)
-		}
-		p.failedSongs[p.current.SongID] = true
-		if next := nextPlayableAfterFailure(p.queue, p.current.SongID, p.failedSongs); next != "" {
+		p.recordPlaybackAttempt(p.current.SongID)
+		if next := nextPlayableAfterFailure(p.queue, p.current.SongID, p.attemptedSongs); next != "" {
 			p.switchTo(ctx, next, false)
 		}
 	}

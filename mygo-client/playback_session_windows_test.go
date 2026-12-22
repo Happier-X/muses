@@ -106,6 +106,8 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 			result = map[string]int{"status": webDavStatus}
 		case req.URL.Path == "/library/history-record":
 			result = struct{}{}
+		case req.URL.Path == "/library/listen-time":
+			result = struct{}{}
 		default:
 			return nil, fmt.Errorf("收到未预期的请求 %s", req.URL.Path)
 		}
@@ -183,6 +185,25 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		t.Fatalf("无效在线地址应继续尝试下一候选，请求顺序 %v", loaded)
 	}
 	invalidOnlineURL = false
+	request(command{path: "/player/repeat", body: map[string]string{"mode": "all"}})
+	loaded = nil
+	request(command{path: "/player/queue-play", body: map[string]any{"songId": "b", "index": 0}})
+	if playback.native == nil || playback.current.SongID != "a" {
+		t.Fatalf("首曲失败后应切到剩余曲目：%+v", current)
+	}
+	playback.native.player.Pause()
+	playback.native.heard = true
+	playback.native.ended.Store(true)
+	request(command{path: "/player/state"})
+	request(command{path: "/player/state"})
+	if !slices.Equal(loaded, []string{"b", "a"}) || current.IsPlaying || current.SongID != "a" ||
+		current.PositionMs != current.DurationMs || current.PlaybackError != "" {
+		t.Fatalf("所有候选均已尝试后应停在播完的曲目：%+v，请求顺序 %v", current, loaded)
+	}
+	request(command{path: "/player/resume"})
+	if !slices.Equal(loaded, []string{"b", "a", "a"}) || playback.native == nil || !playback.native.started {
+		t.Fatalf("主动恢复应从头重播当前曲：%+v，请求顺序 %v", current, loaded)
+	}
 	playback.switchTo(context.Background(), "a", true)
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
 	playingTrack := playback.native

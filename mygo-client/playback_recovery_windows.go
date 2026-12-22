@@ -53,6 +53,22 @@ func nextPlayableAfterFailure(queue []string, current string, failed map[string]
 	return ""
 }
 
+func (p *windowsPlayback) recordPlaybackAttempt(id string) {
+	if p.attemptedSongs == nil {
+		p.attemptedSongs = make(map[string]bool)
+	}
+	p.attemptedSongs[id] = true
+}
+
+func (p *windowsPlayback) allQueueSongsAttempted() bool {
+	for _, id := range p.queue {
+		if !p.attemptedSongs[id] {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *windowsPlayback) classifyPlaybackFailure(ctx context.Context, webDav bool) (string, bool) {
 	if webDav {
 		request, cancel := context.WithTimeout(ctx, time.Second)
