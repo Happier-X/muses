@@ -326,8 +326,6 @@ func (v *screen) libraryShell() {
 	safe := ctx.SafeArea()
 	row := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(func() float32 { return safe.Get().Top }), s.Shrink(0),
-			s.Background(s.Palette.Background))
 		startupUpdateDialog(v.startupUpdate)
 		snapshot := v.navigationSnapshot
 		if snapshot == nil {
