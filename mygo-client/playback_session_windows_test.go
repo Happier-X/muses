@@ -147,6 +147,19 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		!slices.Equal(loaded, []string{"b", "a"}) {
 		t.Fatalf("恢复时应尝试下一候选，并在所有候选失败后停止：%+v，请求顺序 %v", current, loaded)
 	}
+	const onlineFailure = "在线音源解析失败，请检查音源脚本是否可用。"
+	sourceErrors["a"] = onlineFailure
+	loaded = nil
+	request(command{path: "/player/queue-play", body: map[string]any{"songId": "a", "index": 1}})
+	request(command{path: "/player/state"})
+	if !slices.Equal(loaded, []string{"a", "b"}) || current.IsPlaying {
+		t.Fatalf("在线音源解析失败后应尝试下一候选：%+v，请求顺序 %v", current, loaded)
+	}
+	request(command{path: "/player/queue-play", body: map[string]any{"songId": "b", "index": 0}})
+	request(command{path: "/player/state"})
+	if current.PlaybackError != onlineFailure {
+		t.Fatalf("最后一个候选解析失败时应提示检查在线音源脚本，实际为 %q", current.PlaybackError)
+	}
 	delete(sourceErrors, "a")
 	playback.switchTo(context.Background(), "a", true)
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})

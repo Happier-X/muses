@@ -23,6 +23,8 @@ func playbackSourceError(err error) string {
 			return playbackFileMissing
 		case "WebDAV 缺少用户名", "WebDAV 缺少密码":
 			return playbackWebDAVAuth
+		case "在线音源解析失败，请检查音源脚本是否可用。":
+			return response.detail
 		}
 	}
 	return err.Error()

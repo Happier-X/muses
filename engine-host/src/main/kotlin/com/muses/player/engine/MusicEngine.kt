@@ -362,10 +362,16 @@ class MusicEngine(
         val song = playbackSong(songId)
         val (kind, target) = when (song.sourceType) {
             SourceType.ONLINE -> {
-                val reference = requireNotNull(OnlineTrackRef.parse(song.path)) { "在线曲目地址无效" }
-                val preferred = reference.copy(quality = playbackPreferences.preferredQuality())
-                OnlineTrackSession.remember(listOf(song.copy(path = preferred.encode())))
-                "http" to online.resolve(preferred).url
+                try {
+                    val reference = requireNotNull(OnlineTrackRef.parse(song.path)) { "在线曲目地址无效" }
+                    val preferred = reference.copy(quality = playbackPreferences.preferredQuality())
+                    OnlineTrackSession.remember(listOf(song.copy(path = preferred.encode())))
+                    "http" to online.resolve(preferred).url
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw IllegalStateException("在线音源解析失败，请检查音源脚本是否可用。", e)
+                }
             }
             SourceType.WEBDAV -> {
                 val source = DesktopContainer.database().sourceDao().getById(song.sourceId)
