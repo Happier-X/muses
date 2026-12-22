@@ -61,6 +61,7 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	}
 	webDavStatus := 0
 	var loaded []string
+	var recorded []string
 	missing := map[string]bool{}
 	sourceErrors := map[string]string{}
 	invalidOnlineURL := false
@@ -111,6 +112,11 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		case req.URL.Path == "/library/playback-failure":
 			result = map[string]int{"status": webDavStatus}
 		case req.URL.Path == "/library/history-record":
+			var args map[string]string
+			if err := json.NewDecoder(req.Body).Decode(&args); err != nil {
+				return nil, err
+			}
+			recorded = append(recorded, args["songId"])
 			result = struct{}{}
 		case req.URL.Path == "/library/listen-time":
 			result = struct{}{}
@@ -146,10 +152,16 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	}
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
 	request(command{path: "/player/resume"})
-	if !slices.Equal(loaded, []string{"a"}) || playback.native == nil || !playback.native.started || current.PositionMs < 750 {
+	if !slices.Equal(loaded, []string{"a"}) || !slices.Equal(recorded, []string{"a"}) ||
+		playback.native == nil || !playback.native.started || current.PositionMs < 750 {
 		t.Fatalf("首次播放应解析音源并从调整后的进度继续：%+v，请求顺序 %v", current, loaded)
 	}
 	request(command{path: "/player/pause"})
+	request(command{path: "/player/resume"})
+	request(command{path: "/player/pause"})
+	if !slices.Equal(recorded, []string{"a"}) {
+		t.Fatalf("继续同一首歌不应重复登记播放次数，实际登记顺序 %v", recorded)
+	}
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(3000)}})
 	request(command{path: "/player/previous"})
 	if current.SongID != "b" || playback.native == nil || !playback.native.started || !slices.Equal(loaded, []string{"a", "b"}) {

@@ -293,7 +293,7 @@ class RpcServer(
             emptyJson()
         }
         route("/library/queue-tracks") { _, body ->
-            engine.search.queueTracks(body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
+            engine.queueTracks(body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
         }
         route("/library/playback-queue") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")

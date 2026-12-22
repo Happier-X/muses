@@ -469,27 +469,28 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 				}
 				return byID
 			}, nil)
-			onlineTracks := ui.NewSignalFunc(map[string]song(nil), nil)
+			fetchedTracks := ui.NewSignalFunc(map[string]song(nil), nil)
 			type queueTracksResult struct {
 				tracks map[string]song
 				ok     bool
 			}
-			online := ui.NewAsyncFunc(func() []string {
-				var onlineIDs []string
+			missing := ui.NewAsyncFunc(func() []string {
+				var missingIDs []string
+				known := tracks.Get()
 				for _, id := range ids.Get() {
-					if strings.HasPrefix(id, "online:") {
-						onlineIDs = append(onlineIDs, id)
+					if _, ok := known[id]; !ok {
+						missingIDs = append(missingIDs, id)
 					}
 				}
-				return onlineIDs
-			}, func(ctx context.Context, onlineIDs []string) (queueTracksResult, error) {
-				if len(onlineIDs) == 0 {
+				return missingIDs
+			}, func(ctx context.Context, missingIDs []string) (queueTracksResult, error) {
+				if len(missingIDs) == 0 {
 					return queueTracksResult{ok: true}, nil
 				}
 				request, cancel := context.WithTimeout(ctx, 12*time.Second)
 				defer cancel()
 				var data library
-				if err := call(request, "/library/queue-tracks", map[string][]string{"songIds": onlineIDs}, &data); err != nil {
+				if err := call(request, "/library/queue-tracks", map[string][]string{"songIds": missingIDs}, &data); err != nil {
 					return queueTracksResult{}, nil
 				}
 				byID := make(map[string]song, len(data.Songs))
@@ -498,9 +499,9 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 				}
 				return queueTracksResult{tracks: byID, ok: true}, nil
 			}, slices.Equal)
-			ui.WatchFunc(online.Get, func(result, _ queueTracksResult) {
+			ui.WatchFunc(missing.Get, func(result, _ queueTracksResult) {
 				if result.ok {
-					onlineTracks.Set(result.tracks)
+					fetchedTracks.Set(result.tracks)
 				}
 			}, nil)
 			ui.DynamicOn(func() bool { return len(ids.Get()) == 0 }, func(empty bool) {
@@ -528,12 +529,12 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 							if track, ok := tracks.Get()[id]; ok {
 								return track
 							}
-							if track, ok := onlineTracks.Get()[id]; ok {
-								return track
-							}
 							state := v.player.Get()
 							if state.SongID == id && state.Song != nil {
 								return *state.Song
+							}
+							if track, ok := fetchedTracks.Get()[id]; ok {
+								return track
 							}
 							if track, ok := v.queueAdded[id]; ok {
 								return track

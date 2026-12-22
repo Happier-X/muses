@@ -633,7 +633,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/library/queue-tracks") {
                     val ids = args.getJSONArray("songIds")
-                    val result = search.queueTracks(List(ids.length()) { ids.getString(it) })
+                    val result = search.queueTracks(List(ids.length()) { ids.getString(it) }, dao)
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }

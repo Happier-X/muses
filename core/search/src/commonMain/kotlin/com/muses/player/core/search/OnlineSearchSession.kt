@@ -231,10 +231,14 @@ class OnlineSearchSession(
         }
     }
 
-    suspend fun queueTracks(ids: List<String>): JsonObject {
-        val onlineIds = ids.filter { it.startsWith("online:") }.distinct()
+    suspend fun queueTracks(ids: List<String>, songDao: SongDao): JsonObject {
+        val uniqueIds = ids.distinct()
+        val (onlineIds, localIds) = uniqueIds.partition { it.startsWith("online:") }
         val active = OnlineTrackSession.findAll(onlineIds)
-        val tracks = onlineIds.mapNotNull { id -> active[id] ?: find(id) }
+        val local = songDao.getPlayableInOrder(localIds).associateBy { it.id }
+        val tracks = uniqueIds.mapNotNull { id ->
+            if (id.startsWith("online:")) active[id] ?: find(id) else local[id]?.toDomain()
+        }
         return buildJsonObject {
             putJsonArray("songs") {
                 for (track in tracks) add(buildJsonObject {

@@ -22,6 +22,7 @@ type nativeTrack struct {
 	ended          atomic.Bool
 	started        bool
 	recorded       bool
+	tagsScanned    bool
 	heard          bool
 	listenPosition time.Duration
 	sourceType     string
@@ -117,7 +118,7 @@ func (p *windowsPlayback) reorder() {
 	}
 }
 
-func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
+func (p *windowsPlayback) load(ctx context.Context, id string, paused bool, position int64) {
 	p.skipFailure = false
 	if id != "" && p.onOpening != nil {
 		p.onOpening()
@@ -184,6 +185,12 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 	}
 	p.native = track
 	track.player.OnEnd(func() { track.ended.Store(true) })
+	if p.current.DurationMs > 0 {
+		position = min(position, p.current.DurationMs)
+	}
+	if position > 0 {
+		p.seekNative(time.Duration(position) * time.Millisecond)
+	}
 	if !paused {
 		track.started = true
 		track.player.Play()
@@ -205,7 +212,7 @@ func (p *windowsPlayback) sampleNative() {
 
 func (p *windowsPlayback) switchTo(ctx context.Context, id string, paused bool) {
 	p.close()
-	p.load(ctx, id, paused)
+	p.load(ctx, id, paused, 0)
 }
 
 func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) error {
@@ -215,20 +222,11 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	p.sampleListenTime()
 	previousTrack := p.native
 	p.collectPlaybackTags()
-	if track := p.native; track != nil && track.heard && !track.recorded &&
+	if track := p.native; track != nil && track.heard && !track.tagsScanned &&
 		(track.decoder == nil || !track.decoder.failed.Load()) &&
 		audio.Err() == nil {
-		track.recorded = true
+		track.tagsScanned = true
 		p.scanPlaybackTags(track)
-		recording, cancel := context.WithTimeout(ctx, 2*time.Second)
-		var response struct{}
-		err := call(recording, "/library/history-record", map[string]string{"songId": p.current.SongID}, &response)
-		cancel()
-		if err == nil {
-			p.historyRevision++
-		} else {
-			log.Printf("写入历史记录失败：%v", err)
-		}
 	}
 	index := slices.Index(p.queue, p.current.SongID)
 	switch cmd.path {
@@ -407,6 +405,18 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			p.switchTo(ctx, next, false)
 		}
 	}
+	if track := p.native; track != nil && track.started && !track.recorded && ctx.Err() == nil {
+		track.recorded = true
+		recording, cancel := context.WithTimeout(ctx, 2*time.Second)
+		var response struct{}
+		err := call(recording, "/library/history-record", map[string]string{"songId": p.current.SongID}, &response)
+		cancel()
+		if err == nil {
+			p.historyRevision++
+		} else {
+			log.Printf("写入历史记录失败：%v", err)
+		}
+	}
 	if cmd.path != "/player/state" || time.Since(p.lastSessionSave) >= 5*time.Second {
 		p.saveSession(ctx)
 	}
@@ -446,7 +456,7 @@ func (p *windowsPlayback) removeSourceSongs(ctx context.Context, ids []string, c
 		if next == "" {
 			p.clearCurrent()
 		} else {
-			p.load(ctx, next, paused)
+			p.load(ctx, next, paused, 0)
 		}
 	}
 }
@@ -471,18 +481,11 @@ func (p *windowsPlayback) toggle(ctx context.Context) {
 		return
 	}
 	if p.current.SongID != "" {
-		position := p.current.PositionMs
-		p.switchTo(ctx, p.current.SongID, true)
-		if p.native != nil {
-			if p.current.DurationMs > 0 {
-				position = min(position, p.current.DurationMs)
-			}
-			p.seekNative(time.Duration(position) * time.Millisecond)
-			p.native.started = true
-			p.native.player.Play()
-		} else {
+		id, position := p.current.SongID, p.current.PositionMs
+		p.close()
+		p.load(ctx, id, false, position)
+		if p.native == nil {
 			p.current.PositionMs = position
-			p.skipFailure = ctx.Err() == nil && p.current.PlaybackError != ""
 		}
 	}
 }

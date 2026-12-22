@@ -240,7 +240,20 @@ func (v *screen) currentTrack() song {
 	if p.Song != nil {
 		return *p.Song
 	}
-	return song{ID: p.SongID, Title: p.SongID}
+	if p.SongID == "" {
+		return song{}
+	}
+	if v.songs != nil {
+		if data := v.songs.Get(); data != nil {
+			if index := slices.IndexFunc(data.Songs, func(track song) bool { return track.ID == p.SongID }); index >= 0 {
+				return data.Songs[index]
+			}
+		}
+	}
+	if track, ok := v.queueAdded[p.SongID]; ok {
+		return track
+	}
+	return song{ID: p.SongID, Title: "未知曲目"}
 }
 
 func (v *screen) miniPlayer(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {

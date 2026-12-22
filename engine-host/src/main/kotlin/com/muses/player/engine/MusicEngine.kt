@@ -329,6 +329,8 @@ class MusicEngine(
         return track.toJson()
     }
 
+    suspend fun queueTracks(ids: List<String>): JsonObject = search.queueTracks(ids, songDao)
+
     suspend fun removeSourceHistory(ids: Set<String>): Boolean = runCatching { history.removeSongs(ids) }.isSuccess
 
     suspend fun removeSourceSongs(id: String): Set<String> {
