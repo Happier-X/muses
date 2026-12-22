@@ -4,16 +4,35 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"slices"
 	"time"
 )
 
+const (
+	playbackFileMissing = "音频文件不存在或已失效，请重新扫描音源。"
+	playbackWebDAVAuth  = "WebDAV 认证失败，请检查账号或重新添加音源。"
+)
+
+func playbackSourceError(err error) string {
+	var response *engineHTTPError
+	if errors.As(err, &response) && response.status == http.StatusBadRequest {
+		switch response.detail {
+		case "曲目不存在":
+			return playbackFileMissing
+		case "WebDAV 缺少用户名", "WebDAV 缺少密码":
+			return playbackWebDAVAuth
+		}
+	}
+	return err.Error()
+}
+
 func localPlaybackFileError(path string) string {
 	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist), err == nil && !info.Mode().IsRegular():
-		return "音频文件不存在或已失效，请重新扫描音源。"
+		return playbackFileMissing
 	case err != nil:
 		return "本地音频文件不可访问，请重新扫描或重新授权。"
 	}
@@ -39,7 +58,7 @@ func (p *windowsPlayback) classifyPlaybackFailure(ctx context.Context, webDav bo
 		_ = call(request, "/library/playback-failure", map[string]string{"songId": p.current.SongID}, &failure)
 		switch failure.Status {
 		case 401, 403:
-			return "WebDAV 认证失败，请检查账号或重新添加音源。", false
+			return playbackWebDAVAuth, false
 		case 429:
 			return "服务器请求过于频繁，请稍后再试。", false
 		}

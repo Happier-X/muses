@@ -74,6 +74,15 @@ func readEndpoint() (endpoint, error) {
 	return handshake(data)
 }
 
+type engineHTTPError struct {
+	status int
+	detail string
+}
+
+func (e *engineHTTPError) Error() string {
+	return fmt.Sprintf("引擎 HTTP %d %s", e.status, e.detail)
+}
+
 func (e endpoint) request(ctx context.Context, c *http.Client, path string, body, out any) error {
 	method := http.MethodGet
 	var buf bytes.Buffer
@@ -117,7 +126,7 @@ func (e endpoint) request(ctx context.Context, c *http.Client, path string, body
 	if res.StatusCode != 200 {
 		var detail struct{ Error string }
 		_ = dec.Decode(&detail)
-		return fmt.Errorf("引擎 HTTP %d %s", res.StatusCode, detail.Error)
+		return &engineHTTPError{status: res.StatusCode, detail: detail.Error}
 	}
 	return dec.Decode(out)
 }

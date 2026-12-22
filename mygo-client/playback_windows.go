@@ -134,7 +134,7 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 		}
 	}
 	if err := call(ctx, "/library/playback-source", args, &item); err != nil {
-		p.current.PlaybackError = err.Error()
+		p.current.PlaybackError = playbackSourceError(err)
 		p.skipFailure = !paused && ctx.Err() == nil
 		return
 	}

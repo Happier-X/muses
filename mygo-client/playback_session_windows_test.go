@@ -62,6 +62,7 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	webDavStatus := 0
 	var loaded []string
 	missing := map[string]bool{}
+	sourceErrors := map[string]string{}
 	previous := local
 	t.Cleanup(func() { local = previous })
 	local = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
@@ -81,6 +82,10 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 			}
 			id := args["songId"]
 			loaded = append(loaded, id)
+			if detail := sourceErrors[id]; detail != "" {
+				body, err := json.Marshal(map[string]string{"error": detail})
+				return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(bytes.NewReader(body))}, err
+			}
 			path := trackPath
 			if missing[id] {
 				path = filepath.Join(dir, id+".wav")
@@ -133,15 +138,16 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		t.Fatalf("暂停时按下一首应切歌并开始播放：%+v，请求顺序 %v", current, loaded)
 	}
 	missing["b"] = true
-	missing["a"] = true
+	sourceErrors["a"] = "曲目不存在"
 	playback.switchTo(context.Background(), "b", true)
 	loaded = nil
 	request(command{path: "/player/resume"})
 	request(command{path: "/player/state"})
-	if current.SongID != "a" || current.IsPlaying || current.PlaybackError == "" || !slices.Equal(loaded, []string{"b", "a"}) {
+	if current.SongID != "a" || current.IsPlaying || current.PlaybackError != "音频文件不存在或已失效，请重新扫描音源。" ||
+		!slices.Equal(loaded, []string{"b", "a"}) {
 		t.Fatalf("恢复时应尝试下一候选，并在所有候选失败后停止：%+v，请求顺序 %v", current, loaded)
 	}
-	delete(missing, "a")
+	delete(sourceErrors, "a")
 	playback.switchTo(context.Background(), "a", true)
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
 	playingTrack := playback.native
@@ -178,6 +184,15 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		message, skip := playback.classifyPlaybackFailure(context.Background(), true)
 		if message == "" || skip != (status >= 404 && status != 429) {
 			t.Fatalf("WebDAV 状态 %d 的跳过策略不正确，实际为 %t（%s）", status, skip, message)
+		}
+	}
+}
+
+func TestPlaybackSourceErrorForMissingWebDAVCredentials(t *testing.T) {
+	for _, detail := range []string{"WebDAV 缺少用户名", "WebDAV 缺少密码"} {
+		err := &engineHTTPError{status: http.StatusBadRequest, detail: detail}
+		if got := playbackSourceError(err); got != "WebDAV 认证失败，请检查账号或重新添加音源。" {
+			t.Fatalf("%s 的播放提示为 %q", detail, got)
 		}
 	}
 }
