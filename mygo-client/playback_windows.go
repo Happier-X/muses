@@ -232,10 +232,10 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	}
 	index := slices.Index(p.queue, p.current.SongID)
 	switch cmd.path {
-	case "/player/play", "/player/queue-play", "/player/next", "/player/previous", "/player/retry",
+	case "/player/play", "/player/queue-play", "/player/next", "/player/previous",
 		"/player/queue-clear":
 		p.attemptedSongs = nil
-	case "/player/pause", "/player/clear-error":
+	case "/player/pause":
 		p.skipFailure = false
 	}
 	sourceNotice := ""
@@ -352,8 +352,10 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		id := cmd.body.(map[string]string)["songId"]
 		if id == p.current.SongID {
 			p.current.PlaybackError = ""
-			if cmd.path == "/player/retry" && id != "" {
-				p.switchTo(ctx, id, false)
+			p.skipFailure = false
+			if cmd.path == "/player/retry" && id != "" && len(p.queue) > 0 {
+				p.attemptedSongs = nil
+				p.switchTo(ctx, p.queue[max(index, 0)], false)
 			}
 		}
 	case "/player/seek":

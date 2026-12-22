@@ -183,6 +183,16 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	if current.PlaybackError != onlineFailure {
 		t.Fatalf("最后一个候选解析失败时应提示检查在线音源脚本，实际为 %q", current.PlaybackError)
 	}
+	loaded = nil
+	request(command{path: "/player/clear-error", body: map[string]string{"songId": "a"}})
+	if current.PlaybackError != "" || len(loaded) != 0 {
+		t.Fatalf("关闭播放错误应只清除提示：%+v，请求顺序 %v", current, loaded)
+	}
+	request(command{path: "/player/retry", body: map[string]string{"songId": "a"}})
+	request(command{path: "/player/state"})
+	if !slices.Equal(loaded, []string{"a", "b"}) || current.PlaybackError == "" {
+		t.Fatalf("重试应从当前曲开始并重新尝试队列：%+v，请求顺序 %v", current, loaded)
+	}
 	delete(sourceErrors, "a")
 	invalidOnlineURL = true
 	loaded = nil
