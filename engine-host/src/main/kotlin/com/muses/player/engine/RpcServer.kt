@@ -80,6 +80,13 @@ class RpcServer(
                 put("version", EngineHost.version)
             }
         }
+        route("/library/open") { _, _ ->
+            // 先由 Room 完成首次建库或旧版本迁移，再交给 Go 打开同一文件。
+            DesktopContainer.database().sourceDao().count()
+            val directory = com.muses.player.core.data.platform.PlatformDirs.appDataDir()
+            val file = java.io.File(directory, com.muses.player.core.data.db.JVM_DB_NAME)
+            buildJsonObject { put("path", file.absolutePath) }
+        }
         route("/library/songs") { ex, _ ->
             val query = ex.queryParams
             engine.songs(

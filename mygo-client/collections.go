@@ -232,15 +232,6 @@ func librarySearchToolbar(query *ui.Signal[string], placeholder func() string, c
 	})
 }
 
-func loadCollections(ctx context.Context, path string) ([]collection, error) {
-	var result struct{ Albums, Artists []collection }
-	err := call(ctx, "/library"+path, nil, &result)
-	if path == "/albums" {
-		return result.Albums, err
-	}
-	return result.Artists, err
-}
-
 func browseCollections(router *ui.Router, path, title, field string, scan localMusicScan, scroll *ui.ScrollState) {
 	scan.showStatus()
 	ui.DynamicOn(func() bool { return router.Path() == path }, func(visible bool) {

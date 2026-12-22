@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -143,13 +142,8 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan, scr
 		request, stop := context.WithTimeout(ctx, 12*time.Second)
 		defer stop()
 		var out sourcesResult
-		var local struct{ Sources []musicSource }
-		localErr := call(request, "/sources/list", nil, &local)
-		if localErr == nil {
-			out.sources = append(out.sources, slices.DeleteFunc(local.Sources, func(source musicSource) bool {
-				return source.Type == "ONLINE"
-			})...)
-		}
+		localSources, localErr := loadLibrarySources(request)
+		out.sources = localSources
 		var lx lxListing
 		lxErr := call(request, lxListPath, nil, &lx)
 		if lxErr == nil {
@@ -366,6 +360,9 @@ func editLocalSource(panel ui.Element, source musicSource, close func(string)) {
 				}
 				run(20*time.Second, func(ctx context.Context) (string, error) {
 					var result struct{ Message string }
+					if _, changed := args["path"]; !changed {
+						return renameLibrarySource(ctx, args["id"], args["name"])
+					}
 					err := call(ctx, "/sources/edit-local", args, &result)
 					return result.Message, err
 				}, close)

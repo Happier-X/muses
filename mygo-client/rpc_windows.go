@@ -41,12 +41,8 @@ func media(ctx context.Context, path, id string, out any) error {
 	return call(ctx, mediaPath(path, id), nil, out)
 }
 
-func collectionSongs(ctx context.Context, field, id string, out *library) error {
-	return call(ctx, "/library/songs?"+url.Values{field: {id}}.Encode(), nil, out)
-}
-
 func call(ctx context.Context, path string, body any, out any) error {
-	if path == "/library/songs" {
+	if path == "/library/open" {
 		if err := ensureEngine(ctx); err != nil {
 			return err
 		}

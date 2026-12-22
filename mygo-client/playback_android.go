@@ -13,6 +13,19 @@ type androidPlayback struct{}
 func newPlayback(_ func()) androidPlayback { return androidPlayback{} }
 
 func (androidPlayback) request(ctx context.Context, cmd command, out *state) error {
+	if cmd.path == "/player/play" {
+		id, ids, err := libraryQueue(ctx, cmd.body)
+		if err != nil {
+			return err
+		}
+		if ids != nil {
+			body := map[string]any{"songId": id, "songIds": ids}
+			if shuffle, ok := cmd.body.(map[string]string)["shuffle"]; ok {
+				body["shuffle"] = shuffle == "true"
+			}
+			cmd.body = body
+		}
+	}
 	return call(ctx, cmd.path, cmd.body, out)
 }
 

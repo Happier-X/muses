@@ -18,7 +18,6 @@ import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.data.dao.AlbumDao
 import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
-import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.db.MusesDatabase
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
@@ -156,7 +155,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val libraryScanner: LibraryRefreshScanner by inject()
     private val webDav: WebDavSourceManager by inject()
     private val onlineSources: LxSourceManager by inject()
-    private var songs = emptyList<Song>()
     private var historyCovers = emptyMap<String, String>()
     private var statisticsCovers = emptyMap<String, String>()
     private var activityObserver: Job? = null
@@ -212,37 +210,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         val librarySongs = songRepository.getSongs(ids)
         val onlineSongs = OnlineTrackSession.findAll(ids)
         return entries.mapNotNull { librarySongs[it.songId] ?: onlineSongs[it.songId] ?: it.onlineSong() }
-    }
-
-    private suspend fun librarySongs(args: JSONObject): List<SongEntity> {
-        val related = when {
-            args.has("albumId") -> albumDao.getAlbumWithSongs(args.getString("albumId"))?.songs.orEmpty()
-            args.has("artistId") -> artistDao.getArtistWithSongs(args.getString("artistId"))?.songs.orEmpty()
-            else -> return dao.getAll()
-        }
-        return related.filterNot { it.missing }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { song: SongEntity -> song.title }.thenBy { it.id })
-    }
-
-    private fun isScoped(args: JSONObject): Boolean = args.has("albumId") || args.has("artistId")
-
-    private suspend fun collections(method: String): JSONObject {
-        val rows = JSONArray()
-        if (method == "/library/albums") {
-            val covers = albumDao.coverSongs().associate { it.collectionId to it.songId }
-            for (album in albumDao.observeAll().first()) {
-                rows.put(JSONObject().put("id", album.id).put("title", album.title)
-                    .put("artist", album.artist).put("year", album.year).put("songCount", album.songCount)
-                    .put("coverSongId", covers[album.id]))
-            }
-            return JSONObject().put("albums", rows)
-        }
-        val covers = artistDao.coverSongs().associate { it.collectionId to it.songId }
-        for (artist in artistDao.observeAll().first()) {
-            rows.put(JSONObject().put("id", artist.id).put("name", artist.name).put("songCount", artist.songCount)
-                .put("coverSongId", covers[artist.id]))
-        }
-        return JSONObject().put("artists", rows)
     }
 
     private suspend fun cover(uri: String?): String {
@@ -443,17 +410,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(body)
                     return@launch
                 }
-                if (method == "/sources/list") {
-                    val rows = JSONArray()
-                    for (source in libraryScanner.listSources()) {
-                        rows.put(JSONObject().put("id", source.id).put("name", source.name)
-                            .put("type", source.type.name).apply {
-                                if (source.type == SourceType.LOCAL) put("path", source.path)
-                            })
-                    }
-                    reply.success(JSONObject().put("sources", rows))
-                    return@launch
-                }
                 if (method == "/sources/scan-progress") {
                     val id = args.getString("id")
                     val progress = when (args.getString("type")) {
@@ -524,10 +480,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/player/state" &&
                     !host.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     return@launch reply.failure(PluginFailure("Inactive", "等待返回前台"))
-                }
-                if (method == "/library/albums" || method == "/library/artists") {
-                    withContext(Dispatchers.IO) { reply.success(collections(method)) }
-                    return@launch
                 }
                 if (method == "/library/history") {
                     val after = args.optString("after").takeIf { it.isNotEmpty() }
@@ -651,8 +603,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(result)
                     return@launch
                 }
-                if (method == "/library/songs") {
-                    if (!isScoped(args) && startupPermissionsHost?.get() !== host) {
+                if (method == "/library/open") {
+                    if (startupPermissionsHost?.get() !== host) {
                         startupPermissionsHost = WeakReference(host)
                         observeActivity(host)
                         host.lifecycleScope.launch {
@@ -666,19 +618,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             getKoin().get<BuiltinLxSourceUpdater>().runPeriodicChecks()
                         }
                     }
-                    val (queue, result) = withContext(Dispatchers.IO) {
-                        val list = librarySongs(args).map { it.toDomain() }
-                        val rows = JSONArray()
-                        for (song in list) {
-                            rows.put(JSONObject().put("id", song.id).put("title", song.title)
-                                .put("artist", song.artist).put("album", song.album)
-                                .put("durationMs", song.durationMs).put("hasCover", !song.coverUri.isNullOrBlank())
-                                .put("qualityLabel", song.libraryQualityLabel))
-                        }
-                        list to JSONObject().put("songs", rows)
-                    }
-                    if (!isScoped(args)) songs = queue
-                    withContext(Dispatchers.Default) { reply.success(result) }
+                    withContext(Dispatchers.IO) { database.sourceDao().count() }
+                    reply.success(JSONObject().put("path", host.getDatabasePath("muses.db").absolutePath))
                     return@launch
                 }
                 player.connect()
@@ -697,7 +638,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             }
                             else -> error("请选择本地、WebDAV 或在线音源")
                         }
-                        songs = songs.filterNot { it.id in removed }
                         player.removeFromQueue(removed)
                         val snapshotCleaned = runCatching { playbackState.removeSongs(removed) }.isSuccess
                         val historyCleaned = runCatching { history.removeSongs(removed) }.isSuccess
@@ -717,8 +657,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                 val ids = args.getJSONArray("songIds")
                                 dao.getPlayableInOrder(List(ids.length()) { ids.getString(it) }).map { it.toDomain() }
                             }
-                            isScoped(args) -> withContext(Dispatchers.IO) { librarySongs(args).map { it.toDomain() } }
-                            else -> songs
+                            else -> error("缺少曲库播放队列")
                         }
                         require(queue.any { it.id == id }) { "歌曲已不在曲库中" }
                         val preferred = playbackPreferences.applyQuality(queue)

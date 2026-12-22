@@ -119,6 +119,7 @@ func message(err error) string {
 
 // 单一工作协程串行处理轮询和操作，避免旧状态覆盖切歌结果。
 func (v *screen) run(ctx context.Context) {
+	const reloadLibrary = "reload-library"
 	playback := newPlayback(func() {
 		mygo.RunOnMain(func() {
 			if ctx.Err() == nil {
@@ -129,7 +130,7 @@ func (v *screen) run(ctx context.Context) {
 	defer playback.finish()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	cmd := command{path: "/library/songs"}
+	cmd := command{path: reloadLibrary}
 	backgroundRefresh := false
 	loadedPreferences := false
 	go v.checkStartupUpdate(ctx)
@@ -141,16 +142,16 @@ func (v *screen) run(ctx context.Context) {
 		background := backgroundRefresh
 		backgroundRefresh = false
 		timeout := 15 * time.Second
-		if current.path == "/library/songs" {
+		if current.path == reloadLibrary {
 			timeout = 35 * time.Second
 		}
 		if current.path == "/player/source-remove" {
 			timeout = 2 * time.Minute
 		}
 		request, cancel := context.WithTimeout(ctx, timeout)
-		if current.path == "/library/songs" {
+		if current.path == reloadLibrary {
 			var data library
-			err := call(request, current.path, nil, &data)
+			err := loadLibrary(request, &data)
 			var preferences *playbackSettings
 			if err == nil && !loadedPreferences {
 				var prefs playbackSettings
@@ -225,7 +226,7 @@ func (v *screen) run(ctx context.Context) {
 			})
 		}
 		cancel()
-		if current.path == "/library/songs" {
+		if current.path == reloadLibrary {
 			cmd = command{path: "/player/state"}
 			continue
 		}
@@ -234,7 +235,7 @@ func (v *screen) run(ctx context.Context) {
 			return
 		case cmd = <-v.requests:
 		case <-v.reload:
-			cmd = command{path: "/library/songs"}
+			cmd = command{path: reloadLibrary}
 			backgroundRefresh = true
 		case <-tick.C:
 			cmd = command{path: "/player/state"}

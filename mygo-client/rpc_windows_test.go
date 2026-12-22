@@ -25,7 +25,7 @@ func TestEngineContract(t *testing.T) {
 		cmd        command
 		path, body string
 	}{
-		{command{path: "/library/songs"}, "/library/songs", ""},
+		{command{path: "/library/open"}, "/library/open", ""},
 		{command{path: "/player/state"}, "/player/state", ""},
 		{play("曲 & +"), "/player/play", `{"songId":"曲 \u0026 +"}`},
 		{control("previous"), "/player/previous", "{}"},
@@ -49,22 +49,22 @@ func TestEngineContract(t *testing.T) {
 					t.Fatal("请求方法或类型错误")
 				}
 				raw := `{"songId":"1","isPlaying":true,"positionMs":1500,"song":{"id":"1","artist":null,"title":"歌"}}`
-				if tc.path == "/library/songs" {
-					raw = `{"total":1,"songs":[{"id":"1","title":"歌","album":null}]}`
+				if tc.path == "/library/open" {
+					raw = `{"path":"C:/muses/muses.db"}`
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 			})}
 			var p state
-			var l library
+			var l struct{ Path string }
 			var out any = &p
-			if tc.path == "/library/songs" {
+			if tc.path == "/library/open" {
 				out = &l
 			}
 			if err := e.request(context.Background(), c, tc.cmd.path, tc.cmd.body, out); err != nil {
 				t.Fatal(err)
 			}
 			if out == &l {
-				if len(l.Songs) != 1 || l.Songs[0].ID != "1" {
+				if l.Path != "C:/muses/muses.db" {
 					t.Fatal(l)
 				}
 			} else if !p.IsPlaying || p.SongID != "1" || p.PositionMs != 1500 || p.Song == nil || p.Song.Title != "歌" {

@@ -260,8 +260,15 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			ID    string
 			Queue []string
 		}
-		if err := call(ctx, "/library/playback-queue", cmd.body, &scope); err != nil {
+		var err error
+		scope.ID, scope.Queue, err = libraryQueue(ctx, cmd.body)
+		if err != nil {
 			return err
+		}
+		if scope.Queue == nil {
+			if err := call(ctx, "/library/playback-queue", cmd.body, &scope); err != nil {
+				return err
+			}
 		}
 		id := scope.ID
 		if !slices.Contains(scope.Queue, id) {

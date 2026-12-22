@@ -1,0 +1,168 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// 用仓库导出的 Room 结构构造隔离曲库，另一个连接模拟仍在使用同一文件的 Room。
+func testRoomLibrary(t *testing.T) (*sql.DB, string) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("LOCALAPPDATA", root)
+	path := filepath.Join(root, "音乐 #1%.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	raw, err := os.ReadFile("../core/common/schemas/com.muses.player.core.data.db.MusesDatabase/9.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Database struct {
+			Version  int
+			Entities []struct {
+				TableName, CreateSQL string
+				Indices              []struct{ CreateSQL string }
+			}
+			SetupQueries []string
+		}
+	}
+	if err = json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("PRAGMA journal_mode=WAL")
+	for _, e := range schema.Database.Entities {
+		exec(strings.ReplaceAll(e.CreateSQL, "${TABLE_NAME}", e.TableName))
+		for _, i := range e.Indices {
+			exec(strings.ReplaceAll(i.CreateSQL, "${TABLE_NAME}", e.TableName))
+		}
+	}
+	for _, q := range schema.Database.SetupQueries {
+		exec(q)
+	}
+	exec(fmt.Sprintf("PRAGMA user_version=%d", schema.Database.Version))
+	exec(`INSERT INTO songs(id,sourceId,sourceType,path,title,durationMs,durationSec,tagsVersion,missing,coverUri,audioQuality) VALUES
+ ('z','l','LOCAL','a.Mp3?x=.flac','Alpha',1500,1,1,0,NULL,NULL),
+ ('a','l','LOCAL','b.wav','alpha',1,0,1,0,'cover','SQ'),
+ ('0','l','LOCAL','c.wav','失效',1,0,1,1,'other',NULL),
+ ('x','l','LOCAL','d.wav','其他',1,0,1,0,'',NULL);
+ INSERT INTO albums VALUES('al','专辑',NULL,NULL,2);
+ INSERT INTO artists VALUES('ar','歌手',1,2);
+ INSERT INTO song_album_cross_ref VALUES('z','al'),('a','al'),('0','al');
+ INSERT INTO song_artist_cross_ref VALUES('z','ar'),('a','ar'),('0','ar');
+ INSERT INTO sources(id,name,type,path,createdAt,updatedAt) VALUES('l','本地','LOCAL','目录',1,1),('w','远程','WEBDAV','隐藏',2,2),('o','在线','ONLINE',NULL,3,3);`)
+	if err = os.Mkdir(filepath.Join(root, "Muses"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "Muses", "engine.json"), []byte(`{"port":47821,"token":""}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := local
+	t.Cleanup(func() { local = old })
+	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		var data []byte
+		switch r.URL.Path {
+		case "/health":
+			data = []byte(`{"ok":true,"app":"muses-engine"}`)
+		case "/library/open":
+			data, _ = json.Marshal(map[string]string{"path": path})
+		default:
+			t.Fatalf("意外请求 %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})}
+	return db, path
+}
+
+func TestLibraryRoomQueries(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	var all library
+	if err := loadLibrary(ctx, &all); err != nil || len(all.Songs) != 3 {
+		t.Fatal(all, err)
+	}
+	for _, tc := range []struct{ route, field, id string }{{"/albums", "albumId", "al"}, {"/artists", "artistId", "ar"}} {
+		items, err := loadCollections(ctx, tc.route)
+		if err != nil || len(items) != 1 || items[0].CoverSongID != "a" || items[0].SongCount != 2 {
+			t.Fatal(items, err)
+		}
+		var list library
+		if err := collectionSongs(ctx, tc.field, tc.id, &list); err != nil || len(list.Songs) != 2 || list.Songs[0].QualityLabel != "SQ" || list.Songs[1].QualityLabel != "MP3" || list.Songs[1].HasCover {
+			t.Fatal(list, err)
+		}
+		id, ids, err := libraryQueue(ctx, map[string]string{tc.field: tc.id, "songId": "z"})
+		if err != nil || id != "z" || !slices.Equal(ids, []string{"a", "z"}) {
+			t.Fatal(ids, err)
+		}
+	}
+	if _, _, err := libraryQueue(ctx, map[string]string{"songId": "0"}); err == nil {
+		t.Fatal("缺失歌曲进入队列")
+	}
+	if _, ids, err := libraryQueue(ctx, map[string]string{"scope": "history"}); err != nil || ids != nil {
+		t.Fatal("覆盖了历史队列")
+	}
+}
+
+func TestLibraryRoomWrites(t *testing.T) {
+	db, path := testRoomLibrary(t)
+	ctx := t.Context()
+	if _, err := renameLibrarySource(ctx, "l", "  新名称  "); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][2]string{{"w", "禁止"}, {"l", " "}, {"l", strings.Repeat("🎵", 41)}, {"不存在", "名称"}} {
+		if _, err := renameLibrarySource(ctx, tc[0], tc[1]); err == nil {
+			t.Fatal(tc)
+		}
+	}
+	stop := errors.New("中止")
+	err := withLibraryFile(ctx, path, true, func(tx *sql.Tx) error {
+		if err := renameLocal(ctx, tx, "l", "不应写入"); err != nil {
+			return err
+		}
+		return stop
+	})
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	sources, err := loadLibrarySources(ctx)
+	if err != nil || len(sources) != 2 || sources[0].Name != "新名称" || sources[0].Path != "目录" || sources[1].Path != "" {
+		t.Fatal(sources, err)
+	}
+	for _, q := range []string{"PRAGMA user_version=8", "PRAGMA user_version=9;UPDATE room_master_table SET identity_hash='other'"} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := renameLibrarySource(ctx, "l", "覆盖"); err == nil {
+			t.Fatal("接受了不兼容的曲库")
+		}
+	}
+	var name string
+	if err := db.QueryRow("SELECT name FROM sources WHERE id='l'").Scan(&name); err != nil || name != "新名称" {
+		t.Fatal(name, err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	if err := withLibraryFile(ctx, missing, true, func(*sql.Tx) error { return nil }); err == nil {
+		t.Fatal("打开了不存在的曲库")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("创建了空曲库")
+	}
+}
