@@ -277,6 +277,16 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	if current.IsPlaying || current.SongID != "a" || len(loaded) != 0 {
 		t.Fatalf("空队列在当前曲播完后应停止：%+v，请求顺序 %v", current, loaded)
 	}
+	request(command{path: "/player/repeat", body: map[string]string{"mode": "one"}})
+	request(command{path: "/player/state"})
+	if current.IsPlaying || current.SongID != "a" || len(loaded) != 0 {
+		t.Fatalf("播放结束后切换到单曲循环应保持停止：%+v，请求顺序 %v", current, loaded)
+	}
+	request(command{path: "/player/resume"})
+	if !slices.Equal(loaded, []string{"a"}) || playback.native == nil || !playback.native.started {
+		t.Fatalf("主动继续应重播当前曲：%+v，请求顺序 %v", current, loaded)
+	}
+	loaded = nil
 	restored := newPlayback(nil)
 	defer restored.close()
 	if err := restored.request(context.Background(), command{path: "/player/state"}, &current); err != nil {

@@ -376,15 +376,16 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			if index >= 0 {
 				p.recordPlaybackAttempt(p.current.SongID)
 			}
-			if p.current.RepeatMode == "one" {
+			switch {
+			case p.current.RepeatMode == "one":
 				p.switchTo(ctx, p.current.SongID, false)
-			} else if len(p.queue) > 0 {
-				if len(p.queue) > 1 && p.allQueueSongsAttempted() {
-					p.queueCycleEnded = true
-					p.attemptedSongs = nil
-				} else {
-					p.switchTo(ctx, p.queue[(index+1)%len(p.queue)], false)
-				}
+			case len(p.queue) == 0:
+				p.queueCycleEnded = true
+			case len(p.queue) > 1 && p.allQueueSongsAttempted():
+				p.queueCycleEnded = true
+				p.attemptedSongs = nil
+			default:
+				p.switchTo(ctx, p.queue[(index+1)%len(p.queue)], false)
 			}
 		}
 	default:
