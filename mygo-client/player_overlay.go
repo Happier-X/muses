@@ -56,6 +56,10 @@ type playerOverlay struct {
 	miniLyric   func() miniLyricSubtitle
 }
 
+func (player *playerOverlay) coversStatusBar() bool {
+	return player.mounted.Get() && player.progress.Get() >= 0.9
+}
+
 func newPlayerOverlay() *playerOverlay {
 	player := &playerOverlay{mounted: ui.NewSignal(false), progress: ui.NewAnimated(0, playerOpenAnimation)}
 	ui.Watch(player.progress.Get, func(value, _ float32) {
@@ -165,6 +169,11 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 						v.miniPlayerBar(artwork, openQueue, player.compact, player, true)
 					})
 				})
+				if v.windowMaximized == nil {
+					ui.Box().IgnoreInput(true).Hidden(func() bool { return !player.coversStatusBar() }).
+						Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill),
+							s.Height(func() float32 { return safe.Get().Top }), s.Background(s.Hex("#05070d")))
+				}
 				if v.windowMaximized != nil {
 					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill)).
 						Children(func() { desktopTitleBar(v.window, v.windowMaximized) })

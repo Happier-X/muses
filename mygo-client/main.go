@@ -322,10 +322,12 @@ func (v *screen) libraryShell() {
 		}
 		return ids
 	}, nil)
-	safe := ui.Current().SafeArea()
+	ctx := ui.Current()
+	safe := ctx.SafeArea()
 	row := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-		ui.Box().Style(s.Height(func() float32 { return safe.Get().Top }))
+		ui.Box().Style(s.Width(s.Fill), s.Height(func() float32 { return safe.Get().Top }), s.Shrink(0),
+			s.Background(s.Palette.Background))
 		startupUpdateDialog(v.startupUpdate)
 		snapshot := v.navigationSnapshot
 		if snapshot == nil {
@@ -342,6 +344,16 @@ func (v *screen) libraryShell() {
 		queueOpen := ui.NewSignal(false)
 		openQueue := func() { queueOpen.Set(true) }
 		playerOverlay := newPlayerOverlay()
+		if runtime.GOOS == "android" {
+			barStyle := ui.NewMemo(func() mygo.BarStyle {
+				if ctx.Theme().Dark || playerOverlay.coversStatusBar() {
+					return mygo.BarStyleLight
+				}
+				return mygo.BarStyleDark
+			})
+			ui.Effect(func() { mygo.SystemBars.SetStyle(barStyle.Get()) })
+			ui.OnCleanup(func() { mygo.SystemBars.SetStyle(mygo.BarStyleAuto) })
+		}
 		playerOverlay.miniLyric = v.observeMiniLyrics(loadLyrics)
 		v.openPlaybackSettings = func() {
 			playerOverlay.close()
