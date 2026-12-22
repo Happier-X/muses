@@ -339,9 +339,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	case "/player/toggle":
 		p.toggle(ctx)
 	case "/player/resume":
-		if !p.current.IsPlaying {
-			p.toggle(ctx)
-		}
+		p.resume(ctx)
 	case "/player/pause":
 		if p.native != nil && p.native.player.Playing() {
 			p.native.player.Pause()
@@ -468,6 +466,13 @@ func (p *windowsPlayback) clearCurrent() {
 func (p *windowsPlayback) toggle(ctx context.Context) {
 	if p.native != nil && !p.native.ended.Load() && p.native.player.Playing() {
 		p.native.player.Pause()
+		return
+	}
+	p.resume(ctx)
+}
+
+func (p *windowsPlayback) resume(ctx context.Context) {
+	if p.native != nil && !p.native.ended.Load() && p.native.player.Playing() {
 		return
 	}
 	p.attemptedSongs = nil

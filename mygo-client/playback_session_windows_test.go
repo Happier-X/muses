@@ -240,6 +240,7 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		t.Fatalf("主动恢复应从头重播当前曲：%+v，请求顺序 %v", current, loaded)
 	}
 	playback.recordPlaybackAttempt("b")
+	playback.current.IsPlaying = false
 	request(command{path: "/player/resume"})
 	if !playback.attemptedSongs["b"] || !current.IsPlaying {
 		t.Fatalf("播放中收到继续指令时应保留播放状态及已尝试的曲目：%+v", current)
@@ -248,7 +249,8 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	if current.IsPlaying || !playback.attemptedSongs["b"] {
 		t.Fatalf("暂停时应保留已尝试的曲目：%+v", current)
 	}
-	request(command{path: "/player/toggle"})
+	playback.current.IsPlaying = true
+	request(command{path: "/player/resume"})
 	if !current.IsPlaying || len(playback.attemptedSongs) != 0 {
 		t.Fatalf("主动继续播放时应清空上一轮尝试记录：%+v", current)
 	}

@@ -526,12 +526,12 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 								return song{}
 							}
 							id := queue[i]
-							if track, ok := tracks.Get()[id]; ok {
-								return track
-							}
 							state := v.player.Get()
 							if state.SongID == id && state.Song != nil {
 								return *state.Song
+							}
+							if track, ok := tracks.Get()[id]; ok {
+								return track
 							}
 							if track, ok := fetchedTracks.Get()[id]; ok {
 								return track
