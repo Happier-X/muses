@@ -242,7 +242,6 @@ func (v *screen) playerControls(id string, position func() int64, openQueue func
 		})
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-		v.playbackErrorActions(id)
 		v.seekBar(id, position)
 		bar := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween))
 		if wide {
@@ -266,25 +265,6 @@ func (v *screen) playerControls(id string, position func() int64, openQueue func
 		})).Children(func() {
 			modes()
 			actions()
-		})
-	})
-}
-
-func (v *screen) playbackErrorActions(id string) {
-	ui.Dynamic(func() {
-		current := v.player.Get()
-		if current.SongID != id || current.PlaybackError == "" {
-			return
-		}
-		send := func(path string) {
-			v.send(command{path: path, body: map[string]string{"songId": id}})
-		}
-		ui.Row().Label("播放错误").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4),
-			s.Padding(4, 8), s.Radius(8), s.Background(s.Palette.Surface)).Children(func() {
-			ui.Text(current.PlaybackError).Style(s.Width(0), s.Grow(1), s.FontSize(13), s.MaxLines(3))
-			ui.Button("重试").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { send("/player/retry") })
-			ui.Button("关闭").Label("关闭播放错误").Style(flatControl()).Disabled(v.busy.Get).
-				OnClick(func() { send("/player/clear-error") })
 		})
 	})
 }

@@ -177,17 +177,24 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 				}, showLyrics, dismissPointer)
 			})
 		})
-		ui.DynamicOn(func() string { return v.player.Get().PlaybackError }, func(failure string) {
-			if failure == "" {
+		type playbackFailure struct{ songID, message string }
+		ui.DynamicOn(func() playbackFailure {
+			current := v.player.Get()
+			return playbackFailure{current.SongID, current.PlaybackError}
+		}, func(failure playbackFailure) {
+			if failure.message == "" {
 				return
 			}
 			act := func(action string) {
-				v.send(command{path: "/player/" + action, body: map[string]string{"songId": v.player.Peek().SongID}})
+				current := v.player.Peek()
+				if current.SongID == failure.songID && current.PlaybackError == failure.message {
+					v.send(command{path: "/player/" + action, body: map[string]string{"songId": failure.songID}})
+				}
 			}
 			ui.Row().Style(s.Position(s.Absolute), s.Left(16), s.Right(16), s.Bottom(16), s.Align(s.Center),
 				s.Padding(8, 12), s.Gap(8), s.Radius(8), s.Background(s.RGBA(26, 26, 26, .94)),
 				s.TextColor(s.RGB(255, 255, 255))).Children(func() {
-				ui.Text(failure).Style(s.Width(0), s.Grow(1))
+				ui.Text(failure.message).Style(s.Width(0), s.Grow(1))
 				ui.Button("重试").Style(flatControl()).Disabled(v.busy.Get).OnClick(func() { act("retry") })
 				ui.Button("×").Label("关闭播放错误").Style(flatControl()).Disabled(v.busy.Get).
 					OnClick(func() { act("clear-error") })
