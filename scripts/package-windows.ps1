@@ -15,7 +15,7 @@ $isccPath = if ($iscc) { $iscc.Source } else {
 Push-Location $repoRoot
 try {
     New-Item -ItemType Directory -Path $payload -Force | Out-Null
-    & go -C mygo-client build -mod=readonly -trimpath -ldflags '-H=windowsgui' -o (Join-Path $payload 'Muses.exe') .
+    & go -C mygo-client build -mod=readonly -trimpath -ldflags "-H=windowsgui -X main.windowsReleaseVersion=$Version" -o (Join-Path $payload 'Muses.exe') .
     if ($LASTEXITCODE -ne 0) { throw 'MyGo Windows 构建失败' }
 
     & (Join-Path $PSScriptRoot 'package-engine.ps1') -Version $Version -Destination "$release/payload/engine"

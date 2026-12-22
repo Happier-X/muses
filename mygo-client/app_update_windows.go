@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,7 +13,41 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+
+	"muses/mygo-client/internal/updater"
 )
+
+var windowsReleaseVersion = "开发版"
+
+func platformUpdateConfig(context.Context) (updater.Config, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return updater.Config{}, err
+	}
+	legacy := filepath.Join(home, ".muses")
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		legacy = filepath.Join(appData, "muses")
+	}
+	directory := filepath.Join(os.TempDir(), "Muses-updates")
+	if localData := os.Getenv("LOCALAPPDATA"); localData != "" {
+		directory = filepath.Join(localData, "Muses", "updates")
+	}
+	return updater.Config{Version: windowsReleaseVersion, Directory: directory, LegacySettings: filepath.Join(legacy, "muses_settings.preferences_pb"),
+		AllowAutomatic: windowsReleaseVersion != "开发版", AssetName: func(tag string) string { return "Muses-" + tag + "-setup.exe" }}, nil
+}
+
+func platformInstallUpdate(_ context.Context, path, _ string) (string, error) {
+	if windowsReleaseVersion == "开发版" || windowsReleaseVersion == "" {
+		return "", errors.New("请使用正式客户端安装更新")
+	}
+	command := exec.Command(path, "/NORESTART")
+	command.Dir = filepath.Dir(path)
+	if err := command.Start(); err != nil {
+		return "", err
+	}
+	_ = command.Process.Release()
+	return "已打开安装向导，请按提示完成更新", nil
+}
 
 // 让外部进程等待当前客户端及其引擎退出，再安装并重新启动。
 // 路径通过环境变量传递，脚本正文固定。
@@ -38,18 +73,21 @@ try {
 func installUpdateOnExit() {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	var update struct{ Path, Digest string }
-	if err := call(ctx, appUpdatePath, map[string]string{"action": "exit-installer"}, &update); err != nil {
-		log.Printf("查询退出时更新失败：%v", err)
+	updateMu.Lock()
+	service := activeUpdater
+	updateMu.Unlock()
+	if service == nil {
 		return
 	}
-	if update.Path == "" || update.Digest == "" {
-		return
+	if _, err := service.Install(ctx, "", true, startWindowsExitInstaller); err != nil {
+		log.Printf("退出时安装更新失败：%v", err)
 	}
+}
+
+func startWindowsExitInstaller(path, digest string) (string, error) {
 	app, err := os.Executable()
 	if err != nil {
-		log.Printf("读取应用位置失败：%v", err)
-		return
+		return "", err
 	}
 	powershell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 	var script []byte
@@ -58,11 +96,11 @@ func installUpdateOnExit() {
 	}
 	command := exec.Command(powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(script))
 	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	command.Env = append(os.Environ(), "MUSES_UPDATE_SETUP="+update.Path, "MUSES_UPDATE_DIGEST="+update.Digest,
+	command.Env = append(os.Environ(), "MUSES_UPDATE_SETUP="+path, "MUSES_UPDATE_DIGEST="+digest,
 		"MUSES_UPDATE_APP="+app, fmt.Sprintf("MUSES_UPDATE_PARENT=%d", os.Getpid()))
 	if err := command.Start(); err != nil {
-		log.Printf("启动退出时更新失败：%v", err)
-		return
+		return "", err
 	}
 	_ = command.Process.Release()
+	return "已安排退出后安装并重新启动", nil
 }

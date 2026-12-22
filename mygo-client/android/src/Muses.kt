@@ -15,10 +15,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.muses.player.BuildConfig
 import com.muses.player.OPEN_SETTINGS_ACTION
 import com.muses.player.core.ai.OnlineRecommendationSession
-import com.muses.player.core.appupdate.installMyGoUpdate
-import com.muses.player.core.appupdate.myGoAppUpdate
-import com.muses.player.core.appupdate.myGoAutoUpdatePreference
-import com.muses.player.core.appupdate.myGoUpdateDownload
 import com.muses.player.core.data.dao.AlbumDao
 import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
@@ -275,28 +271,25 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject().put("text", text.orEmpty()))
                     return@launch
                 }
-                if (method == "/settings/app-update") {
-                    val channel = if (host.packageName == "com.miui.player") "-mi" else ""
-                    val action = args.optString("action")
-                    val directory = File(host.filesDir, "updates")
-                    val result = if (args.has("autoUpdate")) {
-                        myGoAutoUpdatePreference(settings, args.getBoolean("autoUpdate"))
-                    } else if (action == "install") {
-                        installMyGoUpdate(args.optString("tag"), directory) { file ->
-                            if (host.packageManager.canRequestPackageInstalls()) {
-                                withContext(Dispatchers.IO) { submitUpdateApk(host, file, myGo = true) }
-                                "已提交系统安装器，按提示确认即可"
-                            } else {
-                                host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}")))
-                                "请先允许 Muses 安装未知应用，返回后重试"
-                            }
-                        }
-                    } else if (action.isNotEmpty()) {
-                        myGoUpdateDownload(action, args.optString("tag"), directory)
-                    } else myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check"), settings, args.optBoolean("startup"), directory) { tag ->
-                        "muses-$tag$channel.apk"
+                if (method == "/platform/update-info") {
+                    reply.success(JSONObject().put("version", BuildConfig.VERSION_NAME)
+                        .put("package", host.packageName).put("filesDir", host.filesDir.absolutePath))
+                    return@launch
+                }
+                if (method == "/platform/install-update") {
+                    val name = args.getString("name")
+                    require(name.matches(Regex("muses-v[0-9]+[.][0-9]+[.][0-9]+(-mi)?[.]apk"))) { "无效的安装包文件名" }
+                    val root = File(host.filesDir, "updates").canonicalFile
+                    val file = File(root, name).canonicalFile
+                    require(file.parentFile == root && file.isFile) { "找不到更新安装包" }
+                    val message = if (host.packageManager.canRequestPackageInstalls()) {
+                        withContext(Dispatchers.IO) { submitUpdateApk(host, file, myGo = true) }
+                        "已提交系统安装器，按提示确认即可"
+                    } else {
+                        host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}")))
+                        "请先允许 Muses 安装未知应用，返回后重试"
                     }
-                    reply.success(JSONObject(result.toString()))
+                    reply.success(JSONObject().put("message", message))
                     return@launch
                 }
                 if (method == "/settings/webdav-sync") {

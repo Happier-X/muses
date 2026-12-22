@@ -132,7 +132,7 @@ func (v *screen) run(ctx context.Context) {
 	cmd := command{path: "/library/songs"}
 	backgroundRefresh := false
 	loadedPreferences := false
-	startedUpdateCheck := false
+	go v.checkStartupUpdate(ctx)
 	for {
 		if ctx.Err() != nil {
 			return
@@ -151,10 +151,6 @@ func (v *screen) run(ctx context.Context) {
 		if current.path == "/library/songs" {
 			var data library
 			err := call(request, current.path, nil, &data)
-			if !startedUpdateCheck {
-				startedUpdateCheck = true
-				go v.checkStartupUpdate(ctx)
-			}
 			var preferences *playbackSettings
 			if err == nil && !loadedPreferences {
 				var prefs playbackSettings

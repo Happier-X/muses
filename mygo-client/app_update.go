@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"muses/mygo-client/internal/updater"
 	"runtime"
 	"strings"
 	"time"
@@ -13,14 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const appUpdatePath = "/settings/app-update"
-
-type appUpdateInfo struct {
-	Version, Tag, AssetName, Notes, ReleasePage string
-	SizeBytes                                   int64
-	AutoUpdate, Background                      bool
-	Unverified                                  bool
-}
+type appUpdateInfo = updater.Info
 
 func appUpdateOutlineIcon(path string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="` + path + `"/></svg>`))
@@ -41,24 +35,22 @@ type appUpdateState struct {
 	Status       string
 }
 
-type updateDownloadProgress struct {
-	Tag, Phase, Message string
-	Bytes, Total        int64
-	Speed               int64
-}
+type updateDownloadProgress = updater.Progress
 
 type appUpdateSession struct {
-	ctx         context.Context
-	state       *ui.Signal[appUpdateState]
-	installing  *ui.Signal[bool]
-	downloadSeq int
+	ctx             context.Context
+	state           *ui.Signal[appUpdateState]
+	installing      *ui.Signal[bool]
+	downloadSeq     int
+	downloadRequest func(context.Context, string, string) (updateDownloadProgress, error)
 }
 
 func newAppUpdateSession(ctx context.Context, initial appUpdateState) *appUpdateSession {
 	return &appUpdateSession{
-		ctx:        ctx,
-		state:      ui.NewSignal(initial),
-		installing: ui.NewSignal(false),
+		ctx:             ctx,
+		state:           ui.NewSignal(initial),
+		installing:      ui.NewSignal(false),
+		downloadRequest: updateDownload,
 	}
 }
 
@@ -145,8 +137,8 @@ func appUpdateSettings() {
 	go func() {
 		request, stop := context.WithTimeout(ctx, 10*time.Second)
 		defer stop()
-		var info appUpdateInfo
-		if err := call(request, appUpdatePath, nil, &info); err != nil {
+		info, err := updateInfo(request)
+		if err != nil {
 			return
 		}
 		mygo.RunOnMain(func() {
@@ -177,8 +169,7 @@ func appUpdateSettings() {
 			go func() {
 				request, cancel := context.WithTimeout(ctx, 5*time.Second)
 				defer cancel()
-				var info appUpdateInfo
-				err := call(request, appUpdatePath, map[string]bool{"autoUpdate": value}, &info)
+				info, err := updateSetAuto(request, value)
 				mygo.RunOnMain(func() {
 					if ctx.Err() != nil {
 						return
@@ -326,8 +317,7 @@ func (s *appUpdateSession) check() {
 	go func() {
 		request, stop := context.WithTimeout(s.ctx, 50*time.Second)
 		defer stop()
-		var info appUpdateInfo
-		err := call(request, appUpdatePath, map[string]bool{"check": true}, &info)
+		info, err := updateCheck(request, false)
 		mygo.RunOnMain(func() {
 			if s.ctx.Err() != nil {
 				return
@@ -402,8 +392,7 @@ func (s *appUpdateSession) startDownload(tag, action string) {
 func (s *appUpdateSession) downloadLoop(seq int, tag, action string) {
 	for {
 		request, stop := context.WithTimeout(s.ctx, 10*time.Second)
-		var result updateDownloadProgress
-		err := call(request, appUpdatePath, map[string]string{"action": action, "tag": tag}, &result)
+		result, err := s.downloadRequest(request, action, tag)
 		stop()
 		finished := false
 		mygo.RunOnMain(func() {
@@ -494,8 +483,7 @@ func (s *appUpdateSession) cancelDownload() {
 	go func() {
 		request, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		var result updateDownloadProgress
-		_ = call(request, appUpdatePath, map[string]string{"action": "cancel", "tag": tag}, &result)
+		_, _ = s.downloadRequest(request, "cancel", tag)
 	}()
 }
 
@@ -510,8 +498,7 @@ func (s *appUpdateSession) install() {
 	go func() {
 		request, stop := context.WithTimeout(s.ctx, 2*time.Minute)
 		defer stop()
-		var result updateDownloadProgress
-		err := call(request, appUpdatePath, map[string]string{"action": "install", "tag": tag}, &result)
+		result, err := updateInstall(request, tag)
 		mygo.RunOnMain(func() {
 			if s.ctx.Err() != nil {
 				return
@@ -529,8 +516,8 @@ func (s *appUpdateSession) install() {
 func (s *screen) checkStartupUpdate(ctx context.Context) {
 	request, stop := context.WithTimeout(ctx, 50*time.Second)
 	defer stop()
-	var info appUpdateInfo
-	if err := call(request, appUpdatePath, map[string]bool{"check": true, "startup": true}, &info); err != nil {
+	info, err := updateCheck(request, true)
+	if err != nil {
 		log.Printf("启动更新检查失败：%v", err)
 		return
 	}
@@ -545,12 +532,17 @@ func (s *screen) checkStartupUpdate(ctx context.Context) {
 }
 
 func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
+	startupUpdateDialogWithDownload(update, updateDownload)
+}
+
+func startupUpdateDialogWithDownload(update *ui.Signal[*appUpdateInfo], download func(context.Context, string, string) (updateDownloadProgress, error)) {
 	ui.DynamicOn(update.Get, func(info *appUpdateInfo) {
 		if info == nil {
 			return
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		session := newAppUpdateSession(ctx, appUpdateState{Stage: "available", Info: *info})
+		session.downloadRequest = download
 		ui.OnCleanup(func() {
 			session.cancelDownload()
 			cancel()
