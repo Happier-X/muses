@@ -228,7 +228,7 @@ class MusicEngine(
 
     suspend fun searchLibrary(keyword: String): JsonObject = search.searchLibrary(keyword, songDao, albumDao, artistDao)
 
-    suspend fun searchFavorites(pageIds: List<String>): JsonObject = search.favoriteIds(pageIds, favorites)
+    suspend fun searchFavorites(pageIds: List<String>): JsonObject = search.favoriteCandidates(pageIds, favorites)
 
     suspend fun searchLibraryLyrics(keyword: String): JsonObject = search.searchLibraryLyrics(keyword, songDao)
 
@@ -327,14 +327,9 @@ class MusicEngine(
 
     suspend fun favoritesList(): JsonObject = favorites.favoriteData()
 
-    suspend fun favorite(songId: String, liked: Boolean?): JsonObject {
+    suspend fun favorite(songId: String, body: JsonObject): JsonObject {
         val song = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
-        if (liked != null) favorites.setLiked(song, liked)
-        val state = favorites.snapshot()
-        return buildJsonObject {
-            put("liked", state.isLiked(song))
-            put("fixed", state.isInLibrary(song))
-        }
+        return if ("liked" in body) favorites.commitSelection(song, body) else favorites.selectionData(listOf(song))
     }
 
     suspend fun playbackSource(songId: String): JsonObject {

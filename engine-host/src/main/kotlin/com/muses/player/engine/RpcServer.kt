@@ -330,7 +330,7 @@ class RpcServer(
         route("/explore/search-groups") { _, body ->
             engine.search.searchGroups(body.stringOrNull("keyword").orEmpty())
         }
-        route("/explore/search-favorites") { _, body ->
+        route("/explore/favorite-candidates") { _, body ->
             engine.searchFavorites(body["pageIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
         }
         route("/explore/search") { _, body ->
@@ -382,13 +382,10 @@ class RpcServer(
             engine.addListenTime(listenMs)
         }
         route("/library/favorite-data") { _, _ -> engine.favoritesList() }
-        route("/library/favorite") { ex, body ->
+        route("/library/favorite-selection") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过播放器操作喜欢标记")
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
-            val liked = if ("liked" in body) {
-                body["liked"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的喜欢标记")
-            } else null
-            engine.favorite(songId, liked)
+            engine.favorite(songId, body)
         }
         route("/library/history-record") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过播放器记录历史")

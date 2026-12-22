@@ -18,7 +18,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -253,12 +252,11 @@ class OnlineSearchSession(
         }
     }
 
-    suspend fun favoriteIds(pageIds: List<String>, favorites: FavoriteSongsStore): JsonObject =
+    suspend fun favoriteCandidates(pageIds: List<String>, favorites: FavoriteSongsStore): JsonObject =
         withContext(Dispatchers.Default) {
             val songs = mutex.withLock {
                 pageIds.distinct().flatMap { id -> pages[id]?.songs.orEmpty() }.map { it.song }.distinctBy { it.id }
             }
-            val liked = if (songs.isEmpty()) emptyList() else favorites.snapshot().likedSongIds(songs)
-            buildJsonObject { putJsonArray("likedIds") { liked.forEach { add(JsonPrimitive(it)) } } }
+            favorites.selectionData(songs)
         }
 }

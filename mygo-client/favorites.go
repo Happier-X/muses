@@ -109,13 +109,9 @@ func (v *screen) onlineLikedSongs(pageIDs func() string) func(string) bool {
 		}
 		request, cancel := context.WithTimeout(ctx, 12*time.Second)
 		defer cancel()
-		var data struct{ LikedIDs []string }
-		if err := call(request, "/explore/search-favorites", map[string][]string{"pageIds": strings.Split(key.pages, ",")}, &data); err != nil {
-			return page, nil
-		}
-		page.ids = make(map[string]bool, len(data.LikedIDs))
-		for _, id := range data.LikedIDs {
-			page.ids[id] = true
+		ids, err := pageFavorites(request, strings.Split(key.pages, ","))
+		if err == nil {
+			page.ids = ids
 		}
 		return page, nil
 	})
@@ -127,16 +123,6 @@ func (v *screen) onlineLikedSongs(pageIDs func() string) func(string) bool {
 }
 
 type favoriteState struct{ Liked, Fixed bool }
-
-func requestFavorite(ctx context.Context, id string, liked *bool) (favoriteState, error) {
-	body := map[string]any{"songId": id}
-	if liked != nil {
-		body["liked"] = *liked
-	}
-	var result favoriteState
-	err := call(ctx, "/library/favorite", body, &result)
-	return result, err
-}
 
 type favoriteEditor struct {
 	value          *ui.Signal[favoriteState]

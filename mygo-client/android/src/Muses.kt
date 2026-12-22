@@ -199,9 +199,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: favorites.snapshot().savedOnlineSong(id)
             ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
             ?: error("曲目不存在")
-        if (args.has("liked")) favorites.setLiked(song, args.getBoolean("liked"))
-        val state = favorites.snapshot()
-        return JSONObject().put("liked", state.isLiked(song)).put("fixed", state.isInLibrary(song))
+        val result = if (args.has("liked")) {
+            favorites.commitSelection(song, Json.parseToJsonElement(args.toString()).jsonObject)
+        } else favorites.selectionData(listOf(song))
+        return JSONObject(result.toString())
     }
 
     private suspend fun personalQueue(args: JSONObject): List<Song> {
@@ -542,9 +543,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
-                if (method == "/explore/search-favorites") {
+                if (method == "/explore/favorite-candidates") {
                     val ids = args.getJSONArray("pageIds")
-                    val result = search.favoriteIds(List(ids.length()) { ids.getString(it) }, favorites)
+                    val result = search.favoriteCandidates(List(ids.length()) { ids.getString(it) }, favorites)
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
@@ -572,7 +573,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
-                if (method == "/library/favorite") {
+                if (method == "/library/favorite-selection") {
                     val result = withContext(Dispatchers.IO) { favorite(args) }
                     reply.success(result)
                     return@launch

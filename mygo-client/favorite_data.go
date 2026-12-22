@@ -91,29 +91,41 @@ func sameArtists(left, right string) bool {
 	return true
 }
 
+type favoriteIndex struct {
+	ids     map[string]bool
+	artists map[string][]string
+}
+
+func newFavoriteIndex() favoriteIndex {
+	return favoriteIndex{ids: make(map[string]bool), artists: make(map[string][]string)}
+}
+
+func (index favoriteIndex) add(track song) {
+	index.ids[track.ID] = true
+	if title := songIdentity(track.Title); title != "" {
+		index.artists[title] = append(index.artists[title], track.Artist)
+	}
+}
+
+func (index favoriteIndex) contains(track song) bool {
+	return index.ids[track.ID] || slices.ContainsFunc(index.artists[songIdentity(track.Title)], func(artist string) bool { return sameArtists(track.Artist, artist) })
+}
+
 func combineFavorites(local, online []song) []song {
 	if len(online) == 0 {
 		return local
 	}
-	ids := make(map[string]bool, len(local))
-	byTitle := map[string][]string{}
-	add := func(track song, title string) {
-		ids[track.ID] = true
-		if title != "" {
-			byTitle[title] = append(byTitle[title], track.Artist)
-		}
-	}
+	index := newFavoriteIndex()
 	for _, track := range local {
-		add(track, songIdentity(track.Title))
+		index.add(track)
 	}
 	result := local
 	for _, track := range online {
-		title := songIdentity(track.Title)
-		if ids[track.ID] || slices.ContainsFunc(byTitle[title], func(artist string) bool { return sameArtists(track.Artist, artist) }) {
+		if index.contains(track) {
 			continue
 		}
 		result = append(result, track)
-		add(track, title)
+		index.add(track)
 	}
 	return result
 }
