@@ -63,6 +63,7 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	var loaded []string
 	missing := map[string]bool{}
 	sourceErrors := map[string]string{}
+	invalidOnlineURL := false
 	previous := local
 	t.Cleanup(func() { local = previous })
 	local = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
@@ -85,6 +86,13 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 			if detail := sourceErrors[id]; detail != "" {
 				body, err := json.Marshal(map[string]string{"error": detail})
 				return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(bytes.NewReader(body))}, err
+			}
+			if id == "a" && invalidOnlineURL {
+				result = map[string]any{
+					"sourceType": "ONLINE",
+					"location":   map[string]string{"kind": "http", "url": "invalid"},
+				}
+				break
 			}
 			path := trackPath
 			if missing[id] {
@@ -161,6 +169,20 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		t.Fatalf("最后一个候选解析失败时应提示检查在线音源脚本，实际为 %q", current.PlaybackError)
 	}
 	delete(sourceErrors, "a")
+	invalidOnlineURL = true
+	loaded = nil
+	request(command{path: "/player/queue-play", body: map[string]any{"songId": "b", "index": 0}})
+	request(command{path: "/player/state"})
+	if current.PlaybackError != onlineFailure || !slices.Equal(loaded, []string{"b", "a"}) {
+		t.Fatalf("无效在线地址应使用解析失败提示，并在队列候选耗尽后停止：%+v，请求顺序 %v", current, loaded)
+	}
+	loaded = nil
+	request(command{path: "/player/queue-play", body: map[string]any{"songId": "a", "index": 1}})
+	request(command{path: "/player/state"})
+	if !slices.Equal(loaded, []string{"a", "b"}) {
+		t.Fatalf("无效在线地址应继续尝试下一候选，请求顺序 %v", loaded)
+	}
+	invalidOnlineURL = false
 	playback.switchTo(context.Background(), "a", true)
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
 	playingTrack := playback.native

@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	playbackFileMissing = "音频文件不存在或已失效，请重新扫描音源。"
-	playbackWebDAVAuth  = "WebDAV 认证失败，请检查账号或重新添加音源。"
+	playbackFileMissing         = "音频文件不存在或已失效，请重新扫描音源。"
+	playbackWebDAVAuth          = "WebDAV 认证失败，请检查账号或重新添加音源。"
+	playbackOnlineResolveFailed = "在线音源解析失败，请检查音源脚本是否可用。"
 )
 
 func playbackSourceError(err error) string {
@@ -23,7 +24,7 @@ func playbackSourceError(err error) string {
 			return playbackFileMissing
 		case "WebDAV 缺少用户名", "WebDAV 缺少密码":
 			return playbackWebDAVAuth
-		case "在线音源解析失败，请检查音源脚本是否可用。":
+		case playbackOnlineResolveFailed:
 			return response.detail
 		}
 	}

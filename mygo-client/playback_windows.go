@@ -168,6 +168,13 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool) {
 		decoder, err := newDecodedTrack(item.Location.Kind, input)
 		if err != nil {
 			p.current.PlaybackError = err.Error()
+			if errors.Is(err, errInvalidDecoderInput) {
+				p.current.PlaybackError = playbackFileMissing
+				if item.SourceType == "ONLINE" {
+					p.current.PlaybackError = playbackOnlineResolveFailed
+				}
+				p.skipFailure = !paused && ctx.Err() == nil
+			}
 			return
 		}
 		track.decoder = decoder

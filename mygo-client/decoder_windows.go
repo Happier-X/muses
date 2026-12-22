@@ -17,6 +17,8 @@ import (
 
 const decodedSampleRate = 48000
 
+var errInvalidDecoderInput = errors.New("音源地址无效")
+
 type decodedTrack struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -36,11 +38,11 @@ func newDecodedTrack(kind, input string) (*decodedTrack, error) {
 	if kind == "http" {
 		address, err := url.Parse(input)
 		if err != nil || address.Host == "" || (address.Scheme != "http" && address.Scheme != "https") {
-			return nil, errors.New("远程音源地址无效")
+			return nil, errInvalidDecoderInput
 		}
 		protocol = "http,https,tcp,tls,crypto,pipe"
 	} else if kind != "file" || !filepath.IsAbs(input) {
-		return nil, errors.New("本地音源路径无效")
+		return nil, errInvalidDecoderInput
 	}
 	app, err := os.Executable()
 	if err != nil {
@@ -59,7 +61,7 @@ func newDecodedTrack(kind, input string) (*decodedTrack, error) {
 
 func (*decodedTrack) SampleRate() int { return decodedSampleRate }
 func (*decodedTrack) Channels() int   { return 2 }
-func (*decodedTrack) Len() int64     { return -1 }
+func (*decodedTrack) Len() int64      { return -1 }
 
 func (d *decodedTrack) start() error {
 	args := []string{"-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", d.protocol}
