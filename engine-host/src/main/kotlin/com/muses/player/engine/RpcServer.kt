@@ -4,6 +4,8 @@ import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.appupdate.installMyGoUpdate
 import com.muses.player.core.appupdate.launchMyGoWindowsInstaller
 import com.muses.player.core.appupdate.myGoAppUpdate
+import com.muses.player.core.appupdate.myGoAutomaticInstaller
+import com.muses.player.core.appupdate.myGoAutoUpdatePreference
 import com.muses.player.core.appupdate.myGoUpdateDownload
 import com.muses.player.core.appupdate.windowsUpdateDir
 import com.muses.player.core.data.log.ErrorLogStore
@@ -191,9 +193,15 @@ class RpcServer(
             buildJsonObject { put("text", text.orEmpty()) }
         }
         route("/settings/app-update") { ex, body ->
+            if (ex.requestMethod == "POST") body["autoUpdate"]?.jsonPrimitive?.booleanOrNull?.let {
+                return@route myGoAutoUpdatePreference(settings, it)
+            }
             if (ex.requestMethod == "POST") body.stringOrNull("action")?.let { action ->
                 val tag = body.stringOrNull("tag").orEmpty()
                 val directory = windowsUpdateDir()
+                if (action == "exit-installer") {
+                    return@route if (devMode) emptyJson() else myGoAutomaticInstaller(settings, directory)
+                }
                 if (action == "install") {
                     check(!devMode) { "请使用正式客户端安装更新" }
                     return@route installMyGoUpdate(tag, directory) { launchMyGoWindowsInstaller(it) }
@@ -201,8 +209,8 @@ class RpcServer(
                 return@route myGoUpdateDownload(action, tag, directory)
             }
             val check = ex.requestMethod == "POST" && body["check"]?.jsonPrimitive?.booleanOrNull == true
-            val startupSettings = settings.takeIf { body["startup"]?.jsonPrimitive?.booleanOrNull == true }
-            myGoAppUpdate(EngineHost.version, check, startupSettings) { tag -> "Muses-$tag-setup.exe" }
+            val startup = body["startup"]?.jsonPrimitive?.booleanOrNull == true
+            myGoAppUpdate(EngineHost.version, check, settings, startup, windowsUpdateDir(), !devMode) { tag -> "Muses-$tag-setup.exe" }
         }
         route("/settings/playback") { ex, body ->
             if (ex.requestMethod == "POST") {

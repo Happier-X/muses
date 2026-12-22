@@ -1,7 +1,6 @@
 package com.muses.player.core.appupdate
 
 import java.io.File
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -15,7 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal object MyGoUpdateDownload {
-    private data class Progress(val tag: String = "", val phase: String = "", val bytes: Long = 0, val total: Long = 0)
+    private data class Progress(val tag: String = "", val phase: String = "", val bytes: Long = 0, val total: Long = 0, val speed: Long = 0)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile var release: ReleaseInfo? = null
@@ -23,37 +22,60 @@ internal object MyGoUpdateDownload {
     @Volatile private var readyRelease: ReleaseInfo? = null
     private var job: Job? = null
     private var installing = false
+    private var automatic = false
+
+    @Synchronized
+    fun cancelAutomatic() {
+        if (automatic) job?.cancel()
+        automatic = false
+    }
+
+    suspend fun automaticInstaller(directory: File): JsonObject {
+        val info = synchronized(this) {
+            readyRelease?.takeIf { automatic && !installing && job == null && progress.phase == "ready" && it == release }
+        } ?: return buildJsonObject {}
+        val file = File(directory, info.name)
+        val valid = withContext(Dispatchers.IO) { verifyUpdateFile(file, info) }
+        return buildJsonObject {
+            if (valid) {
+                put("path", file.absolutePath)
+                put("digest", info.digest)
+            }
+        }
+    }
 
     @Synchronized
     fun request(action: String, tag: String, directory: File): JsonObject {
         when (action) {
             "status" -> Unit
             "cancel" -> if (tag == progress.tag) job?.cancel() else Unit
-            "download", "redownload" -> if (job == null) {
+            "download", "redownload", "auto-download" -> if (job == null) {
                 check(!installing) { "正在处理安装，请稍后重试" }
                 val info = requireNotNull(release?.takeIf { it.tag == tag }) { "请重新检查更新" }
-                val url = "https://github.com/Happier-X/muses/releases/download/${info.tag}/${info.name}"
                 val dest = File(directory, info.name)
-                val reuseExisting = action != "redownload" && (progress.tag != tag || progress.phase != "failed")
+                automatic = action == "auto-download"
                 if (action == "redownload") {
                     dest.delete()
-                    File(directory, "${info.name}.part").delete()
+                    updatePart(dest, info).delete()
                 }
                 progress = Progress(tag, "downloading", total = info.sizeBytes)
                 readyRelease = null
                 val task = scope.launch(start = CoroutineStart.LAZY) {
-                    val result = downloadReleaseFile(url, dest, info.sizeBytes, reuseExisting) { bytes, total ->
-                        progress = Progress(tag, "downloading", bytes, total)
+                    downloadVerifiedUpdate(info, dest) { bytes, total, speed ->
+                        progress = Progress(tag, "downloading", bytes, total, speed)
                     }
-                    if (result.isSuccess) readyRelease = info
-                    progress = progress.copy(phase = if (result.isSuccess) "ready" else "failed")
+                    readyRelease = info
+                    progress = progress.copy(phase = "ready", speed = 0)
                 }
                 job = task
                 task.invokeOnCompletion { cause ->
                     synchronized(this) {
                         if (job === task) {
                             if (cause is CancellationException) progress = Progress(tag, "cancelled")
-                            else if (cause != null) progress = Progress(tag, "failed")
+                            else if (cause != null) {
+                                updateLog("更新包下载失败：${cause.message}")
+                                progress = Progress(tag, "failed")
+                            }
                             job = null
                         }
                     }
@@ -68,6 +90,7 @@ internal object MyGoUpdateDownload {
             put("phase", snapshot.phase)
             put("bytes", snapshot.bytes)
             put("total", snapshot.total)
+            put("speed", snapshot.speed)
         }
     }
 
@@ -80,31 +103,16 @@ internal object MyGoUpdateDownload {
             ready
         }
         try {
-            val pattern = Regex("sha256:[a-fA-F0-9]{64}")
-            val expected = requireNotNull(info.digest?.takeIf(pattern::matches)
-                ?: release?.takeIf { it.tag == tag && it.name == info.name }?.digest?.takeIf(pattern::matches)) {
-                "缺少安装包校验信息，请重新检查更新，或打开发布页安装"
-            }
             val file = File(directory, info.name)
-            val verified = withContext(Dispatchers.IO) {
-                if (!file.isFile) return@withContext false
-                val sha = MessageDigest.getInstance("SHA-256")
-                file.inputStream().buffered().use { input ->
-                    val buffer = ByteArray(64 * 1024)
-                    var count = input.read(buffer)
-                    while (count >= 0) {
-                        sha.update(buffer, 0, count)
-                        count = input.read(buffer)
-                    }
-                }
-                sha.digest().joinToString("") { "%02x".format(it) }.equals(expected.substringAfter(':'), ignoreCase = true)
-            }
+            val verified = withContext(Dispatchers.IO) { verifyUpdateFile(file, info) }
             if (!verified) {
                 file.delete()
                 progress = Progress(tag, "failed")
                 error("安装包校验失败，请重新下载")
             }
             val message = launch(file)
+            synchronized(this) { automatic = false }
+            updateLog("安装执行器：$message")
             return buildJsonObject {
                 put("tag", tag)
                 put("phase", "ready")

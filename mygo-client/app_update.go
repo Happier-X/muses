@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
+	"runtime"
 	"strings"
 	"time"
 
@@ -16,6 +18,8 @@ const appUpdatePath = "/settings/app-update"
 type appUpdateInfo struct {
 	Version, Tag, AssetName, Notes, ReleasePage string
 	SizeBytes                                   int64
+	AutoUpdate, Background                      bool
+	Unverified                                  bool
 }
 
 func appUpdateOutlineIcon(path string) *ui.SVG {
@@ -33,12 +37,14 @@ type appUpdateState struct {
 	Stage        string // idle、checking、available、downloading、ready
 	Info         appUpdateInfo
 	Bytes, Total int64
+	Speed        int64
 	Status       string
 }
 
 type updateDownloadProgress struct {
 	Tag, Phase, Message string
 	Bytes, Total        int64
+	Speed               int64
 }
 
 type appUpdateSession struct {
@@ -133,6 +139,9 @@ func appUpdateSettings() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	session := newAppUpdateSession(ctx, appUpdateState{Stage: "idle"})
+	auto := ui.NewSignal(true)
+	loaded := ui.NewSignal(false)
+	saving := ui.NewSignal(false)
 	go func() {
 		request, stop := context.WithTimeout(ctx, 10*time.Second)
 		defer stop()
@@ -144,15 +153,45 @@ func appUpdateSettings() {
 			if ctx.Err() != nil {
 				return
 			}
+			auto.Set(info.AutoUpdate)
+			loaded.Set(true)
 			session.set(func(st *appUpdateState) {
 				if st.Info.Version == "" {
 					st.Info.Version = info.Version
 				}
 			})
+			if info.Tag != "" && session.state.Peek().Stage == "idle" {
+				session.set(func(st *appUpdateState) { st.Info = info; st.Stage = "available" })
+				session.startDownload(info.Tag, "status")
+			}
 		})
 	}()
 	ui.Text("应用更新").Style(s.FontSize(15), s.FontWeight(s.Semibold))
 	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+		summary := "后台下载，完成后可在这里安装"
+		if runtime.GOOS == "windows" {
+			summary = "后台下载，正常退出时安装并重启"
+		}
+		settingSwitchSummary("自动更新", summary, auto.Get, func() bool { return !loaded.Get() || saving.Get() }, func(value bool) {
+			saving.Set(true)
+			go func() {
+				request, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				var info appUpdateInfo
+				err := call(request, appUpdatePath, map[string]bool{"autoUpdate": value}, &info)
+				mygo.RunOnMain(func() {
+					if ctx.Err() != nil {
+						return
+					}
+					if err == nil {
+						auto.Set(info.AutoUpdate)
+					} else {
+						session.set(func(st *appUpdateState) { st.Status = "保存自动更新设置失败" })
+					}
+					saving.Set(false)
+				})
+			}()
+		})
 		appUpdatePanel(session)
 	})
 	ui.Text("关于").Style(s.FontSize(15), s.FontWeight(s.Semibold))
@@ -245,17 +284,13 @@ func appUpdatePanel(session *appUpdateSession) {
 					ui.Text(notes).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.MaxLines(5))
 				}
 			})
-			row("下载更新", "下载完成后可直接安装", downloadIcon, nil, session.download)
+			if !st.Info.Unverified {
+				row("下载更新", "下载完成后可直接安装", downloadIcon, nil, session.download)
+			}
 			row("前往下载页", "浏览器打开 Release 页面手动下载", appUpdateShareIcon, nil, session.openReleasePage)
 		case "downloading":
 			ui.Column().Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8)).Children(func() {
-				ui.Text(appUpdateDownloadText(st.Bytes, st.Total)).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-				ui.ProgressBar(func() float64 {
-					if st.Total > 0 {
-						return float64(st.Bytes) / float64(st.Total)
-					}
-					return 0
-				}).Style(s.Width(s.Fill))
+				appUpdateProgress(st)
 			})
 			row("取消下载", "", appUpdateCloseIcon, nil, session.cancelDownload)
 		case "ready":
@@ -265,6 +300,19 @@ func appUpdatePanel(session *appUpdateSession) {
 		}
 	})
 	ui.Dynamic(func() { chartMessage(session.state.Get().Status) })
+}
+
+func appUpdateProgress(st appUpdateState) {
+	text := appUpdateDownloadText(st.Bytes, st.Total)
+	if st.Speed > 0 {
+		text += fmt.Sprintf(" · %.0f KB/s", float64(st.Speed)/1024)
+	}
+	ui.Text(text).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	fraction := float64(0)
+	if st.Total > 0 {
+		fraction = min(1, float64(st.Bytes)/float64(st.Total))
+	}
+	ui.ProgressBar(func() float64 { return fraction }).Style(s.Width(s.Fill))
 }
 
 func (s *appUpdateSession) check() {
@@ -387,9 +435,15 @@ func (s *appUpdateSession) downloadLoop(seq int, tag, action string) {
 				s.set(func(st *appUpdateState) {
 					st.Stage = "downloading"
 					st.Bytes, st.Total = result.Bytes, result.Total
+					st.Speed = result.Speed
 					st.Status = ""
 				})
 			case "ready":
+				if result.Tag != tag {
+					finished = true
+					s.set(func(st *appUpdateState) { st.Stage = "available" })
+					return
+				}
 				finished = true
 				s.set(func(st *appUpdateState) {
 					st.Stage = "ready"
@@ -404,6 +458,7 @@ func (s *appUpdateSession) downloadLoop(seq int, tag, action string) {
 				})
 			case "cancelled":
 				finished = true
+				s.set(func(st *appUpdateState) { st.Stage = "available" })
 			default:
 				finished = true
 				s.set(func(st *appUpdateState) {
@@ -475,7 +530,11 @@ func (s *screen) checkStartupUpdate(ctx context.Context) {
 	request, stop := context.WithTimeout(ctx, 50*time.Second)
 	defer stop()
 	var info appUpdateInfo
-	if err := call(request, appUpdatePath, map[string]bool{"check": true, "startup": true}, &info); err != nil || info.Tag == "" {
+	if err := call(request, appUpdatePath, map[string]bool{"check": true, "startup": true}, &info); err != nil {
+		log.Printf("启动更新检查失败：%v", err)
+		return
+	}
+	if info.Tag == "" || info.Background {
 		return
 	}
 	mygo.RunOnMain(func() {
@@ -527,7 +586,7 @@ func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
 					switch st.Stage {
 					case "downloading":
 						ui.Text("正在下载更新").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-						ui.Text(appUpdateDownloadText(st.Bytes, st.Total)).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+						appUpdateProgress(st)
 						ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 							ui.PrimaryButton("取消下载").OnClick(session.cancelDownload)
 						})
@@ -541,6 +600,7 @@ func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
 						})
 					default:
 						ui.Text("发现新版本 "+st.Info.Tag).Style(s.FontSize(18), s.FontWeight(s.Semibold))
+						ui.Text("安装包 "+formatUpdateMB(st.Info.SizeBytes)).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 						notes := takeRunes(plainUpdateNotes(st.Info.Notes), 1500)
 						if notes == "" {
 							ui.Text("暂无更新日志，可前往下载页查看。").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
@@ -550,8 +610,12 @@ func startupUpdateDialog(update *ui.Signal[*appUpdateInfo]) {
 							})
 						}
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-							ui.Button("稍后").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(func() { update.Set(nil) })
-							ui.PrimaryButton("立即更新").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(session.download)
+							ui.Button("稍后再说").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(func() { update.Set(nil) })
+							if st.Info.Unverified {
+								ui.PrimaryButton("打开发布页").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(session.openReleasePage)
+							} else {
+								ui.PrimaryButton("立即更新").Style(s.Width(0), s.Grow(1), s.Height(44)).OnClick(session.download)
+							}
 						})
 					}
 				})

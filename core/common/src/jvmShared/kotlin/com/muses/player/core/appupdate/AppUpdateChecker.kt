@@ -84,6 +84,15 @@ suspend fun fetchRelease(currentVersion: String, assetNameForTag: (String) -> St
     )
 }
 
+internal suspend fun fetchOfficialRelease(version: String, assetNameForTag: (String) -> String): ReleaseInfo? {
+    repeat(2) {
+        val body = latestReleaseBody(version)
+        if (body != null) return parseRelease(body, assetNameForTag)
+    }
+    updateLog("官方发布元数据查询失败")
+    return null
+}
+
 /** GitHub releases/latest 正文；网络异常/非 200 返回 null（不细分提示，调用方统一文案）。 */
 private suspend fun latestReleaseBody(currentVersion: String): String? {
     return withContext(Dispatchers.IO) {

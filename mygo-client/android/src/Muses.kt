@@ -17,6 +17,7 @@ import com.muses.player.OPEN_SETTINGS_ACTION
 import com.muses.player.core.ai.OnlineRecommendationSession
 import com.muses.player.core.appupdate.installMyGoUpdate
 import com.muses.player.core.appupdate.myGoAppUpdate
+import com.muses.player.core.appupdate.myGoAutoUpdatePreference
 import com.muses.player.core.appupdate.myGoUpdateDownload
 import com.muses.player.core.data.dao.AlbumDao
 import com.muses.player.core.data.dao.ArtistDao
@@ -276,10 +277,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/settings/app-update") {
                     val channel = if (host.packageName == "com.miui.player") "-mi" else ""
-                    val startupSettings = settings.takeIf { args.optBoolean("startup") }
                     val action = args.optString("action")
                     val directory = File(host.filesDir, "updates")
-                    val result = if (action == "install") {
+                    val result = if (args.has("autoUpdate")) {
+                        myGoAutoUpdatePreference(settings, args.getBoolean("autoUpdate"))
+                    } else if (action == "install") {
                         installMyGoUpdate(args.optString("tag"), directory) { file ->
                             if (host.packageManager.canRequestPackageInstalls()) {
                                 withContext(Dispatchers.IO) { submitUpdateApk(host, file, myGo = true) }
@@ -291,7 +293,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         }
                     } else if (action.isNotEmpty()) {
                         myGoUpdateDownload(action, args.optString("tag"), directory)
-                    } else myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check"), startupSettings) { tag ->
+                    } else myGoAppUpdate(BuildConfig.VERSION_NAME, args.optBoolean("check"), settings, args.optBoolean("startup"), directory) { tag ->
                         "muses-$tag$channel.apk"
                     }
                     reply.success(JSONObject(result.toString()))

@@ -61,6 +61,7 @@ func main() {
 		case <-time.After(3 * time.Second):
 		}
 	}
+	installUpdateOnExit()
 }
 
 type screen struct {
@@ -146,14 +147,14 @@ func (v *screen) run(ctx context.Context) {
 		if current.path == "/player/source-remove" {
 			timeout = 2 * time.Minute
 		}
-		if current.path == "/library/songs" && !startedUpdateCheck {
-			startedUpdateCheck = true
-			go v.checkStartupUpdate(ctx)
-		}
 		request, cancel := context.WithTimeout(ctx, timeout)
 		if current.path == "/library/songs" {
 			var data library
 			err := call(request, current.path, nil, &data)
+			if !startedUpdateCheck {
+				startedUpdateCheck = true
+				go v.checkStartupUpdate(ctx)
+			}
 			var preferences *playbackSettings
 			if err == nil && !loadedPreferences {
 				var prefs playbackSettings
