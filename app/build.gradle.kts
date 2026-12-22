@@ -41,6 +41,8 @@ android {
         versionName = (findProperty("android.injected.versionName") as String?) ?: "0.5.1"
         buildConfigField("boolean", "MYGO_RELEASE_ENTRY", "false")
         manifestPlaceholders["myGoDebugLauncher"] = "true"
+        manifestPlaceholders["musesForwarderOnly"] = "false"
+        manifestPlaceholders["musesEntryTheme"] = "@style/Theme.Muses"
     }
 
     // 语言资源过滤（zh-rCN/en）：AGP 9.4 趡牌 defaultConfig.resourceConfigurations，迁至 androidResources.localeFilters
@@ -67,6 +69,10 @@ android {
         release {
             buildConfigField("boolean", "MYGO_RELEASE_ENTRY", myGoRelease.toString())
             manifestPlaceholders["myGoDebugLauncher"] = "false"
+            if (myGoRelease) {
+                manifestPlaceholders["musesForwarderOnly"] = "true"
+                manifestPlaceholders["musesEntryTheme"] = "@android:style/Theme.NoDisplay"
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

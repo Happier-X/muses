@@ -15,7 +15,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (launchMyGo(intent)) return
+        if (BuildConfig.MYGO_RELEASE_ENTRY) {
+            launchMyGo(intent)
+            return
+        }
         if (intent?.action == OPEN_SETTINGS_ACTION) openSettingsRequest.longValue++
         enableEdgeToEdge()
         // 底部安全区（手势条 / 三键导航）默认会被系统叠一层「对比度 scrim」——
@@ -35,17 +38,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (launchMyGo(intent)) return
+        if (BuildConfig.MYGO_RELEASE_ENTRY) {
+            launchMyGo(intent)
+            return
+        }
         if (intent.action == OPEN_SETTINGS_ACTION) openSettingsRequest.longValue++
     }
 
-    private fun launchMyGo(source: Intent?): Boolean {
-        if (!BuildConfig.MYGO_RELEASE_ENTRY) return false
-        val launch = (application as MusesApplication).myGoLaunchIntent() ?: return false
-        if (source?.action == OPEN_SETTINGS_ACTION) launch.action = OPEN_SETTINGS_ACTION
-        startActivity(launch)
-        finish()
-        return true
+    private fun launchMyGo(source: Intent?) {
+        val launch = (application as MusesApplication).myGoLaunchIntent()
+        if (launch != null) {
+            if (source?.action == OPEN_SETTINGS_ACTION) launch.action = OPEN_SETTINGS_ACTION
+            startActivity(launch)
+        }
+        if (isTaskRoot) finishAndRemoveTask() else finish()
     }
 }
 
