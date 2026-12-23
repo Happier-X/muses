@@ -104,11 +104,16 @@ func (scan localMusicScan) showStatus() {
 }
 
 func requestLocalScan(ctx context.Context, path string, body map[string]string) (string, error) {
+	result, err := requestLocalScanResult(ctx, path, body)
+	return result.Message, err
+}
+
+func requestLocalScanResult(ctx context.Context, path string, body map[string]string) (sourceScanResult, error) {
 	request, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	var result struct{ Message string }
+	var result sourceScanResult
 	err := call(request, path, body, &result)
-	return result.Message, err
+	return result.normalized(body["name"]), err
 }
 
 type sourceScanResult struct {
@@ -183,7 +188,8 @@ func refreshMusicSources(ctx context.Context) (string, error) {
 			result = result.normalized(source.Name)
 			return result.Message, err
 		}
-		return requestLocalScan(request, "/sources/webdav-scan", body)
+		result, err := requestLocalScanResult(request, "/sources/webdav-scan", body)
+		return result.Message, err
 	})
 }
 

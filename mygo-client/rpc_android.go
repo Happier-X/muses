@@ -21,7 +21,8 @@ func scanMusicLibrary(ctx context.Context, pickFolder bool, onScanning func()) (
 		onScanning()
 		return refreshMusicSources(ctx)
 	}
-	return requestLocalScan(ctx, "/library/import-local", map[string]string{})
+	result, err := requestLocalScanResult(ctx, "/library/import-local", map[string]string{"name": "本地音源"})
+	return result.Message, err
 }
 
 func allowLocalScan(ctx context.Context) error {
