@@ -18,8 +18,11 @@ import (
 func testRoomLibrary(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	root := t.TempDir()
-	t.Setenv("LOCALAPPDATA", root)
-	path := filepath.Join(root, "音乐 #1%.db")
+	t.Setenv("APPDATA", root)
+	path := filepath.Join(root, "muses", "muses.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -69,12 +72,6 @@ func testRoomLibrary(t *testing.T) (*sql.DB, string) {
  INSERT INTO song_album_cross_ref VALUES('z','al'),('a','al'),('0','al');
  INSERT INTO song_artist_cross_ref VALUES('z','ar'),('a','ar'),('0','ar');
  INSERT INTO sources(id,name,type,path,createdAt,updatedAt) VALUES('l','本地','LOCAL','目录',1,1),('w','远程','WEBDAV','隐藏',2,2),('o','在线','ONLINE',NULL,3,3);`)
-	if err = os.Mkdir(filepath.Join(root, "Muses"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(root, "Muses", "engine.json"), []byte(`{"port":47821,"token":""}`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	raw, err = os.ReadFile("../core/common/src/jvmTest/resources/mygo-personal.json")
 	if err != nil {
 		t.Fatal(err)
@@ -101,8 +98,6 @@ func testRoomLibrary(t *testing.T) (*sql.DB, string) {
 				}
 			}
 			data, _ = json.Marshal(payload)
-		case "/library/open":
-			data, _ = json.Marshal(map[string]string{"path": path})
 		default:
 			t.Fatalf("意外请求 %s", r.URL.Path)
 		}

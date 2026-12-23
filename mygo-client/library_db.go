@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -15,13 +14,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// 仅由 Room 创建和升级数据库。每次操作在同一事务中校验结构和访问数据。
+// 每次操作在同一事务中校验结构和访问数据。
 func withLibrary(ctx context.Context, write bool, run func(*sql.Tx) error) error {
-	var info struct{ Path string }
-	if err := call(ctx, "/library/open", nil, &info); err != nil {
+	path, err := libraryPath(ctx)
+	if err != nil {
 		return err
 	}
-	return withLibraryFile(ctx, info.Path, write, run)
+	return withLibraryFile(ctx, path, write, run)
 }
 
 func withLibraryFile(ctx context.Context, path string, write bool, run func(*sql.Tx) error) error {
@@ -32,11 +31,7 @@ func withLibraryFile(ctx context.Context, path string, write bool, run func(*sql
 	if write {
 		mode = "rw"
 	}
-	uri := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"), RawQuery: "mode=" + mode + "&_pragma=busy_timeout(3000)&_pragma=foreign_keys(1)"}
-	if write {
-		uri.RawQuery += "&_txlock=immediate"
-	}
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := sql.Open("sqlite", libraryURI(path, mode))
 	if err != nil {
 		return err
 	}
@@ -50,14 +45,15 @@ func withLibraryFile(ctx context.Context, path string, write bool, run func(*sql
 	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 9 {
+	schema := compiledRoomSchema.Database
+	if version != schema.Version {
 		return errors.New("曲库版本不兼容，需要 Room v9")
 	}
 	var hash string
 	if err = tx.QueryRowContext(ctx, "SELECT identity_hash FROM room_master_table WHERE id=42").Scan(&hash); err != nil {
 		return err
 	}
-	if hash != "1195062c970b6853ac795346708f18c6" {
+	if hash != schema.IdentityHash {
 		return errors.New("曲库结构与 Room v9 不符")
 	}
 	if err = run(tx); err != nil {
