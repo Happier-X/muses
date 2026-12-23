@@ -34,6 +34,7 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LOCALAPPDATA", dir)
 	t.Setenv("APPDATA", filepath.Join(dir, "appdata"))
+	seedPlaybackSongs(t, "a", "b")
 	engine := filepath.Join(dir, "Muses")
 	if err := os.Mkdir(engine, 0700); err != nil {
 		t.Fatal(err)
@@ -143,8 +144,16 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		t.Fatalf("播放会话恢复不正确：%+v", current)
 	}
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
-	if session.PositionMs != 750 {
-		t.Fatalf("会话未保存新的进度：%+v", session)
+	savedSession := func() playbackSession {
+		t.Helper()
+		saved, ok, err := readPlaybackSessionFile()
+		if err != nil || !ok {
+			t.Fatalf("读取会话文件失败：%v %v", ok, err)
+		}
+		return saved
+	}
+	if saved := savedSession(); saved.PositionMs != 750 {
+		t.Fatalf("会话未保存新的进度：%+v", saved)
 	}
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(3001)}})
 	request(command{path: "/player/previous"})
@@ -259,14 +268,16 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
 	playingTrack := playback.native
 	request(command{path: "/player/queue-remove", body: map[string]any{"songId": "a", "index": 1}})
+	saved := savedSession()
 	if playback.native != playingTrack || current.SongID != "a" || current.PositionMs != 750 ||
 		current.currentQueueIndex() != -1 || !slices.Equal(current.Queue, []string{"b"}) ||
-		session.SongID != "" || session.PositionMs != 0 {
-		t.Fatalf("移除当前曲应保留播放器和进度，同时取消队列选中：%+v，已保存会话 %+v", current, session)
+		saved.SongID != "" || saved.PositionMs != 0 {
+		t.Fatalf("移除当前曲应保留播放器和进度，同时取消队列选中：%+v，已保存会话 %+v", current, saved)
 	}
 	request(command{path: "/player/queue-clear", body: map[string][]string{"expected": {"b"}}})
-	if len(session.Queue) != 0 || session.SongID != "" || session.PositionMs != 0 {
-		t.Fatalf("清空后仍保存了旧曲目：%+v", session)
+	saved = savedSession()
+	if len(saved.Queue) != 0 || saved.SongID != "" || saved.PositionMs != 0 {
+		t.Fatalf("清空后仍保存了旧曲目：%+v", saved)
 	}
 	if playback.native != playingTrack || current.SongID != "a" || current.PositionMs != 750 || len(current.Queue) != 0 {
 		t.Fatalf("清空队列应保留当前播放器和进度：%+v", current)
