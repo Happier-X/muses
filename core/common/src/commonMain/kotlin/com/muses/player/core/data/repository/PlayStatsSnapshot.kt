@@ -79,7 +79,7 @@ suspend fun PlayStatsRepository.statisticsData(
     return result
 }
 
-suspend fun FavoriteSongsStore.favoriteData(): JsonObject {
+suspend fun FavoriteSongsStore.favoriteData(identityOnly: Boolean = false): JsonObject {
     val saved = selections()
     return buildJsonObject {
         putJsonArray("selections") {
@@ -90,9 +90,11 @@ suspend fun FavoriteSongsStore.favoriteData(): JsonObject {
                     put("id", track.id)
                     put("title", track.title)
                     put("artist", track.artist)
-                    put("album", track.album)
-                    put("durationMs", track.durationMs)
-                    put("hasCover", !track.coverUri.isNullOrBlank())
+                    if (!identityOnly) {
+                        put("album", track.album)
+                        put("durationMs", track.durationMs)
+                        put("hasCover", !track.coverUri.isNullOrBlank())
+                    }
                 })
             }
         }

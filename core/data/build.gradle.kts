@@ -42,8 +42,6 @@ dependencies {
     // OkHttp（AudioTagReader 下载 WebDAV 文件）
     implementation(libs.okhttp)
     
-    // jaudiotagger（音频标签读取）
-    implementation(libs.jaudiotagger)
     
 
     testImplementation(libs.junit)

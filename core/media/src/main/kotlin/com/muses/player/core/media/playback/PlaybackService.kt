@@ -866,18 +866,7 @@ class PlaybackService : MediaSessionService() {
                         if (entity != null && entity.sourceType != com.muses.player.core.model.SourceType.ONLINE.name) {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 try {
-                                    val tagData = audioTagReader.readTagForUpdate(entity.path, entity.id)
-                                    val fileTags = tagData?.let {
-                                        com.muses.player.core.media.scanner.PlaybackLazyScan.FileTags(
-                                            title = it.title,
-                                            artist = it.artist,
-                                            album = it.album,
-                                            lyrics = it.lyrics,
-                                            coverUri = it.coverUri,
-                                            durationMs = it.durationMs,
-                                            audioQuality = it.audioQuality,
-                                        )
-                                    }
+                                    val fileTags = audioTagReader.readTagForUpdate(entity.path, entity.id)
                                     val song = entity.toDomain()
                                     val merged = com.muses.player.core.media.scanner.PlaybackLazyScan.merge(
                                         song,

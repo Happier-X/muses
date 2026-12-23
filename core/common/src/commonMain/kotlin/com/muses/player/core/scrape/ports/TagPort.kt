@@ -35,7 +35,7 @@ interface TagPort {
 
 data class AudioFileSnapshot(val tags: TagPortTags, val coverKnown: Boolean)
 
-/** 标签字段快照（readTags 返回值；与 AudioTags 字段对齐，commonMain 无安卓依赖） */
+/** 标签字段快照，供播放时补全标签和刮削写回共用 */
 data class TagPortTags(
     val title: String? = null,
     val artist: String? = null,

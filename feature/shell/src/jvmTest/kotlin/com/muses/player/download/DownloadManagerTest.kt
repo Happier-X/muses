@@ -290,6 +290,10 @@ class DownloadManagerTest {
             favorites.setLiked(h.song().copy(id = "online:wy:liked"), true)
             h.manager.enqueueSong(h.song())
             val queuedId = h.store.load().single().id
+            val bridge = MyGoDownloads(h.manager, favorites, h.settings)
+            val candidates = bridge.snapshot().getValue("favoriteCandidates").jsonArray
+            assertEquals(2, candidates.size)
+            assertTrue(candidates.all { it.jsonObject.keys == setOf("id", "title", "artist") })
             h.store.setDefaultTarget(h.target)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
             h.manager.downloadFavorites(favorites).join()

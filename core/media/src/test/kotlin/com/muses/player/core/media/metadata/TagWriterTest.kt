@@ -1,5 +1,7 @@
 package com.muses.player.core.media.metadata
 
+import com.muses.player.core.model.scrape.ScrapeChanges
+import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,7 +17,7 @@ import java.io.File
  *
  * 说明：jaudiotagger 无法凭空创建音频文件，这里在内存中合成「ID3 无标签的最小合法 MP3」
  * （若干个 MPEG-1 Layer III 128kbps/44.1kHz 静音帧，仅帧头有效即可满足解析器），
- * 再走 TagWriter 写入 → TagReader 读回验证闭环。
+ * 再走共享标签端口写入 → TagReader 读回验证闭环。
  * m4a 容器需完整 MP4 box 结构，无法低成本合成，故不覆盖（异常路径以不存在的文件代替）。
  */
 class TagWriterTest {
@@ -49,9 +51,9 @@ class TagWriterTest {
         // 前置：合成样本可被解析器识别
         TagReader.read(file)
 
-        val result = TagWriter.write(
+        val result = JaudiotaggerTagPort.writeTags(
             file,
-            TagWriter.TagWriteRequest(title = "晴天", artist = "周杰伦", album = "叶惠美"),
+            ScrapeChanges(title = "晴天", artist = "周杰伦", album = "叶惠美"), null,
         )
         assertTrue("写入应成功：${result.message}", result.ok)
         assertEquals("晴天", TagReader.read(file).title)
@@ -63,9 +65,9 @@ class TagWriterTest {
         val coverBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()) // 最小 JPEG 骨架
         val lyrics = "[00:01.00]测试歌词"
 
-        val result = TagWriter.write(
+        val result = JaudiotaggerTagPort.writeTags(
             file,
-            TagWriter.TagWriteRequest(lyrics = lyrics, coverBytes = coverBytes),
+            ScrapeChanges(lyrics = lyrics), coverBytes,
         )
         assertTrue("写入应成功：${result.message}", result.ok)
         val tags = TagReader.read(file)
@@ -77,18 +79,18 @@ class TagWriterTest {
     @Test
     fun `clearLyrics 清空已有歌词`() {
         val file = newMp3()
-        assertTrue(TagWriter.write(file, TagWriter.TagWriteRequest(lyrics = "旧歌词")).ok)
+        assertTrue(JaudiotaggerTagPort.writeTags(file, ScrapeChanges(lyrics = "旧歌词"), null).ok)
 
-        assertTrue(TagWriter.write(file, TagWriter.TagWriteRequest(clearLyrics = true)).ok)
+        assertTrue(JaudiotaggerTagPort.writeTags(file, ScrapeChanges(lyrics = ""), null).ok)
         assertEquals(null, TagReader.read(file).lyrics)
     }
 
     @Test
     fun `null 字段不修改既有值`() {
         val file = newMp3()
-        assertTrue(TagWriter.write(file, TagWriter.TagWriteRequest(title = "原标题")).ok)
+        assertTrue(JaudiotaggerTagPort.writeTags(file, ScrapeChanges(title = "原标题"), null).ok)
 
-        assertTrue(TagWriter.write(file, TagWriter.TagWriteRequest(artist = "新艺术家")).ok)
+        assertTrue(JaudiotaggerTagPort.writeTags(file, ScrapeChanges(artist = "新艺术家"), null).ok)
         val tags = TagReader.read(file)
         assertEquals("原标题", tags.title)
         assertEquals("新艺术家", tags.artist)
@@ -97,7 +99,7 @@ class TagWriterTest {
     @Test
     fun `不存在的文件返回失败结果且不抛异常`() {
         val missing = File(tmp.root, "missing.mp3")
-        val result = TagWriter.write(missing, TagWriter.TagWriteRequest(title = "x"))
+        val result = JaudiotaggerTagPort.writeTags(missing, ScrapeChanges(title = "x"), null)
         assertFalse(result.ok)
         // m4a 等其他容器的格式兼容性失败同样折叠为 write_failed，此处以文件不存在覆盖该分类语义
         assertEquals("write_failed", result.code)

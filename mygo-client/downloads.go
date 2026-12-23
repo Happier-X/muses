@@ -71,8 +71,7 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 		result := ui.NewAsync(revision.Get, func(ctx context.Context, _ int) (queueResult, error) {
 			request, stop := context.WithTimeout(ctx, 3*time.Second)
 			defer stop()
-			var data downloadQueue
-			err := call(request, downloadsPath, nil, &data)
+			data, err := loadDownloadQueue(request)
 			return queueResult{data, message(err)}, nil
 		})
 		queue := ui.NewSignalFunc(downloadQueue{}, func(a, b downloadQueue) bool {
@@ -332,6 +331,8 @@ func downloadQueueContent(queue downloadQueue, playingID func() string, cover fu
 			switch {
 			case preparingFavorites() || queue.PreparingFavorites:
 				return "正在准备…"
+			case queue.MissingFavorites < 0:
+				return "暂时无法读取曲库"
 			case queue.MissingFavorites == 0:
 				return "已全部入库"
 			default:
@@ -344,7 +345,7 @@ func downloadQueueContent(queue downloadQueue, playingID func() string, cover fu
 			ui.Text(summary).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
 		mediaButton(func() string { return "下载未入库的喜欢歌曲" }, func() *ui.SVG { return downloadIcon }, 40, 20,
-			func() bool { return busy() || queue.PreparingFavorites || queue.MissingFavorites == 0 }, func() { act("favorites", "") })
+			func() bool { return busy() || queue.PreparingFavorites || queue.MissingFavorites <= 0 }, func() { act("favorites", "") })
 	})
 	pendingUploads := len(queue.ScrapeUploads)
 	for _, task := range queue.Tasks {

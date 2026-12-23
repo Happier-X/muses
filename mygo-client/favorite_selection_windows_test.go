@@ -88,3 +88,43 @@ func TestFavoriteSelectionConflict(t *testing.T) {
 		t.Fatal(state, err, writes)
 	}
 }
+
+func TestDownloadFavoriteCandidates(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	if _, err := db.Exec("UPDATE songs SET artist='甲' WHERE id='a'"); err != nil {
+		t.Fatal(err)
+	}
+	delegate := local.Transport
+	body := `{"tasks":[{"id":"task"}],"favoriteCandidates":[
+		{"id":"online1","title":"Alpha","artist":"甲"},
+		{"id":"online2","title":"回声","artist":"甲（Artist）／乙"},
+		{"id":"online3","title":"回声","artist":"乙 feat. Artist"},
+		{"id":"online4","title":"回声 (Live)","artist":"甲／乙"},
+		{"id":"0","title":"失效"}]}`
+	local.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != downloadsPath {
+			return delegate.RoundTrip(r)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	check := func(want int) {
+		t.Helper()
+		queue, err := loadDownloadQueue(t.Context())
+		if err != nil || queue.MissingFavorites != want || len(queue.Tasks) != 1 || queue.Tasks[0].ID != "task" {
+			t.Fatalf("未入库应为 %d，实际 %+v，错误 %v", want, queue, err)
+		}
+	}
+	check(3)
+	if _, err := db.Exec("UPDATE songs SET missing=0 WHERE id='0'"); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+	if _, err := db.Exec("PRAGMA user_version=1"); err != nil {
+		t.Fatal(err)
+	}
+	check(-1)
+	body = `{"tasks":[{"id":"task"}],"favoriteCandidates":[]}`
+	check(0)
+	body = `{"tasks":[{"id":"task"}],"missingFavorites":7}`
+	check(7)
+}

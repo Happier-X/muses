@@ -4,11 +4,11 @@ import android.content.Context
 import android.net.Uri
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.jaudiotagger.audio.AudioFileIO
-import org.jaudiotagger.tag.FieldKey
+import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
+import com.muses.player.core.scrape.ports.TagPortTags
 import java.io.File
 import java.io.FileOutputStream
-import com.muses.player.core.media.scanner.qualityLabel
+import com.muses.player.core.media.scanner.PlaybackLazyScan.FileTags
 
 /**
  * 音频标签读取器
@@ -24,7 +24,7 @@ class AudioTagReader constructor(
         File(context.cacheDir, "audio_tags").also { it.mkdirs() }
     }
 
-    private val tagCache = mutableMapOf<String, AudioTags>()
+    private val tagCache = mutableMapOf<String, TagPortTags>()
     private val tagRevisions = mutableMapOf<String, String>()
 
     /**
@@ -33,12 +33,12 @@ class AudioTagReader constructor(
      * @param source 音频文件路径或 URL
      * @return 解析出的标签信息，失败返回 null
      */
-    fun readTags(source: String): AudioTags? {
+    private fun readTags(source: String): TagPortTags? {
         return try {
             val file = resolveFile(source)
             val revision = "${file.lastModified()}:${file.length()}"
             if (tagRevisions[source] == revision) tagCache[source]?.let { return it }
-            val tags = parseTags(file)
+            val tags = JaudiotaggerTagPort.readTags(file) ?: return null
             tagCache[source] = tags
             tagRevisions[source] = revision
             tags
@@ -46,15 +46,6 @@ class AudioTagReader constructor(
             throw e
         } catch (e: Exception) {
             null
-        }
-    }
-
-    /**
-     * 读取音频标签（协程版本）
-     */
-    suspend fun readTagsSuspend(source: String): AudioTags? {
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            readTags(source)
         }
     }
 
@@ -241,116 +232,12 @@ class AudioTagReader constructor(
     }
 
     /**
-     * 用 jaudiotagger 解析标签
-     *
-     * 优先通用 [AudioFileIO.read]（FLAC/M4A/完整 MP3，可同时取时长）；
-     * 失败时回退 [ID3v24Tag(ByteBuffer)] / [ID3v23Tag(ByteBuffer)] 直接解析 ID3v2 数据——
-     * WebDAV 头部探测文件只含标签 + 少量音频帧（内嵌大封面标签可达数百 KB，音频被 Range 截断），
-     * `AudioFileIO.read` / `MP3File` 均因找不到音频帧整体抛异常，ByteBuffer 方式不碰音频即可拿到文本帧。
-     */
-    private fun parseTags(file: File): AudioTags {
-        val general = runCatching {
-            val audioFile = AudioFileIO.read(file)
-            val tag = audioFile.tag
-            AudioTags(
-                title = tag?.getFirst(FieldKey.TITLE),
-                artist = tag?.getFirst(FieldKey.ARTIST),
-                album = tag?.getFirst(FieldKey.ALBUM),
-                lyrics = tag?.getFirst(FieldKey.LYRICS),
-                // 封面单独隔离：firstArtwork 对特定文件抛异常（FLAC 无图 NPE 等），
-                // 只丢封面不丢文本（同 JaudiotaggerTagPort.readCoverSafely 语义）
-                cover = readCoverSafely(tag),
-                durationMs = audioFile.audioHeader?.trackLength?.times(1000L) ?: 0L,
-                audioQuality = audioFile.audioHeader.qualityLabel(),
-            )
-        }.getOrNull()
-        if (general != null) {
-            return general
-        }
-
-        // 回退：ID3v2 ByteBuffer 解析（仅头部文件场景；文件上限 MAX_HEAD=4MB，读内存可控）
-        val id3 = parseId3v2FromBuffer(file) ?: throw org.jaudiotagger.tag.TagException("Not a parseable ID3v2 buffer")
-        return AudioTags(
-            title = id3.getFirst(FieldKey.TITLE),
-            artist = id3.getFirst(FieldKey.ARTIST),
-            album = id3.getFirst(FieldKey.ALBUM),
-            lyrics = id3.getFirst(FieldKey.LYRICS),
-            cover = readCoverSafely(id3),
-            durationMs = 0L,
-        )
-    }
-
-    /** 从头部缓存文件读取 ID3v2 标签（v2.4 → ID3v24Tag，v2.3 → ID3v23Tag）；非 ID3 返回 null */
-    private fun parseId3v2FromBuffer(file: File): org.jaudiotagger.tag.id3.AbstractID3v2Tag? {
-        return try {
-            val bytes = file.readBytes()
-            if (bytes.size < 10 || bytes[0] != 'I'.code.toByte() ||
-                bytes[1] != 'D'.code.toByte() || bytes[2] != '3'.code.toByte()
-            ) {
-                return null
-            }
-            val declared = (6..9).fold(0) { size, index -> (size shl 7) or (bytes[index].toInt() and 0x7f) }
-            if (bytes.size < declared + 10) return null
-            when (bytes[3]) {
-                4.toByte() -> org.jaudiotagger.tag.id3.ID3v24Tag(java.nio.ByteBuffer.wrap(bytes))
-                3.toByte() -> org.jaudiotagger.tag.id3.ID3v23Tag(java.nio.ByteBuffer.wrap(bytes))
-                else -> null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    /**
-     * 提取封面并保存到本地文件
-     *
-     * @param source 音频文件路径或 URL
-     * @param songId 歌曲 ID，用于生成唯一文件名
-     * @return 封面文件路径，无封面返回 null
-     */
-    fun extractCover(source: String, songId: String): String? {
-        return try {
-            val file = resolveFile(source)
-            val audioFile = AudioFileIO.read(file)
-            val coverData = audioFile.tag?.firstArtwork?.binaryData ?: return null
-
-            val coverFile = File(cacheDir, "cover_${songId}.jpg")
-            FileOutputStream(coverFile).use { it.write(coverData) }
-            coverFile.absolutePath
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    /**
      * 获取缓存文件
      */
     private fun getCacheFile(url: String): File {
         val hash = url.hashCode().toString(16)
         val safeName = url.substringAfterLast("/").take(50)
         return File(cacheDir, "audio_${hash}_${safeName}")
-    }
-
-    /**
-     * 清理过期缓存
-     */
-    fun clearOldCache(maxAgeMs: Long = 7 * 24 * 60 * 60 * 1000L) {
-        val now = System.currentTimeMillis()
-        cacheDir.listFiles()?.forEach { file ->
-            if (now - file.lastModified() > maxAgeMs) {
-                file.delete()
-            }
-        }
-    }
-
-    /**
-     * 清理所有缓存
-     */
-    fun clearAllCache() {
-        cacheDir.listFiles()?.forEach { it.delete() }
-        tagCache.clear()
     }
 
     /**
@@ -382,18 +269,14 @@ class AudioTagReader constructor(
         }
     }
 
-    /** 封面单独隔离读取（首帧二进制；损坏/不支持的内嵌图返回 null，不抛） */
-    private fun readCoverSafely(tag: org.jaudiotagger.tag.Tag?): ByteArray? =
-        runCatching { tag?.firstArtwork?.binaryData }.getOrNull()
-
     /**
      * 读取标签并返回可用于更新 SongEntity 的数据
      *
      * @param path 音频文件路径或 URL
      * @param songId 歌曲 ID，用于生成封面文件名
-     * @return TagUpdateData，包含可更新的字段
+     * @return FileTags，包含可更新的字段
      */
-    fun readTagForUpdate(path: String, songId: String): TagUpdateData? {
+    fun readTagForUpdate(path: String, songId: String): FileTags? {
         val tags = readTags(path) ?: return null
         val title = tags.title?.takeIf { it.isNotBlank() } ?: if (path.startsWith("content://")) {
             runCatching {
@@ -415,7 +298,7 @@ class AudioTagReader constructor(
             }
         }
         
-        return TagUpdateData(
+        return FileTags(
             title = title,
             artist = tags.artist,
             album = tags.album,
@@ -433,53 +316,5 @@ class AudioTagReader constructor(
         private const val HEAD_SIZE = 64 * 1024L
         // 按标签声明补齐的上限（4MB）：内嵌大封面可达数百 KB~数 MB；超限防恶意声明拖垮
         private const val MAX_HEAD = 4 * 1024 * 1024L
-    }
-}
-
-/**
- * 标签更新数据，用于更新 SongEntity
- */
-data class TagUpdateData(
-    val title: String?,
-    val artist: String?,
-    val album: String?,
-    val lyrics: String?,
-    val coverUri: String?,
-    val durationMs: Long = 0L,
-    val audioQuality: String? = null,
-)
-
-/**
- * 音频标签数据类
- */
-data class AudioTags(
-    val title: String?,
-    val artist: String?,
-    val album: String?,
-    val lyrics: String?,
-    val cover: ByteArray?,
-    val durationMs: Long = 0L,
-    val audioQuality: String? = null,
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is AudioTags) return false
-        return title == other.title &&
-                artist == other.artist &&
-                album == other.album &&
-                lyrics == other.lyrics &&
-                cover.contentEquals(other.cover) &&
-                durationMs == other.durationMs && audioQuality == other.audioQuality
-    }
-
-    override fun hashCode(): Int {
-        var result = title?.hashCode() ?: 0
-        result = 31 * result + (artist?.hashCode() ?: 0)
-        result = 31 * result + (album?.hashCode() ?: 0)
-        result = 31 * result + (lyrics?.hashCode() ?: 0)
-        result = 31 * result + (cover?.contentHashCode() ?: 0)
-        result = 31 * result + durationMs.hashCode()
-        result = 31 * result + (audioQuality?.hashCode() ?: 0)
-        return result
     }
 }

@@ -11,23 +11,7 @@ import com.muses.player.core.media.scanner.qualityLabel
 import org.jaudiotagger.tag.Tag
 import org.jaudiotagger.tag.images.Artwork
 
-/**
- * jaudiotagger 标签端口实现（W3 写回链 KMP 化，design.md §1「jvmMain & androidMain 同库双端」）。
- *
- * 放置决策（core:common jvmShared 而非 core:media）：
- * - core:media 是 android library，composeApp 桌面（jvm）无法依赖——若实现留在 core:media，
- *   W4 桌面装配将无 TagPort 可注入，被迫在 composeApp 复制第三份 jaudiotagger 逻辑；
- * - jvmShared 中间层让同一份代码同时进入 androidMain 与 jvmMain（jaudiotagger 纯 JVM，双端可载）；
- * - 写逻辑逐字上收自 core/media TagWriter（任务 08-25 / 09-02 ImageIO 修复版），写回语义冻结。
- *   core/media TagWriter 本体保留（TagWriterTest 存量回归 + 09-02 修复档案），生产引用归零后
- *   由装配层切换注入本实现。
- *
- * Android 适配语义逐字保留：
- * - [AndroidSafeArtwork] 绕开 javax.imageio（StandardArtwork 的 FLAC 崩溃根因）；
- *   setImageFromData 反射 BitmapFactory 取宽高，JVM 桌面无此类时回退 0×0 并 return true（写路径不受影响）
- * - `catch (Throwable)` 兜底 NoClassDefFoundError / LinkageError；CancellationException/InterruptedException 原样重抛
- * - 进程级初始化（MusesApplication.onCreate 的 `TagOptionSingleton.setAndroid(true)`）不受迁移影响
- */
+/** 安卓与桌面共用的标签读写实现。安卓封面写入绕开 javax.imageio。 */
 object JaudiotaggerTagPort : TagPort {
 
     // ── TagPort：读 ───────────────────────────────────────
@@ -36,8 +20,7 @@ object JaudiotaggerTagPort : TagPort {
      * 通用读（AudioFileIO 全量解析，取文本字段 + 首帧封面 + 时长）；失败返回 null。
      *
      * 封面提取单独隔离：`firstArtwork` 会对特定文件抛异常（实测 jaudiotagger 3.0.1
-     * `FlacTag.getArtworkList` 在无内嵌图时 NPE；损坏 APIC 帧同理），且安卓 [TagReader]
-     * 早有同款 runCatching 先例。封面失败只丢封面，不得拖累文本/歌词整体返回 null——
+     * `FlacTag.getArtworkList` 在无内嵌图时 NPE；损坏 APIC 帧同理）。封面失败只丢封面，不得拖累文本/歌词整体返回 null——
      * 否则调用方（懒扫描/刮削）会误判整曲无标签。
      */
     override fun readSnapshot(file: File): AudioFileSnapshot? {
@@ -97,96 +80,47 @@ object JaudiotaggerTagPort : TagPort {
      * null = 不修改；`lyrics == ""` → clearLyrics；`coverUri == ""` → clearCover。
      */
     override fun writeTags(file: File, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {
-        val result = write(
-            file = file,
-            request = TagWriteRequest(
-                title = changes.title,
-                artist = changes.artist,
-                album = changes.album,
-                lyrics = changes.lyrics,
-                clearLyrics = changes.lyrics == "",
-                coverBytes = coverBytes,
-                clearCover = changes.coverUri == "",
-            ),
-        )
-        return FileWriteResult(ok = result.ok, code = result.code, message = result.message)
-    }
-
-    /** 写标签结果（对齐 Web WriteMetadataResult 字段与语义） */
-    data class WriteResult(
-        val ok: Boolean,
-        val code: String? = null,
-        val message: String? = null,
-    ) {
-        companion object {
-            fun success(): WriteResult = WriteResult(ok = true)
-            fun failure(code: String, message: String): WriteResult =
-                WriteResult(ok = false, code = code, message = message)
-        }
-    }
-
-    /**
-     * 标签写入请求（字段集对齐 Web WriteMetadataOptions 的本地写路径）。
-     * null 语义为不修改（Web undefined），clear* 为显式清空（Web clearLyrics/clearCover）。
-     */
-    data class TagWriteRequest(
-        val title: String? = null,
-        val artist: String? = null,
-        val album: String? = null,
-        /** 歌词正文；空串配合 [clearLyrics]=false 时同样视为清空（调用方也可显式传 clearLyrics） */
-        val lyrics: String? = null,
-        val clearLyrics: Boolean = false,
-        /** 内嵌封面原始字节（jpg/png 均可，由容器自行封装） */
-        val coverBytes: ByteArray? = null,
-        val clearCover: Boolean = false,
-    )
-
-    /**
-     * 写入音频文件标签（上收自 core/media TagWriter.write，逐字保留）。
-     * 读文件失败 / 无可写标签 / 容器不支持均返回失败结果，不抛异常。
-     * 注意：捕获 Throwable 以兜底 NoClassDefFoundError（如 ImageIO）、LinkageError 等 Error。
-     */
-    fun write(file: File, request: TagWriteRequest): WriteResult {
         // 在读取或修改音频前拒绝错误页、文本和无法识别的封面数据。
-        if (!request.clearCover && request.coverBytes?.isNotEmpty() == true &&
-            sniffImageMime(request.coverBytes) == null) {
-            return WriteResult.failure("cover_failed", "封面数据格式无法识别，文件未更新。")
+        if (changes.coverUri != "" && coverBytes?.isNotEmpty() == true &&
+            sniffImageMime(coverBytes) == null) {
+            return FileWriteResult(false, "cover_failed", "封面数据格式无法识别，文件未更新。")
         }
         return try {
             val audioFile = AudioFileIO.read(file)
             // 无标签时创建并挂上容器默认标签（Mp3→ID3v2.4 等）
             val tag = audioFile.tagOrCreateAndSetDefault
-            applyRequest(tag, request)
+            applyRequest(tag, changes, coverBytes)
             AudioFileIO.write(audioFile)
-            WriteResult.success()
+            FileWriteResult(ok = true)
         } catch (e: Throwable) {
             // 协程取消需原样重抛，不计为 write_failed
             if (e is CancellationException) throw e
             if (e is InterruptedException) throw e
             // 对齐 Web writeLocalAudioMetadata：异常折叠为 ok=false + code，不让上层崩溃
-            WriteResult.failure(
+            FileWriteResult(
+                ok = false,
                 code = "write_failed",
                 message = e.message ?: "写入音频标签失败。",
             )
         }
     }
 
-    private fun applyRequest(tag: Tag, request: TagWriteRequest) {
+    private fun applyRequest(tag: Tag, request: ScrapeChanges, coverBytes: ByteArray?) {
         setFieldIfPresent(tag, FieldKey.TITLE, request.title)
         setFieldIfPresent(tag, FieldKey.ARTIST, request.artist)
         setFieldIfPresent(tag, FieldKey.ALBUM, request.album)
 
-        if (request.clearLyrics || (request.lyrics != null && request.lyrics.isEmpty())) {
+        if (request.lyrics == "") {
             runCatching { tag.deleteField(FieldKey.LYRICS) }
         } else if (!request.lyrics.isNullOrBlank()) {
             tag.setField(FieldKey.LYRICS, request.lyrics)
         }
 
         when {
-            request.clearCover -> runCatching { tag.deleteArtworkField() }
-            request.coverBytes != null && request.coverBytes.isNotEmpty() -> {
+            request.coverUri == "" -> runCatching { tag.deleteArtworkField() }
+            coverBytes != null && coverBytes.isNotEmpty() -> {
                 runCatching { tag.deleteArtworkField() }
-                tag.addField(createArtwork(request.coverBytes))
+                tag.addField(createArtwork(coverBytes))
             }
         }
     }
@@ -224,7 +158,7 @@ object JaudiotaggerTagPort : TagPort {
     }
 
     /**
-     * Android 安全的 Artwork 实现（上收自 core/media TagWriter.AndroidSafeArtwork，逐字保留）：
+     * Android 安全的 Artwork 实现：
      * - 不依赖 javax.imageio / java.awt（StandardArtwork 的崩溃根因）
      * - setImageFromData() 优先用反射调 android.graphics.BitmapFactory 解宽高，失败则 0×0 并返回 true，
      *   满足 FlacTag/VorbisCommentTag 对 setImageFromData()==true 的校验
