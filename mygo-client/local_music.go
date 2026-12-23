@@ -128,6 +128,8 @@ func (result sourceScanResult) normalized(source string) sourceScanResult {
 	if result.Scanned < 0 { result.Scanned = 0 }
 	if result.Added < 0 { result.Added = 0 }
 	if result.Missing < 0 { result.Missing = 0 }
+	if result.Added > result.Scanned { result.Added = result.Scanned }
+	if result.Missing > result.Scanned { result.Missing = result.Scanned }
 	if result.Message == "" {
 		switch {
 		case result.Skipped:

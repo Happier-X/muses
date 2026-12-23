@@ -15,3 +15,8 @@ func TestScanProgressNormalized(t *testing.T) {
 	if got := (scanProgress{Current: -1, Total: -2}).normalized(); got != (scanProgress{}) { t.Fatal(got) }
 	if got := (scanProgress{Current: 12, Total: 10, File: "歌.flac"}).normalized(); got.Current != 10 || got.Total != 10 || got.File != "歌.flac" { t.Fatal(got) }
 }
+
+func TestSourceScanCountsAreBounded(t *testing.T) {
+	got := (sourceScanResult{Scanned: 4, Added: 9, Missing: 8}).normalized("本地")
+	if got.Added != 4 || got.Missing != 4 { t.Fatal(got) }
+}
