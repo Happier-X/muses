@@ -3,7 +3,6 @@ package com.muses.player.feature.scrape
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.lifecycle.viewModelScope
 import com.muses.player.core.data.repository.ScanMergeResult
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
@@ -109,7 +108,7 @@ class ScrapeWorkflowTest {
             advanceUntilIdle()
             block(fixture)
         } finally {
-            fixture.vm.viewModelScope.cancel()
+            fixture.vm.workflowScope.cancel()
             Dispatchers.resetMain()
         }
     }

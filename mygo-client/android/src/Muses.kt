@@ -15,8 +15,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.muses.player.BuildConfig
 import com.muses.player.OPEN_SETTINGS_ACTION
 import com.muses.player.core.ai.OnlineRecommendationSession
-import com.muses.player.core.data.dao.AlbumDao
-import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.MusesDatabase
 import com.muses.player.core.data.log.ErrorLogStore
@@ -123,8 +121,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val database: MusesDatabase by inject()
     private val playbackState: PlaybackStateRepository by inject()
     private val localSourceChanges = Mutex()
-    private val albumDao: AlbumDao by inject()
-    private val artistDao: ArtistDao by inject()
     private val player: PlaybackPort by inject()
     private val playbackPreferences: PlaybackPreferences by inject()
     private val onlineMetadata: OnlineTrackMetadataResolver by inject()
@@ -546,19 +542,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
-                if (method == "/explore/search-library") {
-                    val result = search.searchLibrary(args.getString("keyword"), dao, albumDao, artistDao)
-                    reply.success(JSONObject(result.toString()))
-                    return@launch
-                }
-                if (method == "/explore/search-lyrics") {
-                    val result = search.searchLibraryLyrics(args.getString("keyword"), dao)
-                    reply.success(JSONObject(result.toString()))
-                    return@launch
-                }
                 if (method == "/library/queue-tracks") {
                     val ids = args.getJSONArray("songIds")
-                    val result = search.queueTracks(List(ids.length()) { ids.getString(it) }, dao)
+                    val result = search.queueTracks(List(ids.length()) { ids.getString(it) })
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
@@ -571,7 +557,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(withContext(Dispatchers.IO) { JSONObject(favorites.favoriteData().toString()) })
                     return@launch
                 }
-                if (method == "/library/open") {
+                if (method == "/library/path") {
+                    reply.success(JSONObject().put("path", host.getDatabasePath("muses.db").absolutePath))
+                    return@launch
+                }
+                if (method == "/library/ready") {
                     if (startupPermissionsHost?.get() !== host) {
                         startupPermissionsHost = WeakReference(host)
                         observeActivity(host)
@@ -580,14 +570,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             host.requestStartupPermissions()
                         }
                         host.lifecycleScope.launch {
-                            runCatching { songRepository.rebuildDerivedIndexes() }
-                        }
-                        host.lifecycleScope.launch {
                             getKoin().get<BuiltinLxSourceUpdater>().runPeriodicChecks()
                         }
                     }
-                    withContext(Dispatchers.IO) { database.sourceDao().count() }
-                    reply.success(JSONObject().put("path", host.getDatabasePath("muses.db").absolutePath))
+                    reply.success(JSONObject())
                     return@launch
                 }
                 player.connect()
@@ -617,8 +603,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             args.optString("scope") in setOf("history", "favorites") ->
                                 withContext(Dispatchers.IO) { personalQueue(args) }
                             args.optString("scope") == "search" -> search.queue(args.getString("pageId"), id)
-                            args.optString("scope") in setOf("lyrics", "library-search") ->
-                                search.libraryQueue(args.getString("pageId"), id, dao)
                             args.has("songIds") -> withContext(Dispatchers.IO) {
                                 val ids = args.getJSONArray("songIds")
                                 dao.getPlayableInOrder(List(ids.length()) { ids.getString(it) }).map { it.toDomain() }

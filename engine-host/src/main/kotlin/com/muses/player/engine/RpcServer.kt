@@ -67,7 +67,6 @@ class RpcServer(
 
     val port: Int get() = server.address.port
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
-    private val localFolders by lazy { LocalFolderLibrary(DesktopContainer.database()) }
 
     fun start() {
         server.executor = executor
@@ -85,9 +84,8 @@ class RpcServer(
             }
             val id = body.stringOrNull("id") ?: return@route error("缺少音源")
             val ids = when (body.stringOrNull("type")) {
-                "LOCAL" -> localFolders.remove(id)
                 "WEBDAV" -> webDav.remove(id) { DesktopContainer.database().removeLibrarySource(id, SourceType.WEBDAV) }
-                else -> return@route error("请选择本地或 WebDAV 音源")
+                else -> return@route error("请选择 WebDAV 音源")
             }
             val cleaned = engine.removeSourceHistory(ids)
             buildJsonObject {
@@ -214,7 +212,7 @@ class RpcServer(
         route("/library/playback-queue") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackQueue(
-                songId, body.stringOrNull("albumId"), body.stringOrNull("artistId"),
+                songId,
                 body.stringOrNull("scope"), body.stringOrNull("pageId"),
                 body["songIds"]?.jsonArray?.map { it.jsonPrimitive.content },
             )

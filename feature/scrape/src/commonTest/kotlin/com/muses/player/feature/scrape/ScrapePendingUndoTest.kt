@@ -3,7 +3,6 @@ package com.muses.player.feature.scrape
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.lifecycle.viewModelScope
 import com.muses.player.core.data.repository.ScanMergeResult
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
@@ -111,7 +110,7 @@ class ScrapePendingUndoTest {
             assertNull(vm.pendingUndo.value)
             assertEquals(listOf("甲", "乙"), repo.updates)
         } finally {
-            vm.viewModelScope.cancel()
+            vm.workflowScope.cancel()
             Dispatchers.resetMain()
         }
     }
@@ -143,7 +142,7 @@ class ScrapePendingUndoTest {
             assertNull(vm.pendingUndo.value)
             assertTrue(repo.updates.isEmpty())
         } finally {
-            vm.viewModelScope.cancel()
+            vm.workflowScope.cancel()
             Dispatchers.resetMain()
         }
     }

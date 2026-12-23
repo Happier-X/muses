@@ -16,7 +16,6 @@ jvmTarget = "17"
 androidxCore = "1.19.1"
 composeBom = "2026.09.00"
 activityCompose = "1.13.0"
-# CMP Navigation 已切 miuix-nav，版本号删除
 lifecycle = "2.11.1"
 media3 = "1.11.1"
 okhttp = "5.5.1"
@@ -25,7 +24,6 @@ okhttp = "5.5.1"
 ktor = "3.6.2"
 # Ktor 3.6.2 官方传递版本（ktor-io-jvm 3.6.2 POM 实测）：kotlinx.io.IOException 供给
 kotlinxIo = "0.9.3"
-coil = "3.6.3"
 room = "2.8.5"
 sqlite = "2.7.1"
 okio = "3.18.2"
@@ -57,23 +55,18 @@ androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = 
 # 纠偏：design 原写 `-desktop`，中央仓库真实产物为 `-cmp`（KMP 父件，含 android+jvm 变体），同 2.2.1
 tabler-icons-cmp = { group = "com.composables", name = "icons-tabler-outline-cmp", version.ref = "tablerIcons" }
 tabler-filled-icons-cmp = { group = "com.composables", name = "icons-tabler-filled-cmp", version.ref = "tablerIcons" }
-# Coil 桌面网络引擎：3.6.x 线真实产物为 ktor3（design 原写的 coil-network-ktor 止于 3.0.0-alpha08）
-coil-network-ktor3 = { group = "io.coil-kt.coil3", name = "coil-network-ktor3", version.ref = "coil" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activityCompose" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
 # U9：ViewModel/viewModelScope KMP 工件（2.8+ 官方多平台），feature:library commonMain 消费
 androidx-lifecycle-viewmodel = { group = "androidx.lifecycle", name = "lifecycle-viewmodel", version.ref = "lifecycle" }
-# navigation-compose 已切 miuix-nav，jetbrains 坐标删除（见 feature/shell 注释）
 
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 # CMP 1.12 起 compose.runtime/ui/foundation/animation 等 accessor 弃用（Specify dependency directly）
-# 坐标收敛进版本目录：版本仍随 compose-multiplatform 插件同线，保持单源；字符串与旧 accessor 逐字节等价
 jb-compose-runtime = { group = "org.jetbrains.compose.runtime", name = "runtime", version.ref = "compose-multiplatform" }
 jb-compose-foundation = { group = "org.jetbrains.compose.foundation", name = "foundation", version.ref = "compose-multiplatform" }
 jb-compose-ui = { group = "org.jetbrains.compose.ui", name = "ui", version.ref = "compose-multiplatform" }
-jb-compose-animation = { group = "org.jetbrains.compose.animation", name = "animation", version.ref = "compose-multiplatform" }
 compose-ui = { group = "androidx.compose.ui", name = "ui" }
 compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
 compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
@@ -86,8 +79,6 @@ compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 koin-bom = { group = "io.insert-koin", name = "koin-bom", version.ref = "koin-bom" }
 koin-core = { group = "io.insert-koin", name = "koin-core", version.ref = "koin-bom" }
 koin-android = { group = "io.insert-koin", name = "koin-android", version.ref = "koin-bom" }
-koin-compose = { group = "io.insert-koin", name = "koin-compose", version.ref = "koin-bom" }
-koin-compose-viewmodel = { group = "io.insert-koin", name = "koin-compose-viewmodel", version.ref = "koin-bom" }
 
 media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
 media3-datasource = { group = "androidx.media3", name = "media3-datasource", version.ref = "media3" }
@@ -107,9 +98,6 @@ ktor-client-mock = { group = "io.ktor", name = "ktor-client-mock", version.ref =
 # Ktor 3.6.2 官方传递版本（POM 实测 ktor-io-jvm 3.6.2）：kotlinx.io.IOException 供给
 kotlinx-io-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-io-core", version.ref = "kotlinxIo" }
 
-coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
-# Coil 3 远程图片需显式网络引擎（否则 AsyncImage 加载 https 静默失败）；okhttp 实现与项目 OkHttp 版本线一致
-coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 
 room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
@@ -143,27 +131,13 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 
 # miuix KMP 父件（含 android+jvm 变体，Gradle 按 target 解析；同 tabler-cmp 模式）
 miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui", version.ref = "miuix" }
-miuix-preference = { group = "top.yukonga.miuix.kmp", name = "miuix-preference", version.ref = "miuix" }
-# miuix-nav（自研 CMP 导航运行时：连续栈深度+HyperOS 转场+跟手返回；与 miuix-ui 同版本线）
-miuix-nav = { group = "top.yukonga.miuix.kmp", name = "miuix-nav", version.ref = "miuix" }
-# miuix-blur（HyperOS 模糊效果库：LayerBackdrop/textureBlur/渐进模糊；Android 需 API 33+，
-# 低版本经 isRuntimeShaderSupported() 门控降级；与 miuix-ui 同版本线）
-miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur", version.ref = "miuix" }
-# miuix-squircle（连续曲率平滑圆角：squircleClip/Background/Border；shader 变体 Android API 33+，
-# 低版本自动回退 RoundedCornerShape；miuix-ui 对其仅 runtime 传递，使用方需显式声明）
-miuix-squircle = { group = "top.yukonga.miuix.kmp", name = "miuix-squircle", version.ref = "miuix" }
-# miuix-shader（isRuntimeShaderSupported 等 RuntimeShader 能力检查；miuix-blur 对其不透传，需直连）
-miuix-shader = { group = "top.yukonga.miuix.kmp", name = "miuix-shader", version.ref = "miuix" }
 
 # S1 桌面凭据：Windows DPAPI 经 JNA（jna-platform 含 Crypt32Util；5.19.1 最新稳定线）
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
 
-# P3-S2 桌面解码：VLCJ 只进 :desktop 纯 JVM 模块，禁止进 :core:common（GPL 系见任务 spike.md §2，D1 已接受）
 
-# 依赖组：6 个 feature 的 KMP 注入对（core + compose-viewmodel）只收敛一处
 [bundles]
-koin-kmp = ["koin-core", "koin-compose-viewmodel"]
 # 安卓侧注入对（BOM 约束不能进组，仍逐处声明 platform；工件对收敛此处）
 koin-android-set = ["koin-core", "koin-android"]
 
@@ -175,9 +149,6 @@ kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-# P3-S3：JetBrains Compose Multiplatform 桌面插件（桌面窗口/打包/Skia 渲染）
-compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 androidx-room = { id = "androidx.room", version.ref = "room" }
-# miuix-nav 路由 @Serializable 需要（与 kotlin 同版本线，插件版本必须跟 kotlin 走）
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

@@ -44,7 +44,7 @@ func TestParseWebDavPropfind(t *testing.T) {
 	if items[0].Name != "Zeta" || !items[0].IsDirectory || items[0].URL != "http://example.test/dav/Zeta/" {
 		t.Fatal(items[0])
 	}
-	if items[1].Name != "alpha music" || items[1].URL != "http://example.test/dav/alpha music/" {
+	if items[1].Name != "alpha music" || items[1].URL != "http://example.test/dav/alpha%20music/" {
 		t.Fatal(items[1])
 	}
 }
@@ -114,5 +114,19 @@ func TestBrowseWebDavAuthFailure(t *testing.T) {
 	})
 	if err == nil || err.Error() != "WebDAV 认证失败（HTTP 401）" {
 		t.Fatal(err)
+	}
+}
+
+func TestWebDavEscapedDirectory(t *testing.T) {
+	const base = "https://example.test/dav/"
+	const encoded = "A+B%20%23%25%3F%252B/"
+	items := parseWebDavPropfind([]byte("<response><href>"+encoded+"</href><collection/></response>"), "", base)
+	if len(items) != 1 || items[0].Name != "A+B #%?%2B" || items[0].URL != base+encoded {
+		t.Fatal(items)
+	}
+	root, _ := validateWebDavURL(base)
+	path, ok := relativeWebDavPath(root, items[0].URL)
+	if !ok || path != "/A+B #%?%2B" {
+		t.Fatal(path)
 	}
 }

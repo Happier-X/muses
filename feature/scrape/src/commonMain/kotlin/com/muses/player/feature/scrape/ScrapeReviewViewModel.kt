@@ -1,12 +1,9 @@
 package com.muses.player.feature.scrape
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import com.muses.player.core.ai.AiRecommendConfig
 import com.muses.player.core.ai.AiScrapeInput
 import com.muses.player.core.ai.AiScrapeMatcher
 import com.muses.player.core.ai.AiServiceUrlException
-import com.muses.player.core.ui.components.MusesSnackbar
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.LyricsFormat
@@ -28,6 +25,8 @@ import com.muses.player.core.scrape.writeback.readLocalAudioRevision
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -154,9 +153,8 @@ class ScrapeReviewViewModel constructor(
     private val draftStore: ScrapeReviewDraftStore? = null,
     private val readDraftFileRevision: suspend (Song) -> String? = ::readLocalAudioRevision,
     private val lrcApiSettings: com.muses.player.core.scrape.international.LrcApiSettingsStore? = null,
-    private val workerScope: CoroutineScope? = null,
-) : ViewModel() {
-    private val workflowScope get() = workerScope ?: viewModelScope
+    internal val workflowScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+) {
     private val _applyError = MutableStateFlow<String?>(null)
     val applyError = _applyError.asStateFlow()
     private val _state = MutableStateFlow<ScrapeReviewState>(ScrapeReviewState.Searching)
@@ -273,7 +271,14 @@ class ScrapeReviewViewModel constructor(
                 return@launch
             }
             currentSong = song
-            val draft = draftStore?.load(songId)
+            val draft = try {
+                draftStore?.load(songId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                reportApplyError("审核草稿无法读取，将重新搜索")
+                null
+            }
             if (draft != null) {
                 try {
                     draftFileRevision = readDraftFileRevision(song)
@@ -288,7 +293,7 @@ class ScrapeReviewViewModel constructor(
                     throw e
                 } catch (_: Exception) {
                     draftStore?.clear(songId)
-                    MusesSnackbar.show("审核草稿已不兼容，将重新搜索")
+                    reportApplyError("审核草稿已不兼容，将重新搜索")
                 }
             }
             // 搜索词预填本地值
@@ -306,9 +311,9 @@ class ScrapeReviewViewModel constructor(
         workflowScope.launch {
             try {
                 lrcApiSettings?.setBaseUrl(value)
-                MusesSnackbar.show("LrcApi 地址已保存，重新搜索后生效")
+                _applyError.value = null
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { MusesSnackbar.show(e.message ?: "LrcApi 地址保存失败，请重试") }
+            catch (e: Exception) { reportApplyError(e.message ?: "LrcApi 地址保存失败，请重试") }
         }
     }
 
@@ -705,6 +710,5 @@ class ScrapeReviewViewModel constructor(
 
     private fun reportApplyError(message: String) {
         _applyError.value = message
-        MusesSnackbar.show(message)
     }
 }

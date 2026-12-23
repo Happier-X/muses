@@ -92,16 +92,6 @@ class MusicEngine(
     private val albumDao get() = DesktopContainer.database().albumDao()
     private val artistDao get() = DesktopContainer.database().artistDao()
 
-    private suspend fun librarySongs(albumId: String?, artistId: String?): List<SongEntity> {
-        val related = when {
-            albumId != null -> albumDao.getAlbumWithSongs(albumId)?.songs.orEmpty()
-            artistId != null -> artistDao.getArtistWithSongs(artistId)?.songs.orEmpty()
-            else -> return songDao.getAll()
-        }
-        return related.filterNot { it.missing }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { song: SongEntity -> song.title }.thenBy { it.id })
-    }
-
     suspend fun lyrics(songId: String): JsonObject {
         val song = songDao.getById(songId)
         val stored = storedLyricLines(song?.lyrics, song?.lyricsFormat)
@@ -174,15 +164,13 @@ class MusicEngine(
     suspend fun searchFavorites(pageIds: List<String>): JsonObject = search.favoriteCandidates(pageIds, favorites)
 
     suspend fun playbackQueue(
-        songId: String, albumId: String?, artistId: String?, scope: String?, pageId: String?,
+        songId: String, scope: String?, pageId: String?,
         songIds: List<String>? = null,
     ): JsonObject {
         val queue = when (scope) {
             "history" -> historyQueue(requireNotNull(songIds))
-            "favorites" -> favorites.snapshot().playableSongs.map { it.id }
             "search" -> search.queue(pageId.orEmpty(), songId).also(OnlineTrackSession::remember).map { it.id }
-            "lyrics", "library-search" -> search.libraryQueue(pageId.orEmpty(), songId, songDao).map { it.id }
-            else -> (songIds?.let { songDao.getPlayableInOrder(it) } ?: librarySongs(albumId, artistId)).map { it.id }
+            else -> error("缺少播放队列")
         }
         require(songId in queue) {
             if (scope == "history") "歌曲已不在曲库中" else "歌曲已不在当前列表"
@@ -250,7 +238,7 @@ class MusicEngine(
         return track.toJson()
     }
 
-    suspend fun queueTracks(ids: List<String>): JsonObject = search.queueTracks(ids, songDao)
+    suspend fun queueTracks(ids: List<String>): JsonObject = search.queueTracks(ids)
 
     suspend fun removeSourceHistory(ids: Set<String>): Boolean = runCatching { history.removeSongs(ids) }.isSuccess
 

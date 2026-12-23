@@ -8,7 +8,6 @@ import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.*
 import com.muses.player.core.scrape.cover.OnlineCoverSource
 import com.muses.player.core.scrape.editmeta.*
-import com.muses.player.core.ui.components.MusesSnackbar
 import java.security.MessageDigest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -104,11 +103,7 @@ class ScrapeReviewDraftStore(
     private val failedWrites = mutableSetOf<String>()
     init {
         scope.launch {
-            for (operation in operations) {
-                try { operation() }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { MusesSnackbar.show("审核草稿未能更新，请在离开前重试操作") }
-            }
+            for (operation in operations) operation()
         }
     }
 
@@ -119,7 +114,7 @@ class ScrapeReviewDraftStore(
                 val raw = dataStore.data.first()[key(songId)]
                 result.complete(raw?.let { json.decodeFromString<ReviewDraft>(it) })
             } catch (e: CancellationException) { result.cancel(e); throw e }
-            catch (_: Exception) { result.complete(null); MusesSnackbar.show("审核草稿无法读取，将重新搜索") }
+            catch (e: Exception) { result.completeExceptionally(e) }
         }
         return result.await()
     }
@@ -150,7 +145,6 @@ class ScrapeReviewDraftStore(
                 throw e
             } catch (e: Exception) {
                 failedWrites.add(songId)
-                throw e
             }
         }
     }

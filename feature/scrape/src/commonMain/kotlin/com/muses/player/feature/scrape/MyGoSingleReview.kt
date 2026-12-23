@@ -9,7 +9,6 @@ import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.scrape.text.evaluateTextMatch
 import com.muses.player.core.scrape.text.groupTextCandidates
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
-import com.muses.player.core.scrape.editmeta.EditDimKey
 import com.muses.player.core.scrape.editmeta.EditCloudMetaResult
 import com.muses.player.core.scrape.editmeta.EditLyricsCandidate
 import com.muses.player.core.scrape.editmeta.CloudPlatformId
@@ -77,7 +76,7 @@ class MyGoSingleReview(
                 active?.scope?.cancel()
                 val scope = CoroutineScope(SupervisorJob() + dispatcher)
                 val vm = ScrapeReviewViewModel(id, ids.joinToString(","), search, songs, orchestrator, queue,
-                    aiMatcher, { readScrapeAiConfig(settings, credentials) }, draftStore = drafts, lrcApiSettings = lrcApiSettings, workerScope = scope)
+                    aiMatcher, { readScrapeAiConfig(settings, credentials) }, draftStore = drafts, lrcApiSettings = lrcApiSettings, workflowScope = scope)
                 val activeSession = Session(id, scope, vm)
                 active = activeSession
                 scope.launch {
@@ -264,13 +263,15 @@ class MyGoSingleReview(
                 putJsonArray("rows") {
                     for (target in diagnostics.targets) add(buildJsonObject {
                         put("source", scrapeSourceLabel(target.source))
-                        put("dimension", when (target.dimension) {
-                            EditDimKey.TEXT -> "歌曲信息"
-                            EditDimKey.COVER -> "封面"
-                            EditDimKey.LYRICS -> "歌词"
-                        })
-                        put("summary", byTarget[target]?.let(::diagnosticSummary)
-                            ?: if (diagnostics.running) "等待结果" else "未执行")
+                        put("dimension", target.dimension.name)
+                        byTarget[target]?.let { result ->
+                            put("status", result.status.name)
+                            put("imageChecked", result.imageChecked)
+                            put("candidateCount", result.candidateCount)
+                            put("elapsedMs", result.elapsedMs)
+                            put("failure", result.failure?.kind?.message)
+                            put("httpStatus", result.failure?.httpStatus)
+                        }
                     })
                 }
             }

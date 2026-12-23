@@ -20,6 +20,11 @@ $targets = @{
     arm = @{ ABI = 'armeabi-v7a'; Triple = 'armv7a-linux-androideabi' }
     amd64 = @{ ABI = 'x86_64'; Triple = 'x86_64-linux-android' }
 }
+# 交叉编译只在脚本内生效，避免后续桌面测试误用安卓目标。
+$previousEnvironment = @{}
+foreach ($key in 'GOOS', 'GOARCH', 'CGO_ENABLED', 'CGO_LDFLAGS', 'CC') {
+    $previousEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+}
 Push-Location $PSScriptRoot
 try {
     $module = go list -m -f '{{.Dir}}' github.com/egoist/mygo
@@ -45,4 +50,7 @@ try {
     }
 } finally {
     Pop-Location
+    foreach ($key in $previousEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($key, $previousEnvironment[$key], 'Process')
+    }
 }

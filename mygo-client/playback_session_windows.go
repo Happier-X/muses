@@ -87,7 +87,7 @@ func sessionNeedsRemote(saved playbackSession) bool {
 	return false
 }
 
-func localSessionSnapshot(ctx context.Context, saved playbackSession) (playbackSession, bool) {
+func localSessionSnapshot(ctx context.Context, saved playbackSession) (playbackSession, song, bool) {
 	originalSource := saved.Original
 	if len(originalSource) == 0 {
 		originalSource = saved.Queue
@@ -109,7 +109,7 @@ func localSessionSnapshot(ctx context.Context, saved playbackSession) (playbackS
 	add(saved.SongID)
 	tracks, err := loadPlayableSongs(ctx, ids)
 	if err != nil {
-		return playbackSession{}, false
+		return playbackSession{}, song{}, false
 	}
 	filter := func(source []string) []string {
 		out := make([]string, 0, len(source))
@@ -141,7 +141,7 @@ func localSessionSnapshot(ctx context.Context, saved playbackSession) (playbackS
 	return playbackSession{
 		Original: original, Queue: queue, SongID: songID, PositionMs: position,
 		ShuffleEnabled: saved.ShuffleEnabled, RepeatMode: repeat,
-	}, true
+	}, tracks[songID], true
 }
 
 func (p *windowsPlayback) restoreSession(ctx context.Context) {
@@ -162,18 +162,22 @@ func (p *windowsPlayback) restoreSession(ctx context.Context) {
 		}
 		legacy = true
 	}
+	var track song
 	if sessionNeedsRemote(saved) {
 		var remote playbackSession
 		if err := call(request, "/player/session", nil, &remote); err != nil {
 			return
 		}
 		saved = remote
+		if saved.SongID != "" {
+			track, _ = loadQueueTrack(request, saved.SongID)
+		}
 	} else {
-		normalized, ok := localSessionSnapshot(request, saved)
+		normalized, current, ok := localSessionSnapshot(request, saved)
 		if !ok {
 			return
 		}
-		saved = normalized
+		saved, track = normalized, current
 	}
 	if legacy || exists {
 		_ = writePlaybackSessionFile(saved)
@@ -186,7 +190,7 @@ func (p *windowsPlayback) restoreSession(ctx context.Context) {
 	if saved.SongID != "" {
 		p.current.SongID = saved.SongID
 		p.current.PositionMs = max(0, saved.PositionMs)
-		if track, err := loadQueueTrack(request, saved.SongID); err == nil && track.ID == saved.SongID {
+		if track.ID == saved.SongID {
 			p.current.Song = &track
 			p.current.DurationMs = track.DurationMs
 			if track.DurationMs > 0 {

@@ -133,6 +133,7 @@ func (v *screen) run(ctx context.Context) {
 	cmd := command{path: reloadLibrary}
 	backgroundRefresh := false
 	loadedPreferences := false
+	indexesStarted := false
 	go v.checkStartupUpdate(ctx)
 	for {
 		if ctx.Err() != nil {
@@ -152,6 +153,10 @@ func (v *screen) run(ctx context.Context) {
 		if current.path == reloadLibrary {
 			var data library
 			err := loadLibrary(request, &data)
+			if err == nil && !indexesStarted {
+				indexesStarted = true
+				go func() { _ = refreshLibraryIndexes(ctx) }()
+			}
 			var preferences *playbackSettings
 			if err == nil && !loadedPreferences {
 				var prefs playbackSettings

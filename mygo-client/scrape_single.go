@@ -62,7 +62,7 @@ type singleReviewDiagnostics struct {
 	Running               bool
 	Error, Query, Sources string
 	Completed             int
-	Rows                  []struct{ Source, Dimension, Summary string }
+	Rows                  []diagnosticRow
 }
 
 type singleReviewDialog struct {
@@ -504,8 +504,8 @@ func singleReviewDiagnosticsContent(data *singleReviewState, page singleReviewUI
 		ui.Column().Style(s.Width(s.Fill), s.Height(min(300, len(report.Rows)*54)), s.Overflow(s.Scroll), s.Gap(4)).Children(func() {
 			for _, row := range report.Rows {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(2)).Children(func() {
-					ui.Text(row.Source+" · "+row.Dimension).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-					ui.Text(row.Summary).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+					ui.Text(row.Source+" · "+row.dimensionLabel()).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+					ui.Text(row.summary(report.Running)).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 				})
 			}
 		})
@@ -796,4 +796,56 @@ func singleReviewSheets(id string, state *ui.Signal[*singleReviewState], page si
 			close()
 		})
 	})
+}
+
+type diagnosticRow struct {
+	Source, Dimension, Status, Failure string
+	ImageChecked                       bool
+	CandidateCount, HTTPStatus         int
+	ElapsedMS                          int64
+}
+
+func (row diagnosticRow) dimensionLabel() string {
+	switch row.Dimension {
+	case "TEXT":
+		return "歌曲信息"
+	case "COVER":
+		return "封面"
+	case "LYRICS":
+		return "歌词"
+	}
+	return row.Dimension
+}
+
+func (row diagnosticRow) summary(running bool) string {
+	var message string
+	switch row.Status {
+	case "OK":
+		if row.ImageChecked {
+			message = "图片头检查通过"
+		} else {
+			message = fmt.Sprintf("成功，%d 个候选", row.CandidateCount)
+		}
+	case "NO_MATCH":
+		message = "未找到候选"
+	case "UNVERIFIED":
+		message = "已取得地址，图片尚未验证"
+	case "FAILED":
+		message = row.Failure
+		if message == "" {
+			message = "请求失败，请稍后重试"
+		}
+		if row.ImageChecked {
+			message = "图片检查失败：" + message
+		}
+		if row.HTTPStatus != 0 {
+			message += fmt.Sprintf("（HTTP %d）", row.HTTPStatus)
+		}
+	default:
+		if running {
+			return "等待结果"
+		}
+		return "未执行"
+	}
+	return fmt.Sprintf("%s · %d 毫秒", message, row.ElapsedMS)
 }

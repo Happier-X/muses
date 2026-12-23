@@ -311,7 +311,10 @@ func webDavRetryDelay(value string) time.Duration {
 
 func parseWebDavPropfind(body []byte, contentType, requestURL string) []webDavItem {
 	text := decodeWebDavBody(body, contentType)
-	baseURL := strings.TrimSuffix(requestURL, "/")
+	baseURL, err := url.Parse(strings.TrimSuffix(requestURL, "/") + "/")
+	if err != nil {
+		return nil
+	}
 	var items []webDavItem
 	for _, block := range webDavResponseBlock.FindAllStringSubmatch(text, -1) {
 		inner := block[1]
@@ -323,45 +326,26 @@ func parseWebDavPropfind(body []byte, contentType, requestURL string) []webDavIt
 		if rawHref == "" {
 			continue
 		}
-		name := webDavHrefName(rawHref)
-		if name == "" || name == "." {
+		// 仅在取文件名时解码路径，保留链接中的加号、百分号和转义分隔符。
+		ref, err := url.Parse(rawHref)
+		if err != nil || ref.User != nil || ref.RawQuery != "" || ref.Fragment != "" {
 			continue
 		}
-		resolved := resolveWebDavHref(rawHref, baseURL)
-		if strings.TrimSuffix(resolved, "/") == baseURL {
+		if _, err := checkedWebDavPath(ref.Path); err != nil {
 			continue
 		}
-		items = append(items, webDavItem{Name: name, URL: resolved, IsDirectory: webDavCollectionTag.MatchString(inner)})
+		resolved := baseURL.ResolveReference(ref)
+		if strings.TrimSuffix(resolved.Path, "/") == strings.TrimSuffix(baseURL.Path, "/") {
+			continue
+		}
+		path := strings.TrimSuffix(resolved.Path, "/")
+		name := path[strings.LastIndex(path, "/")+1:]
+		if name == "" {
+			continue
+		}
+		items = append(items, webDavItem{Name: name, URL: resolved.String(), IsDirectory: webDavCollectionTag.MatchString(inner)})
 	}
 	return items
-}
-
-func webDavHrefName(href string) string {
-	decoded, err := url.QueryUnescape(href)
-	if err != nil {
-		decoded = href
-	}
-	trimmed := strings.TrimSuffix(decoded, "/")
-	if index := strings.LastIndex(trimmed, "/"); index >= 0 {
-		return trimmed[index+1:]
-	}
-	return trimmed
-}
-
-func resolveWebDavHref(href, baseURL string) string {
-	decoded, err := url.QueryUnescape(href)
-	if err != nil {
-		decoded = href
-	}
-	if strings.HasPrefix(decoded, "http://") || strings.HasPrefix(decoded, "https://") {
-		return decoded
-	}
-	if strings.HasPrefix(decoded, "/") {
-		scheme, rest, _ := strings.Cut(baseURL, "://")
-		hostPort, _, _ := strings.Cut(rest, "/")
-		return scheme + "://" + hostPort + decoded
-	}
-	return baseURL + "/" + decoded
 }
 
 func decodeWebDavBody(body []byte, contentType string) string {

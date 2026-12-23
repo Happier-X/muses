@@ -22,7 +22,13 @@ android {
 dependencies {
     api(project(":core:common"))
     implementation(project(":core:data"))
-    implementation(project(":core:ui-shared"))
+    // 安卓悬浮歌词窗口专用。
+    implementation(libs.jb.compose.runtime)
+    implementation(libs.jb.compose.ui)
+    implementation(libs.jb.compose.foundation)
+    implementation(libs.tabler.icons.cmp)
+    implementation(libs.tabler.filled.icons.cmp)
+    implementation(libs.miuix.ui)
     // WebDAV 库扫描：复用 WebDavClient（PROPFIND/GET）与 WebDavAudioCache（下载缓存/播放预热）
     implementation(project(":core:webdav"))
 

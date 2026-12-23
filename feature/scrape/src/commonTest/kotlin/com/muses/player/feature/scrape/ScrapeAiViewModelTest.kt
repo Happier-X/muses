@@ -3,7 +3,6 @@ package com.muses.player.feature.scrape
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.lifecycle.viewModelScope
 import com.muses.player.core.ai.AiRecommendConfig
 import com.muses.player.core.ai.AiScrapeChoice
 import com.muses.player.core.ai.AiScrapeDecision
@@ -176,7 +175,7 @@ class ScrapeAiViewModelTest {
 
     @Test fun `重建审核恢复完整候选手改与未提交查询且不访问网络`() = workflow { f ->
         val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)
-        f.vm.viewModelScope.cancel()
+        f.vm.workflowScope.cancel()
         f.create(store)
         runCurrent()
         advanceUntilIdle()
@@ -190,7 +189,7 @@ class ScrapeAiViewModelTest {
         // load 同样经过持久队列，作为保存完成屏障。
         store.load("song")
         val calls = f.textCalls.toMap()
-        f.vm.viewModelScope.cancel()
+        f.vm.workflowScope.cancel()
         f.create(store)
         runCurrent()
         advanceUntilIdle()
@@ -213,7 +212,7 @@ class ScrapeAiViewModelTest {
 
     @Test fun `录音分组的原始索引选中正确候选且新证据可跨重建恢复`() = workflow { f ->
         val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)
-        f.vm.viewModelScope.cancel()
+        f.vm.workflowScope.cancel()
         f.textBehavior = { source, query -> TextMetaHit(query.title, "歌手", "专辑-${source.wire}", source,
             durationSec = 180.0, recordingId = "musicbrainz:录音", releaseId = "${source.wire}:发行", candidateId = "${source.wire}:候选", versionInfo = "Live at Wembley") }
         f.create(store); runCurrent(); advanceUntilIdle()
@@ -222,7 +221,7 @@ class ScrapeAiViewModelTest {
         f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, index)
         val expected = f.review().fieldHit(ReviewTextField.ALBUM)
         store.load("song")
-        f.vm.viewModelScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
+        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
         assertEquals(expected, f.review().fieldHit(ReviewTextField.ALBUM))
         assertEquals(180.0, f.review().fieldHit(ReviewTextField.ALBUM)?.durationSec)
         assertEquals("musicbrainz:录音", f.review().fieldHit(ReviewTextField.ALBUM)?.recordingId)
@@ -232,10 +231,10 @@ class ScrapeAiViewModelTest {
 
     @Test fun `本地信息变化后草稿保留人工值但取消全部勾选`() = workflow { f ->
         val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)
-        f.vm.viewModelScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
+        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
         f.vm.updateEditTitle("人工标题")
         store.load("song")
-        f.vm.viewModelScope.cancel()
+        f.vm.workflowScope.cancel()
         f.repo.song = f.repo.song.copy(album = "外部修改")
         f.create(store); runCurrent(); advanceUntilIdle()
         assertTrue(f.review().draftBaselineChanged)
@@ -246,12 +245,12 @@ class ScrapeAiViewModelTest {
     @Test fun `曲库没变化但文件修改或版本未知时恢复草稿不能沿用勾选`() = workflow { f ->
         val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)
         for (revision in listOf("外部修改后的文件版本", null)) {
-            f.vm.viewModelScope.cancel(); f.fileRevision = "初始文件版本"
+            f.vm.workflowScope.cancel(); f.fileRevision = "初始文件版本"
             store.clear("song")
             f.create(store); runCurrent(); advanceUntilIdle()
             f.vm.updateEditTitle("人工标题")
             store.load("song")
-            f.vm.viewModelScope.cancel(); f.fileRevision = revision
+            f.vm.workflowScope.cancel(); f.fileRevision = revision
             f.create(store); runCurrent(); advanceUntilIdle()
             assertTrue(f.review().draftBaselineChanged)
             assertEquals("人工标题", f.review().resolvedTitle())
@@ -261,7 +260,7 @@ class ScrapeAiViewModelTest {
 
     @Test fun `写回失败保留草稿成功后清理且不会被旧保存复活`() = workflow { f ->
         val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)
-        f.vm.viewModelScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
+        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
         f.vm.updateEditTitle("人工标题")
         f.writeBehavior = { FileWriteResult(false, message = "模拟失败") }
         f.vm.apply(); advanceUntilIdle()
@@ -283,7 +282,7 @@ class ScrapeAiViewModelTest {
             assertEquals(2, fixture.review().lyrics.items.size)
             block(fixture)
         } finally {
-            fixture.vm.viewModelScope.cancel()
+            fixture.vm.workflowScope.cancel()
             Dispatchers.resetMain()
         }
     }
@@ -584,7 +583,7 @@ class ScrapeAiViewModelTest {
 
     @Test fun `重搜等待期间保存输入仍保留旧候选的审核基准`() = workflow { f ->
         val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)
-        f.vm.viewModelScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
+        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
         val oldHits = f.review().text.items
         val gate = CompletableDeferred<Unit>()
         f.fileRevision = "新版本"
@@ -610,17 +609,17 @@ class ScrapeAiViewModelTest {
 
     @Test fun `恢复过期草稿不会静默改写原始文件基准`() = workflow { f ->
         val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)
-        f.vm.viewModelScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
+        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
         f.vm.updateEditTitle("保留人工标题")
         store.load("song")
-        f.vm.viewModelScope.cancel(); f.fileRevision = "新的文件版本"
+        f.vm.workflowScope.cancel(); f.fileRevision = "新的文件版本"
         f.create(store); runCurrent(); advanceUntilIdle()
         assertTrue(f.review().draftBaselineChanged)
         f.vm.updateEditTitle("重新勾选旧候选")
         assertEquals("初始文件版本", store.load("song")?.fileRevision)
         f.vm.apply(); advanceUntilIdle()
         assertTrue(f.writes.isEmpty())
-        f.vm.viewModelScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
+        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()
         assertTrue(f.review().draftBaselineChanged)
     }
 

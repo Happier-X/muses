@@ -1,7 +1,5 @@
 package com.muses.player.feature.scrape
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.OnlineTextMatchFailReason
@@ -20,6 +18,8 @@ import com.muses.player.core.scrape.writeback.WritebackInProgressException
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
@@ -38,9 +38,8 @@ class ScrapeViewModel(
     private val coverMatcher: CoverMatcher,
     private val writebackOrchestrator: WritebackOrchestrator,
     private val songRepository: SongRepository,
-    private val workerScope: CoroutineScope? = null,
-) : ViewModel() {
-    private val workflowScope get() = workerScope ?: viewModelScope
+    internal val workflowScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+) {
     private val _queueSongIds = MutableStateFlow<List<String>>(emptyList())
     val queueSongIds: StateFlow<List<String>> = _queueSongIds.asStateFlow()
     private val _queueTitles = MutableStateFlow<Map<String, String>>(emptyMap())

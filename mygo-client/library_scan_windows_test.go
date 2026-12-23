@@ -183,3 +183,31 @@ func TestCommitLocalRejectsInvalidInput(t *testing.T) {
 		t.Fatal(count, err)
 	}
 }
+
+func TestStartupIndexRebuildIsAtomic(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	ctx := t.Context()
+	if _, err := db.Exec(`UPDATE songs SET albumTitle=' 专辑 ',artist=' 歌手 ' WHERE id='a';
+ UPDATE songs SET albumTitle='专辑' WHERE id='z';
+ UPDATE songs SET missing=1 WHERE id='x';`); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		var count, artists, links int
+		if err := db.QueryRow(`SELECT songCount,(SELECT count(*) FROM artists),(SELECT count(*) FROM song_artist_cross_ref) FROM albums WHERE id='album:专辑'`).Scan(&count, &artists, &links); err != nil || count != 2 || artists != 2 || links != 2 {
+			t.Fatal(count, artists, links, err)
+		}
+	}
+	if err := refreshLibraryIndexes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if _, err := db.Exec(`CREATE TRIGGER fail_index BEFORE INSERT ON artists BEGIN SELECT RAISE(ABORT,'模拟写入失败'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshLibraryIndexes(ctx); err == nil {
+		t.Fatal("重建失败必须回滚")
+	}
+	check()
+}

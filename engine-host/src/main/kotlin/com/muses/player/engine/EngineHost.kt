@@ -1,6 +1,5 @@
 package com.muses.player.engine
 
-import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater
 import com.muses.player.download.MyGoDownloads
 import java.io.File
@@ -63,7 +62,6 @@ fun main() {
             server.stop()
         },
     )
-    updates.launch { runCatching { koin.get<SongRepository>().rebuildDerivedIndexes() } }
     updates.launch { koin.get<BuiltinLxSourceUpdater>().runPeriodicChecks() }
     Thread.currentThread().join()
 }

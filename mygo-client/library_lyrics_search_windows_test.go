@@ -65,3 +65,21 @@ func TestSearchLibraryLyricsReturnsSnippetsAndQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLibraryLyricsBoundaries(t *testing.T) {
+	const xml = "<tt><head>测试作者</head><body><p><span>我</span>\n  <span>不难过</span></p>\n<p>下一句</p></body></tt>"
+	const lrc = "[ar:孙燕姿]\n[00:12.00]又站在你家的门口"
+	for _, tc := range []struct {
+		raw, query string
+		want       bool
+	}{
+		{xml, "我不难过", true}, {xml, "不难过下一句", false}, {xml, "测试作者", false},
+		{lrc, "孙燕姿", false}, {lrc, "00:12", false}, {lrc, "你家的门口", true},
+		{"[12000,2000](12000,500,0)我(12500,500,0)不难过 [真的]", "我不难过", true},
+		{"正文", "  ", false},
+	} {
+		if _, ok := matchLibraryLyrics(tc.raw, tc.query); ok != tc.want {
+			t.Errorf("关键词 %q 匹配结果 %v", tc.query, ok)
+		}
+	}
+}

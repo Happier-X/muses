@@ -29,9 +29,6 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE missing = 0")
     suspend fun getAll(): List<SongEntity>
 
-    @Query("SELECT * FROM songs WHERE missing = 0 AND lyrics IS NOT NULL AND TRIM(lyrics) <> '' ORDER BY title COLLATE NOCASE ASC")
-    suspend fun getSongsWithLyrics(): List<SongEntity>
-
     /** M3 自动补缺：未读过标签的歌（文件名建库 tagsVersion=0 或本地未扫）；丢失歌不参与 */
     @Query("SELECT id FROM songs WHERE tagsVersion < 1 AND missing = 0")
     suspend fun getUntaggedSongIds(): List<String>
