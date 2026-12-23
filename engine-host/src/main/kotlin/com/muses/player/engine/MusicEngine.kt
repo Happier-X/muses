@@ -31,8 +31,6 @@ import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.core.model.playback.toSavedOnlineSong
 import com.muses.player.core.model.scrape.LyricsSource
 import com.muses.player.core.search.OnlineSearchSession
-import com.muses.player.core.search.OnlineChartSession
-import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.core.search.http.SearchHttp
 import com.muses.player.desktop.playback.DesktopWebDavStreamProxy
 import com.muses.player.core.data.platform.PlatformDirs
@@ -65,8 +63,6 @@ class MusicEngine(
     private val online: OnlineTrackResolver,
     val search: OnlineSearchSession,
     private val searchHttp: SearchHttp,
-    val charts: OnlineChartSession,
-    val playlists: OnlinePlaylistSession,
     private val history: RecentPlaysRepository,
     val playbackPreferences: PlaybackPreferences,
     private val metadata: OnlineTrackMetadataResolver,
@@ -114,7 +110,7 @@ class MusicEngine(
         val cover = if (songId.startsWith("download:")) {
             downloadQueue.taskArtwork(songId.removePrefix("download:"))
         } else {
-            previewArtwork ?: charts.artwork(songId) ?: playlists.artwork(songId) ?: songDao.getById(songId)?.coverUri
+            previewArtwork ?: songDao.getById(songId)?.coverUri
                 ?: OnlineTrackSession.find(songId)?.coverUri
                 ?: search.find(songId)?.coverUri
                 ?: favorites.state.value.savedOnlineSong(songId)?.coverUri

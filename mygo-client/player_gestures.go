@@ -117,10 +117,14 @@ func playerPager(lyrics *ui.Signal[bool], showCover, showLyrics func(), dismissP
 			})
 		})
 	})
-	ui.Effect(func() {
-		width := size.Get().Width
+	type pagerLayout struct {
+		width  float32
+		lyrics bool
+	}
+	ui.Watch(func() pagerLayout { return pagerLayout{size.Get().Width, lyrics.Get()} }, func(layout, _ pagerLayout) {
+		width := layout.width
 		*limits = ui.Rect{X: -width, W: width}
-		if lyrics.Get() {
+		if layout.lyrics {
 			offset.Set(ui.Point{X: -width})
 		} else {
 			offset.Set(ui.Point{})

@@ -161,16 +161,17 @@ var dockLayoutMotion = ui.Animate(&ui.Transition{
 })
 
 func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string, navigate func(string), artwork func(string) trackArtwork, player *playerOverlay, iconScale func() float32, expand func()) {
-	path := dockSection(router.Path())
-	icon := dockSearchIcon
-	for _, tab := range dockTabs {
-		if tab.path == path {
-			icon = tab.icon
-			break
-		}
-	}
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 18), s.Align(s.Center), s.Gap(8)).Children(func() {
-		dockCircle("展开导航", icon, 22, iconScale, func() bool { return false }, expand)
+		ui.DynamicOn(func() string { return dockSection(router.Path()) }, func(path string) {
+			icon := dockSearchIcon
+			for _, tab := range dockTabs {
+				if tab.path == path {
+					icon = tab.icon
+					break
+				}
+			}
+			dockCircle("展开导航", icon, 22, iconScale, func() bool { return false }, expand)
+		})
 		ui.Box().Style(s.Width(0), s.Grow(1), s.Height(s.Fill)).Children(func() {
 			v.miniPlayerBar(artwork, nil, true, player, false)
 		})

@@ -79,7 +79,7 @@ func drawMarqueeText(text string, size, height float32, color func() s.Color, si
 ) {
 	ctx := ui.Current()
 	line := marqueeLineBreaks.Replace(text)
-	layout := ctx.ShapeText(line, s.Of(s.Font(ctx.Theme().Font), s.FontSize(size), typography), 0)
+	layout := ctx.ShapeText(line, s.Of(s.Font(ui.Untrack(ctx.Theme).Font), s.FontSize(size), typography), 0)
 	tint := ui.NewMemo(color)
 	row := ui.Box().Label(text).Role(ui.RoleText).
 		Style(s.Width(layout.Width), sizing, s.MaxWidth(s.Fill), s.MinWidth(0), s.Height(height)).

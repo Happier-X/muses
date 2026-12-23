@@ -50,9 +50,7 @@ import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.core.playback.PlaybackStates
 import com.muses.player.core.search.OnlineSearchSession
-import com.muses.player.core.search.OnlineChartSession
 import com.muses.player.core.webdav.WebDavSourceManager
-import com.muses.player.core.search.OnlinePlaylistSession
 import com.muses.player.core.media.cover.decodeCoverPixels
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
@@ -124,8 +122,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val onlineMetadata: OnlineTrackMetadataResolver by inject()
     private val recommendations: OnlineRecommendationSession by inject()
     private val search: OnlineSearchSession by inject()
-    private val charts: OnlineChartSession by inject()
-    private val playlists: OnlinePlaylistSession by inject()
     private val history: RecentPlaysRepository by inject()
     private val playStats: PlayStatsRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
@@ -436,7 +432,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             cover(downloadQueue.taskArtwork(id.removePrefix("download:")))
                         } else {
                             val song = dao.getById(id)
-                            cover(recommendations.artwork(id) ?: charts.artwork(id) ?: playlists.artwork(id)
+                            cover(recommendations.artwork(id)
                                 ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
                                 ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: statisticsArtwork)
                         }
@@ -465,17 +461,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(search.platforms().toString()))
                     return@launch
                 }
-                if (method == "/explore/charts" || method == "/explore/chart-songs") {
+                if (method == "/explore/publish") {
                     val result = withContext(Dispatchers.IO) {
-                        val refresh = args.optBoolean("refresh")
-                        if (method == "/explore/charts") charts.catalog(refresh)
-                        else charts.songs(args.getString("chartId"), refresh)
+                        search.publishCollection(Json.parseToJsonElement(args.toString()).jsonObject)
                     }
-                    reply.success(JSONObject(result.toString()))
-                    return@launch
-                }
-                if (method == "/explore/playlists") {
-                    val result = withContext(Dispatchers.IO) { playlists.recommended(args.optBoolean("refresh")) }
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }

@@ -209,7 +209,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 							configCard("填写服务地址、模型和 API Key")
 						case loadError.Get() != "":
 							ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(24, 16), s.Gap(8)).Children(func() {
-								ui.Text(loadError.Get()).Style(s.TextColor(s.Palette.TextMuted), s.MaxLines(3))
+								ui.Text(loadError).Style(s.TextColor(s.Palette.TextMuted), s.MaxLines(3))
 								ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
 							})
 						default:
@@ -225,9 +225,9 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 			if !configured.Get() {
 				configCard("配置完成后继续补充推荐")
 			}
-			if loadError.Get() != "" {
+			if notice := loadError.Get(); notice != "" {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(0, 16), s.Gap(6)).Children(func() {
-					chartMessage(loadError.Get())
+					chartMessage(notice)
 					ui.Button("重试补齐").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
 				})
 			}

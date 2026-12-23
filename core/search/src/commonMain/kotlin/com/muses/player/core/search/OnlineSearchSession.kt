@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -93,6 +96,12 @@ class OnlineSearchSession(
         val quality = preferredQuality()
         val next = successful.flatMap { it.page.results }.map { it.toPublishedSong(quality) }
         return publishSongs(previous + next, more, messages, search)
+    }
+
+    suspend fun publishCollection(body: JsonObject): JsonObject {
+        val songs = Json.decodeFromJsonElement<List<OnlineSearchResult>>(body.getValue("songs"))
+        val notice = body["message"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+        return publish(songs, messages = listOfNotNull(notice))
     }
 
     suspend fun publish(

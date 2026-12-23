@@ -208,12 +208,6 @@ class RpcServer(
             )
         }
         route("/explore/platforms") { _, _ -> engine.search.platforms() }
-        route("/explore/charts") { _, body ->
-            engine.charts.catalog(body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
-        }
-        route("/explore/playlists") { _, body ->
-            engine.playlists.recommended(body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
-        }
         route("/explore/recommendations-preview") { _, _ -> recommendations.preview(engine.favoriteSnapshot()) }
         route("/explore/recommendations") { _, _ -> recommendations.list() }
         route("/explore/recommendations-refill") { ex, _ ->
@@ -239,10 +233,7 @@ class RpcServer(
             if (ex.requestMethod != "POST") return@route error("请从推荐设置获取模型列表")
             recommendations.models(body.stringOrNull("baseUrl").orEmpty(), body.stringOrNull("apiKey").orEmpty())
         }
-        route("/explore/chart-songs") { _, body ->
-            val chartId = body.stringOrNull("chartId") ?: return@route error("缺少榜单编号")
-            engine.charts.songs(chartId, body["refresh"]?.jsonPrimitive?.booleanOrNull ?: false)
-        }
+        route("/explore/publish") { _, body -> engine.search.publishCollection(body) }
         route("/explore/search-groups") { _, body ->
             engine.search.searchGroups(body.stringOrNull("keyword").orEmpty())
         }

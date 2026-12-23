@@ -521,7 +521,7 @@ func (v *screen) libraryShell() {
 								libraryRefreshPlaceholder(func() string { return "空空如也~" }, localMusic.bindRefresh)
 							} else {
 								v.librarySongsList(results.Get, func(id string) any {
-									if ids := filteredIDs.Get(); len(ids) > 0 {
+									if ids := filteredIDs.Peek(); len(ids) > 0 {
 										return filteredLibraryPlay{SongID: id, SongIDs: ids}
 									}
 									return map[string]string{"songId": id}

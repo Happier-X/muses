@@ -219,8 +219,7 @@ func (v *screen) lyricPosition(id string) func() int64 {
 		position.Set(ms)
 		return frame.Now.Sub(state.SampledAt) < 1500*time.Millisecond && (state.DurationMs <= 0 || ms < state.DurationMs)
 	})
-	ui.Effect(func() {
-		state := v.player.Get()
+	ui.WatchFunc(v.player.Get, func(state, _ state) {
 		if state.SongID != id {
 			loop.Stop()
 			return
@@ -231,7 +230,7 @@ func (v *screen) lyricPosition(id string) func() int64 {
 		} else {
 			loop.Stop()
 		}
-	})
+	}, nil)
 	return position.Get
 }
 
@@ -444,9 +443,12 @@ func (v *screen) playingArtwork() func(string) trackArtwork {
 			cancel()
 		}
 	})
-	ui.Effect(func() {
-		id := current.Get()
-		_ = revision.Get()
+	type artworkKey struct {
+		id       string
+		revision int64
+	}
+	ui.Watch(func() artworkKey { return artworkKey{current.Get(), revision.Get()} }, func(key, _ artworkKey) {
+		id := key.id
 		if cancel != nil {
 			cancel()
 		}

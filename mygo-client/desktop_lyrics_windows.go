@@ -291,7 +291,7 @@ func (v *screen) desktopLyricView(panel *ui.Signal[desktopLyricPanel], artwork f
 			}
 			return "显示歌词操作"
 		}).Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Radius(12), s.BorderWidth(0), s.Padding(0),
-			s.Background(background), s.Hover(s.Background(background)), s.Pressed(s.Background(background)),
+			s.Background(background), s.Dynamic(func() s.Attr { return s.Hover(s.Background(background())) }), s.Dynamic(func() s.Attr { return s.Pressed(s.Background(background())) }),
 			s.Align(s.Center), s.Justify(s.Center)).
 			OnPointer(func(event ui.PointerEvent) {
 				w := window()

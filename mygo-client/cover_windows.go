@@ -10,7 +10,7 @@ import (
 )
 
 // loadCover 优先读取本地曲库已缓存的封面文件，其它来源仍交给原服务解析。
-func loadCover(ctx context.Context, id string) ([]byte, error) {
+func loadPlatformCover(ctx context.Context, id string) ([]byte, error) {
 	if id != "" && !strings.HasPrefix(id, "download:") {
 		var row songRow
 		var found bool

@@ -316,14 +316,18 @@ func browseCollections(router *ui.Router, path, title, field string, scan localM
 			viewport := grid.Size()
 			gridWidth := ui.NewMemo(func() float32 { return viewport.Get().Width })
 			wide := ui.NewMemo(func() bool { return window.Get().Width >= 768 })
-			ui.Effect(func() {
-				contentWidth := gridWidth.Get() - 2*padding
+			type gridLayout struct {
+				width float32
+				wide  bool
+			}
+			ui.Watch(func() gridLayout { return gridLayout{gridWidth.Get(), wide.Get()} }, func(layout, _ gridLayout) {
+				contentWidth := layout.width - 2*padding
 				if contentWidth <= gap+2 {
 					return
 				}
 				columns := 2
 				minWidth := max(1, float32(int((contentWidth-gap)/2)))
-				if wide.Get() {
+				if layout.wide {
 					minWidth = 180
 					columns = max(1, int((contentWidth+gap)/(minWidth+gap)))
 				}

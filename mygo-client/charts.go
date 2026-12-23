@@ -63,8 +63,8 @@ func chartCatalog(router *ui.Router, scroll *ui.ScrollState) {
 			grid.TrackScroll(scroll).PullToRefresh(refreshing, refresh)
 			size := grid.Size()
 			width := ui.NewMemo(func() float32 { return size.Get().Width })
-			ui.Effect(func() {
-				usable := width.Get() - 2*padding - (columns-1)*gap
+			ui.Watch(width.Get, func(w, _ float32) {
+				usable := w - 2*padding - (columns-1)*gap
 				if usable <= columns {
 					return
 				}
@@ -136,17 +136,6 @@ func chartCatalogCard(item chart, size func() float32, open func()) {
 		})
 }
 
-type chartCatalogResult struct {
-	Charts  []chart
-	Message string
-}
-
-func fetchChartCatalog(ctx context.Context, force bool) ([]chart, string, error) {
-	var result chartCatalogResult
-	err := call(ctx, "/explore/charts", map[string]bool{"refresh": force}, &result)
-	return result.Charts, result.Message, err
-}
-
 func (v *screen) exploreCollectionScreen(router *ui.Router, scroll *ui.ScrollState) {
 	view := ui.Current()
 	ui.DynamicOn(func() exploreCollection {
@@ -171,7 +160,7 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, scroll *ui.ScrollSta
 			request, stop := context.WithTimeout(ctx, 25*time.Second)
 			defer stop()
 			var data searchPage
-			err := call(request, "/explore/chart-songs", map[string]any{"chartId": item.id, "refresh": rev > 0}, &data)
+			err := fetchCollection(request, item.id, rev > 0, &data)
 			return collectionResult{page: data, err: message(err)}, nil
 		})
 		ui.WatchFunc(result.Get, func(data, _ collectionResult) {

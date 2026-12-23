@@ -2,6 +2,12 @@
 
 首批迁移曲库列表、曲名 / 歌手 / 专辑搜索、选曲播放、上一首、暂停或继续、下一首和播放进度。两端都由 `main.go` 中的 MyGo 原生控件绘制，共用 `model.go`。锁定 [MyGo v1.0.0-beta.8](https://github.com/egoist/mygo/tree/v1.0.0-beta.8)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
 
+## 探索页
+
+双端由 Go 获取网易云推荐歌单、榜单目录、封面和整份歌曲列表。首次读取时兼容旧版设置中的缓存，之后在设置文件旁的 `explore-v1` 目录中保存独立快照。推荐歌单缓存六小时，榜单目录缓存七天，最多保留二十份歌曲列表。刷新失败时可继续查看已有结果。歌曲列表仍需经 `/explore/publish` 注册到现有在线会话，供收藏、下载和播放使用。QQ 音乐和酷狗的榜单接口保留在 Go 中，页面沿用原有的平台范围。
+
+运行 `./mygo-client/check-mygo.ps1` 检查原生界面。需要实测外部接口时，在设置 `MUSES_ONLINE_SMOKE=1` 后运行 `go -C mygo-client test -count=1 -run TestLiveChartCatalogs .`。
+
 ## 曲库读写
 
 双端 MyGo 客户端共用 Go 建库和升级逻辑。Windows 使用 `%APPDATA%\muses\muses.db`：内置与 Room 导出结构一致的 v9 表结构，并覆盖 v1→v9 的全部迁移，读曲库不再启动 Kotlin 引擎。安卓通过系统获取应用私有数据库路径，启动时由 Go 重建专辑和艺术家索引。后台服务仍通过 Room 访问同一数据库。Go 在事务中校验 v9 版本和结构标识，遇到不兼容的库会停止访问，不会另建空库。

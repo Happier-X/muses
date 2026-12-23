@@ -15,11 +15,6 @@ type recommendedPlaylist struct {
 	TrackCount                  *int
 }
 
-type featuredPlaylists struct {
-	Playlists []recommendedPlaylist
-	Message   string
-}
-
 type exploreSection[T any] struct {
 	items    []T
 	message  string
@@ -54,11 +49,7 @@ func exploreLanding(router *ui.Router, scroll *ui.ScrollState) {
 		playlistRevision := ui.NewSignal(0)
 		chartRevision := ui.NewSignal(0)
 		refreshing := ui.NewSignal(false)
-		playlists := loadExploreSection(playlistRevision.Get, "推荐歌单暂时不可用", func(ctx context.Context, force bool) ([]recommendedPlaylist, string, error) {
-			var data featuredPlaylists
-			err := call(ctx, "/explore/playlists", map[string]bool{"refresh": force}, &data)
-			return data.Playlists, data.Message, err
-		})
+		playlists := loadExploreSection(playlistRevision.Get, "推荐歌单暂时不可用", fetchPlaylists)
 		charts := loadExploreSection(chartRevision.Get, "榜单暂时不可用", fetchChartCatalog)
 		retryPlaylists := func() { playlistRevision.Set(playlistRevision.Get() + 1) }
 		retryCharts := func() { chartRevision.Set(chartRevision.Get() + 1) }
