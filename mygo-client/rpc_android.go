@@ -14,6 +14,9 @@ func pickDownloadDirectory(ctx context.Context, _ downloadPreferences) (download
 }
 
 func scanMusicLibrary(ctx context.Context, pickFolder bool, onScanning func()) (string, error) {
+	if err := allowLocalScan(ctx); err != nil {
+		return "", err
+	}
 	if !pickFolder {
 		onScanning()
 		return refreshMusicSources(ctx)
@@ -33,6 +36,9 @@ func allowLocalScan(ctx context.Context) error {
 }
 
 func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanResult, error) {
+	if err := allowLocalScan(ctx); err != nil {
+		return sourceScanResult{}, err
+	}
 	var result sourceScanResult
 	err := call(ctx, "/sources/scan-local", body, &result)
 	return result, err
