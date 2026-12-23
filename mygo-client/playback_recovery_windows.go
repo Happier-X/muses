@@ -96,9 +96,8 @@ func (p *windowsPlayback) scanPlaybackTags(track *nativeTrack) {
 	go func() {
 		defer cancel()
 		defer close(result)
-		var response struct{ Song *song }
-		if call(ctx, "/library/playback-tags", map[string]string{"songId": id}, &response) == nil {
-			result <- response.Song
+		if updated, err := loadPlaybackTags(ctx, id); err == nil {
+			result <- updated
 		}
 	}()
 }

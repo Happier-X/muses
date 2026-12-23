@@ -166,27 +166,45 @@ type songRow struct {
 }
 
 func loadSourceRows(ctx context.Context, tx *sql.Tx, sourceID string) ([]songRow, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,sourceId,sourceType,path,title,artist,albumTitle,durationMs,durationSec,
- coverUri,lyrics,lyricsFormat,lyricsSource,metaTitle,metaArtist,metaAlbum,metaCover,tagsVersion,missing,audioQuality
- FROM songs WHERE sourceId=?`, sourceID)
+	rows, err := tx.QueryContext(ctx, "SELECT "+songRowColumns+" FROM songs WHERE sourceId=?", sourceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var result []songRow
 	for rows.Next() {
-		var row songRow
-		var missing int
-		if err := rows.Scan(&row.ID, &row.SourceID, &row.SourceType, &row.Path, &row.Title, &row.Artist,
-			&row.AlbumTitle, &row.DurationMs, &row.DurationSec, &row.CoverURI, &row.Lyrics, &row.LyricsFormat,
-			&row.LyricsSource, &row.MetaTitle, &row.MetaArtist, &row.MetaAlbum, &row.MetaCover,
-			&row.TagsVersion, &missing, &row.AudioQuality); err != nil {
+		row, err := scanSongRow(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
-		row.Missing = missing != 0
 		result = append(result, row)
 	}
 	return result, rows.Err()
+}
+
+const songRowColumns = `id,sourceId,sourceType,path,title,artist,albumTitle,durationMs,durationSec,
+ coverUri,lyrics,lyricsFormat,lyricsSource,metaTitle,metaArtist,metaAlbum,metaCover,tagsVersion,missing,audioQuality`
+
+func scanSongRow(scan func(...any) error) (songRow, error) {
+	var row songRow
+	var missing int
+	err := scan(&row.ID, &row.SourceID, &row.SourceType, &row.Path, &row.Title, &row.Artist,
+		&row.AlbumTitle, &row.DurationMs, &row.DurationSec, &row.CoverURI, &row.Lyrics, &row.LyricsFormat,
+		&row.LyricsSource, &row.MetaTitle, &row.MetaArtist, &row.MetaAlbum, &row.MetaCover,
+		&row.TagsVersion, &missing, &row.AudioQuality)
+	row.Missing = missing != 0
+	return row, err
+}
+
+func loadSongRow(ctx context.Context, tx *sql.Tx, id string) (songRow, bool, error) {
+	row, err := scanSongRow(tx.QueryRowContext(ctx, "SELECT "+songRowColumns+" FROM songs WHERE id=?", id).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return songRow{}, false, nil
+	}
+	if err != nil {
+		return songRow{}, false, err
+	}
+	return row, true, nil
 }
 
 func optionalText(value string) sql.NullString {
