@@ -25,8 +25,7 @@ import com.muses.player.feature.scrape.MyGoSingleReview
 import com.muses.player.feature.scrape.ScrapeReviewDraftStore
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.createDownloadStorage
-import com.muses.player.sync.MyGoWebDavSync
-import com.muses.player.sync.WebDavSyncManager
+import com.muses.player.sync.SyncStorage
 import com.muses.player.core.model.online.NoOpOnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import org.koin.core.module.Module
@@ -63,8 +62,7 @@ val engineModule: Module = module {
     single { RecentPlaysRepository(get<DesktopListeningStore>()) }
     single { PlayStatsRepository(get<DesktopListeningStore>()) }
     single { DownloadQueueStore(get()) }
-    single { WebDavSyncManager(get(), get(), get(), get(), get(), get(), get(), scriptRepository = get()) }
-    single { MyGoWebDavSync(get()) }
+    single { SyncStorage(get(), get(), get(), get(), get(), get()) }
     single { ScrapeReviewDraftStore(get()) }
     single {
         MyGoScrape(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.textMetaMatcher,

@@ -45,3 +45,9 @@ func listSavedWebDav(ctx context.Context, source webDavSettings, directory strin
 	}
 	return items, nil
 }
+
+func syncSecret(ctx context.Context) ([]byte, error) {
+	var out struct{ Password string }
+	err := call(ctx, "/settings/sync-secret", nil, &out)
+	return []byte(out.Password), err
+}

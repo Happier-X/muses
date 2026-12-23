@@ -55,8 +55,7 @@ import com.muses.player.feature.shell.platform.submitUpdateApk
 import com.muses.player.core.media.scanner.LocalLibraryScanner
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.MyGoDownloads
-import com.muses.player.sync.MyGoWebDavSync
-import com.muses.player.sync.WebDavSyncManager
+import com.muses.player.sync.SyncStorage
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
@@ -125,8 +124,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val downloads: DownloadManager by inject()
     private val settings: SettingsRepository by inject()
     private val errorLog: ErrorLogStore by inject()
-    private val syncManager: WebDavSyncManager by inject()
-    private val dataSync by lazy { MyGoWebDavSync(syncManager) }
+    private val dataSync: SyncStorage by inject()
+    private val syncCredentials: com.muses.player.core.data.repository.CredentialsRepository by inject()
     private val downloadQueue by lazy { MyGoDownloads(downloads, favorites, settings) }
     private val scrape by lazy {
         val koin = getKoin()
@@ -249,7 +248,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject().put("message", message))
                     return@launch
                 }
-                if (method == "/settings/webdav-sync") {
+                if (method == "/settings/sync-secret") {
+                    val value = withContext(Dispatchers.IO) { syncCredentials.getPassword("muses-data-sync") }
+                    reply.success(JSONObject().put("password", value.orEmpty()))
+                    return@launch
+                }
+                if (method == "/settings/sync-storage") {
                     val result = withContext(Dispatchers.IO) { dataSync.request(Json.parseToJsonElement(args.toString()).jsonObject) }
                     reply.success(JSONObject(result.toString()))
                     return@launch

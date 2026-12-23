@@ -29,3 +29,5 @@ func listSavedWebDav(ctx context.Context, source webDavSettings, directory strin
 	defer clear(password)
 	return webDavList(ctx, strings.TrimSuffix(buildWebDavURL(root.String(), dir), "/")+"/", saved.Username, string(password))
 }
+
+func syncSecret(ctx context.Context) ([]byte, error) { return sourcePassword("muses-data-sync") }

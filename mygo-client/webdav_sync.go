@@ -13,11 +13,14 @@ import (
 const webdavSyncPath = "/settings/webdav-sync"
 
 type webdavSyncSelection struct {
-	Preferences, Sources, History, Stats bool
+	Preferences bool `json:"preferences"`
+	Sources     bool `json:"sources"`
+	History     bool `json:"history"`
+	Stats       bool `json:"stats"`
 }
 
 type webdavSyncState struct {
-	Config    struct{ URL, Username, Directory string }
+	Config    syncConfig
 	Selection webdavSyncSelection
 	Status    string
 	LastSync  int64
@@ -31,9 +34,7 @@ func (v *screen) webdavSyncScreen(router *ui.Router, scroll *ui.ScrollState) {
 			return
 		}
 		loadExplorePart(webdavSyncPath, func(ctx context.Context, path string) (webdavSyncState, error) {
-			var state webdavSyncState
-			err := call(ctx, path, nil, &state)
-			return state, err
+			return requestDataSync(ctx, nil)
 		}, func(initial webdavSyncState) { v.webdavSyncForm(initial, scroll) })
 	})
 }
@@ -58,12 +59,7 @@ func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState)
 		go func() {
 			request, stop := context.WithTimeout(ctx, 10*time.Second)
 			defer stop()
-			var data webdavSyncState
-			var payload any
-			if body != nil {
-				payload = body
-			}
-			err := call(request, webdavSyncPath, payload, &data)
+			data, err := requestDataSync(request, body)
 			view.Post(func() {
 				if ctx.Err() != nil {
 					return
