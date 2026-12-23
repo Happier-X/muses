@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/egoist/mygo"
 )
@@ -13,13 +14,32 @@ func pickDownloadDirectory(ctx context.Context, _ downloadPreferences) (download
 }
 
 func scanMusicLibrary(ctx context.Context, pickFolder bool, onScanning func()) (string, error) {
-	path := "/library/scan-all"
-	if pickFolder {
-		path = "/library/import-local"
-	} else {
+	if !pickFolder {
 		onScanning()
+		return refreshMusicSources(ctx)
 	}
-	return requestLocalScan(ctx, path, map[string]string{})
+	return requestLocalScan(ctx, "/library/import-local", map[string]string{})
+}
+
+func allowLocalScan(ctx context.Context) error {
+	var result struct{ Allowed bool }
+	if err := call(ctx, "/library/local-permission", nil, &result); err != nil {
+		return err
+	}
+	if !result.Allowed {
+		return errors.New("需要音乐和音频访问权限")
+	}
+	return nil
+}
+
+func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanResult, error) {
+	var result sourceScanResult
+	err := call(ctx, "/sources/scan-local", body, &result)
+	return result, err
+}
+
+func readScanProgress(ctx context.Context, source musicSource, out *scanProgress) error {
+	return remoteScanProgress(ctx, source, out)
 }
 
 func pickLocalMusicDirectory(ctx context.Context) (string, error) {

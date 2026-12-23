@@ -407,10 +407,6 @@ func sourceScanResultText(result sourceScanResult) string {
 }
 
 func sourceScanProgress(source musicSource) {
-	type scanProgress struct {
-		Current, Total int
-		File           string
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	view := ui.Current()
@@ -421,7 +417,7 @@ func sourceScanProgress(source musicSource) {
 		for {
 			request, stop := context.WithTimeout(ctx, 3*time.Second)
 			var data scanProgress
-			err := call(request, "/sources/scan-progress", map[string]string{"id": source.ID, "type": source.Type}, &data)
+			err := readScanProgress(request, source, &data)
 			stop()
 			if err == nil && data != (scanProgress{}) {
 				view.Post(func() {

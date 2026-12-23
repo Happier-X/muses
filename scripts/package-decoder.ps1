@@ -22,7 +22,7 @@ $distribution = Join-Path $extracted ([IO.Path]::GetFileNameWithoutExtension($ar
 $bin = Join-Path $distribution 'bin'
 $license = Join-Path $distribution 'LICENSE.txt'
 New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $bin 'ffmpeg.exe'), $license -Destination $Destination
+Copy-Item -LiteralPath (Join-Path $bin 'ffmpeg.exe'), (Join-Path $bin 'ffprobe.exe'), $license -Destination $Destination
 Get-ChildItem -LiteralPath $bin -File -Filter '*.dll' | Copy-Item -Destination $Destination
 @"
 FFmpeg 解码组件，使用 LGPL 共享库构建

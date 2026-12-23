@@ -6,7 +6,6 @@ import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.media.scanner.toJson
-import com.muses.player.core.media.scanner.scanLibrarySources
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
@@ -100,21 +99,9 @@ class RpcServer(
         route("/library/albums") { _, _ -> engine.albums() }
         route("/library/artists") { _, _ -> engine.artists() }
         route("/library/refresh") { _, _ -> emptyJson() }
-        route("/library/scan-all") { ex, _ ->
-            if (ex.requestMethod != "POST") return@route error("请从曲库扫描音源")
-            val message = scanLibrarySources(localFolders.sources(), localFolders::rescanOne) { id ->
-                webDav.scan(id).stringOrNull("message").orEmpty()
-            }
-            buildJsonObject { put("message", message) }
-        }
-        route("/library/import-local") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请通过安装的 Muses 添加目录")
-            val folder = body.stringOrNull("path") ?: return@route error("缺少音乐文件夹")
-            buildJsonObject { put("message", localFolders.add(folder)) }
-        }
-        route("/library/scan-local") { ex, _ ->
-            if (ex.requestMethod != "POST") return@route error("请通过安装的 Muses 扫描目录")
-            buildJsonObject { put("message", localFolders.rescan()) }
+        route("/library/prepare-local") { ex, body ->
+            require(ex.requestMethod == "POST") { "请从曲库扫描目录" }
+            localFolders.prepare(body.stringOrNull("id"), body.stringOrNull("path").orEmpty())
         }
         route("/sources/list") { _, _ ->
             val sources = localFolders.sources()
@@ -156,13 +143,13 @@ class RpcServer(
                 put("message", if (cleaned) "已移除音源" else "已移除音源，部分历史记录未能清理")
             }
         }
-        route("/sources/scan-local") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从音源页扫描目录")
-            val id = body.stringOrNull("id") ?: return@route error("缺少音源")
-            val (message, result) = localFolders.scanOne(id)
-            scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
+        route("/library/commit-local") { ex, body ->
+            require(ex.requestMethod == "POST") { "请从曲库扫描目录" }
+            val result = localFolders.commit(body)
+            if (body["single"]?.jsonPrimitive?.booleanOrNull == true) {
+                scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
+            }
             buildJsonObject {
-                put("message", message)
                 put("scanned", result.scanned)
                 put("added", result.added)
                 put("missing", result.missing)
@@ -172,7 +159,6 @@ class RpcServer(
         route("/sources/scan-progress") { _, body ->
             val id = body.stringOrNull("id") ?: return@route error("缺少音源")
             when (body.stringOrNull("type")) {
-                "LOCAL" -> localFolders.progress(id).toJson()
                 "WEBDAV" -> webDav.progress(id).toJson()
                 else -> error("无效的音源类型")
             }
@@ -213,7 +199,7 @@ class RpcServer(
         route("/sources/webdav-scan") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从音源页开始扫描")
             val result = webDav.scan(body.stringOrNull("id").orEmpty())
-            scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
+            if (body.stringOrNull("batch") != "true") scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
             result
         }
         route("/sources/lx-list") { _, _ -> online.list() }

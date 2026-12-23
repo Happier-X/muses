@@ -20,20 +20,22 @@ func pickDownloadDirectory(ctx context.Context, current downloadPreferences) (do
 }
 
 func scanMusicLibrary(ctx context.Context, pickFolder bool, onScanning func()) (string, error) {
-	path, body := "/library/scan-all", map[string]string{}
-	if pickFolder {
-		dir, err := pickLocalMusicDirectory(ctx)
-		if err != nil || dir == "" {
-			return "", err
-		}
-		path, body = "/library/import-local", map[string]string{"path": dir}
+	if !pickFolder {
+		onScanning()
+		return refreshMusicSources(ctx)
 	}
-	if err := ctx.Err(); err != nil {
+	dir, err := pickLocalMusicDirectory(ctx)
+	if err != nil || dir == "" {
 		return "", err
 	}
 	onScanning()
-	return requestLocalScan(ctx, path, body)
+	request, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	result, err := scanLocalSource(request, map[string]string{"path": dir})
+	return result.Message, err
 }
+
+func allowLocalScan(context.Context) error { return nil }
 
 func pickLocalMusicDirectory(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {

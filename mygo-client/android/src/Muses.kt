@@ -42,7 +42,6 @@ import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.media.scanner.toJson
-import com.muses.player.core.media.scanner.scanLibrarySources
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.download.DownloadTargetKind
@@ -380,7 +379,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                 webDav.save(connection, args.optString("name"), List(paths.length()) { paths.getString(it) })
                             }
                             "/sources/webdav-scan" -> webDav.scan(id).also {
-                                scrape.enqueueUntaggedAfterScan(settings, dao)
+                                if (args.optString("batch") != "true") scrape.enqueueUntaggedAfterScan(settings, dao)
                             }
                             else -> error("未知的 WebDAV 操作")
                         }
@@ -388,16 +387,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
-                if (method == "/library/scan-all") {
-                    val sources = libraryScanner.listSources()
-                    val canScanLocal = sources.none { it.type == SourceType.LOCAL } || host.requestLocalMusicPermission()
-                    val message = scanLibrarySources(sources, scanLocal = { id ->
-                        check(canScanLocal) { "需要音乐和音频访问权限" }
-                        localSourceChanges.withLock { libraryScanner.scanLocalFolder(id) }
-                    }, scanWebDav = { id ->
-                        withContext(Dispatchers.IO) { webDav.scan(id).getValue("message").jsonPrimitive.content }
-                    })
-                    reply.success(JSONObject().put("message", message))
+                if (method == "/library/local-permission") {
+                    reply.success(JSONObject().put("allowed", host.requestLocalMusicPermission()))
                     return@launch
                 }
                 if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
@@ -407,7 +398,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     }
                     val body = JSONObject().put("message", outcome.message)
                     outcome.result?.let { result ->
-                        if (method == "/sources/scan-local") scrape.enqueueUntaggedAfterScan(settings, dao)
+                        if (method == "/sources/scan-local" && args.optString("batch") != "true") scrape.enqueueUntaggedAfterScan(settings, dao)
                         body.put("scanned", result.scanned)
                         body.put("added", result.added)
                         body.put("missing", result.missing)

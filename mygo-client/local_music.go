@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -120,7 +122,64 @@ type sourceScanResult struct {
 func requestSourceScan(ctx context.Context, path string, body map[string]string) (sourceScanResult, error) {
 	request, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
+	if path == "/sources/scan-local" {
+		return scanLocalSource(request, body)
+	}
 	var result sourceScanResult
 	err := call(request, path, body, &result)
 	return result, err
+}
+
+type scanProgress struct {
+	Current, Total int
+	File           string
+}
+
+func remoteScanProgress(ctx context.Context, source musicSource, out *scanProgress) error {
+	return call(ctx, "/sources/scan-progress", map[string]string{"id": source.ID, "type": source.Type}, out)
+}
+
+func refreshMusicSources(ctx context.Context) (string, error) {
+	request, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	sources, err := loadLibrarySources(request)
+	if err != nil {
+		return "", err
+	}
+	permission := sync.OnceValue(func() error { return allowLocalScan(request) })
+	return scanSources(request, sources, func(source musicSource) (string, error) {
+		body := map[string]string{"id": source.ID, "batch": "true"}
+		if source.Type == "LOCAL" {
+			if err := permission(); err != nil {
+				return "", err
+			}
+			result, err := scanLocalSource(request, body)
+			return result.Message, err
+		}
+		return requestLocalScan(request, "/sources/webdav-scan", body)
+	})
+}
+
+func scanSources(ctx context.Context, sources []musicSource, scan func(musicSource) (string, error)) (string, error) {
+	var lines []string
+	for _, source := range sources {
+		if source.Type != "LOCAL" && source.Type != "WEBDAV" {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		line, err := scan(source)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err != nil {
+			line = fmt.Sprintf("%s · 扫描失败：%v", source.Name, err)
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return "暂无可扫描的音源", nil
+	}
+	return strings.Join(lines, "\n"), nil
 }

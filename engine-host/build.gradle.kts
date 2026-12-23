@@ -13,6 +13,8 @@ application {
 }
 
 dependencies {
+    testImplementation(kotlin("test"))
+    testImplementation(libs.junit)
     implementation(project(":core:common"))
     // 复用旧版曲库、凭据存储和 WebDAV 支持。
     implementation(project(":desktop"))
