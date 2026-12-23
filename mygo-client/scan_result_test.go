@@ -10,3 +10,8 @@ func TestSourceScanResultNormalized(t *testing.T) {
 	got = (sourceScanResult{Scanned: 8, Skipped: true}).normalized("音源")
 	if got.Message != "音源 · 扫描结果异常，已保留原有歌曲" { t.Fatal(got.Message) }
 }
+
+func TestScanProgressNormalized(t *testing.T) {
+	if got := (scanProgress{Current: -1, Total: -2}).normalized(); got != (scanProgress{}) { t.Fatal(got) }
+	if got := (scanProgress{Current: 12, Total: 10, File: "歌.flac"}).normalized(); got.Current != 10 || got.Total != 10 || got.File != "歌.flac" { t.Fatal(got) }
+}

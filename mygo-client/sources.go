@@ -418,6 +418,7 @@ func sourceScanProgress(source musicSource) {
 			request, stop := context.WithTimeout(ctx, 3*time.Second)
 			var data scanProgress
 			err := readScanProgress(request, source, &data)
+			data = data.normalized()
 			stop()
 			if err == nil && data != (scanProgress{}) {
 				view.Post(func() {

@@ -154,6 +154,13 @@ type scanProgress struct {
 	File           string
 }
 
+func (progress scanProgress) normalized() scanProgress {
+	if progress.Current < 0 { progress.Current = 0 }
+	if progress.Total < 0 { progress.Total = 0 }
+	if progress.Total > 0 && progress.Current > progress.Total { progress.Current = progress.Total }
+	return progress
+}
+
 func remoteScanProgress(ctx context.Context, source musicSource, out *scanProgress) error {
 	return call(ctx, "/sources/scan-progress", map[string]string{"id": source.ID, "type": source.Type}, out)
 }
