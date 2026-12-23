@@ -36,21 +36,6 @@ type scannedFile struct {
 	Cover      bool   `json:"cover,omitempty"`
 }
 
-type localProgress struct {
-	id    string
-	value scanProgress
-}
-
-var activeLocalScan atomic.Pointer[localProgress]
-var localScanLock sync.Mutex
-
-func readLocalProgress(ctx context.Context, source musicSource, out *scanProgress) error {
-	if current := activeLocalScan.Load(); current != nil && current.id == source.ID {
-		*out = current.value
-	}
-	return nil
-}
-
 func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanResult, error) {
 	var result sourceScanResult
 	if !localScanLock.TryLock() {

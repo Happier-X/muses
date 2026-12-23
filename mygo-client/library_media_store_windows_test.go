@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -147,4 +148,16 @@ func TestMediaStoreMetadata(t *testing.T) {
 			t.Fatalf("媒体库歌曲编号或标签回退错误：%+v", row)
 		}
 	}
+}
+
+func decodeMediaRows(ctx context.Context, r io.Reader, sourceID string, count int) ([]songRow, error) {
+	items, err := readMediaEntries(ctx, r, count, "", false)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]songRow, len(items))
+	for i, item := range items {
+		rows[i] = item.song(sourceID)
+	}
+	return rows, nil
 }

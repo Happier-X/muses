@@ -3,9 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"io"
 	"path"
 	"strings"
 	"time"
@@ -105,62 +103,39 @@ func editMediaFolder(ctx context.Context, id, name, dir string) (string, error) 
 	return message, nil
 }
 
-// 按条读取，避免大曲库的歌词和封面路径挤进一次插件调用。数量不符时禁止入库。
-func decodeMediaRows(ctx context.Context, r io.Reader, sourceID string, count int) ([]songRow, error) {
-	dec := json.NewDecoder(r)
-	var rows []songRow
-	seen := map[string]bool{}
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var track struct {
-			Metadata                                                                      *scanMetadata
-			File, Path, DisplayName, Title, Artist, Album, CoverURI, Lyrics, AudioQuality string
-			StoreTitle, StoreArtist, StoreAlbum                                           string
-			DurationMs                                                                    int64
-			Tagged                                                                        bool
-		}
-		err := dec.Decode(&track)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		id := stableSongID(sourceID, track.File)
-		if len(rows) >= count || !path.IsAbs(track.File) || seen[id] || !strings.HasPrefix(track.Path, "content://media/") {
-			return nil, errors.New("系统媒体库返回了无效或重复的歌曲")
-		}
-		seen[id] = true
-		row := songRow{ID: id, SourceID: sourceID, SourceType: "LOCAL", Path: track.Path,
-			DurationMs: track.DurationMs, DurationSec: track.DurationMs / 1000}
-		if track.Metadata != nil {
-			track.Tagged = true
-			track.Title, track.Artist, track.Album, track.Lyrics = track.Metadata.tags(false)
-			track.AudioQuality = track.Metadata.quality()
-		}
-		if track.Tagged {
-			row.TagsVersion = songTagsVersion
-			row.CoverURI = optionalText(track.CoverURI)
-			row.AudioQuality = optionalText(track.AudioQuality)
-			if row.Lyrics = optionalText(track.Lyrics); row.Lyrics.Valid {
-				row.LyricsSource = optionalText("embedded")
-			}
-		} else {
-			track.Title, track.Artist, track.Album = track.StoreTitle, track.StoreArtist, track.StoreAlbum
-		}
-		row.Title = track.Title
-		if strings.TrimSpace(row.Title) == "" {
-			row.Title = strings.TrimSuffix(track.DisplayName, path.Ext(track.DisplayName))
-		}
-		row.Artist, row.AlbumTitle = optionalText(track.Artist), optionalText(track.Album)
-		rows = append(rows, row)
+type mediaEntry struct {
+	Metadata                                                                      *scanMetadata
+	File, Path, DisplayName, Title, Artist, Album, CoverURI, Lyrics, AudioQuality string
+	StoreTitle, StoreArtist, StoreAlbum                                           string
+	DurationMs                                                                    int64
+	Tagged                                                                        bool
+}
+
+func (track mediaEntry) song(sourceID string) songRow {
+	id := stableSongID(sourceID, track.File)
+	row := songRow{ID: id, SourceID: sourceID, SourceType: "LOCAL", Path: track.Path,
+		DurationMs: track.DurationMs, DurationSec: track.DurationMs / 1000}
+	if track.Metadata != nil {
+		track.Tagged = true
+		track.Title, track.Artist, track.Album, track.Lyrics = track.Metadata.tags(false)
+		track.AudioQuality = track.Metadata.quality()
 	}
-	if len(rows) != count {
-		return nil, errors.New("扫描结果不完整，请重新扫描")
+	if track.Tagged {
+		row.TagsVersion = songTagsVersion
+		row.CoverURI = optionalText(track.CoverURI)
+		row.AudioQuality = optionalText(track.AudioQuality)
+		if row.Lyrics = optionalText(track.Lyrics); row.Lyrics.Valid {
+			row.LyricsSource = optionalText("embedded")
+		}
+	} else {
+		track.Title, track.Artist, track.Album = track.StoreTitle, track.StoreArtist, track.StoreAlbum
 	}
-	return rows, nil
+	row.Title = track.Title
+	if strings.TrimSpace(row.Title) == "" {
+		row.Title = strings.TrimSuffix(track.DisplayName, path.Ext(track.DisplayName))
+	}
+	row.Artist, row.AlbumTitle = optionalText(track.Artist), optionalText(track.Album)
+	return row
 }
 
 func commitMediaFolder(ctx context.Context, target mediaFolder, tracks []songRow) (sourceScanResult, error) {

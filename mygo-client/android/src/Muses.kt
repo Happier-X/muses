@@ -39,7 +39,6 @@ import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.lxsdk.lyricLines
-import com.muses.player.core.media.scanner.toJson
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.download.DownloadTargetKind
@@ -59,7 +58,6 @@ import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
 import com.muses.player.feature.shell.platform.submitUpdateApk
 import com.muses.player.core.media.scanner.LocalLibraryScanner
-import com.muses.player.core.media.scanner.ScanProgress
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.MyGoDownloads
 import com.muses.player.sync.MyGoWebDavSync
@@ -148,7 +146,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     }
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LocalLibraryScanner by inject()
-    private var scanningSource: String? = null
     private val webDav: WebDavSourceManager by inject()
     private val onlineSources: LxSourceManager by inject()
     private var historyCovers = emptyMap<String, String>()
@@ -391,41 +388,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/sources/scan-local") {
-                    val id = args.getString("id")
-                    val path = args.getString("path")
-                    val fresh = args.getBoolean("fresh")
-                    if (fresh) host.requireMusicPermission(path)
+                    if (args.getBoolean("fresh")) host.requireMusicPermission(args.getString("path"))
                     val count = localSourceChanges.withLock {
-                        scanningSource = id
-                        try {
-                            withContext(Dispatchers.IO) {
-                                val name = args.getString("output")
-                                require(name.matches(Regex("muses-scan-[0-9]+")))
-                                val file = File(host.cacheDir, name)
-                                require(file.isFile && file.canonicalFile.parentFile == host.cacheDir.canonicalFile)
-                                // 只打开 Go 已创建的文件，取消后不能重新创建缓存。
-                                val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_WRITE_ONLY)
-                                android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd).bufferedWriter().use {
-                                    fun options(key: String) = args.getJSONArray(key).let { values ->
-                                        List(values.length()) { index -> values.getString(index) }.toSet()
-                                    }
-                                    libraryScanner.scan(id, path, fresh, it, options("extensions"), options("fields"))
-                                }
-                            }
-                        } finally {
-                            scanningSource = null
-                        }
+                        withContext(Dispatchers.IO) { libraryScanner.request(args) }
                     }
                     reply.success(JSONObject().put("count", count))
-                    return@launch
-                }
-                if (method == "/sources/scan-progress") {
-                    val id = args.getString("id")
-                    val progress = when (args.getString("type")) {
-                        "LOCAL" -> libraryScanner.scanProgress.value.takeIf { scanningSource == id && !it.finished } ?: ScanProgress()
-                        else -> error("无效的音源类型")
-                    }
-                    reply.success(JSONObject(progress.toJson().toString()))
                     return@launch
                 }
                 if (method == "/sources/pick-local-directory") {

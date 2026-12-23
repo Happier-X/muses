@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -54,39 +53,6 @@ func mediaScanCache(ctx context.Context) (string, error) {
 	return result.Cache, nil
 }
 
-var mediaScanLock sync.Mutex
-
-func scanMediaFolder(ctx context.Context, cache, id, dir string) (sourceScanResult, error) {
-	var empty sourceScanResult
-	if !mediaScanLock.TryLock() {
-		return empty, errors.New("正在扫描其他音乐文件夹，请稍后重试")
-	}
-	defer mediaScanLock.Unlock()
-	target, err := prepareMediaFolder(ctx, id, dir)
-	if err != nil {
-		return empty, err
-	}
-	file, err := os.CreateTemp(cache, "muses-scan-*")
-	if err != nil {
-		return empty, err
-	}
-	defer os.Remove(file.Name())
-	defer file.Close()
-	args := map[string]any{"id": target.id, "path": target.path, "fresh": target.fresh, "output": filepath.Base(file.Name()), "fields": scanFieldNames, "extensions": scanExtensions}
-	var reply struct{ Count *int }
-	if err := call(ctx, "/sources/scan-local", args, &reply); err != nil {
-		return empty, err
-	}
-	if reply.Count == nil {
-		return empty, errors.New("未收到完整扫描结果")
-	}
-	rows, err := decodeMediaRows(ctx, file, target.id, *reply.Count)
-	if err != nil {
-		return empty, err
-	}
-	return commitMediaFolder(ctx, target, rows)
-}
-
 // 批量刷新只申请一次权限，拒绝后仍继续刷新远程音源。
 func batchLocalScanner(ctx context.Context) func(map[string]string) (sourceScanResult, error) {
 	permission := sync.OnceValues(func() (string, error) { return mediaScanCache(ctx) })
@@ -109,10 +75,6 @@ func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanRes
 		err = call(ctx, "/library/enqueue-untagged", nil, &struct{}{})
 	}
 	return result, err
-}
-
-func readLocalProgress(ctx context.Context, source musicSource, out *scanProgress) error {
-	return call(ctx, "/sources/scan-progress", map[string]string{"id": source.ID, "type": source.Type}, out)
 }
 
 func pickLocalMusicDirectory(ctx context.Context) (string, error) {
