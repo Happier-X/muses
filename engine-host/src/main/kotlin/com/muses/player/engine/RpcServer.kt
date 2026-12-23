@@ -163,6 +163,11 @@ class RpcServer(
                 else -> error("无效的音源类型")
             }
         }
+        route("/library/enqueue-untagged") { ex, _ ->
+            require(ex.requestMethod == "POST") { "请从音源扫描触发自动刮削" }
+            scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
+            emptyJson()
+        }
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)

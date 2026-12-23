@@ -61,8 +61,8 @@ func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanRes
 	}
 	defer localScanLock.Unlock()
 	defer activeLocalScan.Store(nil)
-	var target scanTarget
-	if err := call(ctx, "/library/prepare-local", body, &target); err != nil {
+	target, err := prepareLocal(ctx, body["id"], body["path"])
+	if err != nil {
 		return result, err
 	}
 	if target.ID == "" || !filepath.IsAbs(target.Root) || !filepath.IsAbs(target.Cache) || target.Known == nil {
@@ -75,9 +75,15 @@ func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanRes
 	if err = ctx.Err(); err != nil {
 		return result, err
 	}
-	payload := map[string]any{"id": target.ID, "root": target.Root, "fresh": target.Fresh, "tracks": tracks, "single": body["id"] != "" && body["batch"] != "true"}
-	if err = call(ctx, "/library/commit-local", payload, &result); err != nil {
+	single := body["id"] != "" && body["batch"] != "true"
+	result, err = commitLocal(ctx, target.ID, target.Root, target.Fresh, tracks)
+	if err != nil {
 		return result, err
+	}
+	if single {
+		if err = call(ctx, "/library/enqueue-untagged", map[string]any{}, &struct{}{}); err != nil {
+			return result, err
+		}
 	}
 	switch {
 	case result.Skipped:
