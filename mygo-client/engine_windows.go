@@ -17,6 +17,8 @@ var (
 	engineJob windows.Handle
 )
 
+var ensureEngineFn = ensureEngine
+
 func engineReady(ctx context.Context) bool {
 	e, err := readEndpoint()
 	if err != nil {

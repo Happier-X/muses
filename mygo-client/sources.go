@@ -359,12 +359,7 @@ func editLocalSource(panel ui.Element, source musicSource, close func(string)) {
 					args["path"] = directory
 				}
 				run(20*time.Second, func(ctx context.Context) (string, error) {
-					var result struct{ Message string }
-					if _, changed := args["path"]; !changed {
-						return renameLibrarySource(ctx, args["id"], args["name"])
-					}
-					err := call(ctx, "/sources/edit-local", args, &result)
-					return result.Message, err
+					return saveLocalSource(ctx, args["id"], args["name"], args["path"])
 				}, close)
 			})
 		})

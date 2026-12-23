@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -87,5 +91,74 @@ func TestDevUnauthorized(t *testing.T) {
 	})}
 	if err := e.request(context.Background(), c, "/player/state", nil, &state{}); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatal(err)
+	}
+}
+
+func writeTestHandshake(t *testing.T, root, token string) {
+	t.Helper()
+	dir := filepath.Join(root, "Muses")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "engine.json"), []byte(`{"port":23456,"token":"`+token+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCallStartsEngineWhenHandshakeMissing(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("LOCALAPPDATA", root)
+	oldLocal, oldEnsure := local, ensureEngineFn
+	t.Cleanup(func() { local, ensureEngineFn = oldLocal, oldEnsure })
+	started := 0
+	ensureEngineFn = func(context.Context) error {
+		started++
+		writeTestHandshake(t, root, "fresh")
+		return nil
+	}
+	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/player/state" || r.Header.Get("Authorization") != "Bearer fresh" {
+			t.Fatal("请求地址或认证不匹配")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	})}
+	var current state
+	if err := call(t.Context(), "/player/state", nil, &current); err != nil {
+		t.Fatal(err)
+	}
+	if started != 1 {
+		t.Fatalf("引擎启动 %d 次", started)
+	}
+}
+
+func TestCallRestartsEngineWhenHandshakeStale(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("LOCALAPPDATA", root)
+	writeTestHandshake(t, root, "stale")
+	oldLocal, oldEnsure := local, ensureEngineFn
+	t.Cleanup(func() { local, ensureEngineFn = oldLocal, oldEnsure })
+	started := 0
+	ensureEngineFn = func(context.Context) error {
+		started++
+		writeTestHandshake(t, root, "fresh")
+		return nil
+	}
+	attempts := 0
+	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+		}
+		if r.Header.Get("Authorization") != "Bearer fresh" {
+			t.Fatal("未使用新的握手认证")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	})}
+	var current state
+	if err := call(t.Context(), "/player/state", nil, &current); err != nil {
+		t.Fatal(err)
+	}
+	if started != 1 || attempts != 2 {
+		t.Fatalf("启动 %d 次，请求 %d 次", started, attempts)
 	}
 }

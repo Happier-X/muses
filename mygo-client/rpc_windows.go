@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 type endpoint struct {
@@ -42,16 +43,27 @@ func media(ctx context.Context, path, id string, out any) error {
 }
 
 func call(ctx context.Context, path string, body any, out any) error {
-	if path == "/library/open" {
-		if err := ensureEngine(ctx); err != nil {
+	e, err := readEndpoint()
+	if err != nil {
+		if err = ensureEngineFn(ctx); err != nil {
+			return err
+		}
+		if e, err = readEndpoint(); err != nil {
 			return err
 		}
 	}
-	e, err := readEndpoint()
-	if err != nil {
+	err = e.request(ctx, local, path, body, out)
+	if err == nil || !errors.Is(err, syscall.ECONNREFUSED) {
 		return err
 	}
-	return e.request(ctx, local, path, body, out)
+	if ensureErr := ensureEngineFn(ctx); ensureErr != nil {
+		return err
+	}
+	fresh, readErr := readEndpoint()
+	if readErr != nil {
+		return err
+	}
+	return fresh.request(ctx, local, path, body, out)
 }
 
 func readEndpoint() (endpoint, error) {
