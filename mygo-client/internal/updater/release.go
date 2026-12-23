@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -71,7 +72,83 @@ func (s *Service) fetch(ctx context.Context) (release, error) {
 			return result, nil
 		}
 	}
-	return release{}, err
+	fallback, fallbackErr := s.fetchFallback(ctx)
+	if fallbackErr == nil {
+		return fallback, nil
+	}
+	return release{}, fallbackErr
+}
+
+func (s *Service) fetchFallback(ctx context.Context) (release, error) {
+	request, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(request, http.MethodGet, releaseBase+"/latest", nil)
+	if err != nil {
+		return release{}, err
+	}
+	req.Header.Set("User-Agent", "Muses/"+s.config.Version)
+	client := *s.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return release{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return release{}, fmt.Errorf("检查更新失败（HTTP %d）", resp.StatusCode)
+	}
+	location, err := resp.Location()
+	if err != nil {
+		return release{}, err
+	}
+	tag := path.Base(location.Path)
+	if !strings.HasPrefix(tag, "v") || !versionPattern.MatchString(strings.TrimPrefix(tag, "v")) {
+		return release{}, errors.New("发布页缺少有效版本号")
+	}
+	if !isNewer(tag, s.config.Version) {
+		return release{}, nil
+	}
+	name := s.config.AssetName(tag)
+	digest, err := s.fetchChecksum(request, tag, name)
+	if err != nil {
+		return release{}, err
+	}
+	return release{
+		Tag: tag, Name: name, URL: releaseBase + "/download/" + tag + "/" + name,
+		Page: releaseBase + "/tag/" + tag, Digest: digest,
+	}, nil
+}
+
+func (s *Service) fetchChecksum(ctx context.Context, tag, name string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseBase+"/download/"+tag+"/SHA256SUMS", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Muses/"+s.config.Version)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", errors.New("正式发布缺少安装包校验信息")
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 2 || strings.TrimPrefix(fields[1], "*") != name {
+			continue
+		}
+		digest := "sha256:" + strings.ToLower(fields[0])
+		if !(release{Digest: digest}).verified() {
+			continue
+		}
+		return digest, nil
+	}
+	return "", errors.New("正式发布缺少安装包校验信息")
 }
 
 func (s *Service) fetchOnce(ctx context.Context) (release, error) {

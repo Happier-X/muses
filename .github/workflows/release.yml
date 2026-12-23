@@ -182,6 +182,15 @@ jobs:
         with:
           path: release-assets
 
+      - name: Generate checksums
+        run: |
+          cd release-assets
+          : > SHA256SUMS
+          for file in $(find . -type f \( -name '*.apk' -o -name 'Muses-v*-setup.exe' \) | sort); do
+            printf '%s  %s\n' "$(sha256sum "$file" | cut -d' ' -f1)" "$(basename "$file")" >> SHA256SUMS
+          done
+          cat SHA256SUMS
+
       # ref_name 已含 v 前缀（v0.5.2），标题直接用，不再拼 v
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -193,3 +202,4 @@ jobs:
           files: |
             release-assets/**/*.apk
             release-assets/**/Muses-v*-setup.exe
+            release-assets/SHA256SUMS

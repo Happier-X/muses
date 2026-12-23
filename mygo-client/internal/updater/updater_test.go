@@ -158,3 +158,80 @@ func TestDisabledAutoUpdateDoesNotInstallReadyPackageOnExit(t *testing.T) {
 		t.Fatalf("关闭自动更新后仍尝试处理安装：%+v %v", result, err)
 	}
 }
+
+func TestFetchFallsBackToReleasePageAndChecksumFile(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	s, err := New(Config{Version: "0.9.10", Directory: t.TempDir(),
+		AssetName: func(tag string) string { return "Muses-" + tag + "-setup.exe" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.client = &http.Client{Transport: updateTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.String() {
+		case releaseAPI:
+			return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader("rate limited"))}, nil
+		case releaseBase + "/latest":
+			return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{releaseBase + "/tag/v0.9.11"}}, Body: http.NoBody}, nil
+		case releaseBase + "/download/v0.9.11/SHA256SUMS":
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(digest + "  Muses-v0.9.11-setup.exe\n"))}, nil
+		default:
+			t.Fatalf("意外请求 %s", req.URL)
+			return nil, nil
+		}
+	})}
+	info, err := s.Check(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Tag != "v0.9.11" || info.AssetName != "Muses-v0.9.11-setup.exe" || info.Unverified ||
+		info.SizeBytes != 0 || !strings.HasSuffix(info.ReleasePage, "/tag/v0.9.11") {
+		t.Fatalf("回退更新信息不正确：%+v", info)
+	}
+}
+
+func TestFetchFallbackRequiresChecksumForNewerRelease(t *testing.T) {
+	s, err := New(Config{Version: "0.9.10", Directory: t.TempDir(),
+		AssetName: func(tag string) string { return "Muses-" + tag + "-setup.exe" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.client = &http.Client{Transport: updateTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.String() {
+		case releaseAPI:
+			return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader("rate limited"))}, nil
+		case releaseBase + "/latest":
+			return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{releaseBase + "/tag/v0.9.11"}}, Body: http.NoBody}, nil
+		case releaseBase + "/download/v0.9.11/SHA256SUMS":
+			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("not found"))}, nil
+		default:
+			t.Fatalf("意外请求 %s", req.URL)
+			return nil, nil
+		}
+	})}
+	if _, err := s.Check(t.Context(), false); err == nil {
+		t.Fatal("缺少校验文件时不应返回可更新版本")
+	}
+}
+
+func TestFetchFallbackSkipsWhenAlreadyLatest(t *testing.T) {
+	s, err := New(Config{Version: "0.9.11", Directory: t.TempDir(),
+		AssetName: func(tag string) string { return "Muses-" + tag + "-setup.exe" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.client = &http.Client{Transport: updateTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.String() {
+		case releaseAPI:
+			return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader("rate limited"))}, nil
+		case releaseBase + "/latest":
+			return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{releaseBase + "/tag/v0.9.11"}}, Body: http.NoBody}, nil
+		default:
+			t.Fatalf("意外请求 %s", req.URL)
+			return nil, nil
+		}
+	})}
+	info, err := s.Check(t.Context(), false)
+	if err != nil || info.Tag != "" {
+		t.Fatalf("已是最新时不应回退下载：%+v %v", info, err)
+	}
+}
