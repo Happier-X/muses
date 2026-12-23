@@ -5,7 +5,6 @@ import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.removeLibrarySource
-import com.muses.player.core.media.scanner.toJson
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.webdav.WebDavSourceManager
@@ -93,13 +92,6 @@ class RpcServer(
                 put("message", if (cleaned) "已移除音源" else "已移除音源，部分历史记录未能清理")
             }
         }
-        route("/sources/scan-progress") { _, body ->
-            val id = body.stringOrNull("id") ?: return@route error("缺少音源")
-            when (body.stringOrNull("type")) {
-                "WEBDAV" -> webDav.progress(id).toJson()
-                else -> error("无效的音源类型")
-            }
-        }
         route("/library/enqueue-untagged") { ex, _ ->
             require(ex.requestMethod == "POST") { "请从音源扫描触发自动刮削" }
             scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
@@ -136,11 +128,9 @@ class RpcServer(
             val paths = body["paths"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
             webDav.save(body.webDavConnection(), body.stringOrNull("name").orEmpty(), paths)
         }
-        route("/sources/webdav-scan") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从音源页开始扫描")
-            val result = webDav.scan(body.stringOrNull("id").orEmpty())
-            if (body.stringOrNull("batch") != "true") scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
-            result
+        route("/sources/webdav-list") { ex, body ->
+            require(ex.requestMethod == "POST") { "请从音源页浏览目录" }
+            webDav.listSaved(body.webDavConnection(), body.stringOrNull("path") ?: return@route error("缺少目录"))
         }
         route("/sources/lx-list") { _, _ -> online.list() }
         route("/sources/lx-edit-details") { _, body -> online.editDetails(body.stringOrNull("id").orEmpty()) }

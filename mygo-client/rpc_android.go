@@ -111,8 +111,8 @@ func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanRes
 	return result, err
 }
 
-func readScanProgress(ctx context.Context, source musicSource, out *scanProgress) error {
-	return remoteScanProgress(ctx, source, out)
+func readLocalProgress(ctx context.Context, source musicSource, out *scanProgress) error {
+	return call(ctx, "/sources/scan-progress", map[string]string{"id": source.ID, "type": source.Type}, out)
 }
 
 func pickLocalMusicDirectory(ctx context.Context) (string, error) {

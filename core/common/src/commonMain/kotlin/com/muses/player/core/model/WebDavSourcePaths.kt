@@ -29,3 +29,32 @@ fun decodeWebDavSourcePaths(path: String?): List<String> {
             .filter(String::isNotBlank)
     }.getOrElse { listOf(path) }
 }
+
+/** webdav.ts normalizeWebDavPath：保证前导斜杠、折叠连续斜杠、去尾斜杠 */
+fun normalizeWebDavPath(path: String): String {
+    var normalized = path.trim()
+    if (!normalized.startsWith("/")) {
+        normalized = "/$normalized"
+    }
+    normalized = normalized.replace(Regex("/+"), "/")
+    if (normalized.length > 1 && normalized.endsWith("/")) {
+        return normalized.dropLast(1)
+    }
+    return normalized
+}
+
+/** webdav.ts encodePath：逐段 encodeURIComponent 后以 / 连接 */
+private fun encodeWebDavPath(path: String): String {
+    val normalized = normalizeWebDavPath(path)
+    if (normalized == "/") return "/"
+    return "/" + normalized.split("/")
+        .filter { it.isNotEmpty() }
+        // 复用 S1 的 urlEncode（charset 名重载，规避 minSdk 26 下 API 33 限制）
+        .joinToString("/") { segment ->
+            com.muses.player.core.scrape.text.provider.urlEncode(segment)
+        }
+}
+
+/** webdav.ts buildWebDavUrl：serverUrl 去尾斜杠 + 编码后路径 */
+fun buildWebDavUrl(serverUrl: String, path: String): String =
+    serverUrl.trim().trimEnd('/') + encodeWebDavPath(path)

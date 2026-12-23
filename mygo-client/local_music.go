@@ -102,19 +102,6 @@ func (scan localMusicScan) showStatus() {
 	})
 }
 
-func requestLocalScan(ctx context.Context, path string, body map[string]string) (string, error) {
-	result, err := requestLocalScanResult(ctx, path, body)
-	return result.Message, err
-}
-
-func requestLocalScanResult(ctx context.Context, path string, body map[string]string) (sourceScanResult, error) {
-	request, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
-	var result sourceScanResult
-	err := call(request, path, body, &result)
-	return result.normalized(body["name"]), err
-}
-
 type sourceScanResult struct {
 	Message string
 	Scanned int
@@ -143,16 +130,14 @@ func (result sourceScanResult) normalized(source string) sourceScanResult {
 	return result
 }
 
-func requestSourceScan(ctx context.Context, path string, body map[string]string) (sourceScanResult, error) {
+func requestSourceScan(ctx context.Context, source musicSource) (sourceScanResult, error) {
 	request, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	if path == "/sources/scan-local" {
-		result, err := scanLocalSource(request, body)
-		return result.normalized(body["name"]), err
+	if source.Type == "WEBDAV" {
+		return scanWebDavSource(request, source.ID, false)
 	}
-	var result sourceScanResult
-	err := call(request, path, body, &result)
-	return result.normalized(body["name"]), err
+	result, err := scanLocalSource(request, map[string]string{"id": source.ID, "name": source.Name})
+	return result.normalized(source.Name), err
 }
 
 type scanProgress struct {
@@ -165,10 +150,6 @@ func (progress scanProgress) normalized() scanProgress {
 	if progress.Total < 0 { progress.Total = 0 }
 	if progress.Total > 0 && progress.Current > progress.Total { progress.Current = progress.Total }
 	return progress
-}
-
-func remoteScanProgress(ctx context.Context, source musicSource, out *scanProgress) error {
-	return call(ctx, "/sources/scan-progress", map[string]string{"id": source.ID, "type": source.Type}, out)
 }
 
 func refreshMusicSources(ctx context.Context) (string, error) {
@@ -186,7 +167,7 @@ func refreshMusicSources(ctx context.Context) (string, error) {
 			result = result.normalized(source.Name)
 			return result.Message, err
 		}
-		result, err := requestLocalScanResult(request, "/sources/webdav-scan", body)
+		result, err := scanWebDavSource(request,source.ID,true)
 		return result.Message, err
 	})
 }

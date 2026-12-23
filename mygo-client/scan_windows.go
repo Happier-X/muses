@@ -44,10 +44,7 @@ type localProgress struct {
 var activeLocalScan atomic.Pointer[localProgress]
 var localScanLock sync.Mutex
 
-func readScanProgress(ctx context.Context, source musicSource, out *scanProgress) error {
-	if source.Type != "LOCAL" {
-		return remoteScanProgress(ctx, source, out)
-	}
+func readLocalProgress(ctx context.Context, source musicSource, out *scanProgress) error {
 	if current := activeLocalScan.Load(); current != nil && current.id == source.ID {
 		*out = current.value
 	}
@@ -97,14 +94,6 @@ func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanRes
 		}
 	}
 	return result, nil
-}
-
-func supportedAudio(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".aac", ".aiff", ".alac", ".ape", ".flac", ".m4a", ".m4b", ".mp3", ".ogg", ".opus", ".wav", ".wma":
-		return true
-	}
-	return false
 }
 
 func collectLocal(ctx context.Context, target scanTarget, progress func(scanProgress)) ([]scannedFile, error) {

@@ -7,8 +7,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
+
+func supportedAudio(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".aac", ".aiff", ".alac", ".ape", ".flac", ".m4a", ".m4b", ".mp3", ".ogg", ".opus", ".wav", ".wma":
+		return true
+	}
+	return false
+}
 
 const songTagsVersion = 1
 
@@ -221,8 +230,8 @@ func shouldSkipScan(scanned, existingVisible int) bool {
 	return existingVisible >= 10 && scanned*2 < existingVisible
 }
 
-// 在同一个写事务中合并、标记缺失并更新索引，两端共用。
-func reconcileLocal(ctx context.Context, tx *sql.Tx, id string, existing, entities []songRow, result *sourceScanResult) error {
+// 在同一个写事务中合并、标记缺失并更新索引，本地和 WebDAV 音源共用。
+func reconcileSource(ctx context.Context, tx *sql.Tx, id string, existing, entities []songRow, result *sourceScanResult) error {
 	oldByID := make(map[string]*songRow, len(existing))
 	for i := range existing {
 		oldByID[existing[i].ID] = &existing[i]

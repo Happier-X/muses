@@ -8,7 +8,6 @@ import com.muses.player.core.ai.AiScrapeChoice
 import com.muses.player.core.ai.AiScrapeDecision
 import com.muses.player.core.ai.AiScrapeInput
 import com.muses.player.core.ai.AiScrapeMatcher
-import com.muses.player.core.data.repository.ScanMergeResult
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.FileWriteResult
@@ -75,7 +74,6 @@ class ScrapeAiViewModelTest {
             this.song = song; updates++
         }
         override suspend fun rebuildDerivedIndexes() = Unit
-        override suspend fun replaceSourceSongs(sourceId: String, songs: List<Song>): ScanMergeResult = error("本测试不扫描")
         override suspend fun deleteSourceSongs(sourceId: String): Unit = error("本测试不删除歌曲")
     }
 

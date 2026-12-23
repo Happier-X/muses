@@ -1,7 +1,7 @@
 // WebDAV 基础设施：KMP 双 target（android + jvm）。
 // U11 上收：WebDavClient 接口/限流器早已在 :core:common commonMain；本模块 KtorWebDavClient
 // 实现（含 java.io 落盘）+ AuthRegistry + 跨平台 Koin 装配进 jvmShared（android+桌面双端共用），
-// WebDavUtils（java.net）同层；DiskWebDavAudioCache/OkHttp 流播绑定（Media3 豁免）留 androidMain。
+// DiskWebDavAudioCache/OkHttp 流播绑定（Media3 豁免）留 androidMain。
 // 对 :core:data 的依赖移除——ErrorLogStore/repository 均为 :core:common 同包名（P2b 产物）。
 // 形态与约束同 :core:common（android.kmp.library，不升级版本线）。
 plugins {
@@ -22,7 +22,7 @@ kotlin {
 
     sourceSets {
         // U11：jvmShared 中间层由 jvmMain 与 androidMain 共同 dependsOn（同 :core:common 接法），
-        // KtorWebDavClient/AuthRegistry/WebDavUtils（java.io/java.net/runBlocking）一份代码双端编译
+        // KtorWebDavClient/AuthRegistry（java.io/java.net/runBlocking）一份代码双端编译
         val jvmShared = create("jvmShared") {
             dependsOn(commonMain.get())
         }

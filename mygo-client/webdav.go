@@ -194,6 +194,9 @@ func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollSta
 		args := connection()
 		args["name"], args["paths"] = name.Get(), slices.Clone(paths.Get())
 		run(status, "正在保存…", "/sources/webdav-save", args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
+			if err := prepareWebDavSave(args); err != nil {
+				return nil, err
+			}
 			var data struct{ Message string }
 			err := call(ctx, endpoint, args, &data)
 			return func() {

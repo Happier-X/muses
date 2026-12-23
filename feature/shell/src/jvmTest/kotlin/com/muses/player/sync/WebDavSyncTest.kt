@@ -88,7 +88,6 @@ class WebDavSyncTest {
             override suspend fun getSong(id: String) = songData[id]
             override suspend fun upsert(song: Song) { songData[song.id] = song }
             override suspend fun rebuildDerivedIndexes() = Unit
-            override suspend fun replaceSourceSongs(sourceId: String, songs: List<Song>): ScanMergeResult = error("同步不能重扫曲库")
             override suspend fun deleteSourceSongs(sourceId: String) = error("同步不能删除曲库")
         }
         val scripts = object : LxScriptStore {

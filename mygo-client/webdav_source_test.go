@@ -130,3 +130,16 @@ func TestWebDavEscapedDirectory(t *testing.T) {
 		t.Fatal(path)
 	}
 }
+
+func TestPrepareWebDavSave(t *testing.T) {
+	args := map[string]any{"url": " https://nas.test/dav/ ", "paths": []string{"Music//A+B/", "/Music/A+B", "/第二个目录"}}
+	if err := prepareWebDavSave(args); err != nil || args["name"] != "A+B" || args["url"] != "https://nas.test/dav" || !reflect.DeepEqual(args["paths"], []string{"/Music/A+B", "/第二个目录"}) {
+		t.Fatal(args, err)
+	}
+	for _, paths := range [][]string{nil, {"/music/../secret"}, {"/./music"}} {
+		args["paths"] = paths
+		if err := prepareWebDavSave(args); err == nil {
+			t.Fatal(paths)
+		}
+	}
+}

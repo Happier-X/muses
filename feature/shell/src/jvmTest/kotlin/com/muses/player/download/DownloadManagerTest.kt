@@ -350,7 +350,6 @@ class DownloadManagerTest {
         }
         val songs = object : SongRepository {
             override fun observeSongs() = flowOf(librarySongs.toList())
-            override suspend fun replaceSourceSongs(sourceId: String, songs: List<Song>): ScanMergeResult = error("不能全源替换")
             override suspend fun deleteSourceSongs(sourceId: String) = error("不能删除曲库")
             override suspend fun rebuildDerivedIndexes() = Unit
             override suspend fun getSong(id: String): Song? = null
@@ -472,7 +471,10 @@ class DownloadManagerTest {
             assertTrue(tags.lyrics!!.contains("测试歌词"))
             assertContentEquals(coverBytes, tags.cover)
             assertEquals(1, h.added.size)
-            assertEquals(com.muses.player.core.media.scanner.WebDavLibraryScanner.stableSongId("local", completed.savedLocation!!), h.added.single().id)
+            val expectedId = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("local|${completed.savedLocation!!}".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            assertEquals(expectedId, h.added.single().id)
             assertEquals(1, h.server.requestCount)
         }
     }

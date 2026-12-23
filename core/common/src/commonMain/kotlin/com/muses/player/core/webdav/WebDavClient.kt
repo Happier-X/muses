@@ -10,6 +10,7 @@ data class WebDavItem(
     val contentLength: Long = 0L,
     val lastModified: String? = null,
     val eTag: String? = null,
+    val rawHref: String? = null,
 )
 
 /** WebDAV 认证失败异常 */

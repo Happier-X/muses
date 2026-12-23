@@ -3,6 +3,7 @@ package com.muses.player.core.scrape.writeback
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.buildWebDavUrl
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.scrape.FileWriteResult
 import com.muses.player.core.model.scrape.ScrapeChanges
@@ -56,35 +57,6 @@ class HttpCoverBytesFetcher(private val http: ScrapeHttp = ScrapeHttp()) : Cover
 }
 
 // ── WebDAV URL 构造（翻译 src/features/sources/webdav.ts）───────
-
-/** webdav.ts normalizeWebDavPath：保证前导斜杠、折叠连续斜杠、去尾斜杠 */
-internal fun normalizeWebDavPath(path: String): String {
-    var normalized = path.trim()
-    if (!normalized.startsWith("/")) {
-        normalized = "/$normalized"
-    }
-    normalized = normalized.replace(Regex("/+"), "/")
-    if (normalized.length > 1 && normalized.endsWith("/")) {
-        return normalized.dropLast(1)
-    }
-    return normalized
-}
-
-/** webdav.ts encodePath：逐段 encodeURIComponent 后以 / 连接 */
-internal fun encodeWebDavPath(path: String): String {
-    val normalized = normalizeWebDavPath(path)
-    if (normalized == "/") return "/"
-    return "/" + normalized.split("/")
-        .filter { it.isNotEmpty() }
-        // 复用 S1 的 urlEncode（charset 名重载，规避 minSdk 26 下 API 33 限制）
-        .joinToString("/") { segment ->
-            com.muses.player.core.scrape.text.provider.urlEncode(segment)
-        }
-}
-
-/** webdav.ts buildWebDavUrl：serverUrl 去尾斜杠 + 编码后路径 */
-internal fun buildWebDavUrl(serverUrl: String, path: String): String =
-    serverUrl.trim().trimEnd('/') + encodeWebDavPath(path)
 
 /**
  * 本地写路径：直接对 song.path 指向的物理文件经 [TagPort] 写入。
@@ -289,7 +261,7 @@ class WebDavAudioTagFileWriter(
         val client = webDavClientFactory().newSession()
         client.authenticate(username = source.username ?: "", password = password)
 
-        // 3. 完整文件地址：历史数据中 song.path 可能为完整 URL（WebDavLibraryScanner 存 item.url）或相对路径，需兼容
+        // 3. 完整文件地址：历史数据中 song.path 可能为完整 URL（扫描时保存的服务器地址）或相对路径，需兼容
         val url = when {
             song.path.startsWith(serverUrl) -> {
                 // 完整 URL 且与当前音源一致：抽取相对路径后重新编码，避免双重前缀与未编码中文/空格

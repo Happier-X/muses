@@ -199,7 +199,7 @@ func commitMediaFolder(ctx context.Context, target mediaFolder, tracks []songRow
 			result.Skipped = true
 			return nil
 		}
-		return reconcileLocal(ctx, tx, target.id, existing, tracks, &result)
+		return reconcileSource(ctx, tx, target.id, existing, tracks, &result)
 	})
 	if err != nil {
 		return sourceScanResult{}, err

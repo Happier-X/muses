@@ -85,16 +85,6 @@ interface SongDao {
     @Query("SELECT COUNT(*) FROM songs")
     suspend fun count(): Int
 
-    /**
-     * 扫描入库：先把该音源存量行全部标记「丢失」，再用扫描结果 upsert（命中行复位）。
-     * 同一事务内完成，中途失败不会出现「整源暂时消失」。字段级合并见 RoomSongRepository。
-     */
-    @Transaction
-    suspend fun reconcileScan(sourceId: String, songs: List<SongEntity>) {
-        markAllMissing(sourceId)
-        insertAll(songs)
-    }
-
     /** 清空专辑/艺术家索引（重建前调用） */
     @Query("DELETE FROM song_album_cross_ref")
     suspend fun clearSongAlbumRefs()

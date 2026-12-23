@@ -373,9 +373,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                 val paths = args.getJSONArray("paths")
                                 webDav.save(connection, args.optString("name"), List(paths.length()) { paths.getString(it) })
                             }
-                            "/sources/webdav-scan" -> webDav.scan(id).also {
-                                if (args.optString("batch") != "true") scrape.enqueueUntaggedAfterScan(settings, dao)
-                            }
+                            "/sources/webdav-list" -> webDav.listSaved(connection, args.getString("path"))
                             else -> error("未知的 WebDAV 操作")
                         }
                     }
@@ -422,7 +420,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val id = args.getString("id")
                     val progress = when (args.getString("type")) {
                         "LOCAL" -> libraryScanner.scanProgress.value.takeIf { scanningSource == id && !it.finished } ?: ScanProgress()
-                        "WEBDAV" -> webDav.progress(id)
                         else -> error("无效的音源类型")
                     }
                     reply.success(JSONObject(progress.toJson().toString()))

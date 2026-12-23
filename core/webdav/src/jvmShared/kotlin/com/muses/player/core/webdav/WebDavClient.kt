@@ -486,6 +486,7 @@ internal class KtorWebDavClient constructor(
                     contentLength = contentLength,
                     lastModified = lastModified,
                     eTag = eTag,
+                    rawHref = rawHref,
                 ),
             )
         }

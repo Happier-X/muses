@@ -12,11 +12,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -34,6 +36,7 @@ type webDavConnection struct {
 }
 
 type webDavItem struct {
+	LegacyURL   string
 	Name        string
 	URL         string
 	IsDirectory bool
@@ -68,23 +71,28 @@ func decodeWebDavSourcePaths(raw string) []string {
 }
 
 func loadWebDavSettings(ctx context.Context, id string) (webDavSettings, error) {
-	var result webDavSettings
+	var settings webDavSettings
 	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
-		var name, kind string
-		var server, username, storedPath sql.NullString
-		err := tx.QueryRowContext(ctx, "SELECT name,type,url,username,path FROM sources WHERE id=?", id).
-			Scan(&name, &kind, &server, &username, &storedPath)
-		if errors.Is(err, sql.ErrNoRows) || kind != "WEBDAV" {
-			return errors.New("找不到 WebDAV 音源")
-		}
-		if err != nil {
-			return err
-		}
-		result = webDavSettings{ID: id, Name: name, URL: server.String, Username: username.String,
-			Paths: decodeWebDavSourcePaths(storedPath.String)}
-		return nil
+		var err error
+		settings, err = readWebDavSettings(ctx, tx, id)
+		return err
 	})
-	return result, err
+	return settings, err
+}
+
+func readWebDavSettings(ctx context.Context, tx *sql.Tx, id string) (webDavSettings, error) {
+	var result webDavSettings
+	var server, username, storedPath sql.NullString
+	err := tx.QueryRowContext(ctx, "SELECT name,url,username,path FROM sources WHERE id=? AND type='WEBDAV'", id).Scan(&result.Name, &server, &username, &storedPath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, errors.New("找不到 WebDAV 音源")
+	}
+	if err != nil {
+		return result, err
+	}
+	result.ID, result.URL, result.Username = id, server.String, username.String
+	result.Paths = decodeWebDavSourcePaths(storedPath.String)
+	return result, nil
 }
 
 func normalizeWebDavPath(value string) string {
@@ -154,6 +162,39 @@ func buildWebDavURL(server, path string) string {
 	return strings.TrimSuffix(strings.TrimSpace(server), "/") + encodeWebDavPath(path)
 }
 
+func prepareWebDavSave(args map[string]any) error {
+	base, err := validateWebDavURL(stringArg(args, "url"))
+	if err != nil {
+		return err
+	}
+	paths, _ := args["paths"].([]string)
+	var dirs []string
+	for _, raw := range paths {
+		dir, err := checkedWebDavPath(raw)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	if len(dirs) == 0 {
+		return errors.New("请至少选择一个音乐目录")
+	}
+	name := strings.TrimSpace(stringArg(args, "name"))
+	if name == "" {
+		name = path.Base(dirs[0])
+		if name == "/" {
+			name = "WebDAV"
+		}
+	}
+	if len(utf16.Encode([]rune(name))) > 80 {
+		return errors.New("音源名称最多 80 个字符")
+	}
+	args["url"], args["name"], args["paths"] = base.String(), name, dirs
+	return nil
+}
+
 func browseWebDav(ctx context.Context, args map[string]any) (webDavListing, error) {
 	connection := webDavConnection{
 		ID: stringArg(args, "id"), URL: stringArg(args, "url"),
@@ -168,7 +209,7 @@ func browseWebDav(ctx context.Context, args map[string]any) (webDavListing, erro
 	if err != nil {
 		return webDavListing{}, err
 	}
-	if connection.password == "" {
+	if connection.password == "" && connection.ID == "" {
 		return webDavListing{}, errors.New("请输入 WebDAV 密码")
 	}
 	username := strings.TrimSpace(connection.Username)
@@ -176,7 +217,12 @@ func browseWebDav(ctx context.Context, args map[string]any) (webDavListing, erro
 		return webDavListing{}, errors.New("请输入有效的 WebDAV 用户名")
 	}
 	endpoint := buildWebDavURL(base.String(), directory)
-	items, err := webDavList(ctx, endpoint, username, connection.password)
+	var items []webDavItem
+	if connection.password == "" {
+		items, err = listSavedWebDav(ctx, webDavSettings{ID: connection.ID, URL: connection.URL, Username: username}, directory)
+	} else {
+		items, err = webDavList(ctx, endpoint, username, connection.password)
+	}
 	if err != nil {
 		return webDavListing{}, err
 	}
@@ -323,29 +369,28 @@ func parseWebDavPropfind(body []byte, contentType, requestURL string) []webDavIt
 			continue
 		}
 		rawHref := strings.TrimSpace(html.UnescapeString(strings.TrimSpace(hrefMatch[1])))
-		if rawHref == "" {
-			continue
+		if item, ok := resolveDavItem(baseURL, rawHref, webDavCollectionTag.MatchString(inner)); ok {
+			items = append(items, item)
 		}
-		// 仅在取文件名时解码路径，保留链接中的加号、百分号和转义分隔符。
-		ref, err := url.Parse(rawHref)
-		if err != nil || ref.User != nil || ref.RawQuery != "" || ref.Fragment != "" {
-			continue
-		}
-		if _, err := checkedWebDavPath(ref.Path); err != nil {
-			continue
-		}
-		resolved := baseURL.ResolveReference(ref)
-		if strings.TrimSuffix(resolved.Path, "/") == strings.TrimSuffix(baseURL.Path, "/") {
-			continue
-		}
-		path := strings.TrimSuffix(resolved.Path, "/")
-		name := path[strings.LastIndex(path, "/")+1:]
-		if name == "" {
-			continue
-		}
-		items = append(items, webDavItem{Name: name, URL: resolved.String(), IsDirectory: webDavCollectionTag.MatchString(inner)})
 	}
 	return items
+}
+
+func resolveDavItem(base *url.URL, href string, dir bool) (webDavItem, bool) {
+	ref, err := url.Parse(href)
+	if err != nil || ref.User != nil || ref.RawQuery != "" || ref.ForceQuery || ref.Fragment != "" || ref.Opaque != "" || ref.Path == "" || strings.ContainsAny(ref.Path, "\\\x00") {
+		return webDavItem{}, false
+	}
+	if _, err := checkedWebDavPath(ref.Path); err != nil {
+		return webDavItem{}, false
+	}
+	resolved := base.ResolveReference(ref)
+	path := strings.TrimSuffix(resolved.Path, "/")
+	if path == strings.TrimSuffix(base.Path, "/") {
+		return webDavItem{}, false
+	}
+	name := path[strings.LastIndex(path, "/")+1:]
+	return webDavItem{Name: name, URL: resolved.String(), IsDirectory: dir}, name != ""
 }
 
 func decodeWebDavBody(body []byte, contentType string) string {

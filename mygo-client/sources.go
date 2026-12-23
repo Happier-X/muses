@@ -88,12 +88,8 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan, scr
 		scanResult.Set(sourceScanResult{})
 		scanStatus.Set("")
 		scanning.Set(source)
-		path := "/sources/scan-local"
-		if source.Type == "WEBDAV" {
-			path = "/sources/webdav-scan"
-		}
 		go func() {
-			result, err := requestSourceScan(ctx, path, map[string]string{"id": source.ID, "name": source.Name})
+			result, err := requestSourceScan(ctx, *source)
 			if err == nil {
 				select {
 				case v.reload <- struct{}{}:

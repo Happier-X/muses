@@ -28,6 +28,8 @@ class KtorWebDavClientTest {
     )
 
     private class Harness(vararg resps: MockResp) {
+        var savedSource: com.muses.player.core.model.Source? = null
+        var password: String? = null
         private val queue = ArrayDeque(resps.toList())
         val requests = mutableListOf<HttpRequestData>()
         val logs = mutableListOf<String>()
@@ -49,13 +51,13 @@ class KtorWebDavClientTest {
         private val emptySourceRepo = object : com.muses.player.core.data.repository.SourceRepository {
             override fun observeSources() =
                 kotlinx.coroutines.flow.flowOf(emptyList<com.muses.player.core.model.Source>())
-            override suspend fun getSource(id: String): com.muses.player.core.model.Source? = null
+            override suspend fun getSource(id: String) = savedSource?.takeIf { it.id == id }
             override suspend fun upsert(source: com.muses.player.core.model.Source) = Unit
             override suspend fun deleteById(id: String) = Unit
         }
         private val emptyCredRepo = object : com.muses.player.core.data.repository.CredentialsRepository {
             override suspend fun savePassword(sourceId: String, password: String) = Unit
-            override suspend fun getPassword(sourceId: String): String? = null
+            override suspend fun getPassword(sourceId: String) = password
             override suspend fun clearPassword(sourceId: String) = Unit
         }
 
@@ -76,6 +78,8 @@ class KtorWebDavClientTest {
             WebDavRateLimiter.Unlimited,
             errorLogStore,
         ).apply { authenticate("user", "pass") }
+
+        val manager = WebDavSourceManager(emptySourceRepo, emptyCredRepo, client, WebDavAuthRegistry(emptySourceRepo, emptyCredRepo))
     }
 
     private fun ok(body: String) = MockResp(200, body)
@@ -124,6 +128,33 @@ class KtorWebDavClientTest {
     fun probe_returns_false_on_error() = runTest {
         val h = Harness(status(401))
         assertFalse(h.client.probe("https://example.com/dav/"))
+    }
+
+    @Test
+    fun saved_directory_requires_original_account() = runTest {
+        val h = Harness(multistatus(propfindDepthOneResponse))
+        val url = "https://example.com/dav"
+        h.savedSource = com.muses.player.core.model.Source("w", "音乐", com.muses.player.core.model.SourceType.WEBDAV,
+            url, "/music", "alice", 0, 0)
+        val account = WebDavSourceManager.Connection("w", url, "alice", "")
+        assertTrue(runCatching { h.manager.listSaved(account, "/music") }.isFailure)
+        h.password = "saved-test-value"
+        for (other in listOf(account.copy(username = "other"), account.copy(url = "https://other.test/dav"))) {
+            assertTrue(runCatching { h.manager.listSaved(other, "/music") }.isFailure)
+        }
+        assertTrue(runCatching { h.manager.listSaved(account, "/../private") }.isFailure)
+        assertTrue(h.requests.isEmpty())
+        val response = h.manager.listSaved(account, "/music").toString()
+        assertTrue(response.contains("song.mp3"))
+        assertFalse(response.contains("saved-test-value"))
+        assertEquals("https://example.com/dav/music", h.requests.single().url.toString())
+    }
+
+    @Test
+    fun list_preserves_raw_href_for_mygo() = runTest {
+        val href = "/dav/music/A+B%23%25.flac"
+        val h = Harness(multistatus("""<multistatus><response><href>$href</href></response></multistatus>"""))
+        assertEquals(href, h.client.list("https://example.com/dav/music/").single().rawHref)
     }
 
     @Test

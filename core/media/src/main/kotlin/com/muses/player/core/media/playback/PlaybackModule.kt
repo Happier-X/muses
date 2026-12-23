@@ -26,7 +26,6 @@ val playbackModule = module {
     // U12：端口绑定——commonMain 的 PlayerViewModel 经 PlaybackPort 消费（P1 驱动面 + U12 UI 全量面）
     single<com.muses.player.core.playback.PlaybackPort> { get<PlayerConnection>() }
     singleOf(::LocalLibraryScanner)
-    // U25：WebDavLibraryScanner 上收 :core:common jvmShared，绑定归 webdavCoreModule（双端共用），此处不再重复声明
 
     /**
      * Media3 SimpleCache 单例：进程内同目录只允许一个实例。

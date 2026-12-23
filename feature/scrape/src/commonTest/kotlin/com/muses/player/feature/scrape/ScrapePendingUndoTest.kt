@@ -3,7 +3,6 @@ package com.muses.player.feature.scrape
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import com.muses.player.core.data.repository.ScanMergeResult
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.FileWriteResult
@@ -49,7 +48,6 @@ class ScrapePendingUndoTest {
         override suspend fun getSong(id: String) = songs[id]
         override suspend fun upsert(song: Song) { songs[song.id] = song; updates.add(song.id) }
         override suspend fun rebuildDerivedIndexes() = Unit
-        override suspend fun replaceSourceSongs(sourceId: String, songs: List<Song>): ScanMergeResult = error("本测试不扫描")
         override suspend fun deleteSourceSongs(sourceId: String): Unit = error("本测试不删除歌曲")
     }
 

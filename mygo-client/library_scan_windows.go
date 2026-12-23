@@ -130,7 +130,7 @@ func newScannedSong(sourceID, file string, track scannedFile) songRow {
 	return row
 }
 
-// commitLocal 对应原 LocalFolderLibrary.commit 与 RoomSongRepository.replaceSourceSongs。
+// commitLocal 校验本地目录，并在同一事务中保存音源和合并歌曲。
 func commitLocal(ctx context.Context, id, root string, fresh bool, tracks []scannedFile) (sourceScanResult, error) {
 	result := sourceScanResult{Scanned: len(tracks)}
 	resolvedRoot, err := resolveLocalFolder(root)
@@ -207,7 +207,7 @@ func commitLocal(ctx context.Context, id, root string, fresh bool, tracks []scan
 				entities = append(entities, newScannedSong(id, file, track))
 			}
 		}
-		return reconcileLocal(ctx, tx, id, existing, entities, &result)
+		return reconcileSource(ctx, tx, id, existing, entities, &result)
 	})
 	if err != nil {
 		return result, err
