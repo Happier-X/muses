@@ -60,6 +60,7 @@ func TestStartupUpdateDismissDuringDownloadKeepsOffer(t *testing.T) {
 func TestDetailRoundTrip(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("LOCALAPPDATA", base)
+	t.Setenv("APPDATA", base)
 	dir := filepath.Join(base, "Muses")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)

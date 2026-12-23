@@ -487,8 +487,8 @@ func fetchArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwor
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	var data []byte
-	if err := media(ctx, "/cover", id, &data); err != nil || len(data) == 0 {
+	data, err := loadCover(ctx, id)
+	if err != nil || len(data) == 0 {
 		return cover, nil
 	}
 	cover.bitmap, _ = ui.DecodeBitmapScaled(data, 384)
