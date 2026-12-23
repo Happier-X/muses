@@ -1,5 +1,6 @@
 package com.muses.player.core.media.metadata
 
+import com.muses.player.core.media.scanner.scanTextFields
 import org.jaudiotagger.tag.id3.ID3v24Tag
 import org.jaudiotagger.tag.vorbiscomment.VorbisCommentTag
 import org.junit.Assert.assertEquals
@@ -8,6 +9,18 @@ import org.junit.Test
 
 /** 标签解析测试：内存构造 ID3v2.4 / VorbisComment（FLAC/OGG 用）两种标签，不依赖二进制 fixture */
 class TagReaderTest {
+    private fun fields(tag: org.jaudiotagger.tag.Tag) = scanTextFields(tag, setOf("albumartist", "uslt", "description"))
+
+    @Test
+    fun rawAliasesAreRestrictedToRequestedFields() {
+        val tag = VorbisCommentTag().apply {
+            setField(org.jaudiotagger.tag.FieldKey.ALBUM_ARTIST, "组合")
+            setField(org.jaudiotagger.tag.FieldKey.COMMENT, "私人备注")
+        }
+        assertEquals("组合", fields(tag)["albumartist"])
+        assertNull(fields(tag)["comment"])
+    }
+
 
     private fun id3Tag(
         title: String? = null,
@@ -21,11 +34,11 @@ class TagReaderTest {
 
     @Test
     fun `ID3v2 基本字段解析`() {
-        val tags = TagReader.parse(id3Tag(title = "晴天", artist = "周杰伦", album = "叶惠美"))
-        assertEquals("晴天", tags.title)
-        assertEquals("周杰伦", tags.artist)
-        assertEquals("叶惠美", tags.album)
-        assertNull(tags.lyrics)
+        val tags = fields(id3Tag(title = "晴天", artist = "周杰伦", album = "叶惠美"))
+        assertEquals("晴天", tags["title"])
+        assertEquals("周杰伦", tags["artist"])
+        assertEquals("叶惠美", tags["album"])
+        assertNull(tags["lyrics"])
     }
 
     @Test
@@ -35,18 +48,18 @@ class TagReaderTest {
             setField(org.jaudiotagger.tag.FieldKey.ARTIST, "Tester")
             setField(org.jaudiotagger.tag.FieldKey.ALBUM, "Album X")
         }
-        val tags = TagReader.parse(tag)
-        assertEquals("Test Song", tags.title)
-        assertEquals("Tester", tags.artist)
-        assertEquals("Album X", tags.album)
+        val tags = fields(tag)
+        assertEquals("Test Song", tags["title"])
+        assertEquals("Tester", tags["artist"])
+        assertEquals("Album X", tags["album"])
     }
 
     @Test
     fun `空标签返回空结果`() {
-        val tags = TagReader.parse(ID3v24Tag())
-        assertNull(tags.title)
-        assertNull(tags.artist)
-        assertNull(tags.album)
+        val tags = fields(ID3v24Tag())
+        assertNull(tags["title"])
+        assertNull(tags["artist"])
+        assertNull(tags["album"])
     }
 
     @Test
@@ -55,7 +68,7 @@ class TagReaderTest {
         val tag = ID3v24Tag().apply {
             setField(org.jaudiotagger.tag.FieldKey.LYRICS, lyrics)
         }
-        val actual = TagReader.parse(tag).lyrics
+        val actual = fields(tag)["lyrics"]
         assertEquals(lyrics, actual)
         val document = com.muses.player.feature.player.lyric.LyricsParser.parseDocument(actual)
         assertEquals("测试歌词", document?.lines?.single()?.text)
@@ -67,6 +80,6 @@ class TagReaderTest {
         val tag = VorbisCommentTag().apply {
             setField(org.jaudiotagger.tag.FieldKey.LYRICS, lyrics)
         }
-        assertEquals(lyrics, TagReader.parse(tag).lyrics)
+        assertEquals(lyrics, fields(tag)["lyrics"])
     }
 }

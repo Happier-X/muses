@@ -5,7 +5,11 @@ import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.provider.MediaStore
-import com.muses.player.core.media.metadata.TagReader
+import org.jaudiotagger.audio.AudioFileIO
+import org.jaudiotagger.tag.FieldKey
+import org.jaudiotagger.tag.Tag
+import org.jaudiotagger.tag.id3.AbstractID3v2Frame
+import org.jaudiotagger.tag.id3.framebody.FrameBodyUSLT
 import java.io.File
 import java.io.Writer
 import org.json.JSONObject
@@ -21,12 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 
-/**
- * 本地库扫描器（MediaStore → jaudiotagger，去 Capacitor 化）。
- * - MediaStore 负责枚举本机音频（IS_MUSIC），可选按音源目录前缀过滤；
- * - jaudiotagger 读 ID3/Vorbis 标签与内嵌封面，失败回退 MediaStore 列值；
- * - 封面落盘 cacheDir/covers/<sha256(songKey)>.jpg，返回安全 file:// URI。
- */
+/** 安卓负责媒体索引和文件解码，MyGo 决定扫描格式、字段优先级、歌词和音质。 */
 class LocalLibraryScanner constructor(
     private val context: Context,
 ) {
@@ -37,12 +36,13 @@ class LocalLibraryScanner constructor(
     val scanProgress: StateFlow<ScanProgress> = progressInternal.asStateFlow()
 
     /** 逐首输出系统媒体信息，避免在安卓端保留整库歌词。 */
-    suspend fun scan(sourceId: String, directory: String, readTags: Boolean, output: Writer): Int = withContext(Dispatchers.IO) {
+    suspend fun scan(sourceId: String, directory: String, readTags: Boolean, output: Writer,
+                     extensions: Set<String>, fields: Set<String>): Int = withContext(Dispatchers.IO) {
         val pathPrefix = directory.trimEnd('/').ifEmpty { null }
         val prefixNormalized = pathPrefix?.let { "$it/" }
 
         progressInternal.value = ScanProgress()
-        val indexedItems = queryMediaStore(prefixNormalized)
+        val indexedItems = queryMediaStore(prefixNormalized, extensions)
         // 先为源目录中尚未被系统索引的音频补建媒体索引，再查询新歌曲。
         // 不重复扫描已有文件，避免每次下拉都触发整库媒体分析。
         val knownPaths = indexedItems.mapTo(HashSet()) { it.data }
@@ -50,7 +50,7 @@ class LocalLibraryScanner constructor(
         val newFiles = pathPrefix?.let { directory ->
             File(directory).takeIf { it.isDirectory }?.walkTopDown()?.filter { file ->
                 scanContext.ensureActive()
-                file.isFile && isSupportedAudio(file.name) && file.absolutePath !in knownPaths
+                file.isFile && file.extension.lowercase() in extensions && file.absolutePath !in knownPaths
             }?.map { it.absolutePath }?.toList()
         }.orEmpty()
         if (newFiles.isNotEmpty()) {
@@ -63,7 +63,7 @@ class LocalLibraryScanner constructor(
                 }
             } ?: error("媒体索引超时，请稍后重试")
         }
-        val items = if (newFiles.isEmpty()) indexedItems else queryMediaStore(prefixNormalized)
+        val items = if (newFiles.isEmpty()) indexedItems else queryMediaStore(prefixNormalized, extensions)
         var index = 0
 
         for (item in items) {
@@ -75,16 +75,17 @@ class LocalLibraryScanner constructor(
                     ScanProgress(current = index, total = items.size, currentFile = item.displayName)
             }
 
-            val tags = if (readTags) readTagsSafely(item.data) else TagReaderResult.empty
             val row = JSONObject().put("file", item.data).put("path", item.uri.toString())
                 .put("displayName", item.displayName).put("durationMs", item.durationMs)
                 .put("storeTitle", item.titleFromStore).put("storeArtist", item.artist).put("storeAlbum", item.album)
-                .put("tagged", tags.readSuccessful).put("title", tags.title)
-                .put("artist", tags.artist).put("album", tags.album).put("audioQuality", tags.audioQuality)
-                .put("lyrics", tags.lyrics)
-            tags.coverBytes?.let {
-                val key = CoverCacheWriter.sha256("$sourceId|${item.data}")
-                row.put("coverUri", CoverCacheWriter.write(context, key, it))
+            if (readTags) {
+                try {
+                    readMetadata(item.data, fields, row, sourceId)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 单个文件解码失败时，Go 仍可使用系统媒体库提供的字段。
+                }
             }
             output.write(row.toString())
             output.write("\n")
@@ -98,7 +99,7 @@ class LocalLibraryScanner constructor(
         items.size
     }
 
-    private fun queryMediaStore(pathPrefix: String?): List<MediaItem> {
+    private fun queryMediaStore(pathPrefix: String?, extensions: Set<String>): List<MediaItem> {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -123,7 +124,7 @@ class LocalLibraryScanner constructor(
 
             while (cursor.moveToNext()) {
                 val data = cursor.getString(dataCol) ?: continue
-                if (!isSupportedAudio(data)) continue
+                if (data.substringAfterLast('.', "").lowercase() !in extensions) continue
                 if (pathPrefix != null && !data.replace('\\', '/').startsWith(pathPrefix)) continue
                 val contentUri = ContentUris.withAppendedId(collection, cursor.getLong(idCol))
                 result.add(
@@ -142,28 +143,20 @@ class LocalLibraryScanner constructor(
         return result
     }
 
-    private fun readTagsSafely(filePath: String): TagReaderResult {
-        val file = File(filePath)
-        if (!file.exists() || file.length() <= 0L) return TagReaderResult.empty
-        return try {
-            val tags = TagReader.read(file)
-            TagReaderResult(tags.title, tags.artist, tags.album, tags.lyrics, tags.coverBytes, tags.audioQuality)
-        } catch (_: Exception) {
-            TagReaderResult.empty
+    private fun readMetadata(path: String, fields: Set<String>, row: JSONObject, sourceId: String) {
+        val audio = AudioFileIO.read(File(path))
+        val header = audio.audioHeader
+        val metadata = JSONObject().put("fields", JSONObject(scanTextFields(audio.tag, fields)))
+        if (header != null) {
+            metadata.put("lossless", runCatching { header.isLossless }.getOrNull())
+                .put("bits", runCatching { header.bitsPerSample }.getOrNull())
+                .put("sampleRate", runCatching { header.sampleRateAsNumber }.getOrNull())
+                .put("bitrateKbps", runCatching { header.bitRateAsNumber }.getOrNull())
         }
-    }
-
-    private data class TagReaderResult(
-        val title: String?,
-        val artist: String?,
-        val album: String?,
-        val lyrics: String?,
-        val coverBytes: ByteArray?,
-        val audioQuality: String? = null,
-        val readSuccessful: Boolean = true,
-    ) {
-        companion object {
-            val empty = TagReaderResult(null, null, null, null, null, readSuccessful = false)
+        row.put("metadata", metadata)
+        runCatching { audio.tag?.firstArtwork?.binaryData }.getOrNull()?.let { bytes ->
+            val key = CoverCacheWriter.sha256("$sourceId|$path")
+            row.put("coverUri", CoverCacheWriter.write(context, key, bytes))
         }
     }
 
@@ -176,15 +169,23 @@ class LocalLibraryScanner constructor(
         val album: String?,
         val durationMs: Long?,
     )
+}
 
-    companion object {
-        fun isSupportedAudio(pathOrName: String): Boolean {
-            val extension = pathOrName.substringAfterLast('.', "").lowercase()
-            return extension in SUPPORTED_AUDIO_EXTENSIONS
+/** 只传标准文本和 Go 请求的补充字段，避免将封面二进制转成字符串。 */
+internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> = buildMap {
+    if (tag == null) return@buildMap
+    for (key in listOf(FieldKey.TITLE, FieldKey.ARTIST, FieldKey.ALBUM, FieldKey.LYRICS)) {
+        runCatching { tag.getFirst(key) }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+            put(key.name.lowercase(), it)
         }
-
-        private val SUPPORTED_AUDIO_EXTENSIONS = setOf(
-            "aac", "aiff", "alac", "ape", "flac", "m4a", "m4b", "mp3", "ogg", "opus", "wav", "wma",
-        )
+    }
+    val raw = runCatching { tag.fields }.getOrNull() ?: return@buildMap
+    for (field in raw) {
+        val key = field.id.orEmpty().trim().lowercase().replace("_", "").replace("-", "").replace(" ", "")
+        if (key !in fields || containsKey(key)) continue
+        val lyric = ((field as? AbstractID3v2Frame)?.body as? FrameBodyUSLT)?.lyric
+        val text = lyric ?: runCatching { field.javaClass.getMethod("getContent").invoke(field) as? String }.getOrNull()
+            ?: field.toString()
+        if (text.isNotBlank()) put(key, text)
     }
 }

@@ -8,15 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
+var scanExtensions = []string{"aac", "aiff", "alac", "ape", "flac", "m4a", "m4b", "mp3", "ogg", "opus", "wav", "wma"}
+
 func supportedAudio(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".aac", ".aiff", ".alac", ".ape", ".flac", ".m4a", ".m4b", ".mp3", ".ogg", ".opus", ".wav", ".wma":
-		return true
-	}
-	return false
+	return slices.Contains(scanExtensions, strings.ToLower(strings.TrimPrefix(filepath.Ext(path), ".")))
 }
 
 const songTagsVersion = 1

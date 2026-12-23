@@ -406,7 +406,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                 // 只打开 Go 已创建的文件，取消后不能重新创建缓存。
                                 val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_WRITE_ONLY)
                                 android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd).bufferedWriter().use {
-                                    libraryScanner.scan(id, path, fresh, it)
+                                    fun options(key: String) = args.getJSONArray(key).let { values ->
+                                        List(values.length()) { index -> values.getString(index) }.toSet()
+                                    }
+                                    libraryScanner.scan(id, path, fresh, it, options("extensions"), options("fields"))
                                 }
                             }
                         } finally {

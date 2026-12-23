@@ -72,7 +72,7 @@ func scanMediaFolder(ctx context.Context, cache, id, dir string) (sourceScanResu
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	args := map[string]any{"id": target.id, "path": target.path, "fresh": target.fresh, "output": filepath.Base(file.Name())}
+	args := map[string]any{"id": target.id, "path": target.path, "fresh": target.fresh, "output": filepath.Base(file.Name()), "fields": scanFieldNames, "extensions": scanExtensions}
 	var reply struct{ Count *int }
 	if err := call(ctx, "/sources/scan-local", args, &reply); err != nil {
 		return empty, err

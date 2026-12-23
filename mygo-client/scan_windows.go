@@ -206,24 +206,20 @@ func (stream probeStream) quality() string {
 	rate, _ := strconv.Atoi(stream.SampleRate)
 	bits, _ := strconv.Atoi(stream.RawBits)
 	bitrate, _ := strconv.Atoi(stream.BitRate)
+	meta := scanMetadata{Bits: max(stream.Bits, bits), SampleRate: rate, BitrateKbps: bitrate / 1000}
+	if bitrate > 0 && meta.BitrateKbps == 0 {
+		meta.BitrateKbps = 1
+	}
 	switch stream.CodecName {
 	case "flac", "alac", "ape", "wmalossless":
+		meta.Lossless = true
 	default:
-		if !strings.HasPrefix(stream.CodecName, "pcm_") {
-			if bitrate >= 256000 {
-				return "HQ"
-			}
-			if bitrate > 0 {
-				return "标准"
-			}
-			return ""
-		}
+		meta.Lossless = strings.HasPrefix(stream.CodecName, "pcm_")
 	}
-	if max(stream.Bits, bits) > 16 || rate > 48000 {
-		return "Hi-Res"
-	}
-	return "SQ"
+	return meta.quality()
 }
+
+var scanTagKey = strings.NewReplacer("_", "", "-", "", " ", "")
 
 func readLocalTags(ctx context.Context, probe, decoder string, target scanTarget, track *scannedFile) {
 	const fields = "format=duration:format_tags:stream=codec_name,codec_type,bit_rate,sample_rate,bits_per_sample,bits_per_raw_sample,duration:stream_tags:stream_disposition=attached_pic"
@@ -262,28 +258,20 @@ func readLocalTags(ctx context.Context, probe, decoder string, target scanTarget
 			break
 		}
 	}
+	meta := scanMetadata{Fields: make(map[string]string)}
 	for _, tags := range []map[string]string{audio.Tags, metadata.Format.Tags} {
 		for key, value := range tags {
 			if strings.TrimSpace(value) == "" {
 				continue
 			}
 			key = strings.ToLower(key)
-			switch key {
-			case "title":
-				track.Title = value
-			case "artist":
-				track.Artist = value
-			case "album":
-				track.Album = value
-			case "lyrics", "unsyncedlyrics", "unsynced lyrics":
-				track.Lyrics = value
-			default:
-				if strings.HasPrefix(key, "lyrics-") && track.Lyrics == "" {
-					track.Lyrics = value
-				}
+			if strings.HasPrefix(key, "lyrics-") {
+				key = "uslt"
 			}
+			meta.Fields[scanTagKey.Replace(key)] = value
 		}
 	}
+	track.Title, track.Artist, track.Album, track.Lyrics = meta.tags(true)
 	if cover < 0 || decoder == "" {
 		return
 	}

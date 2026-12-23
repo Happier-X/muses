@@ -17,7 +17,7 @@ import java.io.File
  *
  * 说明：jaudiotagger 无法凭空创建音频文件，这里在内存中合成「ID3 无标签的最小合法 MP3」
  * （若干个 MPEG-1 Layer III 128kbps/44.1kHz 静音帧，仅帧头有效即可满足解析器），
- * 再走共享标签端口写入 → TagReader 读回验证闭环。
+ * 再走共享标签端口写入 → 共享标签端口读回验证闭环。
  * m4a 容器需完整 MP4 box 结构，无法低成本合成，故不覆盖（异常路径以不存在的文件代替）。
  */
 class TagWriterTest {
@@ -49,14 +49,14 @@ class TagWriterTest {
     fun `MP3 写入基本标签并读回验证`() {
         val file = newMp3()
         // 前置：合成样本可被解析器识别
-        TagReader.read(file)
+        checkNotNull(JaudiotaggerTagPort.readTags(file))
 
         val result = JaudiotaggerTagPort.writeTags(
             file,
             ScrapeChanges(title = "晴天", artist = "周杰伦", album = "叶惠美"), null,
         )
         assertTrue("写入应成功：${result.message}", result.ok)
-        assertEquals("晴天", TagReader.read(file).title)
+        assertEquals("晴天", checkNotNull(JaudiotaggerTagPort.readTags(file)).title)
     }
 
     @Test
@@ -70,10 +70,10 @@ class TagWriterTest {
             ScrapeChanges(lyrics = lyrics), coverBytes,
         )
         assertTrue("写入应成功：${result.message}", result.ok)
-        val tags = TagReader.read(file)
+        val tags = checkNotNull(JaudiotaggerTagPort.readTags(file))
         assertEquals(lyrics, tags.lyrics)
-        assertNotNull(tags.coverBytes)
-        assertArrayEquals(coverBytes, tags.coverBytes)
+        assertNotNull(tags.cover)
+        assertArrayEquals(coverBytes, tags.cover)
     }
 
     @Test
@@ -82,7 +82,7 @@ class TagWriterTest {
         assertTrue(JaudiotaggerTagPort.writeTags(file, ScrapeChanges(lyrics = "旧歌词"), null).ok)
 
         assertTrue(JaudiotaggerTagPort.writeTags(file, ScrapeChanges(lyrics = ""), null).ok)
-        assertEquals(null, TagReader.read(file).lyrics)
+        assertTrue(checkNotNull(JaudiotaggerTagPort.readTags(file)).lyrics.isNullOrEmpty())
     }
 
     @Test
@@ -91,7 +91,7 @@ class TagWriterTest {
         assertTrue(JaudiotaggerTagPort.writeTags(file, ScrapeChanges(title = "原标题"), null).ok)
 
         assertTrue(JaudiotaggerTagPort.writeTags(file, ScrapeChanges(artist = "新艺术家"), null).ok)
-        val tags = TagReader.read(file)
+        val tags = checkNotNull(JaudiotaggerTagPort.readTags(file))
         assertEquals("原标题", tags.title)
         assertEquals("新艺术家", tags.artist)
     }

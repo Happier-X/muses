@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// 安卓媒体库以内容 URI 播放，歌曲 ID 仍由系统扫描器按文件路径生成。
+// 安卓媒体库以内容 URI 播放，Go 按文件路径生成稳定歌曲 ID。
 type mediaFolder struct {
 	localSourceRow
 	fresh bool
@@ -115,6 +115,7 @@ func decodeMediaRows(ctx context.Context, r io.Reader, sourceID string, count in
 			return nil, err
 		}
 		var track struct {
+			Metadata                                                                      *scanMetadata
 			File, Path, DisplayName, Title, Artist, Album, CoverURI, Lyrics, AudioQuality string
 			StoreTitle, StoreArtist, StoreAlbum                                           string
 			DurationMs                                                                    int64
@@ -134,6 +135,11 @@ func decodeMediaRows(ctx context.Context, r io.Reader, sourceID string, count in
 		seen[id] = true
 		row := songRow{ID: id, SourceID: sourceID, SourceType: "LOCAL", Path: track.Path,
 			DurationMs: track.DurationMs, DurationSec: track.DurationMs / 1000}
+		if track.Metadata != nil {
+			track.Tagged = true
+			track.Title, track.Artist, track.Album, track.Lyrics = track.Metadata.tags(false)
+			track.AudioQuality = track.Metadata.quality()
+		}
 		if track.Tagged {
 			row.TagsVersion = songTagsVersion
 			row.CoverURI = optionalText(track.CoverURI)
