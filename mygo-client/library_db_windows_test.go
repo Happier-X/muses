@@ -19,6 +19,13 @@ func testRoomLibrary(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("APPDATA", root)
+	t.Setenv("LOCALAPPDATA", root)
+	if err := os.MkdirAll(filepath.Join(root, "Muses"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Muses", "engine.json"), []byte(`{"port":23456,"token":"test"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(root, "muses", "muses.db")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)

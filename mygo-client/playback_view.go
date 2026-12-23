@@ -489,8 +489,8 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 				}
 				request, cancel := context.WithTimeout(ctx, 12*time.Second)
 				defer cancel()
-				var data library
-				if err := call(request, "/library/queue-tracks", map[string][]string{"songIds": missingIDs}, &data); err != nil {
+				data, err := loadQueueTracks(request, missingIDs)
+				if err != nil {
 					return queueTracksResult{}, nil
 				}
 				byID := make(map[string]song, len(data.Songs))

@@ -35,8 +35,7 @@ func (p *windowsPlayback) restoreSession(ctx context.Context) {
 	if saved.SongID != "" {
 		p.current.SongID = saved.SongID
 		p.current.PositionMs = max(0, saved.PositionMs)
-		var track song
-		if err := call(request, "/library/queue-track", map[string]string{"songId": saved.SongID}, &track); err == nil && track.ID == saved.SongID {
+		if track, err := loadQueueTrack(request, saved.SongID); err == nil && track.ID == saved.SongID {
 			p.current.Song = &track
 			p.current.DurationMs = track.DurationMs
 			if track.DurationMs > 0 {

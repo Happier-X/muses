@@ -286,8 +286,8 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		args := cmd.body.(map[string]string)
 		id := args["songId"]
 		if !slices.Contains(p.queue, id) {
-			var track song
-			if err := call(ctx, "/library/queue-track", args, &track); err != nil {
+			track, err := loadQueueTrack(ctx, id)
+			if err != nil {
 				return err
 			}
 			if track.ID != id {

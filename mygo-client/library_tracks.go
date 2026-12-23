@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+)
+
+// loadPlayableSongs 按 IDs 读取 Room songs 表中的未丢失曲目。
+func loadPlayableSongs(ctx context.Context, ids []string) (map[string]song, error) {
+	result := make(map[string]song, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
+		const chunk = 900
+		for start := 0; start < len(ids); start += chunk {
+			end := min(start+chunk, len(ids))
+			if err := readPlayableChunk(ctx, tx, ids[start:end], result); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func readPlayableChunk(ctx context.Context, tx *sql.Tx, ids []string, out map[string]song) error {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := tx.QueryContext(ctx,
+		"SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path,sourceType FROM songs WHERE missing=0 AND id IN ("+placeholders+")",
+		args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var track song
+		var cover, quality sql.NullString
+		var path, source string
+		if err := rows.Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.DurationMs,
+			&cover, &quality, &path, &source); err != nil {
+			return err
+		}
+		track.HasCover = cover.Valid && strings.TrimSpace(cover.String) != ""
+		if source != "ONLINE" {
+			if quality.Valid {
+				track.QualityLabel = quality.String
+			} else {
+				track.QualityLabel = audioFormat(path)
+			}
+		}
+		out[track.ID] = track
+	}
+	return rows.Err()
+}
+
+// loadQueueTrack 优先读取本地曲库，在线曲目等仍由原服务解析。
+func loadQueueTrack(ctx context.Context, id string) (song, error) {
+	tracks, err := loadPlayableSongs(ctx, []string{id})
+	if err != nil {
+		return song{}, err
+	}
+	if track, ok := tracks[id]; ok {
+		return track, nil
+	}
+	var track song
+	if err := call(ctx, "/library/queue-track", map[string]string{"songId": id}, &track); err != nil {
+		return song{}, err
+	}
+	if track.ID == "" {
+		return song{}, errors.New("曲目已失效，请刷新列表")
+	}
+	return track, nil
+}
+
+// loadQueueTracks 合并本地曲库与在线会话中的曲目，保持调用方给出的顺序。
+func loadQueueTracks(ctx context.Context, ids []string) (library, error) {
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	onlineIDs := make([]string, 0)
+	localIDs := make([]string, 0, len(unique))
+	for _, id := range unique {
+		if strings.HasPrefix(id, "online:") {
+			onlineIDs = append(onlineIDs, id)
+		} else {
+			localIDs = append(localIDs, id)
+		}
+	}
+	found := make(map[string]song, len(unique))
+	if len(localIDs) > 0 {
+		tracks, err := loadPlayableSongs(ctx, localIDs)
+		if err != nil {
+			return library{}, err
+		}
+		for id, track := range tracks {
+			found[id] = track
+		}
+	}
+	if len(onlineIDs) > 0 {
+		var remote library
+		if err := call(ctx, "/library/queue-tracks", map[string][]string{"songIds": onlineIDs}, &remote); err != nil {
+			return library{}, err
+		}
+		for _, track := range remote.Songs {
+			if track.ID != "" {
+				found[track.ID] = track
+			}
+		}
+	}
+	var result library
+	for _, id := range unique {
+		if track, ok := found[id]; ok {
+			result.Songs = append(result.Songs, track)
+		}
+	}
+	return result, nil
+}

@@ -33,6 +33,7 @@ func TestLocalPlaybackDistinguishesMissingAudioFromAccessFailure(t *testing.T) {
 func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LOCALAPPDATA", dir)
+	t.Setenv("APPDATA", filepath.Join(dir, "appdata"))
 	engine := filepath.Join(dir, "Muses")
 	if err := os.Mkdir(engine, 0700); err != nil {
 		t.Fatal(err)
