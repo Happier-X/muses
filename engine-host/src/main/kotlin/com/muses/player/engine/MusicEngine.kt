@@ -92,21 +92,6 @@ class MusicEngine(
     private val albumDao get() = DesktopContainer.database().albumDao()
     private val artistDao get() = DesktopContainer.database().artistDao()
 
-    suspend fun songs(
-        query: String,
-        offset: Int,
-        limit: Int,
-        albumId: String?,
-        artistId: String?,
-    ): JsonObject {
-        val matched = librarySongs(albumId, artistId).filter { query.isBlank() || it.matches(query) }
-        val page = matched.drop(offset).take(if (limit > 0) limit else matched.size)
-        return buildJsonObject {
-            put("total", matched.size)
-            putJsonArray("songs") { page.forEach { add(it.toJson()) } }
-        }
-    }
-
     private suspend fun librarySongs(albumId: String?, artistId: String?): List<SongEntity> {
         val related = when {
             albumId != null -> albumDao.getAlbumWithSongs(albumId)?.songs.orEmpty()
@@ -115,46 +100,6 @@ class MusicEngine(
         }
         return related.filterNot { it.missing }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { song: SongEntity -> song.title }.thenBy { it.id })
-    }
-
-    suspend fun albums(): JsonObject {
-        val list = albumDao.observeAll().first()
-        val covers = albumDao.coverSongs().associate { it.collectionId to it.songId }
-        return buildJsonObject {
-            putJsonArray("albums") {
-                list.forEach { album ->
-                    add(
-                        buildJsonObject {
-                            put("id", album.id)
-                            put("title", album.title)
-                            put("artist", album.artist)
-                            put("year", album.year)
-                            put("songCount", album.songCount)
-                            put("coverSongId", covers[album.id])
-                        },
-                    )
-                }
-            }
-        }
-    }
-
-    suspend fun artists(): JsonObject {
-        val list = artistDao.observeAll().first()
-        val covers = artistDao.coverSongs().associate { it.collectionId to it.songId }
-        return buildJsonObject {
-            putJsonArray("artists") {
-                list.forEach { artist ->
-                    add(
-                        buildJsonObject {
-                            put("id", artist.id)
-                            put("name", artist.name)
-                            put("songCount", artist.songCount)
-                            put("coverSongId", covers[artist.id])
-                        },
-                    )
-                }
-            }
-        }
     }
 
     suspend fun lyrics(songId: String): JsonObject {
@@ -446,13 +391,6 @@ class MusicEngine(
         put("durationMs", durationMs)
         put("hasCover", !coverUri.isNullOrBlank())
         if (sourceType != SourceType.ONLINE) put("qualityLabel", libraryQualityLabel)
-    }
-
-    private fun SongEntity.matches(query: String): Boolean {
-        val q = query.trim()
-        return title.contains(q, ignoreCase = true) ||
-            artist?.contains(q, ignoreCase = true) == true ||
-            albumTitle?.contains(q, ignoreCase = true) == true
     }
 
     private fun SongEntity.toJson(): JsonObject = buildJsonObject {

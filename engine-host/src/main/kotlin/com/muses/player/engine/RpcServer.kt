@@ -79,54 +79,6 @@ class RpcServer(
                 put("version", EngineHost.version)
             }
         }
-        route("/library/open") { _, _ ->
-            // 先由 Room 完成首次建库或旧版本迁移，再交给 Go 打开同一文件。
-            DesktopContainer.database().sourceDao().count()
-            val directory = com.muses.player.core.data.platform.PlatformDirs.appDataDir()
-            val file = java.io.File(directory, com.muses.player.core.data.db.JVM_DB_NAME)
-            buildJsonObject { put("path", file.absolutePath) }
-        }
-        route("/library/songs") { ex, _ ->
-            val query = ex.queryParams
-            engine.songs(
-                query["query"].orEmpty(),
-                query["offset"]?.toIntOrNull() ?: 0,
-                query["limit"]?.toIntOrNull() ?: 0,
-                query["albumId"],
-                query["artistId"],
-            )
-        }
-        route("/library/albums") { _, _ -> engine.albums() }
-        route("/library/artists") { _, _ -> engine.artists() }
-        route("/library/refresh") { _, _ -> emptyJson() }
-        route("/library/prepare-local") { ex, body ->
-            require(ex.requestMethod == "POST") { "请从曲库扫描目录" }
-            localFolders.prepare(body.stringOrNull("id"), body.stringOrNull("path").orEmpty())
-        }
-        route("/sources/list") { _, _ ->
-            val sources = localFolders.sources()
-            buildJsonObject {
-                putJsonArray("sources") {
-                    sources.forEach { source ->
-                        add(buildJsonObject {
-                            put("id", source.id)
-                            put("name", source.name)
-                            put("type", source.type.name)
-                            if (source.type == SourceType.LOCAL) put("path", source.path)
-                        })
-                    }
-                }
-            }
-        }
-        for (endpoint in listOf("/sources/edit-local", "/sources/rename-local")) {
-            route(endpoint) { ex, body ->
-                if (ex.requestMethod != "POST") return@route error("请从音源页编辑")
-                val id = body.stringOrNull("id") ?: return@route error("缺少音源")
-                val name = body.stringOrNull("name") ?: return@route error("缺少音源名称")
-                val path = body.stringOrNull("path").takeIf { endpoint == "/sources/edit-local" }
-                buildJsonObject { put("message", localFolders.edit(id, name, path)) }
-            }
-        }
         route("/sources/remove") { ex, body ->
             if (ex.requestMethod != "POST" || ex.requestHeaders.getFirst("Content-Type") != "application/json") {
                 return@route error("请从音源页移除音源")
@@ -141,19 +93,6 @@ class RpcServer(
             buildJsonObject {
                 putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
                 put("message", if (cleaned) "已移除音源" else "已移除音源，部分历史记录未能清理")
-            }
-        }
-        route("/library/commit-local") { ex, body ->
-            require(ex.requestMethod == "POST") { "请从曲库扫描目录" }
-            val result = localFolders.commit(body)
-            if (body["single"]?.jsonPrimitive?.booleanOrNull == true) {
-                scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
-            }
-            buildJsonObject {
-                put("scanned", result.scanned)
-                put("added", result.added)
-                put("missing", result.missing)
-                put("skipped", result.skipped)
             }
         }
         route("/sources/scan-progress") { _, body ->
