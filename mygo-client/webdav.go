@@ -65,9 +65,7 @@ func webDavEditor(router *ui.Router, route *ui.Route, scroll *ui.ScrollState) {
 			return
 		}
 		loadPart(id, func(ctx context.Context, id string) (webDavSettings, error) {
-			var data webDavSettings
-			err := call(ctx, "/sources/webdav-settings", map[string]string{"id": id}, &data)
-			return data, err
+			return loadWebDavSettings(ctx, id)
 		}, func(settings webDavSettings) { webDavForm(settings, close, scroll) })
 	})
 }
@@ -156,16 +154,14 @@ func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollSta
 			})
 		}()
 	}
-	const browseEndpoint = "/sources/webdav-browse"
 	browse := func(directory string) {
 		if working.Get() {
 			return
 		}
 		args := connection()
 		args["path"] = directory
-		run(browserStatus, readingDirectory, browseEndpoint, args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
-			var data webDavListing
-			err := call(ctx, endpoint, args, &data)
+		run(browserStatus, readingDirectory, "", args, func(ctx context.Context, _ string, args map[string]any) (func(), error) {
+			data, err := browseWebDav(ctx, args)
 			return func() {
 				if browserOpen.Peek() {
 					listing.Set(&data)
@@ -176,9 +172,8 @@ func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollSta
 	openBrowser := func(directory string) {
 		args := connection()
 		args["path"] = "/"
-		run(status, readingDirectory, browseEndpoint, args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
-			var root webDavListing
-			err := call(ctx, endpoint, args, &root)
+		run(status, readingDirectory, "", args, func(ctx context.Context, _ string, args map[string]any) (func(), error) {
+			root, err := browseWebDav(ctx, args)
 			return func() {
 				browserStatus.Set("")
 				if directory == "/" {

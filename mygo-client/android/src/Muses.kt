@@ -56,7 +56,7 @@ import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.core.search.OnlineChartSession
 import com.muses.player.core.webdav.WebDavSourceManager
 import com.muses.player.core.search.OnlinePlaylistSession
-import com.muses.player.feature.player.backdrop.decodeCoverPixels
+import com.muses.player.core.media.cover.decodeCoverPixels
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
 import com.muses.player.feature.shell.platform.submitUpdateApk
@@ -372,8 +372,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             id, args.optString("url"), args.optString("username"), args.optString("password"),
                         )
                         when (method) {
-                            "/sources/webdav-settings" -> webDav.settings(id)
-                            "/sources/webdav-browse" -> webDav.browse(connection, args.optString("path"))
                             "/sources/webdav-save" -> {
                                 val paths = args.getJSONArray("paths")
                                 webDav.save(connection, args.optString("name"), List(paths.length()) { paths.getString(it) })

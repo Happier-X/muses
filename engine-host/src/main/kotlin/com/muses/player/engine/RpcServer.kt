@@ -133,13 +133,6 @@ class RpcServer(
                 engine.playbackPreferences.update(key, body["value"] as? JsonPrimitive, android = false)
             } else engine.playbackPreferences.snapshot(android = false)
         }
-        route("/sources/webdav-settings") { _, body ->
-            webDav.settings(body.stringOrNull("id").orEmpty())
-        }
-        route("/sources/webdav-browse") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从音源页浏览目录")
-            webDav.browse(body.webDavConnection(), body.stringOrNull("path").orEmpty())
-        }
         route("/sources/webdav-save") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从音源页保存配置")
             val paths = body["paths"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }

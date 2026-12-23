@@ -8,13 +8,15 @@ Windows 的 MyGo 客户端直接创建并升级 `%APPDATA%\muses\muses.db`：内
 
 Go 负责歌曲、专辑、艺术家、本地和 WebDAV 音源列表、普通曲库及分组播放队列和本地音源改名。Windows 也由 Go 校验并保存目录修改，安卓仍由原平台检查存储授权。播放队列与恢复会话所需的曲目信息优先由 Go 直读曲库，在线曲目仍交给原服务。Windows 本地扫描的发现、标签解析、入库合并、缺失标记与专辑/艺术家索引重建也由 Go 完成；单音源扫描后的自动刮削排队仍调用原服务。播放时对本地文件的标签补全与回写、本地曲目的播放源解析与缓存封面读取由 Go 完成，WebDAV 等其它音源仍由原服务处理。Windows 播放会话优先保存在 Go 管理的 `playback-session.json` 中，含在线曲目的会话仍与原服务同步并在恢复时回退原服务；首次运行会从原服务导入旧会话。Windows 删除本地音源及其歌曲并重建索引也由 Go 完成，播放历史清理仍调用原服务。曲库搜索（歌曲、专辑、艺术家）、歌词搜索及对应搜索结果播放队列也由 Go 直读曲库完成，在线搜索会话继续使用原服务。启动和下拉刷新时读取全部可见曲目，筛选在本地完成。
 
+WebDAV 音源的配置读取与目录浏览由 Go 直接访问曲库和服务器完成；保存、扫描及凭据加解密仍由原服务处理。
+
 ## 收藏、历史与统计
 
 Go 从原曲库读取非在线歌曲，与手动收藏的在线歌曲按曲名和歌手去重。历史按时间倒序展示，保留 183 天。历史播放沿用页面顺序，播放服务过滤不可用歌曲。统计页在 Go 中合并各设备的贡献，累计次数和时长独立于最近 1100 天的明细，高频歌曲展示前 10 首。
 
 MyGo 播放器和搜索结果的爱心状态由 Go 统一计算。曲库歌曲固定喜欢，在线歌曲按 ID 或标准化的曲名和歌手查找，最后一次手动选择优先。保存时 Go 提交需要替换的位置，原 DataStore 在同一次写入中核对收藏版本与目标歌曲。发生冲突时客户端重新读取并计算，最多尝试三次。网络超时不会自动重发写入。
 
-安卓媒体通知、旧界面、后台播放记录和同步继续使用原仓库。客户端与引擎需要一起更新。两端共享测试样例位于 `core/common/src/jvmTest/resources/mygo-personal.json`。
+安卓媒体通知、后台播放记录和同步由保留的 Kotlin 服务层承载，界面统一由 MyGo 绘制；旧 Compose 界面与旧入口已移除。客户端与引擎需要一起更新。两端共享测试样例位于 `core/common/src/jvmTest/resources/mygo-personal.json`。
 
 在 Windows 上运行以下命令，使用仓库导出的 Room 结构测试读写、回滚和版本保护。测试不访问个人曲库。
 
@@ -63,21 +65,21 @@ MyGo 入口使用共享 Media3 服务管理解码、缓存、队列、通知和�
 
 本地调试默认构建 ARM64。需仓库要求的 Android SDK 37、JDK 和 NDK。配置好 ANDROID_HOME 和 JAVA_HOME 后执行以下命令。脚本默认使用 NDK 29.0.13846066，可用 `-Ndk` 指定安装路径。独立运行 PowerShell 可隔离交叉编译环境变量。
 
-GitHub Actions 的测试 APK 流程可生成两个渠道的 MyGo 签名预检包，包含 ARM 32 位、ARM64 和 x86_64 原生库。预检包沿用原包名、签名和桌面启动组件，启动后进入 MyGo。正式发布流程仍使用原 Android 构建配置。
+GitHub Actions 的测试 APK 流程可生成两个渠道的 MyGo 签名预检包，包含 ARM 32 位、ARM64 和 x86_64 原生库。预检包沿用原包名、签名和桌面启动组件，启动后直接进入 MyGo。
 
 在 MyGo“我的”→“音源”点击“添加音源”→“本地音源”，按系统提示授予音乐和音频权限，再选择设备存储或存储卡中的目录。系统会保留目录的读取授权，扫描完成后列表自动刷新。在音源条目操作菜单选择“扫描”可重扫已添加的目录，原 KMP 入口也能读取同一曲库。
 
 ```powershell
 go -C mygo-client mod download
 pwsh -NoProfile -File ./mygo-client/android.ps1
-./gradlew.bat -PmusesMyGo=true :app:assembleMusesDebug
+./gradlew.bat :app:assembleMusesDebug
 ```
 
-脚本从锁定模块复制官方 Kotlin 宿主到 `app/build/mygo`，由本项目注册插件，交叉编译 `libmygoapp.so`。修改 Go 源码、升级依赖或清理构建目录后需重新运行脚本。只在指定开关的 debug 源集加入宿主、桥接和第二个启动图标。安装 `app/build/outputs/apk/muses/debug/` 下的调试包，打开 **Muses MyGo**。它和原入口共用包名、权限和数据库，安装前核对签名，避免为解决签名冲突卸载含有曲库的应用。
+脚本从锁定模块复制官方 Kotlin 宿主到 `app/build/mygo`，由本项目注册插件，交叉编译 `libmygoapp.so`。修改 Go 源码、升级依赖或清理构建目录后需重新运行脚本。宿主、桥接和原生库直接编入主源集。安装 `app/build/outputs/apk/muses/debug/` 下的调试包，启动即进入 MyGo。安装前核对签名，避免为解决签名冲突卸载含有曲库的应用。
 
 `rpc_android.go` 通过 MyGo 原生插件调用 `android/src/Muses.kt`。插件从应用的 Koin 获取 SongDao 和 PlaybackPort，在后台读取数据库，在主线程调用 PlayerConnection，继续使用现有 Media3 PlaybackService。无需 Windows 服务。首次连接尚未完成时可稍后重试播放。
 
-回退可直接打开原图标。去掉开关重新构建并覆盖安装同签名的调试包即可移除第二入口。默认构建无需 Go 或本脚本。
+原 Compose 界面与旧入口已移除；构建安卓包前先运行 `mygo-client/android.ps1`。
 
 ## 播放详情、封面与歌词
 

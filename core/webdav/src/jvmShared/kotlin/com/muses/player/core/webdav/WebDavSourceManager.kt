@@ -40,39 +40,6 @@ class WebDavSourceManager(
         override fun toString(): String = "WebDAV 连接"
     }
 
-    suspend fun settings(id: String): JsonObject {
-        val source = source(id)
-        return buildJsonObject {
-            put("id", source.id)
-            put("name", source.name)
-            put("url", source.url)
-            put("username", source.username)
-            putJsonArray("paths") { decodeWebDavSourcePaths(source.path).forEach { add(JsonPrimitive(it)) } }
-        }
-    }
-
-    suspend fun browse(connection: Connection, directory: String): JsonObject {
-        val base = validateUrl(connection.url)
-        val path = checkedPath(directory)
-        val password = password(connection)
-        val endpoint = buildWebDavUrl(base.toString(), path)
-        val session = client.newSession().apply { authenticate(username(connection), password) }
-        val items = session.list(endpoint)
-            .filter { it.isDirectory }
-            .mapNotNull { item -> relativePath(base, item.url)?.takeIf { getParentWebDavPath(it) == path }?.let { it to item.name } }
-            .distinctBy { it.first }.sortedBy { it.second.lowercase() }
-        return buildJsonObject {
-            put("path", path)
-            put("parent", getParentWebDavPath(path))
-            putJsonArray("directories") {
-                for ((itemPath, name) in items) add(buildJsonObject {
-                    put("path", itemPath)
-                    put("name", name)
-                })
-            }
-        }
-    }
-
     suspend fun save(connection: Connection, name: String, paths: List<String>): JsonObject = writes.withLock {
         val previous = connection.id.takeIf { it.isNotBlank() }?.let { source(it) }
         val base = validateUrl(connection.url).toString()
@@ -185,18 +152,4 @@ class WebDavSourceManager(
         return url
     }
 
-    private fun relativePath(base: URI, url: String): String? {
-        val originEnd = url.indexOf('/', startIndex = url.indexOf("://") + 3)
-        val origin = runCatching { URI(if (originEnd < 0) url else url.substring(0, originEnd)) }.getOrNull() ?: return null
-        if (!origin.scheme.equals(base.scheme, true) || !origin.host.equals(base.host, true) ||
-            port(origin) != port(base) || origin.userInfo != null
-        ) return null
-        val fullPath = if (originEnd < 0) "/" else url.substring(originEnd)
-        val prefix = base.path.trimEnd('/')
-        if (!fullPath.startsWith("$prefix/")) return null
-        return runCatching { checkedPath(fullPath.removePrefix(prefix)) }.getOrNull()
-    }
-
-    private fun port(uri: URI): Int = if (uri.port >= 0) uri.port
-        else if (uri.scheme.equals("https", true)) 443 else 80
 }

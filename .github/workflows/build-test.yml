@@ -59,7 +59,6 @@ jobs:
           chmod +x gradlew
           VERSION_CODE=$(git rev-list --count HEAD)
           ./gradlew :app:assembleMusesRelease :app:assembleMiuiRelease \
-            -PmusesMyGoRelease=true \
             -Pandroid.injected.signing.store.file=${{ github.workspace }}/muses-release.keystore \
             -Pandroid.injected.signing.store.password=${{ secrets.KEYSTORE_PASSWORD }} \
             -Pandroid.injected.signing.key.alias=${{ secrets.KEY_ALIAS }} \

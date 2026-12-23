@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.widget.Toast
-import com.muses.player.core.ui.components.MusesSnackbar
 
 /**
  * PackageInstaller 会话结果（应用内更新）：
@@ -17,8 +16,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         fun notify(message: String) {
-            if (intent.getBooleanExtra("myGo", false)) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-            else MusesSnackbar.show(message)
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {

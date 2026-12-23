@@ -12,6 +12,8 @@ import org.koin.android.ext.android.inject
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
+const val OPEN_SETTINGS_ACTION = "com.muses.player.OPEN_SETTINGS"
+
 /**
  * 应用入口（P2a Hilt→Koin：改 `startKoin`，字段注入改懒委托；
  * Worker 工厂接线删除，WorkManager 回默认配置——仍经 Configuration.Provider

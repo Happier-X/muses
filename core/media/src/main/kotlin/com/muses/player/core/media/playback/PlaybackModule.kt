@@ -4,6 +4,8 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.muses.player.core.media.scanner.LocalLibraryScanner
+import com.muses.player.core.media.cover.CachedCoverAccentColorProvider
+import com.muses.player.core.model.lyrics.CoverAccentColorProvider
 import java.io.File
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.singleOf
@@ -20,6 +22,7 @@ val playbackModule = module {
     // P2a 补漏：Hilt 时代靠 @Inject 构造自动提供，Koin 需显式声明
     singleOf(::PlaybackRecoveryController)
     singleOf(::PlayerConnection)
+    single<CoverAccentColorProvider> { CachedCoverAccentColorProvider() }
     // U12：端口绑定——commonMain 的 PlayerViewModel 经 PlaybackPort 消费（P1 驱动面 + U12 UI 全量面）
     single<com.muses.player.core.playback.PlaybackPort> { get<PlayerConnection>() }
     singleOf(::LocalLibraryScanner)

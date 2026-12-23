@@ -23,7 +23,6 @@ import com.muses.player.core.model.online.isTruncatedOnlineAudio
 import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import com.muses.player.core.scrape.ports.TagPort
-import com.muses.player.core.ui.components.MusesSnackbar
 import com.muses.player.core.util.RefreshableState
 import java.io.File
 import java.io.FileOutputStream
@@ -68,6 +67,7 @@ class DownloadManager(
     private val scrapeUploadClient: com.muses.player.core.webdav.WebDavClient? = null,
     private val uploadedAudioInvalidator: com.muses.player.core.scrape.writeback.UploadedAudioInvalidator? = null,
     private val scrapeQueueStore: com.muses.player.core.scrape.queue.ScrapeQueueStore? = null,
+    private val notify: (String) -> Unit = {},
 ) {
     val pendingScrapeUploads = scrapeUploads?.tasks ?: MutableStateFlow(emptyList<com.muses.player.core.scrape.writeback.PendingScrapeUpload>())
     val uploadingScrapeId = scrapeUploads?.uploading ?: MutableStateFlow<String?>(null)
@@ -89,7 +89,7 @@ class DownloadManager(
                 try { runningChanged(true) } catch (_: Exception) {
                     val message = "无法启动后台上传，请保持应用在前台后重试"
                     requested.forEach { queue.reportError(it, message) }
-                    MusesSnackbar.show(message)
+                    notify(message)
                     return@launch
                 }
                 scrapeRunning = true
@@ -102,7 +102,7 @@ class DownloadManager(
                             }
                             val password = credentials.getPassword(task.sourceId) ?: error("WebDAV 密码未配置")
                             client.authenticate(source.username.orEmpty(), password)
-                            if (queue.upload(task, client, ::completeScrapeUpload)) MusesSnackbar.show("${task.title} 已上传")
+                            if (queue.upload(task, client, ::completeScrapeUpload)) notify("${task.title} 已上传")
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { queue.reportError(task.id, e.message ?: "上传失败，本地文件已保留") }
                     }
@@ -152,9 +152,9 @@ class DownloadManager(
     fun exportScrapeUpload(id: String) = scope.launch {
         try {
             exportScrapeUploadFile(id)
-            MusesSnackbar.show("已保存到设备下载目录，待上传任务仍保留")
+            notify("已保存到设备下载目录，待上传任务仍保留")
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { MusesSnackbar.show("导出失败，请检查保存位置、空间和权限") }
+        catch (_: Exception) { notify("导出失败，请检查保存位置、空间和权限") }
     }
 
     suspend fun exportScrapeUploadFile(id: String) {
@@ -165,9 +165,9 @@ class DownloadManager(
     fun exportDownload(id: String) = scope.launch {
         try {
             exportDownloadFile(id)
-            MusesSnackbar.show("已保存到设备下载目录，待上传任务仍保留")
+            notify("已保存到设备下载目录，待上传任务仍保留")
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { MusesSnackbar.show("导出失败，请检查保存位置、空间和权限") }
+        catch (_: Exception) { notify("导出失败，请检查保存位置、空间和权限") }
     }
 
     suspend fun exportDownloadFile(id: String) {
@@ -217,7 +217,7 @@ class DownloadManager(
     /** 一次点击只启动未入库的喜欢歌曲，复用已有未完成任务，跨平台同曲不重复排队。 */
     fun downloadFavorites(
         favorites: com.muses.player.core.data.repository.FavoriteSongsStore,
-        notify: (String) -> Unit = MusesSnackbar::show,
+        notify: (String) -> Unit = {},
     ) = scope.launch {
         if (!favoriteBatchLock.tryLock()) return@launch
         favoriteBatchState.value = true
@@ -291,7 +291,7 @@ class DownloadManager(
     }
 
     fun enqueue(song: Song) = scope.launch {
-        MusesSnackbar.show(enqueueSong(song))
+        notify(enqueueSong(song))
     }
 
     suspend fun enqueueSong(song: Song): String {
@@ -351,7 +351,7 @@ class DownloadManager(
             if (batch?.isActive != true) {
                 try { runningChanged(true) } catch (_: Exception) {
                     pendingStarts.clear()
-                    MusesSnackbar.show("无法启动后台下载服务，请保持应用在前台后重试")
+                    notify("无法启动后台下载服务，请保持应用在前台后重试")
                     return@synchronized
                 }
                 batch = scope.launch {
