@@ -128,15 +128,8 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool, posi
 		ShuffleEnabled: p.current.ShuffleEnabled,
 		RepeatMode:     p.current.RepeatMode,
 	}
-	args := map[string]string{"songId": id}
-	var item struct {
-		Song       *song
-		SourceType string
-		Location   struct {
-			Kind, Path, URL string
-		}
-	}
-	if err := call(ctx, "/library/playback-source", args, &item); err != nil {
+	item, err := loadPlaybackSource(ctx, id)
+	if err != nil {
 		p.current.PlaybackError = playbackSourceError(err)
 		p.skipFailure = !paused && ctx.Err() == nil
 		return
@@ -243,14 +236,22 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			SongIDs []string
 			Message string
 		}
-		endpoint := "/sources/remove"
-		body := cmd.body
-		if args, ok := cmd.body.(map[string]string); ok && args["type"] == "ONLINE" {
-			endpoint = "/sources/lx-delete"
-			body = map[string]any{"id": args["id"], "cleanup": true}
-		}
-		if err := call(ctx, endpoint, body, &result); err != nil {
-			return err
+		if args, ok := cmd.body.(map[string]string); ok && args["type"] == "LOCAL" {
+			ids, message, err := removeLocalSource(ctx, args["id"])
+			if err != nil {
+				return err
+			}
+			result.SongIDs, result.Message = ids, message
+		} else {
+			endpoint := "/sources/remove"
+			body := cmd.body
+			if args, ok := cmd.body.(map[string]string); ok && args["type"] == "ONLINE" {
+				endpoint = "/sources/lx-delete"
+				body = map[string]any{"id": args["id"], "cleanup": true}
+			}
+			if err := call(ctx, endpoint, body, &result); err != nil {
+				return err
+			}
 		}
 		p.removeSourceSongs(ctx, result.SongIDs, index)
 		p.historyRevision++

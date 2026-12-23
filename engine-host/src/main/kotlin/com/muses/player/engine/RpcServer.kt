@@ -168,6 +168,11 @@ class RpcServer(
             scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
             emptyJson()
         }
+        route("/library/remove-history") { ex, body ->
+            require(ex.requestMethod == "POST") { "无效的播放历史清理请求" }
+            val ids = body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }.toSet()
+            buildJsonObject { put("cleaned", engine.removeSourceHistory(ids)) }
+        }
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
