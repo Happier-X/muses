@@ -78,7 +78,6 @@ dependencies {
     implementation(project(":core:ai"))
     implementation(project(":core:scrape"))
     implementation(project(":feature:scrape"))
-    implementation(project(":feature:sources"))
     implementation(project(":feature:shell"))
 
     implementation(libs.androidx.core.ktx)

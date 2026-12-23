@@ -235,3 +235,39 @@ func TestFetchFallbackSkipsWhenAlreadyLatest(t *testing.T) {
 		t.Fatalf("已是最新时不应回退下载：%+v %v", info, err)
 	}
 }
+
+func TestChannelAssets(t *testing.T) {
+	const tag = "v1.0.0"
+	var assets []string
+	for _, name := range []string{"Muses-v1.0.0-setup.exe", "muses-v1.0.0-mi.apk", "muses-v1.0.0.apk"} {
+		assets = append(assets, fmt.Sprintf(`{"name":%q,"browser_download_url":%q,"size":1024,"digest":"sha256:%s"}`, name, releaseBase+"/download/"+tag+"/"+name, strings.Repeat("a", 64)))
+	}
+	body := fmt.Sprintf(`{"tag_name":%q,"assets":[%s]}`, tag, strings.Join(assets, ","))
+	for _, tc := range []struct {
+		asset func(string) string
+		want  string
+	}{
+		{AndroidAssetName("com.muses.player"), "muses-v1.0.0.apk"},
+		{AndroidAssetName("com.miui.player"), "muses-v1.0.0-mi.apk"},
+	} {
+		s, err := New(Config{Version: "0.9.0", Directory: t.TempDir(), AssetName: tc.asset})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fetch := func(raw string) (release, error) {
+			s.client = &http.Client{Transport: updateTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
+			})}
+			return s.fetchOnce(t.Context())
+		}
+		result, err := fetch(body)
+		if err != nil || result.Name != tc.want || !result.verified() || result.Size != 1024 {
+			t.Fatal(result, err)
+		}
+		for _, bad := range []string{"{", "{}", `{"tag_name":"v1.0.0","assets":[]}`, strings.ReplaceAll(body, releaseBase, "https://invalid.example"), strings.ReplaceAll(body, "tag_name", "missing")} {
+			if r, _ := fetch(bad); r.URL != "" || r.Name != "" {
+				t.Fatal("错误选中安装包", r)
+			}
+		}
+	}
+}

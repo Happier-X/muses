@@ -44,9 +44,8 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.media3.datasource)
 
-    // 本地库扫描：MediaStore + jaudiotagger 标签；WorkManager 后台任务
+    // 本地库扫描：MediaStore + jaudiotagger 标签
     implementation(libs.jaudiotagger)
-    implementation(libs.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -58,8 +58,8 @@ import com.muses.player.core.media.cover.decodeCoverPixels
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
 import com.muses.player.feature.shell.platform.submitUpdateApk
-import com.muses.player.feature.sources.LibraryRefreshScanner
-import com.muses.player.feature.sources.resolveLocalFolderPath
+import com.muses.player.core.media.scanner.LocalLibraryScanner
+import com.muses.player.core.media.scanner.ScanProgress
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.MyGoDownloads
 import com.muses.player.sync.MyGoWebDavSync
@@ -147,7 +147,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             scrape::refreshAfterSingleWriteback)
     }
     private val songRepository: SongRepository by inject()
-    private val libraryScanner: LibraryRefreshScanner by inject()
+    private val libraryScanner: LocalLibraryScanner by inject()
+    private var scanningSource: String? = null
     private val webDav: WebDavSourceManager by inject()
     private val onlineSources: LxSourceManager by inject()
     private var historyCovers = emptyMap<String, String>()
@@ -251,7 +252,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val file = File(root, name).canonicalFile
                     require(file.parentFile == root && file.isFile) { "找不到更新安装包" }
                     val message = if (host.packageManager.canRequestPackageInstalls()) {
-                        withContext(Dispatchers.IO) { submitUpdateApk(host, file, myGo = true) }
+                        withContext(Dispatchers.IO) { submitUpdateApk(host, file) }
                         "已提交系统安装器，按提示确认即可"
                     } else {
                         host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}")))
@@ -382,29 +383,45 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/library/local-permission") {
-                    reply.success(JSONObject().put("allowed", host.requestLocalMusicPermission()))
+                    reply.success(JSONObject().put("allowed", host.requestLocalMusicPermission())
+                        .put("cache", host.cacheDir.absolutePath))
                     return@launch
                 }
-                if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
-                    val outcome = localSourceChanges.withLock {
-                        scanLocalMusic(host, libraryScanner, pickFolder = method == "/library/import-local",
-                            sourceId = if (method == "/sources/scan-local") args.getString("id") else null)
+                if (method == "/library/enqueue-untagged") {
+                    scrape.enqueueUntaggedAfterScan(settings, dao)
+                    reply.success(JSONObject())
+                    return@launch
+                }
+                if (method == "/sources/scan-local") {
+                    val id = args.getString("id")
+                    val path = args.getString("path")
+                    val fresh = args.getBoolean("fresh")
+                    if (fresh) host.requireMusicPermission(path)
+                    val count = localSourceChanges.withLock {
+                        scanningSource = id
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val name = args.getString("output")
+                                require(name.matches(Regex("muses-scan-[0-9]+")))
+                                val file = File(host.cacheDir, name)
+                                require(file.isFile && file.canonicalFile.parentFile == host.cacheDir.canonicalFile)
+                                // 只打开 Go 已创建的文件，取消后不能重新创建缓存。
+                                val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_WRITE_ONLY)
+                                android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd).bufferedWriter().use {
+                                    libraryScanner.scan(id, path, fresh, it)
+                                }
+                            }
+                        } finally {
+                            scanningSource = null
+                        }
                     }
-                    val body = JSONObject().put("message", outcome.message)
-                    outcome.result?.let { result ->
-                        if (method == "/sources/scan-local" && args.optString("batch") != "true") scrape.enqueueUntaggedAfterScan(settings, dao)
-                        body.put("scanned", result.scanned)
-                        body.put("added", result.added)
-                        body.put("missing", result.missing)
-                        body.put("skipped", result.skipped)
-                    }
-                    reply.success(body)
+                    reply.success(JSONObject().put("count", count))
                     return@launch
                 }
                 if (method == "/sources/scan-progress") {
                     val id = args.getString("id")
                     val progress = when (args.getString("type")) {
-                        "LOCAL" -> libraryScanner.localProgress(id)
+                        "LOCAL" -> libraryScanner.scanProgress.value.takeIf { scanningSource == id && !it.finished } ?: ScanProgress()
                         "WEBDAV" -> webDav.progress(id)
                         else -> error("无效的音源类型")
                     }
@@ -415,17 +432,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject().put("path", host.pickLocalMusicDirectory().orEmpty()))
                     return@launch
                 }
-                if (method == "/sources/edit-local" || method == "/sources/rename-local") {
-                    val path = args.optString("path").takeIf { method == "/sources/edit-local" && it.isNotEmpty() }
-                    if (path != null) {
-                        require(host.contentResolver.persistedUriPermissions.any {
-                            it.isReadPermission && resolveLocalFolderPath(it.uri)?.trimEnd('/') == path.trimEnd('/')
-                        }) { "请重新选择音乐文件夹并授予访问权限" }
-                    }
-                    val message = localSourceChanges.withLock {
-                        libraryScanner.editLocalFolder(args.getString("id"), args.getString("name"), path)
-                    }
-                    reply.success(JSONObject().put("message", message))
+                if (method == "/sources/check-local-directory") {
+                    host.requireMusicPermission(args.getString("path"))
+                    reply.success(JSONObject())
                     return@launch
                 }
                 if (method == "/lyrics") {
@@ -694,7 +703,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     .put("positionMs", player.currentPosition()).put("durationMs", player.duration.value)
                     .put("playbackError", player.playbackError.value))
             } catch (e: CancellationException) {
-                if (method == "/library/import-local" || method == "/library/scan-local" || method == "/sources/scan-local") {
+                if (method == "/sources/scan-local") {
                     reply.failure(PluginFailure("Inactive", "音乐扫描已中断，请重试"))
                 }
                 if (method == "/settings/playback" && args.optString("key") == "desktopLyrics") {

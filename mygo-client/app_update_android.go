@@ -16,13 +16,9 @@ func platformUpdateConfig(ctx context.Context) (updater.Config, error) {
 	if info.FilesDir == "" || info.Package == "" {
 		return updater.Config{}, errors.New("安卓宿主未返回应用目录")
 	}
-	channel := ""
-	if info.Package == "com.miui.player" {
-		channel = "-mi"
-	}
 	return updater.Config{Version: info.Version, Directory: filepath.Join(info.FilesDir, "updates"),
 		LegacySettings: filepath.Join(info.FilesDir, "muses_settings.preferences_pb"), AllowAutomatic: true,
-		AssetName: func(tag string) string { return "muses-" + tag + channel + ".apk" }}, nil
+		AssetName: updater.AndroidAssetName(info.Package)}, nil
 }
 
 func platformInstallUpdate(ctx context.Context, path, _ string) (string, error) {

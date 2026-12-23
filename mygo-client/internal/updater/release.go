@@ -17,6 +17,15 @@ import (
 const releaseBase = "https://github.com/Happier-X/muses/releases"
 const releaseAPI = "https://api.github.com/repos/Happier-X/muses/releases/latest"
 
+// AndroidAssetName 按已安装的应用包名选择对应渠道，避免跨包更新。
+func AndroidAssetName(packageName string) func(string) string {
+	suffix := ".apk"
+	if packageName == "com.miui.player" {
+		suffix = "-mi.apk"
+	}
+	return func(tag string) string { return "muses-" + tag + suffix }
+}
+
 type release struct {
 	Tag, Name, URL, Page, Notes, Digest string
 	Size                                int64

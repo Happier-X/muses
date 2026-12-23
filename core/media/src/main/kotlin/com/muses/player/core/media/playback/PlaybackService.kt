@@ -38,7 +38,6 @@ import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
 import com.muses.player.core.lyrics.matchDocument
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.model.storedLyricDocument
-import com.muses.player.core.media.scanner.LocalLibraryScanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

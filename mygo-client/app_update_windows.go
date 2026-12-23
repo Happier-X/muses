@@ -36,12 +36,17 @@ func platformUpdateConfig(context.Context) (updater.Config, error) {
 		AllowAutomatic: windowsReleaseVersion != "开发版", AssetName: func(tag string) string { return "Muses-" + tag + "-setup.exe" }}, nil
 }
 
+func windowsInstallerCommand(path string) *exec.Cmd {
+	command := exec.Command(path, "/NORESTART")
+	command.Dir = filepath.Dir(path)
+	return command
+}
+
 func platformInstallUpdate(_ context.Context, path, _ string) (string, error) {
 	if windowsReleaseVersion == "开发版" || windowsReleaseVersion == "" {
 		return "", errors.New("请使用正式客户端安装更新")
 	}
-	command := exec.Command(path, "/NORESTART")
-	command.Dir = filepath.Dir(path)
+	command := windowsInstallerCommand(path)
 	if err := command.Start(); err != nil {
 		return "", err
 	}

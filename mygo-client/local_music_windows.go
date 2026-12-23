@@ -35,7 +35,9 @@ func scanMusicLibrary(ctx context.Context, pickFolder bool, onScanning func()) (
 	return result.Message, err
 }
 
-func allowLocalScan(context.Context) error { return nil }
+func batchLocalScanner(ctx context.Context) func(map[string]string) (sourceScanResult, error) {
+	return func(body map[string]string) (sourceScanResult, error) { return scanLocalSource(ctx, body) }
+}
 
 func pickLocalMusicDirectory(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {

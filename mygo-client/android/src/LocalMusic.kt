@@ -6,35 +6,15 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
-import com.muses.player.core.data.repository.ScanMergeResult
-import com.muses.player.feature.sources.LibraryRefreshScanner
-import com.muses.player.feature.sources.resolveLocalFolderPath
+import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 private val permissionRequests = Mutex()
-
-internal data class LocalScanOutcome(val message: String, val result: ScanMergeResult? = null)
-
-internal suspend fun scanLocalMusic(
-    host: MyGoActivity,
-    scanner: LibraryRefreshScanner,
-    pickFolder: Boolean,
-    sourceId: String? = null,
-): LocalScanOutcome {
-    if (!pickFolder) {
-        if (sourceId != null) {
-            val (message, result) = scanner.scanLocalFolderResult(sourceId)
-            return LocalScanOutcome(message, result)
-        }
-        return LocalScanOutcome(scanner.refreshLocal())
-    }
-
-    val path = host.pickLocalMusicDirectory() ?: return LocalScanOutcome("")
-    return LocalScanOutcome(scanner.importLocalFolder(path))
-}
 
 internal suspend fun MyGoActivity.requestStartupPermissions() = permissionRequests.withLock {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withLock
@@ -73,4 +53,25 @@ internal suspend fun <I, O> MyGoActivity.awaitResult(contract: ActivityResultCon
     } finally {
         launcher.unregister()
     }
+}
+
+/** DocumentsContract 文档 id 转物理路径（externalstorage provider 标准格式）。 */
+internal fun resolveLocalFolderPath(treeUri: Uri): String? =
+    runCatching {
+        require(treeUri.authority == "com.android.externalstorage.documents")
+        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val (volume, subPath) = docId.split(':', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+        require(volume.isNotBlank() && '/' !in volume && volume != "." && volume != "..")
+        require(subPath.split('/').none { it == "." || it == ".." })
+        when {
+            volume.equals("primary", ignoreCase = true) ->
+                Environment.getExternalStorageDirectory().absolutePath + if (subPath.isNotEmpty()) "/$subPath" else ""
+            else -> "/storage/$volume" + if (subPath.isNotEmpty()) "/$subPath" else ""
+        }
+    }.getOrNull()
+
+internal fun MyGoActivity.requireMusicPermission(path: String) {
+    require(contentResolver.persistedUriPermissions.any {
+        it.isReadPermission && resolveLocalFolderPath(it.uri)?.trimEnd('/') == path.trimEnd('/')
+    }) { "请重新选择音乐文件夹并授予访问权限" }
 }

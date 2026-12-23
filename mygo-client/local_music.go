@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -179,14 +178,11 @@ func refreshMusicSources(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	permission := sync.OnceValue(func() error { return allowLocalScan(request) })
+	scanLocal := batchLocalScanner(request)
 	return scanSources(request, sources, func(source musicSource) (string, error) {
 		body := map[string]string{"id": source.ID, "batch": "true"}
 		if source.Type == "LOCAL" {
-			if err := permission(); err != nil {
-				return "", err
-			}
-			result, err := scanLocalSource(request, body)
+			result, err := scanLocal(body)
 			result = result.normalized(source.Name)
 			return result.Message, err
 		}

@@ -8,8 +8,7 @@ import androidx.room.PrimaryKey
 
 /**
  * 标签格式版本（U16 常量归位 core:common）：songs.tagsVersion < TAGS_VERSION 表示该行
- * 标签为文件名建库占位、待播放懒扫描回写；core:media 的 LocalLibraryScanner.TAGS_VERSION
- * 转发引用本常量（单一事实源）。
+ * 标签为文件名建库占位、待播放懒扫描回写；调整版本时需同步 MyGo 的 songTagsVersion。
  */
 object SongTags {
     const val TAGS_VERSION = 1

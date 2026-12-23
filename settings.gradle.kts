@@ -37,7 +37,6 @@ include(":core:search")
 // AI 推荐（曲库画像 → LLM → 歌名/歌手 → 平台匹配，供首页「猜你喜欢」）
 include(":core:ai")
 include(":feature:scrape")
-include(":feature:sources")
 
 // 下载、同步与更新安装等后台服务（界面已统一由 MyGo 绘制）
 include(":feature:shell")

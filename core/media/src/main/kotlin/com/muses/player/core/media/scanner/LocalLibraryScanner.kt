@@ -6,10 +6,9 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.provider.MediaStore
 import com.muses.player.core.media.metadata.TagReader
-import com.muses.player.core.model.Song
-import com.muses.player.core.model.Source
-import com.muses.player.core.model.SourceType
 import java.io.File
+import java.io.Writer
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
@@ -37,18 +36,9 @@ class LocalLibraryScanner constructor(
     /** 扫描进度流；扫描开始时重置 */
     val scanProgress: StateFlow<ScanProgress> = progressInternal.asStateFlow()
 
-    /**
-     * 扫描本地音频。传 [source]（LOCAL）时仅保留其目录前缀下的文件；
-     * 返回 domain Song 列表（不写库——持久化由调用方/Worker 完成）。
-     *
-     * [readTags] = false 时跳过 TagReader（jaudiotagger）逐文件读取，标签全空，
-     * 直接回退 MediaStore 列值/文件名，且 [Song.tagsVersion] 置 [FILENAME_TAGS_VERSION]（0）
-     * 进入播放时懒补充链路（对照 WebDAV 文件名建库）；
-     * 默认 true 保持既有调用方兼容。
-     */
-    suspend fun scan(source: Source? = null, readTags: Boolean = true): List<Song> = withContext(Dispatchers.IO) {
-        val sourceId = source?.id ?: DEFAULT_LOCAL_SOURCE_ID
-        val pathPrefix = source?.path?.trim()?.trimEnd('/')
+    /** 逐首输出系统媒体信息，避免在安卓端保留整库歌词。 */
+    suspend fun scan(sourceId: String, directory: String, readTags: Boolean, output: Writer): Int = withContext(Dispatchers.IO) {
+        val pathPrefix = directory.trimEnd('/').ifEmpty { null }
         val prefixNormalized = pathPrefix?.let { "$it/" }
 
         progressInternal.value = ScanProgress()
@@ -75,9 +65,9 @@ class LocalLibraryScanner constructor(
         }
         val items = if (newFiles.isEmpty()) indexedItems else queryMediaStore(prefixNormalized)
         var index = 0
-        val songs = ArrayList<Song>(items.size)
 
         for (item in items) {
+            coroutineContext.ensureActive()
             index++
             // 节流：每 50 条或末项才发进度，避免万首扫描万次重组
             if (index % 50 == 0 || index == items.size) {
@@ -86,26 +76,18 @@ class LocalLibraryScanner constructor(
             }
 
             val tags = if (readTags) readTagsSafely(item.data) else TagReaderResult.empty
-            val song = Song(
-                id = stableSongId(sourceId, item.data),
-                sourceId = sourceId,
-                path = item.uri.toString(),
-                title = tags.title ?: if (tags.readSuccessful) item.displayName.substringBeforeLast('.')
-                    else item.titleFromStore ?: item.displayName.substringBeforeLast('.'),
-                artist = if (tags.readSuccessful) tags.artist else item.artist,
-                album = if (tags.readSuccessful) tags.album else item.album,
-                durationMs = item.durationMs ?: 0L,
-                durationSec = (item.durationMs ?: 0L) / 1000L,
-                coverUri = tags.coverBytes?.let { CoverCacheWriter.write(context, stableSongId(sourceId, item.data), it) },
-                lyrics = tags.lyrics,
-                lyricsSource = tags.lyrics?.takeIf { it.isNotBlank() }?.let {
-                    com.muses.player.core.model.scrape.LyricsSource.EMBEDDED
-                },
-                sourceType = SourceType.LOCAL,
-                tagsVersion = if (tags.readSuccessful) TAGS_VERSION else FILENAME_TAGS_VERSION,
-                audioQuality = tags.audioQuality,
-            )
-            songs.add(song)
+            val row = JSONObject().put("file", item.data).put("path", item.uri.toString())
+                .put("displayName", item.displayName).put("durationMs", item.durationMs)
+                .put("storeTitle", item.titleFromStore).put("storeArtist", item.artist).put("storeAlbum", item.album)
+                .put("tagged", tags.readSuccessful).put("title", tags.title)
+                .put("artist", tags.artist).put("album", tags.album).put("audioQuality", tags.audioQuality)
+                .put("lyrics", tags.lyrics)
+            tags.coverBytes?.let {
+                val key = CoverCacheWriter.sha256("$sourceId|${item.data}")
+                row.put("coverUri", CoverCacheWriter.write(context, key, it))
+            }
+            output.write(row.toString())
+            output.write("\n")
         }
 
         progressInternal.value = ScanProgress(
@@ -113,7 +95,7 @@ class LocalLibraryScanner constructor(
             total = items.size,
             finished = true,
         )
-        songs
+        items.size
     }
 
     private fun queryMediaStore(pathPrefix: String?): List<MediaItem> {
@@ -130,38 +112,32 @@ class LocalLibraryScanner constructor(
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val result = ArrayList<MediaItem>()
 
-        try {
-            context.contentResolver.query(collection, projection, selection, null, null)?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+        requireNotNull(context.contentResolver.query(collection, projection, selection, null, null)) { "系统媒体库不可用" }.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
 
-                while (cursor.moveToNext()) {
-                    val data = cursor.getString(dataCol) ?: continue
-                    if (!isSupportedAudio(data)) continue
-                    if (pathPrefix != null && !data.replace('\\', '/').startsWith(pathPrefix)) continue
-                    val contentUri = ContentUris.withAppendedId(collection, cursor.getLong(idCol))
-                    result.add(
-                        MediaItem(
-                            uri = contentUri,
-                            data = data.replace('\\', '/'),
-                            displayName = cursor.getString(nameCol).orEmpty(),
-                            titleFromStore = cursor.getString(titleCol),
-                            artist = cursor.getString(artistCol)?.takeIf { it != MediaStore.UNKNOWN_STRING },
-                            album = cursor.getString(albumCol)?.takeIf { it != MediaStore.UNKNOWN_STRING },
-                            durationMs = cursor.getLong(durationCol).takeIf { it > 0L },
-                        ),
-                    )
-                }
+            while (cursor.moveToNext()) {
+                val data = cursor.getString(dataCol) ?: continue
+                if (!isSupportedAudio(data)) continue
+                if (pathPrefix != null && !data.replace('\\', '/').startsWith(pathPrefix)) continue
+                val contentUri = ContentUris.withAppendedId(collection, cursor.getLong(idCol))
+                result.add(
+                    MediaItem(
+                        uri = contentUri,
+                        data = data.replace('\\', '/'),
+                        displayName = cursor.getString(nameCol).orEmpty(),
+                        titleFromStore = cursor.getString(titleCol),
+                        artist = cursor.getString(artistCol)?.takeIf { it != MediaStore.UNKNOWN_STRING },
+                        album = cursor.getString(albumCol)?.takeIf { it != MediaStore.UNKNOWN_STRING },
+                        durationMs = cursor.getLong(durationCol).takeIf { it > 0L },
+                    ),
+                )
             }
-        } catch (_: SecurityException) {
-            // READ_MEDIA_AUDIO 未授权：返回空结果，权限请求在设置/音源页处理
-        } catch (_: IllegalArgumentException) {
-            // 游标列异常：返回已收集部分
         }
         return result
     }
@@ -202,17 +178,6 @@ class LocalLibraryScanner constructor(
     )
 
     companion object {
-        const val TAGS_VERSION = com.muses.player.core.data.db.SongTags.TAGS_VERSION
-        /** 文件名/ MediaStore 占位建库的 tagsVersion（< TAGS_VERSION 即待播放懒扫描，对齐 WebDAV） */
-        const val FILENAME_TAGS_VERSION = 0
-
-        /** 未指定音源时的默认本地扫描标识 */
-        const val DEFAULT_LOCAL_SOURCE_ID = "local"
-
-        /** 稳定歌曲 ID：sourceId + 文件路径哈希 */
-        fun stableSongId(sourceId: String, filePath: String): String =
-            CoverCacheWriter.sha256("$sourceId|$filePath")
-
         fun isSupportedAudio(pathOrName: String): Boolean {
             val extension = pathOrName.substringAfterLast('.', "").lowercase()
             return extension in SUPPORTED_AUDIO_EXTENSIONS

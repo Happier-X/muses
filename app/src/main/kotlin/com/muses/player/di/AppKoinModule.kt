@@ -13,10 +13,6 @@ import com.muses.player.core.scrape.di.scrapeModule
 import com.muses.player.core.webdav.webdavCoreModule
 import com.muses.player.core.webdav.webdavModule
 import com.muses.player.feature.scrape.scrapeFeatureModule
-// U20：sources 全量上收 commonMain——sourcesCoreModule 装配共享 VM，sourcesPlatformModule
-// 绑定安卓扫描端口（MediaStore/WebDAV 扫描器）
-import com.muses.player.feature.sources.sourcesCoreModule
-import com.muses.player.feature.sources.sourcesPlatformModule
 // 下载与同步服务装配
 import com.muses.player.feature.shell.di.shellModule
 
@@ -37,7 +33,5 @@ val appModules = listOf(
     webdavModule,
     webdavCoreModule,
     scrapeFeatureModule,
-    sourcesPlatformModule,
-    sourcesCoreModule,
     shellModule,
 )

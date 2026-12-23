@@ -6,8 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import java.io.File
 
-/** 通过系统 PackageInstaller 会话提交 APK，由 MusesLauncher 以外的 MyGo 入口触发安装。 */
-fun submitUpdateApk(context: Context, file: File, myGo: Boolean = false) {
+/** 通过系统 PackageInstaller 会话提交 APK，由 MyGo 发起安装。 */
+fun submitUpdateApk(context: Context, file: File) {
     val installer = context.packageManager.packageInstaller
     val sessionId = installer.createSession(
         PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -20,7 +20,7 @@ fun submitUpdateApk(context: Context, file: File, myGo: Boolean = false) {
                 file.inputStream().use { it.copyTo(output) }
                 session.fsync(output)
             }
-            val result = Intent(context, UpdateInstallReceiver::class.java).putExtra("myGo", myGo)
+            val result = Intent(context, UpdateInstallReceiver::class.java)
             val pending = PendingIntent.getBroadcast(
                 context,
                 sessionId,

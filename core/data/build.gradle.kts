@@ -45,8 +45,6 @@ dependencies {
     // jaudiotagger（音频标签读取）
     implementation(libs.jaudiotagger)
     
-    // WorkManager（ScanWorker 为 KoinComponent 懒注入，见 P2a R3）
-    implementation(libs.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
