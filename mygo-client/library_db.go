@@ -66,6 +66,9 @@ func loadLibrary(ctx context.Context, out *library) error { return collectionSon
 
 // 搜索、收藏和历史仍有各自的会话。普通曲库与专辑、艺术家沿用界面的排序。
 func libraryQueue(ctx context.Context, body any) (string, []string, error) {
+	if args, ok := body.(map[string]string); ok && args["scope"] == "library-search" {
+		return librarySearchQueue(ctx, args["pageId"], args["songId"])
+	}
 	args, ok := body.(map[string]string)
 	if !ok || (args["scope"] != "" && args["scope"] != "favorites") {
 		return "", nil, nil

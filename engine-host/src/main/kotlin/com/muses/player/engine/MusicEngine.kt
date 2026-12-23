@@ -171,8 +171,6 @@ class MusicEngine(
         return ids.filter { it in available || it in online || entries[it]?.onlineSong() != null }
     }
 
-    suspend fun searchLibrary(keyword: String): JsonObject = search.searchLibrary(keyword, songDao, albumDao, artistDao)
-
     suspend fun searchFavorites(pageIds: List<String>): JsonObject = search.favoriteCandidates(pageIds, favorites)
 
     suspend fun searchLibraryLyrics(keyword: String): JsonObject = search.searchLibraryLyrics(keyword, songDao)

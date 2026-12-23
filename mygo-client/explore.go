@@ -282,7 +282,12 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			if params.keyword != "" {
 				request, cancel := context.WithTimeout(ctx, 12*time.Second)
 				defer cancel()
-				data.err = message(call(request, "/explore/search-library", map[string]string{"keyword": params.keyword}, &data))
+				page, albums, artists, err := searchLibrary(request, params.keyword)
+				if err != nil {
+					data.err = message(err)
+				} else {
+					data.Results, data.Albums, data.Artists = page, albums, artists
+				}
 			}
 			return data, nil
 		})
