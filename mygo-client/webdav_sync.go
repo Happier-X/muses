@@ -192,7 +192,7 @@ func (v *screen) refreshAfterWebDavSync(last int64) {
 		ctx, cancel := context.WithTimeout(v.viewContext, 8*time.Second)
 		defer cancel()
 		var prefs playbackSettings
-		if call(ctx, "/settings/playback", nil, &prefs) == nil {
+		if readPlaybackSettings(ctx, &prefs) == nil {
 			mygo.RunOnMain(func() {
 				if v.viewContext.Err() == nil && !v.settingsBusy.Get() && last == v.lastSyncSeen {
 					v.preferences.Set(prefs)

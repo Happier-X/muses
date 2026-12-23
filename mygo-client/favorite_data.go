@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"muses/mygo-client/internal/preferences"
 	"regexp"
 	"slices"
 	"strings"
@@ -136,14 +139,23 @@ func loadDownloadQueue(ctx context.Context) (downloadQueue, error) {
 	var response struct {
 		downloadQueue
 		FavoriteCandidates []song
+		LegacyMissing      *int `json:"missingFavorites"`
 	}
 	if err := call(ctx, downloadsPath, nil, &response); err != nil {
 		return downloadQueue{}, err
 	}
 	queue := response.downloadQueue
 	if response.FavoriteCandidates == nil {
-		// 旧宿主直接返回未入库数量。
-		return queue, nil
+		if response.LegacyMissing != nil {
+			queue.MissingFavorites = *response.LegacyMissing
+			return queue, nil
+		}
+		candidates, err := onlineFavorites(ctx)
+		if err != nil {
+			queue.MissingFavorites = -1
+			return queue, nil
+		}
+		response.FavoriteCandidates = candidates
 	}
 	queue.MissingFavorites = 0
 	if len(response.FavoriteCandidates) == 0 {
@@ -164,18 +176,66 @@ func loadDownloadQueue(ctx context.Context) (downloadQueue, error) {
 	return queue, nil
 }
 
-func loadFavorites(ctx context.Context, _ string) (library, error) {
-	var data struct{ Selections []song }
-	if err := call(ctx, "/library/favorite-data", nil, &data); err != nil {
-		return library{}, err
+func onlineFavorites(ctx context.Context) ([]song, error) {
+	cfg, err := platformUpdateConfig(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if data.Selections == nil {
-		return library{}, errors.New("收藏快照不完整")
+	p, err := preferences.Load(cfg.LegacySettings, "favorite_songs_v1")
+	if err != nil {
+		return nil, err
+	}
+	raw := p.String("favorite_songs_v1")
+	if raw == "" {
+		return nil, nil
+	}
+	var selections []struct {
+		Liked bool
+		Track struct {
+			ID, Reference, Title, Artist, Album, CoverURI string
+			DurationMs                                    int64
+		}
+	}
+	if json.Unmarshal([]byte(raw), &selections) != nil {
+		return nil, errors.New("收藏数据格式无效")
+	}
+	var result []song
+	for _, item := range selections {
+		v := item.Track
+		if !item.Liked || v.ID == "" || !validTrackReference(v.Reference) {
+			continue
+		}
+		result = append(result, song{ID: v.ID, Title: v.Title, Artist: v.Artist, Album: v.Album, DurationMs: v.DurationMs, HasCover: strings.TrimSpace(v.CoverURI) != ""})
+	}
+	return result, nil
+}
+
+func validTrackReference(uri string) bool {
+	raw, ok := strings.CutPrefix(uri, "muslx://")
+	if !ok {
+		return false
+	}
+	platform, rest, ok := strings.Cut(raw, "/")
+	if !ok || strings.TrimSpace(platform) == "" {
+		return false
+	}
+	encoded, _, _ := strings.Cut(rest, "?")
+	if encoded == "" {
+		return false
+	}
+	_, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(encoded, "="))
+	return err == nil
+}
+
+func loadFavorites(ctx context.Context, _ string) (library, error) {
+	online, err := onlineFavorites(ctx)
+	if err != nil {
+		return library{}, err
 	}
 	var list library
 	if err := collectionSongs(ctx, "favorites", "", &list); err != nil {
 		return library{}, err
 	}
-	list.Songs = combineFavorites(list.Songs, data.Selections)
+	list.Songs = combineFavorites(list.Songs, online)
 	return list, nil
 }

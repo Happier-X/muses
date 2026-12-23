@@ -2,7 +2,6 @@ package com.muses.player.download
 
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.data.repository.favoriteData
 import com.muses.player.core.lxsdk.LxQuality
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.download.DownloadStatus
@@ -101,13 +100,11 @@ class MyGoDownloads(
         val sources = manager.currentSources()
         val targetsByKey = downloadTargetOptions(sources).associateBy { it.clientKey() }
         val defaultTarget = manager.currentDefaultTarget()
-        val candidates = favorites.favoriteData(identityOnly = true).getValue("selections")
         val pendingScrape = manager.pendingScrapeUploads.value
         val scheduledScrape = manager.scheduledScrapeUploadIds()
         val uploadingScrape = manager.uploadingScrapeId.value
         return buildJsonObject {
             put("message", message)
-            put("favoriteCandidates", candidates)
             put("preparingFavorites", manager.preparingFavoriteDownloads.value)
             put("scrapeScheduled", scheduledScrape.isNotEmpty())
             put("scrapeUploading", uploadingScrape)

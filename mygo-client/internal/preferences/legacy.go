@@ -9,6 +9,62 @@ import (
 
 // Read 只读旧版 AndroidX 设置，避免和仍在运行的 DataStore 争写。
 func Read(path, wanted string, visit func(field uint64, data []byte, flag uint64) error) error {
+	return scan(path, func(key string, field uint64, data []byte, value uint64) error {
+		if key == wanted {
+			return visit(field, data, value)
+		}
+		return nil
+	})
+}
+
+// 一次读取同一文件版本，保留被选中的值，避免长期持有整个设置文件。
+type Snapshot map[string]any
+
+func Load(path string, keys ...string) (Snapshot, error) {
+	result := Snapshot{}
+	wanted := map[string]bool{}
+	for _, k := range keys {
+		wanted[k] = true
+	}
+	err := scan(path, func(key string, field uint64, data []byte, value uint64) error {
+		if !wanted[key] {
+			return nil
+		}
+		switch field {
+		case 1:
+			result[key] = value != 0
+		case 3, 4:
+			result[key] = int64(value)
+		case 5:
+			result[key] = string(data)
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return Snapshot{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+func (s Snapshot) Bool(k string, fallback bool) bool {
+	v, ok := s[k].(bool)
+	if !ok {
+		return fallback
+	}
+	return v
+}
+func (s Snapshot) Long(k string, fallback int64) int64 {
+	v, ok := s[k].(int64)
+	if !ok {
+		return fallback
+	}
+	return v
+}
+func (s Snapshot) String(k string) string { v, _ := s[k].(string); return v }
+
+func scan(path string, visit func(string, uint64, []byte, uint64) error) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -30,10 +86,7 @@ func Read(path, wanted string, visit func(field uint64, data []byte, flag uint64
 		}); err != nil {
 			return err
 		}
-		if key != wanted {
-			return nil
-		}
-		return protoFields(entry, visit)
+		return protoFields(entry, func(field uint64, b []byte, v uint64) error { return visit(key, field, b, v) })
 	})
 }
 

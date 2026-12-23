@@ -121,7 +121,8 @@ class RpcServer(
             if (ex.requestMethod == "POST") {
                 val key = body.stringOrNull("key") ?: return@route error("缺少播放设置项")
                 engine.playbackPreferences.update(key, body["value"] as? JsonPrimitive, android = false)
-            } else engine.playbackPreferences.snapshot(android = false)
+            } else return@route error("请提交播放设置")
+            buildJsonObject { }
         }
         route("/sources/webdav-save") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从音源页保存配置")
@@ -183,18 +184,9 @@ class RpcServer(
             val songId = body.stringOrNull("songId") ?: return@route error("缺少曲目编号")
             engine.queueTrack(songId)
         }
-        route("/player/session") { ex, body ->
-            if (ex.requestMethod == "GET") return@route engine.restorePlayback()
-            require(ex.requestMethod == "POST") { "无效的播放会话请求" }
-            engine.savePlayback(
-                body["original"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
-                body["queue"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
-                body.stringOrNull("songId").orEmpty(),
-                body["positionMs"]?.jsonPrimitive?.longOrNull ?: 0,
-                body["shuffleEnabled"]?.jsonPrimitive?.booleanOrNull ?: false,
-                body.stringOrNull("repeatMode").orEmpty(),
-            )
-            emptyJson()
+        route("/player/online-tracks") { ex, body ->
+            require(ex.requestMethod == "POST") { "无效的在线队列请求" }
+            engine.onlineTracks(body)
         }
         route("/library/queue-tracks") { _, body ->
             engine.queueTracks(body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
@@ -247,8 +239,6 @@ class RpcServer(
                 body.stringOrNull("appendTo"),
             )
         }
-        route("/library/history-data") { _, body -> engine.historyEntries(body.stringOrNull("after")) }
-        route("/library/statistics-data") { _, body -> engine.statistics(body.stringOrNull("after")) }
         route("/settings/webdav-sync") { ex, body ->
             if (ex.requestMethod == "POST") sync().request(body) else sync().request()
         }
@@ -282,7 +272,6 @@ class RpcServer(
             val listenMs = requireNotNull(body["listenMs"]?.jsonPrimitive?.longOrNull) { "无效的听歌时长" }
             engine.addListenTime(listenMs)
         }
-        route("/library/favorite-data") { _, _ -> engine.favoritesList() }
         route("/library/favorite-selection") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过播放器操作喜欢标记")
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")

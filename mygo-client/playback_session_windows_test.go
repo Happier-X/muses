@@ -61,6 +61,9 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		Original: []string{"a", "b"}, Queue: []string{"b", "a"}, SongID: "a",
 		PositionMs: 400, RepeatMode: "one", ShuffleEnabled: true,
 	}
+	if err := writePlaybackSessionFile(session); err != nil {
+		t.Fatal(err)
+	}
 	webDavStatus := 0
 	var loaded []string
 	var recorded []string
@@ -72,13 +75,6 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	local = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
 		var result any
 		switch {
-		case req.URL.Path == "/player/session" && req.Method == http.MethodGet:
-			result = session
-		case req.URL.Path == "/player/session" && req.Method == http.MethodPost:
-			if err := json.NewDecoder(req.Body).Decode(&session); err != nil {
-				return nil, err
-			}
-			result = struct{}{}
 		case req.URL.Path == "/library/queue-track":
 			var args map[string]string
 			if err := json.NewDecoder(req.Body).Decode(&args); err != nil {

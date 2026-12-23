@@ -38,7 +38,10 @@ func (v *screen) savePlaybackSetting(key string, value any) {
 			defer cancel()
 		}
 		var result playbackSettings
-		err := call(request, "/settings/playback", map[string]any{"key": key, "value": value}, &result)
+		err := call(request, "/settings/playback", map[string]any{"key": key, "value": value}, &struct{}{})
+		if err == nil {
+			err = readPlaybackSettings(request, &result)
+		}
 		mygo.RunOnMain(func() {
 			if v.viewContext.Err() != nil {
 				return
@@ -64,7 +67,7 @@ func (v *screen) settingsScreen(router *ui.Router, scroll *ui.ScrollState) {
 		}
 		loadExplorePart("/settings/playback", func(ctx context.Context, path string) (playbackSettings, error) {
 			var data playbackSettings
-			err := call(ctx, path, nil, &data)
+			err := readPlaybackSettings(ctx, &data)
 			return data, err
 		}, func(initial playbackSettings) {
 			v.playbackSettingsForm(router, initial, scroll)

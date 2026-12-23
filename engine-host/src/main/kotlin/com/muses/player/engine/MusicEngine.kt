@@ -4,12 +4,8 @@ import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlayStatsDay
 import com.muses.player.core.data.repository.PlayStatsRepository
-import com.muses.player.core.data.repository.statisticsData
-import com.muses.player.core.data.repository.historyData
-import com.muses.player.core.data.repository.favoriteData
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
-import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.data.repository.RoomSongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJson
@@ -24,9 +20,6 @@ import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
-import com.muses.player.core.model.playback.PlayerConfig
-import com.muses.player.core.model.playback.QueueItem
-import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.core.model.playback.toSavedOnlineSong
 import com.muses.player.core.model.scrape.LyricsSource
@@ -48,6 +41,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import com.muses.player.core.model.playback.SavedOnlineSong
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -72,7 +69,6 @@ class MusicEngine(
     private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
     private data class CachedPlaybackFile(val songId: String, val sourcePath: String, val file: File)
     @Volatile private var cachedPlaybackFile: CachedPlaybackFile? = null
-    private val playbackState by lazy { PlaybackStateRepository(DesktopContainer.settingsStore) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val favorites by lazy {
         FavoriteSongsStore(DesktopContainer.settingsStore, RoomSongRepository(songDao, albumDao, artistDao), scope)
@@ -130,7 +126,6 @@ class MusicEngine(
         return if (file.isFile) file.readBytes() else null
     }
 
-    suspend fun historyEntries(after: String?): JsonObject = history.historyData(after)
 
     suspend fun recordHistory(songId: String): JsonObject {
         val song = playbackSong(songId)
@@ -142,7 +137,6 @@ class MusicEngine(
         return buildJsonObject { }
     }
 
-    suspend fun statistics(after: String?): JsonObject = playStats.statisticsData(after)
 
     suspend fun addListenTime(listenMs: Long): JsonObject {
         require(listenMs > 0) { "无效的听歌时长" }
@@ -181,51 +175,16 @@ class MusicEngine(
 
     private suspend fun playbackSong(songId: String): Song = findPlaybackSong(songId) ?: error("曲目不存在")
 
-    suspend fun restorePlayback(): JsonObject {
-        val snapshot = playbackState.readSnapshot()
-        val config = playbackState.readConfig()
-        val items = snapshot?.items.orEmpty()
-        val ids = items.map(QueueItem::songId)
-        val saved = snapshot?.restoreOnlineSongs(history.load()).orEmpty()
-        OnlineTrackSession.remember(saved)
-        val available = songDao.getPlayableInOrder(ids).map { it.id }.toSet() + saved.map { it.id }
-        val original = snapshot?.originalOrder.orEmpty().ifEmpty { items }
-        val ordered = if (config.shuffleEnabled) snapshot?.shuffleOrder ?: items else original
-        val queue = ordered.map(QueueItem::songId).filter { it in available }
-        val previous = snapshot?.currentSongId ?: items.getOrNull(snapshot?.currentIndex ?: -1)?.songId
-        val current = previous?.takeIf { it in queue } ?: queue.firstOrNull()
+    suspend fun onlineTracks(body: JsonObject): JsonObject {
+        body["restore"]?.let { raw ->
+            val tracks = Json.decodeFromJsonElement<List<SavedOnlineSong>>(raw)
+            OnlineTrackSession.remember(tracks.mapNotNull { it.toSong() })
+        }
+        val ids = body["songIds"]?.let { Json.decodeFromJsonElement<List<String>>(it) }.orEmpty()
+        val session = OnlineTrackSession.findAll(ids)
         return buildJsonObject {
-            put("songId", current)
-            put("positionMs", if (current == previous) snapshot?.positionMs ?: 0L else 0L)
-            put("repeatMode", config.repeatMode.wire)
-            put("shuffleEnabled", config.shuffleEnabled)
-            putJsonArray("original") { original.filter { it.songId in available }.forEach { add(JsonPrimitive(it.songId)) } }
-            putJsonArray("queue") { queue.forEach { add(JsonPrimitive(it)) } }
+            put("songs", Json.encodeToJsonElement(ids.mapNotNull { session[it]?.toSavedOnlineSong() }))
         }
-    }
-
-    suspend fun savePlayback(
-        original: List<String>, queue: List<String>, songId: String, positionMs: Long,
-        shuffle: Boolean, repeat: String,
-    ) {
-        val onlineIds = queue.filter { it.startsWith("online:") }
-        val saved = if (onlineIds.isEmpty()) emptyList() else {
-            val previous = playbackState.readSnapshot()?.onlineSongs.orEmpty().associateBy { it.id }
-            val session = OnlineTrackSession.findAll(onlineIds)
-            onlineIds.mapNotNull { session[it]?.toSavedOnlineSong() ?: previous[it] }
-        }
-        playbackState.writeSession(
-            PlaybackStateRepository.PlaybackSnapshot(
-                items = queue.map(::QueueItem),
-                originalOrder = original.map(::QueueItem),
-                shuffleOrder = queue.takeIf { shuffle }?.map(::QueueItem),
-                currentIndex = queue.indexOf(songId),
-                currentSongId = songId.takeIf { it in queue },
-                positionMs = positionMs.coerceAtLeast(0),
-                onlineSongs = saved,
-            ),
-            PlayerConfig(RepeatMode.entries.firstOrNull { it.wire == repeat } ?: RepeatMode.ALL, shuffle),
-        )
     }
 
     suspend fun queueTrack(songId: String): JsonObject {
@@ -250,7 +209,6 @@ class MusicEngine(
             ?: favorites.snapshot().savedOnlineSong(songId)
             ?: history.load().firstOrNull { it.songId == songId }?.onlineSong()
 
-    suspend fun favoritesList(): JsonObject = favorites.favoriteData()
 
     suspend fun favorite(songId: String, body: JsonObject): JsonObject {
         val song = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")

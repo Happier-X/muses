@@ -86,14 +86,12 @@ func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 		}
 		result := ui.NewAsync(request.Get, func(ctx context.Context, key historyRequest) (historyResult, error) {
 			timeout := 12 * time.Second
-			var body any
 			if key.after != "" {
 				timeout = 30 * time.Second
-				body = map[string]string{"after": key.after}
 			}
 			ctx, stop := context.WithTimeout(ctx, timeout)
 			defer stop()
-			revision, entries, err := loadRecent(ctx, body, key.after)
+			revision, entries, err := loadRecent(ctx, key.after)
 			return historyResult{key, revision, historyRows(entries, time.Now()), message(err)}, nil
 		})
 		view := ui.Current()

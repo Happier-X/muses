@@ -8,17 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 )
 
 type playbackSession struct {
-	Original       []string `json:"original"`
-	Queue          []string `json:"queue"`
-	SongID         string   `json:"songId"`
-	PositionMs     int64    `json:"positionMs"`
-	ShuffleEnabled bool     `json:"shuffleEnabled"`
-	RepeatMode     string   `json:"repeatMode"`
+	OnlineSongs    []savedOnlineSong `json:"onlineSongs"`
+	Original       []string          `json:"original"`
+	Queue          []string          `json:"queue"`
+	SongID         string            `json:"songId"`
+	PositionMs     int64             `json:"positionMs"`
+	ShuffleEnabled bool              `json:"shuffleEnabled"`
+	RepeatMode     string            `json:"repeatMode"`
 }
 
 func playbackSessionPath() string {
@@ -70,23 +70,6 @@ func writePlaybackSessionFile(saved playbackSession) error {
 	return nil
 }
 
-func sessionNeedsRemote(saved playbackSession) bool {
-	if strings.HasPrefix(saved.SongID, "online:") {
-		return true
-	}
-	for _, id := range saved.Original {
-		if strings.HasPrefix(id, "online:") {
-			return true
-		}
-	}
-	for _, id := range saved.Queue {
-		if strings.HasPrefix(id, "online:") {
-			return true
-		}
-	}
-	return false
-}
-
 func localSessionSnapshot(ctx context.Context, saved playbackSession) (playbackSession, song, bool) {
 	originalSource := saved.Original
 	if len(originalSource) == 0 {
@@ -110,6 +93,9 @@ func localSessionSnapshot(ctx context.Context, saved playbackSession) (playbackS
 	tracks, err := loadPlayableSongs(ctx, ids)
 	if err != nil {
 		return playbackSession{}, song{}, false
+	}
+	for _, item := range saved.OnlineSongs {
+		tracks[item.ID] = item.track()
 	}
 	filter := func(source []string) []string {
 		out := make([]string, 0, len(source))
@@ -139,7 +125,7 @@ func localSessionSnapshot(ctx context.Context, saved playbackSession) (playbackS
 		repeat = "all"
 	}
 	return playbackSession{
-		Original: original, Queue: queue, SongID: songID, PositionMs: position,
+		OnlineSongs: saved.OnlineSongs, Original: original, Queue: queue, SongID: songID, PositionMs: position,
 		ShuffleEnabled: saved.ShuffleEnabled, RepeatMode: repeat,
 	}, tracks[songID], true
 }
@@ -155,33 +141,22 @@ func (p *windowsPlayback) restoreSession(ctx context.Context) {
 	if err != nil {
 		exists = false
 	}
-	legacy := false
 	if !exists {
-		if err := call(request, "/player/session", nil, &saved); err != nil {
+		saved, err = legacySession()
+		if err != nil {
 			return
 		}
-		legacy = true
 	}
-	var track song
-	if sessionNeedsRemote(saved) {
-		var remote playbackSession
-		if err := call(request, "/player/session", nil, &remote); err != nil {
-			return
-		}
-		saved = remote
-		if saved.SongID != "" {
-			track, _ = loadQueueTrack(request, saved.SongID)
-		}
-	} else {
-		normalized, current, ok := localSessionSnapshot(request, saved)
-		if !ok {
-			return
-		}
-		saved, track = normalized, current
+	if err := saved.importOnline(); err != nil {
+		log.Printf("导入在线会话失败：%v", err)
+		return
 	}
-	if legacy || exists {
-		_ = writePlaybackSessionFile(saved)
+	saved, track, ok := localSessionSnapshot(request, saved)
+	if !ok {
+		return
 	}
+	restoredTracks.set(saved.OnlineSongs)
+	_ = writePlaybackSessionFile(saved)
 	p.sessionRead = true
 	p.savedSession = saved
 	p.lastSessionSave = time.Now()
@@ -220,17 +195,16 @@ func (p *windowsPlayback) saveSession(ctx context.Context) {
 		SongID: songID, PositionMs: position,
 		ShuffleEnabled: p.current.ShuffleEnabled, RepeatMode: p.current.RepeatMode,
 	}
+	if err := snapshot.captureOnline(ctx, last); err != nil {
+		log.Printf("读取在线曲目引用失败：%v", err)
+		return
+	}
 	if err := writePlaybackSessionFile(snapshot); err != nil {
 		log.Printf("保存播放状态失败：%v", err)
 		return
 	}
-	if sessionNeedsRemote(snapshot) {
-		request, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		if err := call(request, "/player/session", snapshot, &struct{}{}); err != nil {
-			log.Printf("保存在线播放状态失败：%v", err)
-			return
-		}
+	if len(snapshot.OnlineSongs) == 0 {
+		restoredTracks.set(nil)
 	}
 	p.savedSession = snapshot
 }

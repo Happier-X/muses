@@ -79,14 +79,7 @@ func testRoomLibrary(t *testing.T) (*sql.DB, string) {
  INSERT INTO song_album_cross_ref VALUES('z','al'),('a','al'),('0','al');
  INSERT INTO song_artist_cross_ref VALUES('z','ar'),('a','ar'),('0','ar');
  INSERT INTO sources(id,name,type,path,createdAt,updatedAt) VALUES('l','本地','LOCAL','目录',1,1),('w','远程','WEBDAV','隐藏',2,2),('o','在线','ONLINE',NULL,3,3);`)
-	raw, err = os.ReadFile("../core/common/src/jvmTest/resources/mygo-personal.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var samples map[string]map[string]any
-	if err = json.Unmarshal(raw, &samples); err != nil {
-		t.Fatal(err)
-	}
+	writePersonal(t, map[string]any{"favorite_songs_v1": `[{"liked":true,"track":{"id":"online","reference":"muslx://wy/e30?src=1","title":"线上","artist":"甲","album":"专辑","durationMs":2000,"coverUri":"封面"}},{"liked":false,"track":{"id":"ignored","reference":"muslx://wy/e30"}},{"liked":true,"track":{"id":"bad","reference":"muslx://wy/!"}}]`})
 	old := local
 	t.Cleanup(func() { local = old })
 	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
@@ -94,17 +87,6 @@ func testRoomLibrary(t *testing.T) (*sql.DB, string) {
 		switch r.URL.Path {
 		case "/health":
 			data = []byte(`{"ok":true,"app":"muses-engine"}`)
-		case "/library/favorite-data":
-			data, _ = json.Marshal(samples["favorites"])
-		case "/library/history-data", "/library/statistics-data":
-			key := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/library/"), "-data")
-			payload := map[string]any{"revision": "v1"}
-			if r.Method == http.MethodGet {
-				for k, v := range samples[key] {
-					payload[k] = v
-				}
-			}
-			data, _ = json.Marshal(payload)
 		default:
 			t.Fatalf("意外请求 %s", r.URL.Path)
 		}
@@ -241,31 +223,5 @@ func TestFavoritesRoomQueue(t *testing.T) {
 	id, ids, err := libraryQueue(t.Context(), map[string]string{"scope": "favorites", "songId": "online"})
 	if err != nil || id != "online" || !slices.Equal(ids, []string{"z", "a", "online"}) {
 		t.Fatal(id, ids, err)
-	}
-}
-
-func TestPersonalDataContract(t *testing.T) {
-	testRoomLibrary(t)
-	ctx := t.Context()
-	rev, entries, err := loadRecent(ctx, nil, "")
-	if err != nil || rev != "v1" || len(entries) != 1 || entries[0].Song.ID != "s" || entries[0].PlayedAt != 4102444800000 || !entries[0].Song.HasCover {
-		t.Fatal(rev, entries, err)
-	}
-	stats, err := loadStatistics(ctx, nil, "")
-	if err != nil || stats.TotalListenMS != 1900 || stats.Days["2026-12-01"].ListenMS != 1900 || len(stats.TopSongs) != 1 || stats.TopSongs[0].Title != "回声" {
-		t.Fatal(stats, err)
-	}
-	after := map[string]string{"after": rev}
-	if same, _, err := loadRecent(ctx, after, rev); err != nil || same != rev {
-		t.Fatal(same, err)
-	}
-	if same, err := loadStatistics(ctx, after, rev); err != nil || same.Revision != rev {
-		t.Fatal(same, err)
-	}
-	if _, _, err := loadRecent(ctx, after, "other"); err == nil {
-		t.Fatal("不应接受缺少历史数据的新版本")
-	}
-	if _, err := loadStatistics(ctx, after, "other"); err == nil {
-		t.Fatal("不应接受缺少统计数据的新版本")
 	}
 }

@@ -161,7 +161,7 @@ func (v *screen) run(ctx context.Context) {
 			if err == nil && !loadedPreferences {
 				var prefs playbackSettings
 				preferenceRequest, stop := context.WithTimeout(ctx, 4*time.Second)
-				if call(preferenceRequest, "/settings/playback", nil, &prefs) == nil {
+				if readPlaybackSettings(preferenceRequest, &prefs) == nil {
 					preferences = &prefs
 					loadedPreferences = true
 				}

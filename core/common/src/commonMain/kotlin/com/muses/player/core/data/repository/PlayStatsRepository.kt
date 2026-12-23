@@ -146,9 +146,6 @@ class PlayStatsRepository constructor(private val dataStore: DataStore<Preferenc
 
     private fun aggregate(prefs: Preferences): PlayStats = mergePlayStats(contributions(prefs))
 
-    /** 单次读取，保证本机与其他设备的数据来自同一份快照。 */
-    internal suspend fun contributions(): List<PlayStats> = contributions(dataStore.data.first())
-
     private fun contributions(prefs: Preferences): List<PlayStats> {
         val remote = runCatching {
             Json.decodeFromString<Map<String, PlayStats>>(prefs[REMOTE_KEY] ?: "{}")

@@ -58,14 +58,12 @@ func (v *screen) statisticsScreen(router *ui.Router, scroll *ui.ScrollState) {
 		request := ui.NewSignal(statisticsRequest{})
 		stats := ui.NewAsync(request.Get, func(ctx context.Context, key statisticsRequest) (statisticsResult, error) {
 			timeout := 10 * time.Second
-			var body any
 			if key.after != "" {
 				timeout = 30 * time.Second
-				body = map[string]string{"after": key.after}
 			}
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			result, err := loadStatistics(ctx, body, key.after)
+			result, err := loadStatistics(ctx, key.after)
 			return statisticsResult{request: key, data: result, err: message(err)}, nil
 		})
 		snapshot := ui.NewSignalFunc(playStatistics{}, func(a, b playStatistics) bool {

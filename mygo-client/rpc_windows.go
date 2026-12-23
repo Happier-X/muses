@@ -52,7 +52,13 @@ func call(ctx context.Context, path string, body any, out any) error {
 			return err
 		}
 	}
-	err = e.request(ctx, local, path, body, out)
+	send := func(e endpoint) error {
+		if err := restoredTracks.register(ctx, e); err != nil {
+			return err
+		}
+		return e.request(ctx, local, path, body, out)
+	}
+	err = send(e)
 	if err == nil || !errors.Is(err, syscall.ECONNREFUSED) {
 		return err
 	}
@@ -63,7 +69,7 @@ func call(ctx context.Context, path string, body any, out any) error {
 	if readErr != nil {
 		return err
 	}
-	return fresh.request(ctx, local, path, body, out)
+	return send(fresh)
 }
 
 func readEndpoint() (endpoint, error) {

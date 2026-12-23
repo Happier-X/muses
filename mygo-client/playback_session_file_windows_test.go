@@ -87,69 +87,71 @@ func TestPlaybackSessionSaveWritesFileWithoutRpcForLocalQueue(t *testing.T) {
 	}
 }
 
-func TestPlaybackSessionSaveSyncsOnlineQueueToService(t *testing.T) {
+func TestPlaybackSessionOnlineRoundTrip(t *testing.T) {
 	testRoomLibrary(t)
-	var saved playbackSession
-	called := 0
 	old := local
-	t.Cleanup(func() { local = old })
+	t.Cleanup(func() { local = old; restoredTracks.set(nil) })
+	const id = "online:tx:1"
+	track := savedOnlineSong{ID: id, SourceID: "online", Path: "muslx://tx/e30?src=online", Title: "在线曲", DurationMS: 2000}
+	gets, registers := 0, 0
 	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path != "/player/session" || r.Method != http.MethodPost {
-			t.Fatalf("意外请求 %s %s", r.Method, r.URL.Path)
-		}
-		called++
-		if err := json.NewDecoder(r.Body).Decode(&saved); err != nil {
-			t.Fatal(err)
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
-	})}
-	playback := &windowsPlayback{
-		sessionRead: true, original: []string{"online:tx:1", "a"}, queue: []string{"online:tx:1", "a"},
-		current: state{SongID: "online:tx:1", PositionMs: 10, RepeatMode: "all"},
-	}
-	playback.saveSession(t.Context())
-	if called != 1 || saved.SongID != "online:tx:1" || saved.PositionMs != 10 || !slices.Equal(saved.Queue, []string{"online:tx:1", "a"}) {
-		t.Fatal(called, saved)
-	}
-	if file, ok, err := readPlaybackSessionFile(); err != nil || !ok || file.SongID != saved.SongID {
-		t.Fatal(file, ok, err)
-	}
-}
-
-func TestPlaybackSessionRestoreUsesServiceForOnlineQueue(t *testing.T) {
-	testRoomLibrary(t)
-	if err := writePlaybackSessionFile(playbackSession{
-		Original: []string{"online:tx:1", "a"}, Queue: []string{"online:tx:1", "a"},
-		SongID: "online:tx:1", PositionMs: 10, RepeatMode: "all",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	gets := 0
-	old := local
-	t.Cleanup(func() { local = old })
-	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		switch r.URL.Path {
-		case "/player/session":
-			gets++
-			data, _ := json.Marshal(playbackSession{
-				Original: []string{"online:tx:1", "a"}, Queue: []string{"online:tx:1", "a"},
-				SongID: "online:tx:1", PositionMs: 10, RepeatMode: "all",
-			})
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
-		case "/library/queue-track":
-			data, _ := json.Marshal(song{ID: "online:tx:1", Title: "在线曲", DurationMs: 2000})
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
-		default:
+		raw := "{}"
+		if r.URL.Path == "/player/online-tracks" && r.Method == "POST" {
+			var body struct {
+				SongIDs []string
+				Restore []savedOnlineSong
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if len(body.Restore) > 0 {
+				if !slices.Equal(body.Restore, []savedOnlineSong{track}) {
+					t.Fatal(body)
+				}
+				registers++
+			} else {
+				if !slices.Equal(body.SongIDs, []string{id}) {
+					t.Fatal(body)
+				}
+				gets++
+				b, _ := json.Marshal(map[string]any{"songs": []savedOnlineSong{track}})
+				raw = string(b)
+			}
+		} else if r.URL.Path != "/health" {
 			t.Fatalf("意外请求 %s", r.URL.Path)
-			return nil, nil
 		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 	})}
+	p := &windowsPlayback{sessionRead: true, original: []string{id, "a"}, queue: []string{id, "a"}, current: state{SongID: id, PositionMs: 10, RepeatMode: "all"}}
+	p.saveSession(t.Context())
+	p.current.PositionMs = 100
+	p.saveSession(t.Context())
 	playback := newPlayback(nil)
 	defer playback.finish()
 	playback.restoreSession(t.Context())
-	if gets != 1 || playback.current.SongID != "online:tx:1" || playback.current.PositionMs != 10 ||
-		playback.current.Song == nil || playback.current.Song.Title != "在线曲" ||
-		!slices.Equal(playback.queue, []string{"online:tx:1", "a"}) {
-		t.Fatalf("在线会话回退不正确：%+v gets=%d", playback.current, gets)
+	if gets != 1 || registers != 0 || playback.current.SongID != id || playback.current.PositionMs != 100 || playback.current.Song == nil || playback.current.Song.Title != "在线曲" || !slices.Equal(playback.queue, []string{id, "a"}) {
+		t.Fatal(gets, registers, playback.current)
+	}
+	for range 2 {
+		if err := call(t.Context(), "/health", nil, &struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if registers != 1 {
+		t.Fatal(registers)
+	}
+}
+func TestImportOldOnlineReferences(t *testing.T) {
+	testRoomLibrary(t)
+	writePersonal(t, map[string]any{
+		"playback_snapshot": `{"onlineSongs":[{"id":"online:wy:1","title":"快照","path":"muslx://wy/e30"}]}`,
+		"recent_plays":      `{"entries":[{"songId":"online:wy:2","title":"历史","playedAt":"4102444800000","onlineTrack":{"path":"muslx://wy/e30"}},{"songId":"online:wy:3","playedAt":"1","onlineTrack":{"path":"muslx://wy/e30"}}]}`,
+	})
+	saved := playbackSession{Queue: []string{"online:wy:2", "online:wy:1", "online:wy:3", "a"}}
+	if err := saved.importOnline(); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.OnlineSongs) != 2 || saved.OnlineSongs[0].Title != "历史" || saved.OnlineSongs[1].Title != "快照" {
+		t.Fatal(saved)
 	}
 }

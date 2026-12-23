@@ -115,6 +115,10 @@ func TestDownloadFavoriteCandidates(t *testing.T) {
 		}
 	}
 	check(3)
+	body = `{"tasks":[{"id":"task"}]}`
+	check(1)
+	writePersonal(t, map[string]any{"favorite_songs_v1": `[{"liked":true,"track":{"id":"online1","title":"Alpha","artist":"甲","reference":"muslx://wy/e30"}},{"liked":true,"track":{"id":"online2","title":"回声","artist":"甲（Artist）／乙","reference":"muslx://wy/e30"}},{"liked":true,"track":{"id":"online3","title":"回声","artist":"乙 feat. Artist","reference":"muslx://wy/e30"}},{"liked":true,"track":{"id":"online4","title":"回声 (Live)","artist":"甲／乙","reference":"muslx://wy/e30"}},{"liked":true,"track":{"id":"0","title":"失效","reference":"muslx://wy/e30"}}]`})
+	check(3)
 	if _, err := db.Exec("UPDATE songs SET missing=0 WHERE id='0'"); err != nil {
 		t.Fatal(err)
 	}

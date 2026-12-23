@@ -2,8 +2,6 @@ package main
 
 import (
 	"cmp"
-	"context"
-	"errors"
 	"math"
 	"slices"
 	"time"
@@ -31,39 +29,11 @@ func recentEntries(records []recentRecord, now time.Time) []historyEntry {
 	return entries
 }
 
-func loadRecent(ctx context.Context, body any, after string) (string, []historyEntry, error) {
-	var data struct {
-		Revision string
-		Entries  []recentRecord
-	}
-	if err := call(ctx, "/library/history-data", body, &data); err != nil {
-		return "", nil, err
-	}
-	if data.Revision == "" || (data.Revision != after && data.Entries == nil) {
-		return "", nil, errors.New("历史记录快照不完整")
-	}
-	return data.Revision, recentEntries(data.Entries, time.Now()), nil
-}
-
 type deviceStatistics struct {
 	TotalListenMS  int64
 	TotalPlayCount int
 	Days           map[string]dailyStatistics
 	Songs          []rankedSong
-}
-
-func loadStatistics(ctx context.Context, body any, after string) (playStatistics, error) {
-	var data struct {
-		Revision string
-		Devices  []deviceStatistics
-	}
-	if err := call(ctx, "/library/statistics-data", body, &data); err != nil {
-		return playStatistics{}, err
-	}
-	if data.Revision == "" || (data.Revision != after && len(data.Devices) == 0) {
-		return playStatistics{}, errors.New("播放统计快照不完整")
-	}
-	return mergeStatistics(data.Revision, data.Devices), nil
 }
 
 func addDuration(a, b int64) int64 {

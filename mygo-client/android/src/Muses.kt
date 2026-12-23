@@ -24,9 +24,6 @@ import com.muses.player.core.data.repository.PlayStatsRepository
 import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.data.repository.statisticsData
-import com.muses.player.core.data.repository.historyData
-import com.muses.player.core.data.repository.favoriteData
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
@@ -144,8 +141,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val libraryScanner: LocalLibraryScanner by inject()
     private val webDav: WebDavSourceManager by inject()
     private val onlineSources: LxSourceManager by inject()
-    private var historyCovers = emptyMap<String, String>()
-    private var statisticsCovers = emptyMap<String, String>()
     private var activityObserver: Job? = null
     private var observedHost: WeakReference<MyGoActivity>? = null
 
@@ -311,7 +306,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/settings/playback") {
                     observeActivity(host)
-                    val result = if (args.has("key")) {
+                    if (args.has("key")) {
                         val key = args.getString("key")
                         val value = when (val raw = args.opt("value")) {
                             is Boolean -> JsonPrimitive(raw)
@@ -321,8 +316,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         }
                         if (key == "desktopLyrics" && args.opt("value") == true) requireDesktopLyricsPermission(host)
                         playbackPreferences.update(key, value, android = true)
-                    } else playbackPreferences.snapshot(android = true)
-                    reply.success(JSONObject(result.toString()))
+                    }
+                    reply.success(JSONObject())
                     return@launch
                 }
                 if (method == "/sources/lx-pick") {
@@ -425,16 +420,14 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/cover") {
                     val id = args.getString("songId")
                     val artwork = player.artworkUri.value.takeIf { player.currentSongId.value == id }
-                    val recentArtwork = historyCovers[id]
-                    val statisticsArtwork = statisticsCovers[id]
                     val result = withContext(Dispatchers.IO) {
                         if (id.startsWith("download:")) {
                             cover(downloadQueue.taskArtwork(id.removePrefix("download:")))
                         } else {
                             val song = dao.getById(id)
                             cover(recommendations.artwork(id)
-                                ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: recentArtwork
-                                ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: statisticsArtwork)
+                                ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: history.load().firstOrNull { it.songId == id }?.coverUri
+                                ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: playStats.load().songs[id]?.coverUri)
                         }
                     }
                     reply.success(result)
@@ -443,19 +436,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/player/state" &&
                     !host.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     return@launch reply.failure(PluginFailure("Inactive", "等待返回前台"))
-                }
-                if (method == "/library/history-data" || method == "/library/statistics-data") {
-                    val after = args.optString("after").takeIf { it.isNotEmpty() }
-                    var covers: Map<String, String>? = null
-                    val recent = method == "/library/history-data"
-                    val result = withContext(Dispatchers.IO) {
-                        val data = if (recent) history.historyData(after) { covers = it }
-                            else playStats.statisticsData(after) { covers = it }
-                        JSONObject(data.toString())
-                    }
-                    covers?.let { if (recent) historyCovers = it else statisticsCovers = it }
-                    reply.success(result)
-                    return@launch
                 }
                 if (method == "/explore/platforms") {
                     reply.success(JSONObject(search.platforms().toString()))
@@ -516,10 +496,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/library/favorite-selection") {
                     val result = withContext(Dispatchers.IO) { favorite(args) }
                     reply.success(result)
-                    return@launch
-                }
-                if (method == "/library/favorite-data") {
-                    reply.success(withContext(Dispatchers.IO) { JSONObject(favorites.favoriteData().toString()) })
                     return@launch
                 }
                 if (method == "/library/path") {

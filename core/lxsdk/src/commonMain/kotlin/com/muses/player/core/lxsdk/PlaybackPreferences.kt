@@ -5,53 +5,14 @@ import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.online.OnlineTrackRef
 import kotlinx.coroutines.flow.first
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 
 /** 向 MyGo 提供和旧版播放器共用的设置。 */
 class PlaybackPreferences(private val settings: SettingsRepository) {
-    suspend fun snapshot(android: Boolean): JsonObject {
-        val quality = preferredQuality()
-        val miniLyrics = settings.miniPlayerLyricsEnabled.first()
-        val coverContentColor = settings.coverContentColorEnabled.first()
-        val translation = settings.lyricTranslationEnabled.first()
-        val romanization = settings.lyricRomanizationEnabled.first()
-        val audioFocus = android && settings.audioFocusEnabled.first()
-        val notificationLyrics = android && settings.notificationLyricsEnabled.first()
-        val desktopLyrics = settings.desktopLyricsEnabled.first()
-        val desktopLocked = settings.desktopLyricsLocked.first()
-        val desktopSize = settings.desktopLyricsFontSize.first()
-        val desktopColor = settings.desktopLyricsColor.first()
-        return buildJsonObject {
-            put("quality", quality)
-            put("miniLyrics", miniLyrics)
-            put("coverContentColor", coverContentColor)
-            put("translation", translation)
-            put("romanization", romanization)
-            put("android", android)
-            put("audioFocus", audioFocus)
-            put("notificationLyrics", notificationLyrics)
-            put("desktopLyrics", desktopLyrics)
-            put("desktopLocked", desktopLocked)
-            put("desktopFontSize", desktopSize)
-            put("desktopColor", desktopColor)
-            putJsonArray("qualities") {
-                for (item in LxQuality.ordered()) add(buildJsonObject {
-                    put("key", item.key)
-                    put("label", item.label)
-                })
-            }
-        }
-    }
-
-    suspend fun update(key: String, value: JsonPrimitive?, android: Boolean): JsonObject {
+    suspend fun update(key: String, value: JsonPrimitive?, android: Boolean) {
         fun enabled(): Boolean = requireNotNull(value?.booleanOrNull) { "无效的开关状态" }
         when (key) {
             "quality" -> settings.setOnlinePreferredQuality(
@@ -79,7 +40,6 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
             )
             else -> error("未知的播放设置")
         }
-        return snapshot(android)
     }
 
     suspend fun preferredQuality(): String =
