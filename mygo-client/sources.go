@@ -93,7 +93,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan, scr
 			path = "/sources/webdav-scan"
 		}
 		go func() {
-			result, err := requestSourceScan(ctx, path, map[string]string{"id": source.ID})
+			result, err := requestSourceScan(ctx, path, map[string]string{"id": source.ID, "name": source.Name})
 			if err == nil {
 				select {
 				case v.reload <- struct{}{}:
