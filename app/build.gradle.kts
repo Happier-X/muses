@@ -6,10 +6,6 @@ android {
     namespace = "com.muses.player"
     val generated = layout.buildDirectory.dir("mygo").get().asFile
     val bridge = rootProject.file("mygo-client/android")
-    check(generated.resolve("jniLibs/arm64-v8a/libmygoapp.so").isFile &&
-        generated.resolve("host/MyGoActivity.kt").isFile) {
-        "请先运行 mygo-client/android.ps1 构建 MyGo 安卓原生库与宿主"
-    }
     sourceSets.getByName("main") {
         kotlin.srcDirs("src/main/kotlin", bridge.resolve("src"), generated.resolve("host"))
         jniLibs.srcDir(generated.resolve("jniLibs"))
@@ -57,6 +53,18 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+}
+
+// 只在真正构建安卓应用任务时校验 MyGo 产物，避免 :engine-host 等其它模块被牵连。
+gradle.taskGraph.whenReady {
+    val buildingApp = allTasks.any { it.project.path == project.path }
+    if (buildingApp) {
+        val generated = layout.buildDirectory.dir("mygo").get().asFile
+        check(generated.resolve("jniLibs/arm64-v8a/libmygoapp.so").isFile &&
+            generated.resolve("host/MyGoActivity.kt").isFile) {
+            "请先运行 mygo-client/android.ps1 构建 MyGo 安卓原生库与宿主"
+        }
     }
 }
 
