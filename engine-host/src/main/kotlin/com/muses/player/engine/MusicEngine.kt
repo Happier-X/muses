@@ -173,8 +173,6 @@ class MusicEngine(
 
     suspend fun searchFavorites(pageIds: List<String>): JsonObject = search.favoriteCandidates(pageIds, favorites)
 
-    suspend fun searchLibraryLyrics(keyword: String): JsonObject = search.searchLibraryLyrics(keyword, songDao)
-
     suspend fun playbackQueue(
         songId: String, albumId: String?, artistId: String?, scope: String?, pageId: String?,
         songIds: List<String>? = null,

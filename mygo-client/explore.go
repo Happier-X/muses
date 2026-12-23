@@ -308,7 +308,12 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			data := searchResult{request: params}
 			args := map[string]string{"keyword": params.Keyword}
 			if params.Lyrics {
-				data.err = message(call(request, "/explore/search-lyrics", args, &data.page))
+				page, err := searchLibraryLyrics(request, params.Keyword)
+				if err != nil {
+					data.err = message(err)
+				} else {
+					data.page = page
+				}
 			} else {
 				var grouped struct{ Platforms []searchPlatform }
 				data.err = message(call(request, "/explore/search-groups", args, &grouped))

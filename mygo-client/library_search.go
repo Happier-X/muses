@@ -44,7 +44,7 @@ func searchLibrary(ctx context.Context, keyword string) (searchPage, []collectio
 	page := searchPage{}
 	var albums, artists []collection
 	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri
+		rows, err := tx.QueryContext(ctx, `SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path
  FROM songs WHERE missing=0 AND (title LIKE '%'||?||'%' COLLATE NOCASE OR artist LIKE '%'||?||'%' COLLATE NOCASE OR albumTitle LIKE '%'||?||'%' COLLATE NOCASE)
  ORDER BY title COLLATE NOCASE ASC`, term, term, term)
 		if err != nil {
@@ -52,12 +52,18 @@ func searchLibrary(ctx context.Context, keyword string) (searchPage, []collectio
 		}
 		for rows.Next() {
 			var track song
-			var cover sql.NullString
-			if err := rows.Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.DurationMs, &cover); err != nil {
+			var cover, quality sql.NullString
+			var path string
+			if err := rows.Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.DurationMs, &cover, &quality, &path); err != nil {
 				rows.Close()
 				return err
 			}
 			track.HasCover = cover.Valid && strings.TrimSpace(cover.String) != ""
+			if quality.Valid {
+				track.QualityLabel = quality.String
+			} else {
+				track.QualityLabel = audioFormat(path)
+			}
 			page.Songs = append(page.Songs, track)
 		}
 		if err := rows.Err(); err != nil {

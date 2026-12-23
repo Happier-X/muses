@@ -42,6 +42,11 @@ func TestSearchLibraryMatchesSongsAlbumsArtists(t *testing.T) {
 	if !found {
 		t.Fatal(page.Songs)
 	}
+	for _, track := range page.Songs {
+		if track.ID == "s1" && track.QualityLabel != "FLAC" {
+			t.Fatal("曲库搜索结果应带音质标签", track)
+		}
+	}
 	if len(albums) != 1 || albums[0].ID != "album:Alpha Album" || albums[0].SongCount != 1 {
 		t.Fatalf("专辑结果不正确：%+v", albums)
 	}
@@ -94,10 +99,7 @@ func TestLibrarySearchQueueFiltersMissingAndChecksPage(t *testing.T) {
 	if _, _, err := librarySearchQueue(ctx, "不存在", "s1"); err == nil || err.Error() != "曲目列表已失效，请刷新页面" {
 		t.Fatal(err)
 	}
-	if _, _, err := libraryQueue(ctx, map[string]string{"scope": "lyrics", "pageId": page.PageID, "songId": "s1"}); err != nil {
-		t.Fatal(err)
-	}
-	if id, ids, err := libraryQueue(ctx, map[string]string{"scope": "lyrics", "pageId": page.PageID, "songId": "s1"}); err != nil || id != "" || ids != nil {
+	if id, ids, err := libraryQueue(ctx, map[string]string{"scope": "search", "pageId": page.PageID, "songId": "s1"}); err != nil || id != "" || ids != nil {
 		t.Fatal("其它作用域应交给原服务", id, ids, err)
 	}
 }
