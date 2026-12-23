@@ -119,15 +119,34 @@ type sourceScanResult struct {
 	Skipped bool
 }
 
+func (result sourceScanResult) normalized(source string) sourceScanResult {
+	if result.Scanned < 0 { result.Scanned = 0 }
+	if result.Added < 0 { result.Added = 0 }
+	if result.Missing < 0 { result.Missing = 0 }
+	if result.Message == "" {
+		switch {
+		case result.Skipped:
+			result.Message = fmt.Sprintf("%s · 扫描结果异常，已保留原有歌曲", source)
+		case result.Scanned == 0:
+			result.Message = fmt.Sprintf("%s · 未发现支持的音频文件", source)
+		default:
+			result.Message = fmt.Sprintf("%s · 找到 %d 首，新增 %d 首", source, result.Scanned, result.Added)
+			if result.Missing > 0 { result.Message += fmt.Sprintf("，%d 首未找到", result.Missing) }
+		}
+	}
+	return result
+}
+
 func requestSourceScan(ctx context.Context, path string, body map[string]string) (sourceScanResult, error) {
 	request, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	if path == "/sources/scan-local" {
-		return scanLocalSource(request, body)
+		result, err := scanLocalSource(request, body)
+		return result.normalized(body["name"]), err
 	}
 	var result sourceScanResult
 	err := call(request, path, body, &result)
-	return result, err
+	return result.normalized(body["name"]), err
 }
 
 type scanProgress struct {
@@ -154,6 +173,7 @@ func refreshMusicSources(ctx context.Context) (string, error) {
 				return "", err
 			}
 			result, err := scanLocalSource(request, body)
+			result = result.normalized(source.Name)
 			return result.Message, err
 		}
 		return requestLocalScan(request, "/sources/webdav-scan", body)
