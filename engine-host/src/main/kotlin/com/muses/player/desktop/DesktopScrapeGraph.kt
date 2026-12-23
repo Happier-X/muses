@@ -38,7 +38,6 @@ import com.muses.player.core.scrape.writeback.RollbackJournalStore
 import com.muses.player.core.scrape.writeback.WebDavAudioTagFileWriter
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
 import com.muses.player.core.webdav.WebDavRateLimiter
-import com.muses.player.desktop.cache.DesktopWebDavAudioCache
 import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.desktop.log.DesktopErrorLogStore
 import com.muses.player.desktop.webdav.DesktopWebDavClient
@@ -224,7 +223,7 @@ internal object DesktopScrapeGraph {
             nowMs = { System.currentTimeMillis() },
             // 写文件成功后失效桌面 WebDAV 播放缓存（对齐安卓 AudioTagReader.invalidate：
             // 播放链整文件入缓存，写回后必须删旧文件；本地路径 sha256 键不命中为 no-op）
-            audioTagCacheInvalidator = { path -> DesktopContainer.audioCache().invalidate(path) },
+            audioTagCacheInvalidator = { path -> DesktopContainer.invalidateAudioCache(path) },
         )
     }
 }

@@ -275,7 +275,7 @@ func activeLine(lines []lyricLine, ms int64) int {
 
 func loadLyrics(ctx context.Context, id string) ([]lyricLine, error) {
 	var doc lyrics
-	if err := media(ctx, "/lyrics", id, &doc); err != nil {
+	if err := loadLyricDocument(ctx, id, &doc); err != nil {
 		return nil, err
 	}
 	if len(doc.Lines) > 0 {

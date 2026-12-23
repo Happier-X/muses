@@ -17,11 +17,13 @@ import (
 )
 
 type nativeTrack struct {
+	stream         *davStream
 	player         *audio.Player
 	decoder        *decodedTrack
 	ended          atomic.Bool
 	started        bool
 	recorded       bool
+	retryRecord    time.Time
 	tagsScanned    bool
 	heard          bool
 	listenPosition time.Duration
@@ -64,6 +66,7 @@ func (p *windowsPlayback) close() {
 			p.native.decoder.cancel()
 		}
 		p.native.player.Close()
+		p.native.stream.close()
 		p.native = nil
 	}
 	p.ended = false
@@ -99,14 +102,13 @@ func (p *windowsPlayback) flushListenTime(ctx context.Context) {
 	if ms <= 0 || ctx.Err() != nil {
 		return
 	}
-	// 请求超时后无法判断引擎是否已写盘，避免重发相同增量。
-	p.pendingListen -= time.Duration(ms) * time.Millisecond
 	request, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	var response struct{}
-	if err := call(request, "/library/listen-time", map[string]int64{"listenMs": ms}, &response); err != nil {
+	if err := recordListening(request, nil, ms, time.Now()); err != nil {
 		log.Printf("写入听歌时长失败：%v", err)
+		return
 	}
+	p.pendingListen -= time.Duration(ms) * time.Millisecond
 }
 
 func (p *windowsPlayback) reorder() {
@@ -131,7 +133,7 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool, posi
 	item, err := loadPlaybackSource(ctx, id)
 	if err != nil {
 		p.current.PlaybackError = playbackSourceError(err)
-		p.skipFailure = !paused && ctx.Err() == nil
+		p.skipFailure = !paused && ctx.Err() == nil && p.current.PlaybackError != playbackWebDAVAuth
 		return
 	}
 	p.current.Song = item.Song
@@ -139,7 +141,12 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool, posi
 		p.current.DurationMs = item.Song.DurationMs
 	}
 
-	track := &nativeTrack{sourceType: item.SourceType}
+	track := &nativeTrack{sourceType: item.SourceType, stream: item.stream}
+	defer func() {
+		if p.native != track {
+			track.stream.close()
+		}
+	}()
 	if item.Location.Kind == "file" {
 		if failure := localPlaybackFileError(item.Location.Path); failure != "" {
 			p.current.PlaybackError = failure
@@ -262,7 +269,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			Queue []string
 		}
 		var err error
-		scope.ID, scope.Queue, err = libraryQueue(ctx, cmd.body)
+		scope.ID, scope.Queue, err = desktopQueue(ctx, cmd.body)
 		if err != nil {
 			return err
 		}
@@ -374,10 +381,13 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		if p.native != nil {
 			p.sampleNative()
 			if p.native.decoder != nil && p.native.decoder.failed.Load() {
-				webDav := p.native.sourceType == "WEBDAV"
+				status := 0
+				if p.native.stream != nil {
+					status = int(p.native.stream.status.Load())
+				}
 				p.close()
 				p.current.IsPlaying = false
-				p.current.PlaybackError, p.skipFailure = p.classifyPlaybackFailure(ctx, webDav)
+				p.current.PlaybackError, p.skipFailure = classifyPlaybackFailure(status)
 			} else if err := audio.Err(); err != nil && (p.current.IsPlaying || p.ended) {
 				p.close()
 				p.current.IsPlaying = false
@@ -416,15 +426,18 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			p.switchTo(ctx, next, false)
 		}
 	}
-	if track := p.native; track != nil && track.started && !track.recorded && ctx.Err() == nil {
-		track.recorded = true
+	if track := p.native; track != nil && track.started && !track.recorded && ctx.Err() == nil && !time.Now().Before(track.retryRecord) {
 		recording, cancel := context.WithTimeout(ctx, 2*time.Second)
-		var response struct{}
-		err := call(recording, "/library/history-record", map[string]string{"songId": p.current.SongID}, &response)
+		entry, err := historyEntryFor(recording, p.current.SongID)
+		if err == nil {
+			err = recordListening(recording, &entry, 0, time.Now())
+		}
 		cancel()
 		if err == nil {
+			track.recorded = true
 			p.historyRevision++
 		} else {
+			track.retryRecord = time.Now().Add(5 * time.Second)
 			log.Printf("写入历史记录失败：%v", err)
 		}
 	}
@@ -532,4 +545,31 @@ func (p *windowsPlayback) seekNative(position time.Duration) {
 	p.sampleListenTime()
 	p.native.player.Seek(position)
 	p.native.listenPosition = p.native.player.Position()
+}
+
+// 历史页保存的是用户看到的顺序，开播前再次确认曲目仍可用。
+func desktopQueue(ctx context.Context, body any) (string, []string, error) {
+	args, ok := body.(map[string]any)
+	if !ok || args["scope"] != "history" {
+		return libraryQueue(ctx, body)
+	}
+	ids, ok := args["songIds"].([]string)
+	if !ok || len(onlineQueueIDs(ids)) > 0 {
+		return "", nil, nil
+	}
+	id, _ := args["songId"].(string)
+	playable, err := loadPlayableSongs(ctx, ids)
+	if err != nil {
+		return "", nil, err
+	}
+	var queue []string
+	for _, key := range ids {
+		if _, found := playable[key]; found {
+			queue = append(queue, key)
+		}
+	}
+	if !slices.Contains(queue, id) {
+		return "", nil, errors.New("歌曲已不在曲库中")
+	}
+	return id, queue, nil
 }

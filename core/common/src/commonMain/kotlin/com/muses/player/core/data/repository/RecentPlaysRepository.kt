@@ -35,9 +35,10 @@ class RecentPlaysRepository constructor(private val dataStore: DataStore<Prefere
 
     /** 合并历史，按同曲最近时间去重，不删除本机记录。 */
     suspend fun merge(entries: List<RecentPlayEntry>) = mutex.withLock {
-        val merged = retainRecent(decode(dataStore.data.first()[KEY]) + entries, platformNowMs())
-            .sortedByDescending { it.playedAt }.distinctBy { it.songId }
-        write(merged)
+        modify { current ->
+            retainRecent(current + entries, platformNowMs()).sortedByDescending { it.playedAt }.distinctBy { it.songId }
+        }
+        Unit
     }
 
     companion object {
@@ -75,7 +76,7 @@ class RecentPlaysRepository constructor(private val dataStore: DataStore<Prefere
         }
     }.getOrDefault(emptyList())
 
-    private suspend fun write(entries: List<RecentPlayEntry>) {
+    private fun encode(entries: List<RecentPlayEntry>): String {
         val body = buildJsonObject {
             put("version", JsonPrimitive(SNAPSHOT_VERSION.toString()))
             put("entries", buildJsonArray {
@@ -93,18 +94,27 @@ class RecentPlaysRepository constructor(private val dataStore: DataStore<Prefere
                 }
             })
         }
+        return Json.encodeToString(JsonObject.serializer(), body)
+    }
+
+    private suspend fun modify(change: (List<RecentPlayEntry>) -> List<RecentPlayEntry>): List<RecentPlayEntry> {
+        var result = emptyList<RecentPlayEntry>()
+        var changed = false
         dataStore.edit { prefs ->
-            prefs[KEY] = Json.encodeToString(JsonObject.serializer(), body)
+            val current = decode(prefs[KEY])
+            result = change(current)
+            changed = current != result
+            if (changed) prefs[KEY] = encode(result)
         }
-        _updated.value += 1
+        if (changed) _updated.value += 1
+        return result
     }
 
     /** 清理并读取最近半年记录。 */
     private suspend fun readAndPrune(): List<RecentPlayEntry> = mutex.withLock {
         val entries = decode(dataStore.data.first()[KEY])
         val retained = retainRecent(entries, platformNowMs())
-        if (retained.size != entries.size) write(retained)
-        retained
+        if (retained.size == entries.size) retained else modify { retainRecent(it, platformNowMs()) }
     }
 
     suspend fun load(): List<RecentPlayEntry> = readAndPrune()
@@ -119,27 +129,27 @@ class RecentPlaysRepository constructor(private val dataStore: DataStore<Prefere
      * 播放时登记：清理半年外记录，同曲移到最前。
      */
     suspend fun record(entry: RecentPlayEntry) = mutex.withLock {
-        val cutoff = platformNowMs() - RETENTION_MS
-        val plays = decode(dataStore.data.first()[KEY])
-            .filter { it.playedAt >= cutoff }
-            .filter { it.songId != entry.songId }
-            .toMutableList()
-        if (entry.playedAt >= cutoff) plays.add(0, entry)
-        write(plays)
+        modify { current ->
+            val cutoff = platformNowMs() - RETENTION_MS
+            buildList {
+                if (entry.playedAt >= cutoff) add(entry)
+                addAll(current.filter { it.playedAt >= cutoff && it.songId != entry.songId })
+            }
+        }
+        Unit
     }
 
     /** 清空记录 */
     suspend fun clear() = mutex.withLock {
-        if (decode(dataStore.data.first()[KEY]).isEmpty()) return@withLock
-        write(emptyList())
+        modify { emptyList() }
+        Unit
     }
 
     /** 删除指定歌曲的最近播放记录（删源时清理，避免底部栏残留已删歌曲信息） */
     suspend fun removeSongs(songIds: Set<String>) = mutex.withLock {
         if (songIds.isEmpty()) return@withLock
-        val filtered = retainRecent(decode(dataStore.data.first()[KEY]), platformNowMs())
-            .filter { it.songId !in songIds }
-        write(filtered)
+        modify { current -> retainRecent(current, platformNowMs()).filter { it.songId !in songIds } }
+        Unit
     }
 
     private fun retainRecent(entries: List<RecentPlayEntry>, nowMs: Long): List<RecentPlayEntry> {

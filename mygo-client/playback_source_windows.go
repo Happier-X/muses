@@ -6,6 +6,7 @@ import (
 )
 
 type playbackSourceResult struct {
+	stream     *davStream
 	Song       *song
 	SourceType string
 	Location   struct {
@@ -13,7 +14,7 @@ type playbackSourceResult struct {
 	}
 }
 
-// loadPlaybackSource 本地曲目直接读取 Room；其它类型仍交给原服务解析。
+// loadPlaybackSource 从曲库解析本地与 WebDAV 曲目。
 func loadPlaybackSource(ctx context.Context, id string) (playbackSourceResult, error) {
 	var row songRow
 	var found bool
@@ -21,7 +22,9 @@ func loadPlaybackSource(ctx context.Context, id string) (playbackSourceResult, e
 		var err error
 		row, found, err = loadSongRow(ctx, tx, id)
 		return err
-	}); err == nil && found && !row.Missing && row.SourceType == "LOCAL" {
+	}); err == nil && found && !row.Missing && row.SourceType == "WEBDAV" {
+		return webDavPlayback(ctx, row)
+	} else if err == nil && found && !row.Missing && row.SourceType == "LOCAL" {
 		track := songFromRow(row)
 		item := playbackSourceResult{Song: &track, SourceType: "LOCAL"}
 		item.Location.Kind = "file"

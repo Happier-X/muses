@@ -69,18 +69,12 @@ func (p *windowsPlayback) allQueueSongsAttempted() bool {
 	return true
 }
 
-func (p *windowsPlayback) classifyPlaybackFailure(ctx context.Context, webDav bool) (string, bool) {
-	if webDav {
-		request, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		var failure struct{ Status int }
-		_ = call(request, "/library/playback-failure", map[string]string{"songId": p.current.SongID}, &failure)
-		switch failure.Status {
-		case 401, 403:
-			return playbackWebDAVAuth, false
-		case 429:
-			return "服务器请求过于频繁，请稍后再试。", false
-		}
+func classifyPlaybackFailure(status int) (string, bool) {
+	switch status {
+	case 401, 403:
+		return playbackWebDAVAuth, false
+	case 429:
+		return "服务器请求过于频繁，请稍后再试。", false
 	}
 	return "播放失败，请检查音频文件或网络连接。", true
 }
@@ -96,7 +90,7 @@ func (p *windowsPlayback) scanPlaybackTags(track *nativeTrack) {
 	go func() {
 		defer cancel()
 		defer close(result)
-		if updated, err := loadPlaybackTags(ctx, id); err == nil {
+		if updated, err := loadPlaybackTags(ctx, id, track.stream); err == nil {
 			result <- updated
 		}
 	}()

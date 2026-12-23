@@ -19,8 +19,8 @@ type playbackTags struct {
 	Cover                                 []byte
 }
 
-// loadPlaybackTags 读取并在本地曲目上回写文件标签；其它音源仍由原服务处理。
-func loadPlaybackTags(ctx context.Context, id string) (*song, error) {
+// loadPlaybackTags 读取本地及 WebDAV 文件标签，并在曲目未发生变化时回写。
+func loadPlaybackTags(ctx context.Context, id string, stream *davStream) (*song, error) {
 	var row songRow
 	var found bool
 	if err := withLibrary(ctx, false, func(tx *sql.Tx) error {
@@ -34,17 +34,32 @@ func loadPlaybackTags(ctx context.Context, id string) (*song, error) {
 		return nil, nil
 	}
 	if row.SourceType == "LOCAL" {
-		return refreshLocalPlaybackTags(ctx, id, row), nil
+		return refreshPlaybackTags(ctx, id, row, row.Path, false), nil
 	}
-	var response struct{ Song *song }
-	if err := call(ctx, "/library/playback-tags", map[string]string{"songId": id}, &response); err != nil {
-		return nil, err
+	if row.SourceType == "WEBDAV" && stream != nil && stream.cache.file == cacheForDAV(row.Path).file {
+		path, remove := stream.tagFile(ctx)
+		defer remove()
+		if path != "" {
+			return refreshPlaybackTags(ctx, id, row, path, stream.cached == ""), nil
+		}
 	}
-	return response.Song, nil
+	return nil, nil
 }
-
-func refreshLocalPlaybackTags(ctx context.Context, id string, initial songRow) *song {
-	tags, ok := probePlaybackTags(ctx, initial.Path)
+func refreshPlaybackTags(ctx context.Context, id string, initial songRow, path string, partial bool) *song {
+	tags, ok := probePlaybackTags(ctx, path)
+	if partial {
+		tags.DurationMS = 0
+		// 文件开头不包含全部标签，保留尚未读到的字段。
+		if strings.TrimSpace(tags.Title) == "" {
+			tags.Title = initial.Title
+		}
+		if strings.TrimSpace(tags.Artist) == "" {
+			tags.Artist = nullText(initial.Artist)
+		}
+		if strings.TrimSpace(tags.Album) == "" {
+			tags.Album = nullText(initial.AlbumTitle)
+		}
+	}
 	if !ok {
 		return nil
 	}
@@ -55,7 +70,10 @@ func refreshLocalPlaybackTags(ctx context.Context, id string, initial songRow) *
 		}
 	}
 	refreshed := applyPlaybackTags(initial, tags, coverURI)
-	if refreshed == nil {
+	if partial && refreshed != nil && strings.TrimSpace(tags.Lyrics) == "" {
+		refreshed.Lyrics, refreshed.LyricsSource, refreshed.LyricsFormat = initial.Lyrics, initial.LyricsSource, initial.LyricsFormat
+	}
+	if refreshed == nil || *refreshed == initial {
 		return nil
 	}
 	var result *song

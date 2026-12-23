@@ -26,7 +26,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -97,21 +96,9 @@ class RpcServer(
             scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
             emptyJson()
         }
-        route("/library/remove-history") { ex, body ->
-            require(ex.requestMethod == "POST") { "无效的播放历史清理请求" }
-            val ids = body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }.toSet()
-            buildJsonObject { put("cleaned", engine.removeSourceHistory(ids)) }
-        }
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.playbackSource(songId)
-        }
-        route("/library/playback-failure") { _, body ->
-            engine.playbackFailure(body.stringOrNull("songId").orEmpty())
-        }
-        route("/library/playback-tags") { ex, body ->
-            require(ex.requestMethod == "POST") { "无效的标签扫描请求" }
-            engine.refreshPlaybackTags(body.stringOrNull("songId").orEmpty())
         }
         route("/settings/error-log") { _, _ ->
             val text = errorLog.dumpWithVersion(EngineHost.version)
@@ -128,10 +115,6 @@ class RpcServer(
             if (ex.requestMethod != "POST") return@route error("请从音源页保存配置")
             val paths = body["paths"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
             webDav.save(body.webDavConnection(), body.stringOrNull("name").orEmpty(), paths)
-        }
-        route("/sources/webdav-list") { ex, body ->
-            require(ex.requestMethod == "POST") { "请从音源页浏览目录" }
-            webDav.listSaved(body.webDavConnection(), body.stringOrNull("path") ?: return@route error("缺少目录"))
         }
         route("/sources/lx-list") { _, _ -> online.list() }
         route("/sources/lx-edit-details") { _, body -> online.editDetails(body.stringOrNull("id").orEmpty()) }
@@ -267,20 +250,10 @@ class RpcServer(
                 engine.downloadQueue.preferences(requireNotNull(body.stringOrNull("action")), body.stringOrNull("value").orEmpty())
             } else engine.downloadQueue.preferences()
         }
-        route("/library/listen-time") { ex, body ->
-            require(ex.requestMethod == "POST") { "请通过播放器记录听歌时长" }
-            val listenMs = requireNotNull(body["listenMs"]?.jsonPrimitive?.longOrNull) { "无效的听歌时长" }
-            engine.addListenTime(listenMs)
-        }
         route("/library/favorite-selection") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过播放器操作喜欢标记")
             val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
             engine.favorite(songId, body)
-        }
-        route("/library/history-record") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请通过播放器记录历史")
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
-            engine.recordHistory(songId)
         }
         route("/lyrics") { ex, _ -> engine.lyrics(ex.queryParams["songId"].orEmpty()) }
 

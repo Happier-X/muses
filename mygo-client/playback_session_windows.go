@@ -41,7 +41,10 @@ func readPlaybackSessionFile() (playbackSession, bool, error) {
 }
 
 func writePlaybackSessionFile(saved playbackSession) error {
-	path := playbackSessionPath()
+	return writePlayerFile(playbackSessionPath(), saved)
+}
+
+func writePlayerFile(path string, saved any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -50,11 +53,14 @@ func writePlaybackSessionFile(saved playbackSession) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "playback-session-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".player-*.tmp")
 	if err != nil {
 		return err
 	}
 	_, writeErr := tmp.Write(data)
+	if writeErr == nil {
+		writeErr = tmp.Sync()
+	}
 	closeErr := tmp.Close()
 	if writeErr != nil || closeErr != nil {
 		os.Remove(tmp.Name())

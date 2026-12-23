@@ -6,7 +6,7 @@ import (
 	"errors"
 )
 
-// removeLocalSource 删除本地音源及其歌曲并重建派生索引；历史清理仍调用原服务。
+// removeLocalSource 删除本地音源及其歌曲并重建派生索引；同时清理本机播放历史。
 func removeLocalSource(ctx context.Context, id string) ([]string, string, error) {
 	ids := make([]string, 0)
 	err := withLibrary(ctx, true, func(tx *sql.Tx) error {
@@ -46,16 +46,8 @@ func removeLocalSource(ctx context.Context, id string) ([]string, string, error)
 	if err != nil {
 		return nil, "", err
 	}
-	cleaned := true
-	if len(ids) > 0 {
-		cleaned = false
-		var response struct{ Cleaned bool }
-		if err := call(ctx, "/library/remove-history", map[string]any{"songIds": ids}, &response); err == nil {
-			cleaned = response.Cleaned
-		}
-	}
 	message := "已移除音源"
-	if !cleaned {
+	if len(ids) > 0 && removeListeningHistory(ctx, ids) != nil {
 		message = "已移除音源，部分历史记录未能清理"
 	}
 	return ids, message, nil

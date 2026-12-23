@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"io"
@@ -21,28 +21,34 @@ func TestWebDavSavedBrowseAndScan(t *testing.T) {
 	var requests []string
 	scanning := false
 	fail := false
+	saveTestDAVPassword(t)
+	prior := http.DefaultTransport
+	priorLocal := local
+	t.Cleanup(func() { http.DefaultTransport = prior; local = priorLocal })
 	local = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
-		if req.Method != "POST" {
-			t.Fatal(req.Method)
+		if req.URL.Path != "/library/enqueue-untagged" {
+			t.Fatal(req.URL)
 		}
-		var args map[string]string
-		if err := json.NewDecoder(req.Body).Decode(&args); err != nil {
-			t.Fatal(err)
+		requests = append(requests, "入队")
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}
+	http.DefaultTransport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		user, pw, ok := req.BasicAuth()
+		if req.Method != "PROPFIND" || req.URL.Host != "nas.test" || !ok || user != "用户" || pw != "secret" || req.Header.Get("Depth") != "1" {
+			t.Fatal("目录请求错误")
 		}
-		respond := func(body string) (*http.Response, error) {
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		respond := func(entries ...string) (*http.Response, error) {
+			body := "<multistatus>"
+			for _, href := range entries {
+				body += "<response><href>" + href + "</href>"
+				if strings.HasSuffix(href, "/") {
+					body += "<collection/>"
+				}
+				body += "</response>"
+			}
+			return &http.Response{StatusCode: 207, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body + "</multistatus>"))}, nil
 		}
-		if req.URL.Path == "/library/enqueue-untagged" {
-			requests = append(requests, "入队")
-			return respond("{}")
-		}
-		if req.URL.Path != "/sources/webdav-list" || args["url"] != "https://nas.test/dav" || args["username"] != "用户" || args["id"] != "w" {
-			t.Fatal(req.URL, args)
-		}
-		if _, ok := args["password"]; ok {
-			t.Fatal("不应向目录接口发送密码")
-		}
-		dir := args["path"]
+		dir := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, "/dav"), "/")
 		requests = append(requests, dir)
 		if scanning {
 			var progress scanProgress
@@ -52,25 +58,19 @@ func TestWebDavSavedBrowseAndScan(t *testing.T) {
 		}
 		switch dir {
 		case "/music":
-			return respond(`{"items":[
- {"href":"/dav/music/","isDirectory":true},
- {"href":"/dav/music/子目录/","isDirectory":true},
- {"href":"https://foreign.test/dav/music/other/","isDirectory":true},
- {"href":"/dav/private/","isDirectory":true},
- {"href":"%2E%2E/private/","isDirectory":true},
- {"href":"https://nas.test:9999/dav/music/sub/","isDirectory":true},
- {"href":"封面.jpg"},
- {"href":"01%20-%20开场.MP3","legacyUrl":"https://nas.test/dav/music/01 - 开场.MP3"},
- {"href":"/dav/music/01%20-%20开场.MP3"}]}`)
+			return respond("/dav/music/", "/dav/music/子目录/", "https://foreign.test/dav/music/other/", "/dav/private/", "%2E%2E/private/", "https://nas.test:9999/dav/music/sub/", "封面.jpg", "01%20-%20开场.MP3", "/dav/music/01%20-%20开场.MP3")
 		case "/music/子目录":
 			if fail {
 				return nil, errors.New("目录连接失败")
 			}
-			return respond(`{"items":[{"href":"/dav/music/","isDirectory":true},{"href":"A+B%23%25.flac"}]}`)
+			return respond("/dav/music/", "A+B%23%25.flac")
 		}
 		t.Fatal(dir)
 		return nil, nil
-	})}
+	})
+	if _, err := browseWebDav(ctx, map[string]any{"id": "w", "url": "https://foreign.test/dav", "username": "用户", "path": "/music"}); err == nil || len(requests) > 0 {
+		t.Fatal("未拒绝服务器变更")
+	}
 	listing, err := browseWebDav(ctx, map[string]any{"id": "w", "url": "https://nas.test/dav", "username": "用户", "path": "/music"})
 	if err != nil || len(listing.Directories) != 1 || listing.Directories[0].Path != "/music/子目录" {
 		t.Fatal(listing, err)

@@ -106,6 +106,17 @@ func pageFavorites(ctx context.Context, pages []string) (map[string]bool, error)
 }
 
 func requestFavorite(ctx context.Context, id string, liked *bool) (favoriteState, error) {
+	// 曲库中的本地与 WebDAV 歌曲固定喜欢，无需向在线会话查询。
+	var fixedLocal bool
+	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM songs WHERE id=? AND missing=0 AND sourceType<>'ONLINE')", id).Scan(&fixedLocal)
+	})
+	if err != nil {
+		return favoriteState{}, err
+	}
+	if fixedLocal {
+		return favoriteState{Liked: true, Fixed: true}, nil
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		var snapshot favoriteSnapshot
 		if err := call(ctx, favoriteSelectionPath, map[string]string{"songId": id}, &snapshot); err != nil {

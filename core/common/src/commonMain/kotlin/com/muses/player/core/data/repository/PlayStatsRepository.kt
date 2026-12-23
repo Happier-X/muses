@@ -134,7 +134,7 @@ class PlayStatsRepository constructor(private val dataStore: DataStore<Preferenc
 
     /** 本机基线丢失时恢复自己的贡献；已有新增统计时不覆盖。 */
     suspend fun restoreLocalContributionIfEmpty(contribution: PlayStats) = mutex.withLock {
-        if (decode(dataStore.data.first()[KEY]) == PlayStats.Empty) write(contribution)
+        write(contribution, onlyIfEmpty = true)
     }
 
     suspend fun replaceRemoteContributions(contributions: Map<String, PlayStats>) {
@@ -233,7 +233,7 @@ class PlayStatsRepository constructor(private val dataStore: DataStore<Preferenc
             .associateBy { it.songId }
     }
 
-    private suspend fun write(stats: PlayStats) {
+    private suspend fun write(stats: PlayStats, onlyIfEmpty: Boolean = false) {
         val body = buildJsonObject {
             put("version", JsonPrimitive(SNAPSHOT_VERSION.toString()))
             put("totalListenMs", JsonPrimitive(stats.totalListenMs.toString()))
@@ -257,10 +257,13 @@ class PlayStatsRepository constructor(private val dataStore: DataStore<Preferenc
                 }
             })
         }
+        var saved = false
         dataStore.edit { prefs ->
+            if (onlyIfEmpty && decode(prefs[KEY]) != PlayStats.Empty) return@edit
             prefs[KEY] = Json.encodeToString(JsonObject.serializer(), body)
+            saved = true
         }
-        _updated.value += 1
+        if (saved) _updated.value += 1
     }
 
     private fun decode(raw: String?): PlayStats = runCatching {

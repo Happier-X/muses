@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"muses/mygo-client/internal/preferences"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -80,14 +82,50 @@ func TestExploreEngine(t *testing.T) {
 	}
 	restoredTracks.set(snapshot.OnlineSongs)
 	t.Cleanup(func() { restoredTracks.set(nil) })
-	post("/library/history-record", map[string]string{"songId": id})
-	post("/library/listen-time", map[string]int{"listenMs": 1777})
+	entry, err := historyEntryFor(ctx, id)
+	if err != nil || entry.OnlineTrack == nil {
+		t.Fatal(entry, err)
+	}
+	if err = recordListening(ctx, &entry, 1777, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	_, entries, err := loadRecent(ctx, "")
 	if err != nil || len(entries) != 1 || entries[0].Song.ID != id {
 		t.Fatal(entries, err)
 	}
 	stats, err := loadStatistics(ctx, "")
 	if err != nil || stats.TotalListenMS != 1777 || stats.TotalPlayCount != 1 || len(stats.TopSongs) != 1 || stats.TopSongs[0].SongID != id {
+		t.Fatal(stats, err)
+	}
+	// 放入一首不在引擎内存中的在线曲目，触发旧服务的过期清理，并与 Go 并发写入。
+	const freshID = "online:wy:908"
+	if err := updateListening(ctx, func(data preferences.Snapshot) error {
+		data["recent_plays"] = `{"version":"1","entries":[{"songId":"online:wy:908","title":"同步曲","subtitle":"","playedAt":"4102444800000","onlineTrack":{"sourceId":"online","path":"muslx://wy/e30?src=online"}},{"songId":"expired","title":"旧记录","subtitle":"","playedAt":"1"}]}`
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		for range 8 {
+			if err := recordListening(ctx, nil, 10, time.Now()); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	var restored struct{ Queue []string }
+	if err := call(ctx, "/library/playback-queue", map[string]any{"scope": "history", "songId": freshID, "songIds": []string{freshID}}, &restored); err != nil || len(restored.Queue) != 1 || restored.Queue[0] != freshID {
+		t.Fatal(restored, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if data, err := readListening(ctx, ""); err != nil || strings.Contains(data.String("recent_plays"), "expired") {
+		t.Fatal(data, err)
+	}
+	if stats, err := loadStatistics(ctx, ""); err != nil || stats.TotalListenMS != 1857 {
 		t.Fatal(stats, err)
 	}
 	liked := true

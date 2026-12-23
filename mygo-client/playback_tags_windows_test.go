@@ -121,7 +121,7 @@ func TestLoadPlaybackTagsWithFFmpeg(t *testing.T) {
  VALUES('t','l','LOCAL',?,'占位',0,0,0,0)`, file); err != nil {
 		t.Fatal(err)
 	}
-	track, err := loadPlaybackTags(ctx, "t")
+	track, err := loadPlaybackTags(ctx, "t", nil)
 	if err != nil || track == nil {
 		t.Fatal(track, err)
 	}
@@ -143,7 +143,7 @@ func TestLoadPlaybackTagsWithFFmpeg(t *testing.T) {
 	if err := db.QueryRow("SELECT songCount FROM albums WHERE id='album:文件专辑'").Scan(&albumCount); err != nil || albumCount != 1 {
 		t.Fatal(albumCount, err)
 	}
-	if again, err := loadPlaybackTags(ctx, "t"); err != nil || again != nil {
+	if again, err := loadPlaybackTags(ctx, "t", nil); err != nil || again != nil {
 		t.Fatalf("重复刷新不应再写回：%+v %v", again, err)
 	}
 }

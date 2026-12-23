@@ -20,7 +20,7 @@ func listenSnapshot(ctx context.Context, after string, keys ...string) (preferen
 	if err != nil {
 		return nil, "", err
 	}
-	path := cfg.LegacySettings
+	var previousPath string
 	var previous os.FileInfo
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -30,12 +30,13 @@ func listenSnapshot(ctx context.Context, after string, keys ...string) (preferen
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
 		}
+		path := listeningWatchPath(cfg.LegacySettings)
 		info, err := os.Stat(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, "", err
 		}
-		if first || info == nil && previous != nil || info != nil && (previous == nil || !info.ModTime().Equal(previous.ModTime()) || info.Size() != previous.Size() || !os.SameFile(info, previous)) {
-			snapshot, err := preferences.Load(path, keys...)
+		if first || path != previousPath || info == nil && previous != nil || info != nil && (previous == nil || !info.ModTime().Equal(previous.ModTime()) || info.Size() != previous.Size() || !os.SameFile(info, previous)) {
+			snapshot, err := readListening(ctx, path, keys...)
 			if err != nil {
 				return nil, "", err
 			}
@@ -47,7 +48,7 @@ func listenSnapshot(ctx context.Context, after string, keys ...string) (preferen
 			if revision != after {
 				return snapshot, revision, nil
 			}
-			previous = info
+			previous, previousPath = info, path
 		}
 		select {
 		case <-ctx.Done():
@@ -91,7 +92,8 @@ func loadRecent(ctx context.Context, after string) (string, []historyEntry, erro
 }
 
 // 设备和歌曲顺序影响同一首歌的元数据覆盖规则及并列排名，不能用无序映射迭代。
-type orderedValues[T any] []struct {
+type orderedValues[T any] []orderedEntry[T]
+type orderedEntry[T any] struct {
 	key   string
 	value T
 }
@@ -111,10 +113,7 @@ func (v *orderedValues[T]) UnmarshalJSON(data []byte) error {
 		if err = dec.Decode(&row); err != nil {
 			return err
 		}
-		*v = append(*v, struct {
-			key   string
-			value T
-		}{key.(string), row})
+		*v = append(*v, orderedEntry[T]{key.(string), row})
 	}
 	_, err = dec.Token()
 	return err
@@ -131,14 +130,22 @@ func (n *statNumber) UnmarshalJSON(raw []byte) error {
 }
 func (n statNumber) count() int { return int(min(n, 2147483647)) }
 
+type storedDay struct {
+	ListenMS  statNumber `json:"listenMs"`
+	PlayCount statNumber `json:"playCount"`
+}
+type storedSong struct {
+	Title     *string    `json:"title"`
+	Subtitle  string     `json:"subtitle"`
+	CoverURI  string     `json:"coverUri,omitempty"`
+	PlayCount statNumber `json:"playCount"`
+}
 type storedStats struct {
-	TotalListenMS, TotalPlayCount statNumber
-	Days                          map[string]struct{ ListenMS, PlayCount statNumber }
-	Songs                         orderedValues[struct {
-		Title              *string
-		Subtitle, CoverURI string
-		PlayCount          statNumber
-	}]
+	Version        json.Number               `json:"version,omitempty"`
+	TotalListenMS  statNumber                `json:"totalListenMs"`
+	TotalPlayCount statNumber                `json:"totalPlayCount"`
+	Days           map[string]storedDay      `json:"days"`
+	Songs          orderedValues[storedSong] `json:"songs"`
 }
 
 func (s storedStats) device() deviceStatistics {

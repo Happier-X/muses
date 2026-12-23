@@ -93,3 +93,7 @@ func call(ctx context.Context, path string, body, out any) error {
 	}
 	return mygo.Native("muses").Call(ctx, path, body, out)
 }
+
+func loadLyricDocument(ctx context.Context, id string, doc *lyrics) error {
+	return media(ctx, "/lyrics", id, doc)
+}

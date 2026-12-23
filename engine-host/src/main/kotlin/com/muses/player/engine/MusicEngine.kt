@@ -2,7 +2,6 @@ package com.muses.player.engine
 
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
-import com.muses.player.core.data.repository.PlayStatsDay
 import com.muses.player.core.data.repository.PlayStatsRepository
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
@@ -20,19 +19,10 @@ import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
-import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.core.model.playback.toSavedOnlineSong
-import com.muses.player.core.model.scrape.LyricsSource
 import com.muses.player.core.search.OnlineSearchSession
 import com.muses.player.core.search.http.SearchHttp
-import com.muses.player.desktop.playback.DesktopWebDavStreamProxy
-import com.muses.player.core.data.platform.PlatformDirs
-import com.muses.player.core.media.scanner.PlaybackLazyScan
-import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import java.security.MessageDigest
 import com.muses.player.download.MyGoDownloads
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import com.muses.player.core.model.playback.SavedOnlineSong
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -66,9 +55,6 @@ class MusicEngine(
     private val playStats: PlayStatsRepository,
     downloads: (FavoriteSongsStore) -> MyGoDownloads,
 ) {
-    private val webDav = DesktopWebDavStreamProxy(DesktopContainer.audioCache())
-    private data class CachedPlaybackFile(val songId: String, val sourcePath: String, val file: File)
-    @Volatile private var cachedPlaybackFile: CachedPlaybackFile? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val favorites by lazy {
         FavoriteSongsStore(DesktopContainer.settingsStore, RoomSongRepository(songDao, albumDao, artistDao), scope)
@@ -126,23 +112,6 @@ class MusicEngine(
         return if (file.isFile) file.readBytes() else null
     }
 
-
-    suspend fun recordHistory(songId: String): JsonObject {
-        val song = playbackSong(songId)
-        val entry = song.toRecentPlayEntry(System.currentTimeMillis())
-        history.record(entry)
-        runCatching {
-            playStats.recordPlay(entry.songId, entry.title, entry.subtitle, entry.coverUri, PlayStatsDay.of(entry.playedAt))
-        }.onFailure { if (it is CancellationException) throw it }
-        return buildJsonObject { }
-    }
-
-
-    suspend fun addListenTime(listenMs: Long): JsonObject {
-        require(listenMs > 0) { "无效的听歌时长" }
-        playStats.addListenMs(listenMs, PlayStatsDay.of(System.currentTimeMillis()))
-        return buildJsonObject { }
-    }
 
     private suspend fun historyQueue(ids: List<String>): List<String> {
         val available = songDao.getPlayableInOrder(ids).mapTo(hashSetOf()) { it.id }
@@ -230,23 +199,9 @@ class MusicEngine(
                     throw IllegalStateException("在线音源解析失败，请检查音源脚本是否可用。", e)
                 }
             }
-            SourceType.WEBDAV -> {
-                val source = DesktopContainer.database().sourceDao().getById(song.sourceId)
-                val username = requireNotNull(source?.username) { "WebDAV 缺少用户名" }
-                val password = requireNotNull(DesktopContainer.credentials().getPassword(song.sourceId)) {
-                    "WebDAV 缺少密码"
-                }
-                val authorization = "Basic " + java.util.Base64.getEncoder()
-                    .encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
-                val cached = webDav.validatedCache(song.path, authorization)
-                if (cached != null) "file" to cached.absolutePath
-                else "http" to webDav.open(song.path, authorization)
-            }
+            SourceType.WEBDAV -> error("WebDAV 播放由客户端处理")
             SourceType.LOCAL -> "file" to song.path
         }
-        cachedPlaybackFile = if (song.sourceType == SourceType.WEBDAV && kind == "file") {
-            CachedPlaybackFile(songId, song.path, File(target))
-        } else null
         return buildJsonObject {
             put("song", song.toJson())
             put("sourceType", song.sourceType.name)
@@ -257,68 +212,8 @@ class MusicEngine(
         }
     }
 
-    suspend fun playbackFailure(songId: String): JsonObject {
-        val song = songDao.getById(songId)
-        val status = song?.takeIf { it.sourceType == SourceType.WEBDAV.name }
-            ?.let { webDav.lastFailureStatus(it.path) }
-        return buildJsonObject { put("status", status) }
-    }
-
-    suspend fun refreshPlaybackTags(songId: String): JsonObject = withContext(Dispatchers.IO) {
-        val entity = songDao.getById(songId)?.takeUnless { it.missing } ?: return@withContext buildJsonObject {}
-        val song = entity.toDomain()
-        val cached = cachedPlaybackFile?.takeIf { it.songId == songId && it.sourcePath == song.path }?.file
-        val probe = if (song.sourceType == SourceType.WEBDAV && cached == null) webDav.tagFile(song.path) else null
-        val file = when (song.sourceType) {
-            SourceType.LOCAL -> File(song.path)
-            SourceType.WEBDAV -> cached ?: probe
-            else -> null
-        } ?: return@withContext buildJsonObject {}
-        try {
-            val tags = JaudiotaggerTagPort.readTags(file) ?: return@withContext buildJsonObject {}
-            if (songDao.getById(songId) != entity) return@withContext buildJsonObject {}
-            val cover = tags.cover?.takeIf { it.isNotEmpty() && song.metaSources?.cover == null }?.let { bytes ->
-                val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-                val directory = File(PlatformDirs.cacheDir(), "covers").apply { mkdirs() }
-                val target = File(directory, "$digest.jpg")
-                if (!target.isFile) {
-                    val staged = Files.createTempFile(directory.toPath(), "playback-cover-", ".partial")
-                    try {
-                        Files.write(staged, bytes)
-                        Files.move(staged, target.toPath(), REPLACE_EXISTING)
-                    } finally {
-                        Files.deleteIfExists(staged)
-                    }
-                }
-                "file:///" + target.absolutePath.replace('\\', '/')
-            }
-            val merged = PlaybackLazyScan.merge(song, PlaybackLazyScan.FileTags(
-                title = tags.title, artist = tags.artist, album = tags.album, lyrics = tags.lyrics,
-                coverUri = cover, durationMs = tags.durationMs, audioQuality = tags.audioQuality,
-            )) ?: PlaybackLazyScan.coverBackfill(song, cover) ?: return@withContext buildJsonObject {}
-            val chosen = song.metaSources
-            val keepLyrics = tags.lyrics.isNullOrBlank() && song.lyricsSource != LyricsSource.EMBEDDED
-            val refreshed = merged.copy(
-                title = if (chosen?.title != null) song.title else merged.title,
-                artist = if (chosen?.artist != null) song.artist else merged.artist,
-                album = if (chosen?.album != null) song.album else merged.album,
-                coverUri = if (chosen?.cover != null) song.coverUri else cover ?: song.coverUri,
-                lyrics = if (keepLyrics) song.lyrics else merged.lyrics,
-                lyricsFormat = if (keepLyrics) song.lyricsFormat else merged.lyricsFormat,
-                lyricsSource = if (keepLyrics) song.lyricsSource else merged.lyricsSource,
-                metaSources = chosen,
-            )
-            if (refreshed == song || songDao.getById(songId) != entity) return@withContext buildJsonObject {}
-            RoomSongRepository(songDao, albumDao, artistDao).upsert(refreshed)
-            buildJsonObject { put("song", refreshed.toJson()) }
-        } finally {
-            probe?.delete()
-        }
-    }
-
     fun close() {
         scope.cancel()
-        webDav.close()
     }
 
     private fun Song.toJson(): JsonObject = buildJsonObject {

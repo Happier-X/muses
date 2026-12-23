@@ -1,13 +1,10 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
+	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 )
 
 func prepareRemovableLocalSource(t *testing.T) (sourceID string, songIDs []string) {
@@ -33,28 +30,20 @@ func prepareRemovableLocalSource(t *testing.T) (sourceID string, songIDs []strin
 func TestRemoveLocalSourceDeletesSongsAndSource(t *testing.T) {
 	db, _ := testRoomLibrary(t)
 	sourceID, songIDs := prepareRemovableLocalSource(t)
-	var requested []string
-	old := local
-	t.Cleanup(func() { local = old })
-	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path != "/library/remove-history" {
-			t.Fatalf("意外请求 %s", r.URL.Path)
-		}
-		var body struct {
-			SongIDs []string `json:"songIds"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	for _, id := range songIDs {
+		if err := recordListening(t.Context(), &listeningEntry{SongID: id, Title: id}, 0, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		requested = body.SongIDs
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"cleaned":true}`))}, nil
-	})}
+	}
 	removed, message, err := removeLocalSource(t.Context(), sourceID)
 	if err != nil || message != "已移除音源" || len(removed) != len(songIDs) {
 		t.Fatalf("移除结果不正确：%v %q %v", removed, message, err)
 	}
-	if len(requested) != len(songIDs) {
-		t.Fatalf("历史清理请求不正确：%v", requested)
+	if _, rows, err := loadRecent(t.Context(), ""); err != nil || len(rows) > 0 {
+		t.Fatal(rows, err)
+	}
+	if stats, err := loadStatistics(t.Context(), ""); err != nil || stats.TotalPlayCount != 2 {
+		t.Fatal(stats, err)
 	}
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM songs WHERE sourceId=?", sourceID).Scan(&count); err != nil || count != 0 {
@@ -74,11 +63,9 @@ func TestRemoveLocalSourceDeletesSongsAndSource(t *testing.T) {
 func TestRemoveLocalSourceReportsHistoryCleanupFailure(t *testing.T) {
 	testRoomLibrary(t)
 	sourceID, _ := prepareRemovableLocalSource(t)
-	old := local
-	t.Cleanup(func() { local = old })
-	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		return nil, fmt.Errorf("引擎不可用")
-	})}
+	if err := os.WriteFile(listeningPath(), []byte("坏数据"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	_, message, err := removeLocalSource(t.Context(), sourceID)
 	if err != nil || message != "已移除音源，部分历史记录未能清理" {
 		t.Fatal(message, err)

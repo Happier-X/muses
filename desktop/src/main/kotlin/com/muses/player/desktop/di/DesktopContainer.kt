@@ -5,7 +5,6 @@ import com.muses.player.core.data.db.MusesDatabase
 import com.muses.player.core.data.db.createJvmDatabase
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.data.repository.CredentialsRepository
-import com.muses.player.desktop.cache.DesktopWebDavAudioCache
 import com.muses.player.desktop.playback.DesktopErrorLog
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -16,7 +15,7 @@ import kotlinx.coroutines.flow.first
  *
  * 底座复用（S1）：
  * - [createJvmDatabase]：`<appDataDir>/muses.db` 单例（DB 名/迁移链冻结）；
- * - [PlatformDirs.cacheDir]：[DesktopWebDavAudioCache] spiller 落盘处（500MB LRU）；
+ * - [PlatformDirs.cacheDir]：Go 播放器的音频缓存目录；
  * - [PlatformDirs.errorLogDir]：`crash-latest.txt`（[DesktopErrorLog]）。
  *
  * 凭据：密码经 [PlatformCryptoEngine] 解密后短生命周期持有（见 [DesktopCredentials]）。
@@ -40,7 +39,14 @@ object DesktopContainer {
         com.muses.player.core.data.store.createDataStore()
     }
 
-    fun audioCache(): DesktopWebDavAudioCache = DesktopWebDavAudioCache()
+    fun invalidateAudioCache(url: String) {
+        runCatching {
+            val key = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+            java.io.File(PlatformDirs.cacheDir(), "webdav-cache").listFiles()
+                ?.filter { it.name.startsWith("$key.") }?.forEach { it.delete() }
+        }
+    }
 
     fun credentials(): DesktopCredentials = DesktopCredentials()
 

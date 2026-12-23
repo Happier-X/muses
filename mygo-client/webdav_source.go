@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
@@ -288,7 +289,13 @@ func effectivePort(parsed *url.URL) string {
 }
 
 func webDavList(ctx context.Context, endpoint, username, password string) ([]webDavItem, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		origin := via[0].URL
+		if len(via) > 6 || req.URL.User != nil || !strings.EqualFold(req.URL.Host, origin.Host) || req.URL.Scheme != origin.Scheme || req.Method != "PROPFIND" {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
 	for attempt := 0; ; attempt++ {
 		request, err := http.NewRequestWithContext(ctx, "PROPFIND", endpoint, strings.NewReader(webDavPropfindBody))
 		if err != nil {
@@ -315,7 +322,7 @@ func webDavList(ctx context.Context, endpoint, username, password string) ([]web
 			}
 			continue
 		}
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, 16<<20))
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, (16<<20)+1))
 		response.Body.Close()
 		if readErr != nil {
 			return nil, readErr
@@ -324,7 +331,19 @@ func webDavList(ctx context.Context, endpoint, username, password string) ([]web
 		case response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden:
 			return nil, fmt.Errorf("WebDAV 认证失败（HTTP %d）", response.StatusCode)
 		case response.StatusCode >= 200 && response.StatusCode < 300:
-			return parseWebDavPropfind(body, response.Header.Get("Content-Type"), endpoint), nil
+			if len(body) > 16<<20 {
+				return nil, errors.New("WebDAV 目录响应过大")
+			}
+			text := decodeWebDavBody(body, response.Header.Get("Content-Type"))
+			decoder := xml.NewDecoder(strings.NewReader(text))
+			decoder.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
+			var root struct {
+				XMLName xml.Name `xml:"multistatus"`
+			}
+			if decoder.Decode(&root) != nil {
+				return nil, errors.New("WebDAV 目录响应不完整")
+			}
+			return parseDavEntries(text, endpoint), nil
 		default:
 			return nil, fmt.Errorf("PROPFIND 失败（HTTP %d）", response.StatusCode)
 		}
@@ -356,7 +375,9 @@ func webDavRetryDelay(value string) time.Duration {
 }
 
 func parseWebDavPropfind(body []byte, contentType, requestURL string) []webDavItem {
-	text := decodeWebDavBody(body, contentType)
+	return parseDavEntries(decodeWebDavBody(body, contentType), requestURL)
+}
+func parseDavEntries(text, requestURL string) []webDavItem {
 	baseURL, err := url.Parse(strings.TrimSuffix(requestURL, "/") + "/")
 	if err != nil {
 		return nil

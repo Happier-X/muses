@@ -24,7 +24,7 @@ func seedPlaybackSongs(t *testing.T, ids ...string) {
 	defer db.Close()
 	for _, id := range ids {
 		if _, err := db.Exec(`INSERT INTO songs(id,sourceId,sourceType,path,title,durationMs,durationSec,tagsVersion,missing)
- VALUES(?,'l','WEBDAV',?,?,4000,4,1,0)`, id, "https://nas.invalid/"+id+".wav", "测试曲目"); err != nil {
+ VALUES(?,'l','ONLINE',?,?,4000,4,1,0)`, id, "https://nas.invalid/"+id+".wav", "测试曲目"); err != nil {
 			t.Fatal(err)
 		}
 	}

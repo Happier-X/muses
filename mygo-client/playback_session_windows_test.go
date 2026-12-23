@@ -42,21 +42,7 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(engine, "engine.json"), []byte(`{"port":2345,"token":"test"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var wav bytes.Buffer
-	wav.WriteString("RIFF")
-	const sampleBytes = 64000
-	wav.Write(binary.LittleEndian.AppendUint32(nil, sampleBytes+36))
-	wav.WriteString("WAVEfmt ")
-	for _, value := range []uint32{16, 0x00010001, 8000, 16000, 0x00100002} {
-		wav.Write(binary.LittleEndian.AppendUint32(nil, value))
-	}
-	wav.WriteString("data")
-	wav.Write(binary.LittleEndian.AppendUint32(nil, sampleBytes))
-	wav.Write(make([]byte, sampleBytes))
-	trackPath := filepath.Join(dir, "测试.wav")
-	if err := os.WriteFile(trackPath, wav.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
+	trackPath := testWave(t, dir)
 	session := playbackSession{
 		Original: []string{"a", "b"}, Queue: []string{"b", "a"}, SongID: "a",
 		PositionMs: 400, RepeatMode: "one", ShuffleEnabled: true,
@@ -64,9 +50,25 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	if err := writePlaybackSessionFile(session); err != nil {
 		t.Fatal(err)
 	}
-	webDavStatus := 0
 	var loaded []string
-	var recorded []string
+	recorded := func(want ...string) bool {
+		stats, err := loadStatistics(t.Context(), "")
+		if err != nil || stats.TotalPlayCount != len(want) {
+			return false
+		}
+		for _, id := range want {
+			found := false
+			for _, v := range stats.TopSongs {
+				if v.SongID == id {
+					found = true
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	}
 	missing := map[string]bool{}
 	sourceErrors := map[string]string{}
 	invalidOnlineURL := false
@@ -107,17 +109,6 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 				"song":     song{ID: id, Title: "测试曲目", DurationMs: 4000},
 				"location": map[string]string{"kind": "file", "path": path},
 			}
-		case req.URL.Path == "/library/playback-failure":
-			result = map[string]int{"status": webDavStatus}
-		case req.URL.Path == "/library/history-record":
-			var args map[string]string
-			if err := json.NewDecoder(req.Body).Decode(&args); err != nil {
-				return nil, err
-			}
-			recorded = append(recorded, args["songId"])
-			result = struct{}{}
-		case req.URL.Path == "/library/listen-time":
-			result = struct{}{}
 		default:
 			return nil, fmt.Errorf("收到未预期的请求 %s", req.URL.Path)
 		}
@@ -158,15 +149,15 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	}
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(750)}})
 	request(command{path: "/player/resume"})
-	if !slices.Equal(loaded, []string{"a"}) || !slices.Equal(recorded, []string{"a"}) ||
+	if !slices.Equal(loaded, []string{"a"}) || !recorded("a") ||
 		playback.native == nil || !playback.native.started || current.PositionMs < 750 {
 		t.Fatalf("首次播放应解析音源并从调整后的进度继续：%+v，请求顺序 %v", current, loaded)
 	}
 	request(command{path: "/player/pause"})
 	request(command{path: "/player/resume"})
 	request(command{path: "/player/pause"})
-	if !slices.Equal(recorded, []string{"a"}) {
-		t.Fatalf("继续同一首歌不应重复登记播放次数，实际登记顺序 %v", recorded)
+	if !recorded("a") {
+		t.Fatalf("继续同一首歌不应重复登记播放次数")
 	}
 	request(command{path: "/player/seek", body: map[string]any{"positionMs": int64(3000)}})
 	request(command{path: "/player/previous"})
@@ -304,8 +295,7 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		t.Fatalf("重启后不应恢复已清空队列中的曲目：%+v，请求顺序 %v", current, loaded)
 	}
 	for _, status := range []int{401, 403, 429, 404, 502} {
-		webDavStatus = status
-		message, skip := playback.classifyPlaybackFailure(context.Background(), true)
+		message, skip := classifyPlaybackFailure(status)
 		if message == "" || skip != (status >= 404 && status != 429) {
 			t.Fatalf("WebDAV 状态 %d 的跳过策略不正确，实际为 %t（%s）", status, skip, message)
 		}
@@ -352,4 +342,24 @@ func TestNextPlayableAfterFailureWrapsAndStopsAfterAllCandidates(t *testing.T) {
 	if got := nextPlayableAfterFailure(queue, "已移除的歌曲", map[string]bool{"a": true}); got != "b" {
 		t.Fatalf("当前曲不在队列时，应从头查找可播放条目，实际为 %q", got)
 	}
+}
+
+func testWave(t *testing.T, dir string) string {
+	t.Helper()
+	var wav bytes.Buffer
+	wav.WriteString("RIFF")
+	const sampleBytes = 64000
+	wav.Write(binary.LittleEndian.AppendUint32(nil, sampleBytes+36))
+	wav.WriteString("WAVEfmt ")
+	for _, value := range []uint32{16, 0x00010001, 8000, 16000, 0x00100002} {
+		wav.Write(binary.LittleEndian.AppendUint32(nil, value))
+	}
+	wav.WriteString("data")
+	wav.Write(binary.LittleEndian.AppendUint32(nil, sampleBytes))
+	wav.Write(make([]byte, sampleBytes))
+	trackPath := filepath.Join(dir, "测试.wav")
+	if err := os.WriteFile(trackPath, wav.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return trackPath
 }

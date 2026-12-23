@@ -20,7 +20,15 @@ func loadPlatformCover(ctx context.Context, id string) ([]byte, error) {
 			return err
 		})
 		if err == nil && found && !row.Missing && (row.SourceType == "LOCAL" || row.SourceType == "WEBDAV") {
-			if uri := strings.TrimSpace(nullText(row.CoverURI)); uri != "" {
+			uri := strings.TrimSpace(nullText(row.CoverURI))
+			if uri == "" {
+				var err error
+				uri, err = listeningCover(ctx, id)
+				if err == nil && uri == "" {
+					return nil, nil
+				}
+			}
+			if uri != "" {
 				if path := localCoverPath(uri); path != "" {
 					if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
 						return data, nil
