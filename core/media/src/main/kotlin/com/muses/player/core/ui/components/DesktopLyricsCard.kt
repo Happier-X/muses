@@ -1,5 +1,6 @@
 package com.muses.player.core.ui.components
 
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,10 +80,12 @@ fun DesktopLyricsCard(primary: String, secondary: String?, onClose: () -> Unit, 
                     color = Color.White, shadow = shadow, textAlign = TextAlign.Center), accentColor = vivid)
             secondary?.let {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                MarqueeText(it, textAlign = TextAlign.Center,
-                    style = MiuixTheme.textStyles.body2.copy(fontSize = (fontSize * 0.64f).sp, lineHeight = (fontSize * 0.64f + 6).sp,
-                        color = vivid ?: Color.White, shadow = shadow, textAlign = TextAlign.Center),
-                    color = vivid ?: Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    key(it) {
+                        Text(it, modifier = Modifier.lyricMarquee(), textAlign = TextAlign.Center,
+                            style = MiuixTheme.textStyles.body2.copy(fontSize = (fontSize * 0.64f).sp, lineHeight = (fontSize * 0.64f + 6).sp,
+                                color = vivid ?: Color.White, shadow = shadow, textAlign = TextAlign.Center),
+                            color = vivid ?: Color.White, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -89,8 +93,10 @@ fun DesktopLyricsCard(primary: String, secondary: String?, onClose: () -> Unit, 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        MarqueeText(title, modifier = Modifier.weight(1f).padding(start = 8.dp),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        key(title) {
+                            Text(title, modifier = Modifier.weight(1f).padding(start = 8.dp).lyricMarquee(),
+                                style = MiuixTheme.textStyles.main, maxLines = 1, softWrap = false)
+                        }
                         MusesIconButton(onClick = onClose, imageVector = TablerIcons.Close,
                             contentDescription = "关闭桌面歌词", size = MusesIconButtonSize.SM)
                     }
@@ -191,7 +197,7 @@ private fun DesktopWordLyrics(text: String, words: List<DesktopLyricsWord>, posi
     }
     // 滚动内容按自然宽度测量，短歌词由外层居中，长歌词仍占满可用宽度滚动。
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-    Box(Modifier.autoMarquee()) {
+    Box(Modifier.lyricMarquee()) {
         Text(text, modifier = Modifier.fillMaxWidth(), style = style,
             color = if (words.isEmpty()) accentColor ?: Color.White else Color.White.copy(alpha = 0.45f),
             maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, onTextLayout = { layout = it })
@@ -220,3 +226,6 @@ private fun DesktopWordLyrics(text: String, words: List<DesktopLyricsWord>, posi
     }
     }
 }
+
+private fun Modifier.lyricMarquee(): Modifier =
+    basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1_200, repeatDelayMillis = 1_200)

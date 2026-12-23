@@ -6,7 +6,6 @@ import com.muses.player.core.lxsdk.LxQuality
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.download.DownloadStatus
 import com.muses.player.core.model.download.DownloadTarget
-import com.muses.player.core.model.download.DownloadTargetKind
 import com.muses.player.core.model.download.downloadTargetAvailable
 import java.io.File
 import kotlinx.coroutines.flow.first
@@ -128,9 +127,6 @@ class MyGoDownloads(
                     if (isOnlineArtwork(task.track.coverUri)) put("coverId", "download:" + task.id)
                     put("status", task.status.name)
                     put("active", task.status.active || task.id in scheduled && task.status != DownloadStatus.COMPLETED)
-                    val saving = task.status in listOf(DownloadStatus.SAVING, DownloadStatus.UPLOADING, DownloadStatus.PENDING_UPLOAD) ||
-                        task.status == DownloadStatus.FAILED && (task.failureStage in listOf(DownloadStatus.SAVING, DownloadStatus.UPLOADING) ||
-                            task.failureStage == null && task.transferTotalBytes != null)
                     val target = task.target ?: defaultTarget
                     val targetLabel = targetsByKey[target.clientKey()]?.label ?: target.label
                     put("targetLabel", targetLabel)
@@ -142,18 +138,16 @@ class MyGoDownloads(
                     put("actualQuality", task.actualQualityLabel)
                     put("hasLocalAudio", task.localAudioPath != null)
                     put("qualityWarning", task.qualityWarning)
-                    put("warnings", task.warnings.filter { it != task.qualityWarning }.distinct().joinToString("\n"))
-                    val statusDetail = when {
-                        task.skippedExisting -> "同名歌曲，已跳过"
-                        task.status == DownloadStatus.UPLOADING -> task.transferMessage
-                        task.status == DownloadStatus.FAILED && saving ->
-                            if (target.kind == DownloadTargetKind.WEBDAV) "上传失败" else "保存失败"
-                        else -> null
-                    }
-                    put("statusDetail", statusDetail)
-                    put("bytes", if (saving) task.transferredBytes else task.downloadedBytes)
-                    put("totalBytes", if (saving) task.transferTotalBytes else task.totalBytes)
                     put("error", task.error)
+                    putJsonArray("warningItems") { task.warnings.forEach { add(it) } }
+                    put("targetKind", target.kind.name)
+                    put("failureStage", task.failureStage?.name)
+                    put("skippedExisting", task.skippedExisting)
+                    put("transferMessage", task.transferMessage)
+                    put("downloadedBytes", task.downloadedBytes)
+                    put("totalBytes", task.totalBytes)
+                    put("transferredBytes", task.transferredBytes)
+                    put("transferTotalBytes", task.transferTotalBytes)
                     put("location", task.savedLocation)
                 })
             }

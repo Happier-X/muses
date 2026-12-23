@@ -15,6 +15,9 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.*
 import okio.Buffer
 import kotlin.test.*
@@ -529,6 +532,26 @@ class DownloadManagerTest {
             h.server.takeRequest(2, TimeUnit.SECONDS)
             val resumed = h.server.takeRequest(2, TimeUnit.SECONDS)!!
             assertNotNull(resumed.getHeader("Range")); assertEquals("\"test-audio\"", resumed.getHeader("If-Range"))
+        }
+    }
+
+    @Test fun snapshotSeparatesDownloadAndUploadProgress() = runBlocking {
+        Harness().use { h ->
+            h.manager.enqueue(h.song()).join()
+            h.store.update { tasks -> tasks.map {
+                it.copy(status = DownloadStatus.FAILED, failureStage = DownloadStatus.UPLOADING,
+                    target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, "/Music", h.source.name),
+                    downloadedBytes = 50, totalBytes = 100, transferredBytes = 20, transferTotalBytes = 40,
+                    warnings = listOf("歌词", "歌词"))
+            } }
+            val favorites = FavoriteSongsStore(h.dataStore, h.songs, h.scope)
+            val snapshot = MyGoDownloads(h.manager, favorites, h.settings).snapshot()
+            val task = snapshot.getValue("tasks").jsonArray.single().jsonObject
+            for ((key, expected) in mapOf("targetKind" to "WEBDAV", "failureStage" to "UPLOADING",
+                "downloadedBytes" to "50", "totalBytes" to "100", "transferredBytes" to "20", "transferTotalBytes" to "40")) {
+                assertEquals(expected, task.getValue(key).jsonPrimitive.content, key)
+            }
+            assertEquals(listOf("歌词", "歌词"), task.getValue("warningItems").jsonArray.map { it.jsonPrimitive.content })
         }
     }
 

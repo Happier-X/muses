@@ -1,8 +1,5 @@
 package com.muses.player.core.lyrics.model
 
-import java.text.BreakIterator
-import java.util.Locale
-
 data class LyricSyllable(
     val text: String,
     val startTimeMs: Long,
@@ -13,22 +10,6 @@ data class LyricSyllable(
 
 /** Authored word timing and LRC-inferred display durations must not be conflated. */
 enum class LyricTimingKind { Precise, LineSynchronized }
-
-enum class LyricHighlightStrategy {
-    /**
-     * The active line is the one whose start time has passed. This matches most
-     * line-level renderers and is the historical default.
-     */
-    LineStart,
-
-    /**
-     * The active line only changes once its first authored syllable has started.
-     * Providers that return a lead-in marker before the first word (common in
-     * YRC/QRC/TTML) therefore keep the previous line highlighted until the vocal
-     * actually begins.
-     */
-    FirstSyllableOrLineStart,
-}
 
 data class LyricAgent(
     val id: String,
@@ -83,7 +64,7 @@ data class LyricsDocument(
     /** Whether line-timed lyrics may be expanded into synthetic per-grapheme timing. */
     val pseudoTimingAllowed: Boolean = true,
 ) {
-    fun highlightedIndex(positionMs: Long, strategy: LyricHighlightStrategy = LyricHighlightStrategy.LineStart): Int? {
+    fun highlightedIndex(positionMs: Long): Int? {
         if (lines.isEmpty()) return null
         var low = 0
         var high = lines.size
@@ -95,60 +76,8 @@ data class LyricsDocument(
                 high = mid
             }
         }
-        val index = (low - 1).takeIf { it >= 0 } ?: return null
-        if (strategy != LyricHighlightStrategy.FirstSyllableOrLineStart || index == 0) return index
-        val line = lines[index]
-        val firstSyllable = line.syllables.firstOrNull()
-            ?: line.romanizationSyllables.firstOrNull()
-        val vocalStart = firstSyllable?.startTimeMs?.takeIf { it >= 0L } ?: line.timeMs
-        return if (positionMs >= vocalStart) index else (index - 1).coerceAtLeast(0)
+        return (low - 1).takeIf { it >= 0 }
     }
-}
-
-/**
- * Gives ordinary LRC lines a stable grapheme timeline so the same renderer can
- * animate both YRC and line-timed lyrics. Real YRC syllables are never replaced.
- *
- * Provider fallbacks can opt out with [LyricsDocument.pseudoTimingAllowed]. This
- * prevents a plain LRC fallback from becoming an expensive fake word-by-word
- * document when the provider did not actually return word timing.
- */
-fun LyricsDocument.withPseudoTiming(): LyricsDocument {
-    if (!pseudoTimingAllowed) return this
-    return copy(
-        lines = lines.mapIndexed { index, line ->
-            if (line.syllables.isNotEmpty() || line.text.isBlank()) return@mapIndexed line
-            val iterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(line.text) }
-            val graphemes = buildList {
-                var start = iterator.first()
-                var end = iterator.next()
-                while (end != BreakIterator.DONE) {
-                    add(line.text.substring(start, end))
-                    start = end
-                    end = iterator.next()
-                }
-            }
-            if (graphemes.isEmpty()) return@mapIndexed line
-            val nextStart = lines.getOrNull(index + 1)?.timeMs
-            val duration = (line.durationMs ?: nextStart?.minus(line.timeMs) ?: 3_000L)
-                .coerceIn(400L, 12_000L)
-            val weights = graphemes.map { if (it.isBlank()) 0.35 else 1.0 }
-            val totalWeight = weights.sum().coerceAtLeast(1.0)
-            var consumed = 0.0
-            line.copy(
-                syllables = graphemes.mapIndexed { graphemeIndex, text ->
-                    val startMs = line.timeMs + (duration * consumed / totalWeight).toLong()
-                    consumed += weights[graphemeIndex]
-                    val endMs = if (graphemeIndex == graphemes.lastIndex) {
-                        line.timeMs + duration
-                    } else {
-                        line.timeMs + (duration * consumed / totalWeight).toLong()
-                    }
-                    LyricSyllable(text, startMs, endMs.coerceAtLeast(startMs + 1L))
-                },
-            )
-        },
-    )
 }
 
 object NeteaseLyricParser {
