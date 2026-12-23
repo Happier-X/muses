@@ -24,7 +24,6 @@ internal suspend fun scanLocalMusic(
     pickFolder: Boolean,
     sourceId: String? = null,
 ): LocalScanOutcome {
-    check(host.requestLocalMusicPermission()) { "需要音乐和音频访问权限才能扫描本地曲库" }
     if (!pickFolder) {
         if (sourceId != null) {
             val (message, result) = scanner.scanLocalFolderResult(sourceId)
