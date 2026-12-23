@@ -35,20 +35,3 @@ data class Song(
     /** 文件音频头读取的音质标记，null 表示尚未确认。 */
     val audioQuality: String? = null,
 )
-
-/** 专辑索引 */
-data class Album(
-    val id: String,
-    val title: String,
-    val artist: String? = null,
-    val year: Int? = null,
-    val songCount: Int = 0,
-)
-
-/** 艺术家索引 */
-data class Artist(
-    val id: String,
-    val name: String,
-    val albumCount: Int = 0,
-    val songCount: Int = 0,
-)

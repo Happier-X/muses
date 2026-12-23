@@ -142,6 +142,51 @@ func TestLibraryRoomQueries(t *testing.T) {
 	}
 }
 
+func TestCollectionRefreshAfterMissingSong(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	ctx := t.Context()
+	if _, err := db.Exec("UPDATE songs SET artist='青山',albumTitle='青山集',coverUri='封面' WHERE id IN ('a','z','0')"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want []string) {
+		t.Helper()
+		if err := refreshLibraryIndexes(ctx); err != nil {
+			t.Fatal(err)
+		}
+		page, albums, artists, err := searchLibrary(ctx, "青山")
+		if err != nil || len(page.Songs) != len(want) || len(albums) != 1 || len(artists) != 1 {
+			t.Fatal(page, albums, artists, err)
+		}
+		for _, track := range page.Songs {
+			if !slices.Contains(want, track.ID) {
+				t.Fatalf("搜索返回了缺失的歌曲 %s", track.ID)
+			}
+		}
+		for _, tc := range []struct {
+			route, field string
+			group        collection
+		}{{"/albums", "albumId", albums[0]}, {"/artists", "artistId", artists[0]}} {
+			items, err := loadCollections(ctx, tc.route)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pos := slices.IndexFunc(items, func(item collection) bool { return item.ID == tc.group.ID })
+			if pos < 0 || items[pos].CoverSongID != want[0] || items[pos].SongCount != len(want) || tc.group.SongCount != len(want) {
+				t.Fatal(tc, items)
+			}
+			_, ids, err := libraryQueue(ctx, map[string]string{tc.field: tc.group.ID, "songId": "z"})
+			if err != nil || !slices.Equal(ids, want) {
+				t.Fatal(tc, ids, err)
+			}
+		}
+	}
+	check([]string{"a", "z"})
+	if _, err := db.Exec("UPDATE songs SET missing=1 WHERE id='a'"); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"z"})
+}
+
 func TestLibraryRoomWrites(t *testing.T) {
 	db, path := testRoomLibrary(t)
 	ctx := t.Context()

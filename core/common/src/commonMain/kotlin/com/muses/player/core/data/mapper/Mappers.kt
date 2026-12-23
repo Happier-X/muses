@@ -1,11 +1,7 @@
 package com.muses.player.core.data.mapper
 
-import com.muses.player.core.data.db.AlbumEntity
-import com.muses.player.core.data.db.ArtistEntity
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.db.SourceEntity
-import com.muses.player.core.model.Album
-import com.muses.player.core.model.Artist
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
@@ -70,21 +66,6 @@ fun Song.toEntity(): SongEntity = SongEntity(
     metaCover = metaSources?.cover?.wire,
     tagsVersion = tagsVersion,
     audioQuality = audioQuality,
-)
-
-fun AlbumEntity.toDomain(): Album = Album(
-    id = id,
-    title = title,
-    artist = artist,
-    year = year,
-    songCount = songCount,
-)
-
-fun ArtistEntity.toDomain(): Artist = Artist(
-    id = id,
-    name = name,
-    albumCount = albumCount,
-    songCount = songCount,
 )
 
 fun SourceEntity.toDomain(): Source = Source(

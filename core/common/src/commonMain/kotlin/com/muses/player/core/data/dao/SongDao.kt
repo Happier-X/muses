@@ -21,10 +21,6 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE missing = 0 ORDER BY title COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<SongEntity>>
 
-    /** 搜索流：空串回全库，否则标题/艺术家/专辑模糊匹配（Room 线程执行，不占主线程）；丢失歌不参与 */
-    @Query("SELECT * FROM songs WHERE missing = 0 AND (:query = '' OR title LIKE '%' || :query || '%' COLLATE NOCASE OR artist LIKE '%' || :query || '%' COLLATE NOCASE OR albumTitle LIKE '%' || :query || '%' COLLATE NOCASE) ORDER BY title COLLATE NOCASE ASC")
-    fun observeSearch(query: String): Flow<List<SongEntity>>
-
     /** 全量可见歌曲（派生索引重建 / AI 画像用；丢失歌不参与） */
     @Query("SELECT * FROM songs WHERE missing = 0")
     suspend fun getAll(): List<SongEntity>
@@ -48,17 +44,6 @@ interface SongDao {
             .filterNot { it.missing }.associateBy { it.id }
         return ordered.mapNotNull(available::get)
     }
-
-    /** 批量存在性：恢复快照一次查全量，避免 N 次逐条查询 */
-    @Query("SELECT id FROM songs WHERE id IN (:ids)")
-    suspend fun getExistingIds(ids: List<String>): List<String>
-
-    @Query("SELECT * FROM songs WHERE id = :id")
-    fun observeById(id: String): Flow<SongEntity?>
-
-    /** U12：按 id 集合批量观测（播放队列行展示字段组合用，Room IN 参数上限 999 足够队列长度） */
-    @Query("SELECT * FROM songs WHERE id IN (:ids)")
-    fun observeByIds(ids: List<String>): Flow<List<SongEntity>>
 
     /** 标题模糊搜索（丢失歌不参与） */
     @Query("SELECT * FROM songs WHERE missing = 0 AND title LIKE '%' || :query || '%' COLLATE NOCASE ORDER BY title COLLATE NOCASE ASC")
