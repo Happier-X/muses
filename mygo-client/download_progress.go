@@ -10,6 +10,7 @@ func (task *downloadTask) UnmarshalJSON(data []byte) error {
 	type fields downloadTask
 	var raw struct {
 		fields
+		RequestedQualityKey                       string
 		DownloadedBytes                           *int64
 		TransferredBytes                          int64
 		TransferTotalBytes                        *int64
@@ -24,6 +25,12 @@ func (task *downloadTask) UnmarshalJSON(data []byte) error {
 	if raw.DownloadedBytes == nil {
 		// 旧宿主已计算好进度和状态文案。
 		return nil
+	}
+	if task.Quality == "" {
+		task.Quality = downloadQualityLabel(task.QualityKey)
+	}
+	if raw.RequestedQualityKey != "" {
+		task.RequestedQuality = downloadQualityLabel(raw.RequestedQualityKey)
 	}
 	task.Bytes = *raw.DownloadedBytes
 	saving := task.Status == "SAVING" || task.Status == "UPLOADING" || task.Status == "PENDING_UPLOAD" ||

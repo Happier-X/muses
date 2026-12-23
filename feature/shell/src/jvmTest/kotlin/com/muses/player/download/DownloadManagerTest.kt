@@ -38,7 +38,7 @@ class DownloadManagerTest {
                         .setBody(Buffer().write(wav(44 + 8000 * 2 * 60, 8000)))
                 }
                 h.settings.setDownloadPreferredQuality("128k")
-                h.manager.enqueue(h.song().copy(durationMs = 120_000, durationSec = 120)).join()
+                h.manager.enqueueSong(h.song().copy(durationMs = 120_000, durationSec = 120))
                 h.manager.start(setOf(h.store.load().single().id), h.target).join()
                 val failed = h.await(DownloadStatus.FAILED)
                 assertEquals(3, h.server.requestCount)
@@ -60,7 +60,7 @@ class DownloadManagerTest {
                 override fun dispatch(request: RecordedRequest) = MockResponse()
                     .setBody(Buffer().write(wav(44 + 8000 * 2 * if (request.path == "/trial") 60 else 120, 8000)))
             }
-            h.manager.enqueue(h.song().copy(durationMs = 120_000, durationSec = 120)).join()
+            h.manager.enqueueSong(h.song().copy(durationMs = 120_000, durationSec = 120))
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertEquals(2, h.server.requestCount)
@@ -83,7 +83,7 @@ class DownloadManagerTest {
                     .setHeader("ETag", "\"test\"")
                     .setBody(Buffer().write(wav(44 + 8000 * 2 * if (request.path!!.startsWith("/kw/")) 60 else 120, 8000)))
             }
-            h.manager.enqueue(h.song().copy(durationMs = 120_000, durationSec = 120)).join()
+            h.manager.enqueueSong(h.song().copy(durationMs = 120_000, durationSec = 120))
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertEquals(listOf("kw" to LxQuality.Q_320K, "tx" to LxQuality.Q_320K), requested)
@@ -104,7 +104,7 @@ class DownloadManagerTest {
                 // 曲目对象缺少时长时，仍使用歌曲引用内的原曲时长核验。
                 val song = h.song().copy(durationMs = 0, durationSec = 0,
                     path = OnlineTrackRef("kw", """{"interval":"02:00"}""", "online").encode())
-                h.manager.enqueue(song).join()
+                h.manager.enqueueSong(song)
                 h.manager.start(setOf(h.store.load().single().id), h.target).join()
                 val failed = h.await(DownloadStatus.FAILED)
                 assertTrue(failed.error.orEmpty().contains("试听或截短片段"))
@@ -156,7 +156,7 @@ class DownloadManagerTest {
                     }
                 }
                 h.settings.setDownloadPreferredQuality("flac")
-                h.manager.enqueue(h.song()).join()
+                h.manager.enqueueSong(h.song())
                 h.manager.start(setOf(h.store.load().single().id), h.target).join()
                 val done = h.await(DownloadStatus.COMPLETED)
                 assertEquals(listOf("kw" to LxQuality.FLAC, "tx" to LxQuality.FLAC), requests)
@@ -184,7 +184,7 @@ class DownloadManagerTest {
             }
             h.settings.setDownloadPreferredQuality("flac")
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             h.await(DownloadStatus.COMPLETED)
             assertEquals(listOf("kw" to LxQuality.FLAC, "tx" to LxQuality.FLAC, "kw" to LxQuality.Q_320K), requests)
@@ -197,7 +197,7 @@ class DownloadManagerTest {
             h.resolveTrackOverride = { _, quality -> LxMusicUrl(h.server.url("/audio").toString(), quality) }
             val bytes = javaClass.getResourceAsStream("/audio/sine.mp3")!!.use { it.readBytes() }
             h.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertEquals(1, h.server.requestCount)
@@ -214,7 +214,7 @@ class DownloadManagerTest {
             h.resolveOverride = { LxMusicUrl(h.server.url("/audio").toString(), LxQuality.FLAC) }
             val bytes = javaClass.getResourceAsStream("/audio/sine.mp3")!!.use { it.readBytes() }
             h.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val completed = h.await(DownloadStatus.COMPLETED)
             assertEquals("flac", completed.requestedQuality)
@@ -234,7 +234,7 @@ class DownloadManagerTest {
             h.resolveOverride = { LxMusicUrl(h.server.url("/audio").toString(), LxQuality.FLAC) }
             val bytes = javaClass.getResourceAsStream("/audio/sine.flac")!!.use { it.readBytes() }
             h.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val completed = h.await(DownloadStatus.COMPLETED)
             assertTrue(completed.actualQualityLabel!!.startsWith("FLAC · 无损"))
@@ -288,7 +288,7 @@ class DownloadManagerTest {
             val favorites = com.muses.player.core.data.repository.FavoriteSongsStore(h.dataStore, h.songs, h.scope)
             favorites.setLiked(existing, true)
             favorites.setLiked(h.song().copy(id = "online:wy:liked"), true)
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val queuedId = h.store.load().single().id
             h.store.setDefaultTarget(h.target)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
@@ -343,7 +343,7 @@ class DownloadManagerTest {
         val target = DownloadTarget(DownloadTargetKind.LOCAL, "local", File(root, "target").absolutePath, "测试目录")
         val source = Source("webdav", "测试 WebDAV", SourceType.WEBDAV, server.url("/dav/").toString(), "/Music", createdAt = 0, updatedAt = 0)
         val localSource = Source("local", "新增本地音源", SourceType.LOCAL, null, target.directory, createdAt = 0, updatedAt = 0)
-        /** 保存位置失效判定依赖音源列表，测试里可增删后再 [DownloadManager.refresh] */
+        /** 保存位置失效判定依赖音源列表，测试中直接增删，保存前应读到最新配置 */
         val sourceList = mutableListOf(source, localSource)
         val sources = object : SourceRepository {
             override fun observeSources() = flow { emit(sourceList.toList()) }
@@ -388,12 +388,12 @@ class DownloadManagerTest {
 
     @Test fun enqueueDoesNotResolveOrDownloadAndDeduplicates() = runBlocking {
         Harness().use { h ->
-            h.manager.enqueue(h.song()).join(); h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song()); h.manager.enqueueSong(h.song())
             assertEquals(1, h.store.load().size)
             assertEquals(DownloadStatus.WAITING, h.store.load().single().status)
             assertEquals(0, h.resolves); assertEquals(0, h.server.requestCount)
             h.settings.setDownloadPreferredQuality("flac")
-            h.manager.enqueue(h.song("online:kw:2")).join()
+            h.manager.enqueueSong(h.song("online:kw:2"))
             assertEquals(listOf("320k", "flac"), h.store.load().map { it.quality })
         }
     }
@@ -402,7 +402,7 @@ class DownloadManagerTest {
         Harness().use { h ->
             h.librarySongs += h.song().copy(id = "local:mp3", path = "/Music/song.mp3", sourceId = "local", sourceType = SourceType.LOCAL, audioQuality = "HQ")
             h.settings.setDownloadPreferredQuality("flac")
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val task = h.store.load().single()
             assertNull(h.manager.libraryDuplicatePrompt.value)
             assertEquals(DownloadStatus.WAITING, task.status)
@@ -410,8 +410,12 @@ class DownloadManagerTest {
             val prompt = withTimeout(5_000) { h.manager.libraryDuplicatePrompt.first { it != null }!! }
             assertEquals(0, h.resolves)
             assertEquals(0, h.server.requestCount)
-            assertTrue(prompt.message(mapOf("local" to "本地音源")).contains("MP3"))
-            assertTrue(prompt.message(emptyMap()).contains("FLAC"))
+            val favorites = FavoriteSongsStore(h.dataStore, h.songs, h.scope)
+            val duplicate = MyGoDownloads(h.manager, favorites, h.settings).pendingDuplicate()
+            assertEquals("flac", duplicate.getValue("quality").jsonPrimitive.content)
+            val version = duplicate.getValue("versions").jsonArray.single().jsonObject
+            assertEquals("mp3", version.getValue("extension").jsonPrimitive.content)
+            assertEquals("HQ", version.getValue("audioQuality").jsonPrimitive.content)
             h.manager.respondToLibraryDuplicate(prompt.id, false)
             h.await(DownloadStatus.PAUSED)
             assertEquals(1, h.store.load().size)
@@ -439,7 +443,7 @@ class DownloadManagerTest {
     @Test fun cancelDownloadKeepsQueuedTaskAndOldLibraryFile() = runBlocking {
         Harness().use { h ->
             val oldFile = File(h.root, "old.mp3").apply { writeText("原音频") }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val task = h.store.load().single()
             // 入队之后曲库新增同曲，开始下载时仍能查到。
             h.librarySongs += h.song().copy(id = "local:old", path = oldFile.absolutePath, sourceType = SourceType.LOCAL)
@@ -459,7 +463,7 @@ class DownloadManagerTest {
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZ0AAAAASUVORK5CYII=")
             val cover = File(h.root, "cover.png").apply { writeBytes(coverBytes) }
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song().copy(coverUri = cover.toPath().toUri().toString())).join()
+            h.manager.enqueueSong(h.song().copy(coverUri = cover.toPath().toUri().toString()))
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val completed = h.await(DownloadStatus.COMPLETED)
             assertEquals("128k", completed.requestedQuality)
@@ -485,10 +489,10 @@ class DownloadManagerTest {
     @Test fun newWaitingSongIsNotStartedByExistingBatch() = runBlocking {
         Harness().use { h ->
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())).setBodyDelay(500, TimeUnit.MILLISECONDS))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val first = h.store.load().single()
             h.manager.start(setOf(first.id), h.target).join()
-            h.manager.enqueue(h.song("online:kw:2")).join()
+            h.manager.enqueueSong(h.song("online:kw:2"))
             h.await(DownloadStatus.COMPLETED)
             assertEquals(DownloadStatus.WAITING, h.store.load().last().status)
             assertEquals(1, h.resolves)
@@ -498,7 +502,7 @@ class DownloadManagerTest {
     @Test fun htmlResponseFailsWithoutSavingAndCanRetry() = runBlocking {
         Harness().use { h ->
             h.server.enqueue(MockResponse().setBody("<html>音源拒绝</html>"))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val id = h.store.load().single().id
             h.manager.start(setOf(id), h.target).join()
             h.await(DownloadStatus.FAILED)
@@ -522,7 +526,7 @@ class DownloadManagerTest {
                         .setBody(Buffer().write(payload, offset, payload.size - offset))
                 }
             }
-            h.manager.enqueue(h.song()).join(); val id = h.store.load().single().id
+            h.manager.enqueueSong(h.song()); val id = h.store.load().single().id
             h.manager.start(setOf(id), h.target).join()
             withTimeout(5000) { h.manager.tasks.first { it.any { t -> t.downloadedBytes > 0 } } }
             h.manager.pause(id).join()
@@ -537,7 +541,7 @@ class DownloadManagerTest {
 
     @Test fun snapshotSeparatesDownloadAndUploadProgress() = runBlocking {
         Harness().use { h ->
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.store.update { tasks -> tasks.map {
                 it.copy(status = DownloadStatus.FAILED, failureStage = DownloadStatus.UPLOADING,
                     target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, "/Music", h.source.name),
@@ -557,7 +561,7 @@ class DownloadManagerTest {
 
     @Test fun restartRecoveryNeverStartsQueueAndPreservesTarget() = runBlocking {
         Harness().use { h ->
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.store.setDefaultTarget(h.target)
             h.store.update { it.map { t -> t.copy(status = DownloadStatus.DOWNLOADING, downloadedBytes = 42) } }
             val recreated = DownloadQueueStore(h.dataStore)
@@ -569,16 +573,40 @@ class DownloadManagerTest {
         }
     }
 
+    @Test fun downloadSettingsReadCurrentSourcesAndQualityKeys() = runBlocking {
+        Harness().use { h ->
+            val bridge = MyGoDownloads(h.manager, FavoriteSongsStore(h.dataStore, h.songs, h.scope), h.settings)
+            h.manager.saveDefaultTarget(h.target)
+            val prefs = bridge.preferences()
+            assertEquals(LxQuality.entries.map { it.key }, prefs.getValue("qualityKeys").jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(h.localSource.name, prefs.getValue("targetLabel").jsonPrimitive.content)
+            h.sourceList.clear()
+            val updated = bridge.preferences()
+            assertEquals("", updated.getValue("target").jsonPrimitive.content)
+            assertEquals(1, updated.getValue("targets").jsonArray.size)
+        }
+    }
+
+    @Test fun staleTargetCannotReplaceCurrentDirectory() = runBlocking {
+        Harness().use { h ->
+            val bridge = MyGoDownloads(h.manager, FavoriteSongsStore(h.dataStore, h.songs, h.scope), h.settings)
+            h.manager.saveDefaultTarget(h.target)
+            val key = bridge.preferences().getValue("target").jsonPrimitive.content
+            h.sourceList.clear()
+            assertFailsWith<IllegalStateException> { bridge.preferences("target", key) }
+            assertEquals(h.target, h.manager.currentDefaultTarget())
+        }
+    }
+
     @Test fun deletedSourceTargetFallsBackToConfiguredTarget() = runBlocking {
         Harness().use { h ->
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val id = h.store.load().single().id
             // 队列里存着旧 WebDAV 音源，之后该音源被删；用户已在设置里把保存位置改成新加的本地音源
-            h.manager.configure(id, target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, "/Music", "旧 WebDAV")).join()
-            h.manager.setDefaultTarget(h.target).join()
+            assertTrue(h.manager.configureTask(id, target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, "/Music", "旧 WebDAV")))
+            h.manager.saveDefaultTarget(h.target)
             h.sourceList.removeAll { it.id == h.source.id }
-            h.manager.refresh()
             h.manager.start(setOf(id), h.target).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertTrue(File(h.target.directory, "测试歌手 - 测试歌曲.wav").isFile, done.error.orEmpty())
@@ -595,12 +623,11 @@ class DownloadManagerTest {
             val device = File(h.root, "device")
             h.settings.setDownloadDeviceDirectory(device.absolutePath)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val id = h.store.load().single().id
-            h.manager.configure(id, target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, "/Music")).join()
-            h.manager.setDefaultTarget(h.target).join()
+            assertTrue(h.manager.configureTask(id, target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, "/Music")))
+            h.manager.saveDefaultTarget(h.target)
             h.sourceList.clear()
-            h.manager.refresh()
             h.manager.start(setOf(id), h.target).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertTrue(File(device, "测试歌手 - 测试歌曲.wav").isFile, done.error.orEmpty())
@@ -618,7 +645,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music", "测试 WebDAV")).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertTrue(done.savedLocation!!.contains("/dav/Music/"))
@@ -641,7 +668,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id),
                 DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             assertEquals(DownloadStatus.COMPLETED, h.await(DownloadStatus.COMPLETED).status)
@@ -665,7 +692,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id),
                 DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val done = h.await(DownloadStatus.COMPLETED)
@@ -686,7 +713,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val id = h.store.load().single().id
             h.manager.start(setOf(id), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             withTimeout(5000) {
@@ -710,8 +737,8 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song("first")).join()
-            h.manager.enqueue(h.song("second").copy(title = "下一首歌曲")).join()
+            h.manager.enqueueSong(h.song("first"))
+            h.manager.enqueueSong(h.song("second").copy(title = "下一首歌曲"))
             h.manager.start(h.store.load().map { it.id }.toSet(),
                 DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val failed = h.await(DownloadStatus.PENDING_UPLOAD)
@@ -737,7 +764,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val target = DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")
             h.manager.start(h.store.load().map { it.id }.toSet(), target).join()
             val pending = h.await(DownloadStatus.PENDING_UPLOAD)
@@ -826,7 +853,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(h.store.load().map { it.id }.toSet(),
                 DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val completed = h.await(DownloadStatus.COMPLETED)
@@ -845,7 +872,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id),
                 DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val failed = h.await(DownloadStatus.PENDING_UPLOAD)
@@ -877,7 +904,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(201)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id),
                 DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val done = h.await(DownloadStatus.COMPLETED)
@@ -906,7 +933,7 @@ class DownloadManagerTest {
                     }
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id),
                 DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val failed = h.await(DownloadStatus.PENDING_UPLOAD)
@@ -939,7 +966,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(h.store.load().map { it.id }.toSet(), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val first = h.await(DownloadStatus.PENDING_UPLOAD)
             recovering.set(true)
@@ -972,7 +999,7 @@ class DownloadManagerTest {
                 h.manager.tasks.collect { tasks -> tasks.filter { it.status == DownloadStatus.UPLOADING }.forEach { progress += it } }
             }
             try {
-                h.manager.enqueue(h.song()).join()
+                h.manager.enqueueSong(h.song())
                 h.manager.start(setOf(h.store.load().single().id),
                     DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
                 val done = h.await(DownloadStatus.COMPLETED)
@@ -1006,7 +1033,7 @@ class DownloadManagerTest {
                 }
             }
             val target = DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val id = h.store.load().single().id
             h.manager.start(setOf(id), target).join()
             val pending = h.await(DownloadStatus.PENDING_UPLOAD)
@@ -1044,7 +1071,7 @@ class DownloadManagerTest {
 
     @Test fun localExistingAudioIsNeverOverwritten() = runBlocking {
         Harness().use { h ->
-            h.manager.enqueue(h.song()).join(); val task = h.store.load().single()
+            h.manager.enqueueSong(h.song()); val task = h.store.load().single()
             val directory = File(h.target.directory).apply { mkdirs() }
             val existing = File(directory, downloadBaseName(task.track) + ".wav").apply { writeText("用户已有文件") }
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
@@ -1063,7 +1090,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertTrue(done.skippedExisting)
@@ -1084,7 +1111,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertFalse(done.skippedExisting)
@@ -1099,11 +1126,11 @@ class DownloadManagerTest {
     @Test fun completedSongCanBeRequeuedForHigherRequestedQuality() = runBlocking {
         Harness().use { h ->
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val completed = h.await(DownloadStatus.COMPLETED)
             h.settings.setDownloadPreferredQuality("flac")
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val queued = h.store.load().single()
             assertEquals(DownloadStatus.WAITING, queued.status)
             assertEquals("flac", queued.quality)
@@ -1131,7 +1158,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             assertTrue(h.await(DownloadStatus.COMPLETED).skippedExisting)
             val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }
@@ -1158,7 +1185,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val result = h.await(if (putSucceeds) DownloadStatus.COMPLETED else DownloadStatus.PENDING_UPLOAD)
             assertFalse(result.skippedExisting)
@@ -1178,7 +1205,7 @@ class DownloadManagerTest {
                     else -> MockResponse().setResponseCode(405)
                 }
             }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
             val done = h.await(DownloadStatus.COMPLETED)
             val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }
@@ -1210,7 +1237,7 @@ class DownloadManagerTest {
                         else -> MockResponse().setResponseCode(405)
                     }
                 }
-                h.manager.enqueue(h.song()).join()
+                h.manager.enqueueSong(h.song())
                 h.manager.start(h.store.load().map { it.id }.toSet(), DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music")).join()
                 val completed = h.await(DownloadStatus.COMPLETED)
                 assertTrue(completed.warnings.any { it.contains("内嵌失败") && it.contains("稍后刮削") })
@@ -1225,17 +1252,17 @@ class DownloadManagerTest {
     @Test fun completedSongIsNotEnqueuedAgainUntilRemoved() = runBlocking {
         Harness().use { h ->
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val id = h.store.load().single().id
             h.manager.start(setOf(id), h.target).join()
             h.await(DownloadStatus.COMPLETED)
             // 已下载过：再次添加不产生新任务，也不重新发起解析
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             assertEquals(1, h.store.load().size)
             assertEquals(1, h.resolves)
             // 移出队列后可以重新添加（用户显式要求重下）
             h.manager.remove(id).join()
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             assertEquals(1, h.store.load().size)
             assertEquals(DownloadStatus.WAITING, h.store.load().single().status)
         }
@@ -1252,7 +1279,7 @@ class DownloadManagerTest {
             }
             h.settings.setDownloadPreferredQuality(LxQuality.FLAC_24BIT.key)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val failed = h.await(DownloadStatus.FAILED)
             assertEquals("下载失败：音源响应超时，请稍后重试或改用较低音质", failed.error)
@@ -1265,7 +1292,7 @@ class DownloadManagerTest {
         Harness(resolveTimeoutMs = 500).use { h ->
             // 脚本引擎卡住不再回调：任务要落到「失败 + 可重试」，不能永远停在准备下载
             h.resolveOverride = { kotlinx.coroutines.awaitCancellation() }
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val failed = h.await(DownloadStatus.FAILED)
             assertEquals("下载失败：音源响应超时，请稍后重试或改用较低音质", failed.error)
@@ -1278,7 +1305,7 @@ class DownloadManagerTest {
             val custom = File(h.root, "自定义下载目录")
             h.settings.setDownloadDeviceDirectory(custom.absolutePath)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             h.manager.start(setOf(h.store.load().single().id), DownloadTarget()).join()
             h.await(DownloadStatus.COMPLETED)
             assertTrue(custom.listFiles().orEmpty().any { it.extension == "wav" })
@@ -1293,23 +1320,39 @@ class DownloadManagerTest {
             val custom = File(h.root, "device-dir")
             h.settings.setDownloadDeviceDirectory(custom.absolutePath)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val first = h.store.load().single().id
             h.manager.start(setOf(first), DownloadTarget()).join()
             val done = h.await(DownloadStatus.COMPLETED)
 
             // 文件还在：再次添加被拒绝，队列不变
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             assertEquals(1, h.store.load().size)
             assertEquals(first, h.store.load().single().id)
 
             // 用户把文件删了：旧记录被替换，可以重新下载
             assertTrue(File(done.savedLocation!!).delete())
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             assertEquals(1, h.store.load().size)
             assertNotEquals(first, h.store.load().single().id)
             assertEquals(DownloadStatus.WAITING, h.store.load().single().status)
+        }
+    }
+
+    @Test fun savedFileCheckRequiresOriginalWebDavSource() = runBlocking {
+        Harness().use { h ->
+            h.manager.enqueueSong(h.song())
+            val target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, "/Music")
+            val location = h.server.url("/dav/Music/song.mp3").toString()
+            h.store.update { tasks -> tasks.map { it.copy(status = DownloadStatus.COMPLETED, target = target, savedLocation = location) } }
+            h.sourceList.clear()
+            h.sourceList.add(h.source.copy(id = "other"))
+            h.sourceList.add(h.source.copy(url = h.server.url("/da").toString()))
+            h.server.enqueue(MockResponse().setResponseCode(404))
+            h.manager.enqueueSong(h.song())
+            assertEquals(0, h.server.requestCount)
+            assertEquals(DownloadStatus.COMPLETED, h.store.load().single().status)
         }
     }
 
@@ -1324,13 +1367,13 @@ class DownloadManagerTest {
                 }
             }
             val target = DownloadTarget(DownloadTargetKind.WEBDAV, "webdav", "/Music", "测试 WebDAV")
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             val first = h.store.load().single().id
             h.manager.start(setOf(first), target).join()
             h.await(DownloadStatus.COMPLETED)
 
             // 远端查不到该文件（HEAD 404）时允许重新入队
-            h.manager.enqueue(h.song()).join()
+            h.manager.enqueueSong(h.song())
             assertEquals(1, h.store.load().size)
             assertNotEquals(first, h.store.load().single().id)
             assertEquals(DownloadStatus.WAITING, h.store.load().single().status)

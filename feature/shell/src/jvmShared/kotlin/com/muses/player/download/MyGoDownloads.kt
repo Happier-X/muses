@@ -14,7 +14,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 
 class MyGoDownloads(
     private val manager: DownloadManager,
@@ -59,12 +58,7 @@ class MyGoDownloads(
             put("target", currentTarget?.clientKey() ?: "")
             val targetLabel = currentTarget?.label ?: target.label
             put("targetLabel", targetLabel + if (downloadTargetAvailable(target, sources)) "" else "（音源已删除）")
-            putJsonArray("qualities") {
-                for (qualityOption in LxQuality.entries) add(buildJsonObject {
-                    put("key", qualityOption.key)
-                    put("label", qualityOption.label)
-                })
-            }
+            putJsonArray("qualityKeys") { LxQuality.entries.forEach { add(it.key) } }
             putJsonArray("targets") {
                 for (option in targets) add(buildJsonObject {
                     put("key", option.clientKey())
@@ -86,7 +80,17 @@ class MyGoDownloads(
         val sources = manager.currentSources().associate { it.id to it.name }
         return buildJsonObject {
             put("id", duplicate.id)
-            put("message", duplicate.message(sources))
+            put("title", duplicate.song.title)
+            put("quality", duplicate.quality)
+            put("count", duplicate.existing.size)
+            putJsonArray("versions") {
+                for (old in duplicate.existing.take(5)) add(buildJsonObject {
+                    put("extension", old.path.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "").take(8))
+                    put("audioQuality", old.audioQuality)
+                    put("source", sources[old.sourceId])
+                    put("sourceType", old.sourceType.name)
+                })
+            }
         }
     }
 
@@ -96,7 +100,6 @@ class MyGoDownloads(
         val sources = manager.currentSources()
         val targetsByKey = downloadTargetOptions(sources).associateBy { it.clientKey() }
         val defaultTarget = manager.currentDefaultTarget()
-        val duplicate = manager.libraryDuplicatePrompt.value
         val favoriteState = favorites.snapshot()
         val pendingScrape = manager.pendingScrapeUploads.value
         val scheduledScrape = manager.scheduledScrapeUploadIds()
@@ -133,8 +136,7 @@ class MyGoDownloads(
                     put("targetUnavailable", !downloadTargetAvailable(target, sources))
                     put("targetKey", task.target?.clientKey())
                     put("qualityKey", task.quality)
-                    put("quality", LxQuality.fromKey(task.quality)?.label ?: task.quality)
-                    put("requestedQuality", task.requestedQuality?.let { LxQuality.fromKey(it)?.label ?: it })
+                    put("requestedQualityKey", task.requestedQuality)
                     put("actualQuality", task.actualQualityLabel)
                     put("hasLocalAudio", task.localAudioPath != null)
                     put("qualityWarning", task.qualityWarning)
@@ -150,10 +152,6 @@ class MyGoDownloads(
                     put("transferTotalBytes", task.transferTotalBytes)
                     put("location", task.savedLocation)
                 })
-            }
-            if (duplicate != null) putJsonObject("duplicate") {
-                put("id", duplicate.id)
-                put("message", duplicate.message(sources.associate { it.id to it.name }))
             }
         }
     }

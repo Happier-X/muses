@@ -23,7 +23,6 @@ import com.muses.player.core.model.online.isTruncatedOnlineAudio
 import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import com.muses.player.core.scrape.ports.TagPort
-import com.muses.player.core.util.RefreshableState
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -149,25 +148,9 @@ class DownloadManager(
         }
     }
 
-    fun exportScrapeUpload(id: String) = scope.launch {
-        try {
-            exportScrapeUploadFile(id)
-            notify("已保存到设备下载目录，待上传任务仍保留")
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { notify("导出失败，请检查保存位置、空间和权限") }
-    }
-
     suspend fun exportScrapeUploadFile(id: String) {
         val queue = requireNotNull(scrapeUploads) { "待补传队列不可用" }
         queue.exportCopy(id) { audio -> storage.save(listOf(audio), DownloadTarget()) { _, _ -> } }
-    }
-
-    fun exportDownload(id: String) = scope.launch {
-        try {
-            exportDownloadFile(id)
-            notify("已保存到设备下载目录，待上传任务仍保留")
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { notify("导出失败，请检查保存位置、空间和权限") }
     }
 
     suspend fun exportDownloadFile(id: String) {
@@ -189,26 +172,15 @@ class DownloadManager(
         .readTimeout(15, TimeUnit.MINUTES)
         .callTimeout(15, TimeUnit.MINUTES).build()
     private val ready = scope.async { store.recoverInterrupted() }
-    private val taskState = RefreshableState(store.tasks, scope, emptyList(), SharingStarted.Eagerly)
-    val tasks = taskState.state
+    val tasks = store.tasks
     suspend fun currentTasks(): List<DownloadTask> {
         ready.await()
         return store.load()
     }
-    private val sourceState = RefreshableState(sources.observeSources(), scope, emptyList(), SharingStarted.Eagerly)
-    val availableSources = sourceState.state
-    val defaultTarget = store.defaultTarget.stateIn(scope, SharingStarted.Eagerly, DownloadTarget())
-    fun setDefaultTarget(target: DownloadTarget) = scope.launch { saveDefaultTarget(target) }
     suspend fun saveDefaultTarget(target: DownloadTarget) = store.setDefaultTarget(target)
     suspend fun currentDefaultTarget(): DownloadTarget = store.defaultTarget.first()
     suspend fun currentSources() = sources.observeSources().first()
 
-    /** 只重读队列和保存位置，不启动、暂停或恢复下载。 */
-    suspend fun refresh() {
-        ready.await()
-        taskState.refresh()
-        sourceState.refresh()
-    }
     private var batch: Job? = null
     private val favoriteBatchLock = kotlinx.coroutines.sync.Mutex()
     private val favoriteBatchState = MutableStateFlow(false)
@@ -290,10 +262,6 @@ class DownloadManager(
         }
     }
 
-    fun enqueue(song: Song) = scope.launch {
-        notify(enqueueSong(song))
-    }
-
     suspend fun enqueueSong(song: Song): String {
         ready.await()
         if (OnlineTrackRef.parse(song.path) == null) return "仅支持下载 LX 音源歌曲"
@@ -331,8 +299,11 @@ class DownloadManager(
     private suspend fun savedDownloadStillExists(task: DownloadTask): Boolean {
         val location = task.savedLocation ?: return false
         if (!location.startsWith("http://") && !location.startsWith("https://")) return storage.exists(task)
-        val source = availableSources.value.firstOrNull { source ->
-            source.type == SourceType.WEBDAV && location.startsWith(source.url.orEmpty().trimEnd('/'))
+        val targetId = task.target?.sourceId
+        val source = currentSources().firstOrNull { source ->
+            val base = source.url?.trimEnd('/') ?: return@firstOrNull false
+            source.type == SourceType.WEBDAV && (targetId == null || targetId == source.id) &&
+                base.isNotEmpty() && location.startsWith("$base/")
         } ?: return true
         val authorization = Credentials.basic(source.username.orEmpty(), credentials.getPassword(source.id).orEmpty())
         return runCatching {
@@ -397,10 +368,6 @@ class DownloadManager(
         store.update { it.filterNot { task -> task.id == id } }
     }
 
-    fun configure(id: String, target: DownloadTarget? = null, quality: String? = null) = scope.launch {
-        configureTask(id, target, quality)
-    }
-
     suspend fun configureTask(id: String, target: DownloadTarget? = null, quality: String? = null): Boolean {
         ready.await()
         var changed = false
@@ -430,10 +397,9 @@ class DownloadManager(
      * 避免用户重选保存位置后任务仍然报「WebDAV 音源已不存在」。
      */
     private suspend fun effectiveTarget(preferred: DownloadTarget?): DownloadTarget {
-        // 音源列表还没加载出来时先刷新，否则会把有效目标误判成失效
-        if (availableSources.value.isEmpty()) sourceState.refresh()
-        val available = availableSources.value
-        val configured = this.defaultTarget.value
+        // MyGo 可直接更新曲库，保存前重新查询，避免使用上次订阅的旧音源。
+        val available = currentSources()
+        val configured = currentDefaultTarget()
         val chosen = preferred ?: configured
         return when {
             downloadTargetAvailable(chosen, available) -> chosen

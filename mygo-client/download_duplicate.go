@@ -2,11 +2,75 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+type downloadVersion struct {
+	Extension, AudioQuality, Source, SourceType string
+}
+
+type downloadDuplicate struct {
+	ID, Title, Quality, Message string
+	Count                       int
+	Versions                    []downloadVersion
+}
+
+func (v downloadVersion) label() string {
+	format := strings.ToUpper(v.Extension)
+	switch format {
+	case "MP3", "FLAC", "WAV", "M4A", "AAC", "OGG", "OPUS", "APE", "WMA", "DSF", "DFF":
+	case "AIFF", "AIF":
+		if v.AudioQuality != "" {
+			format = ""
+		}
+	default:
+		format = ""
+	}
+	quality := v.AudioQuality
+	if quality == "" {
+		quality = format
+	} else if format != "" && format != quality {
+		quality = format + " · " + quality
+	}
+	if strings.TrimSpace(quality) == "" {
+		quality = "音质未确认"
+	}
+	source := v.Source
+	if source == "" {
+		source = "本地曲库"
+		if v.SourceType == "WEBDAV" {
+			source = "WebDAV"
+		}
+	}
+	return quality + " · " + source
+}
+
+func (d downloadDuplicate) description() string {
+	if d.ID == "" || d.Message != "" {
+		return d.Message
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, "曲库中已存在「%s」：\n", d.Title)
+	shown := min(len(d.Versions), 5)
+	for _, v := range d.Versions[:shown] {
+		fmt.Fprintln(&text, v.label())
+	}
+	if d.Count > shown {
+		fmt.Fprintf(&text, "另有 %d 个版本\n", d.Count-shown)
+	}
+	label := downloadQualityLabel(d.Quality)
+	if d.Quality == "flac" {
+		label = "FLAC 无损"
+	}
+	fmt.Fprintf(&text, "\n本次选择：%s（实际音质以下载文件核验为准）。\n", label)
+	text.WriteString("如果保存到其他位置，原文件仍会保留，曲库中可能出现重复歌曲。仍要继续下载吗？")
+	return text.String()
+}
 
 func downloadDuplicateDialog() {
 	view := ui.Current()
@@ -16,7 +80,8 @@ func downloadDuplicateDialog() {
 		cancel()
 		cancelPoll()
 	})
-	prompt := ui.NewSignal(downloadDuplicate{})
+	type promptText struct{ ID, Message string }
+	prompt := ui.NewSignal(promptText{})
 	busy := ui.NewSignal(false)
 	var answeredID string
 	var poll func()
@@ -36,14 +101,14 @@ func downloadDuplicateDialog() {
 					return
 				}
 				if err == nil && !busy.Peek() && (next.ID == "" || next.ID != answeredID) {
-					prompt.Set(next)
+					prompt.Set(promptText{next.ID, next.description()})
 				}
 				schedule()
 			})
 		}()
 	}
 	schedule()
-	ui.DynamicOn(prompt.Get, func(item downloadDuplicate) {
+	ui.DynamicOn(prompt.Get, func(item promptText) {
 		if item.ID == "" {
 			return
 		}
@@ -70,7 +135,7 @@ func downloadDuplicateDialog() {
 						return
 					}
 					answeredID = item.ID
-					prompt.Set(downloadDuplicate{})
+					prompt.Set(promptText{})
 				})
 			}()
 		}

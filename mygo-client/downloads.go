@@ -25,7 +25,6 @@ type downloadTask struct {
 	Bytes, TotalBytes                                 int64
 }
 
-type downloadDuplicate struct{ ID, Message string }
 type pendingScrapeUpload struct {
 	ID, Title, Source, Error string
 	Queued, Uploading        bool
@@ -33,7 +32,6 @@ type pendingScrapeUpload struct {
 
 type downloadQueue struct {
 	Tasks              []downloadTask
-	Duplicate          downloadDuplicate
 	MissingFavorites   int
 	PreparingFavorites bool
 	Message            string
@@ -78,7 +76,7 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 			return queueResult{data, message(err)}, nil
 		})
 		queue := ui.NewSignalFunc(downloadQueue{}, func(a, b downloadQueue) bool {
-			return a.Duplicate == b.Duplicate && a.MissingFavorites == b.MissingFavorites &&
+			return a.MissingFavorites == b.MissingFavorites &&
 				a.PreparingFavorites == b.PreparingFavorites && slices.Equal(a.Tasks, b.Tasks) &&
 				a.ScrapeScheduled == b.ScrapeScheduled && a.ScrapeUploading == b.ScrapeUploading && slices.Equal(a.ScrapeUploads, b.ScrapeUploads)
 		})

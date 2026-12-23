@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -16,6 +17,43 @@ type downloadOption struct{ Key, Label string }
 type downloadPreferences struct {
 	Directory, Target, TargetLabel, Quality string
 	Targets, Qualities                      []downloadOption
+}
+
+func downloadQualityLabel(key string) string {
+	switch key {
+	case "flac":
+		return "无损"
+	case "flac24bit":
+		return "24bit"
+	case "hires":
+		return "Hi-Res"
+	case "atmos":
+		return "全景声"
+	case "atmos_plus":
+		return "全景声+"
+	case "master":
+		return "母带"
+	}
+	return key
+}
+
+func (prefs *downloadPreferences) UnmarshalJSON(data []byte) error {
+	type fields downloadPreferences
+	var raw struct {
+		fields
+		QualityKeys []string
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*prefs = downloadPreferences(raw.fields)
+	if raw.QualityKeys != nil {
+		prefs.Qualities = make([]downloadOption, 0, len(raw.QualityKeys))
+		for _, key := range raw.QualityKeys {
+			prefs.Qualities = append(prefs.Qualities, downloadOption{key, downloadQualityLabel(key)})
+		}
+	}
+	return nil
 }
 
 func downloadSongAction(router *ui.Router, id string, onQueued func()) {
