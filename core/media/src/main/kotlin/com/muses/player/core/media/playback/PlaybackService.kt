@@ -87,9 +87,6 @@ class PlaybackService : MediaSessionService() {
     private var saveJob: kotlinx.coroutines.Job? = null
     private var desktopLyricsOverlay: DesktopLyricsOverlay? = null
 
-    /** 音量增益（LoudnessEnhancer）：服务生命周期内常驻，随设置即时下发 */
-    private val volumeBoost by lazy { VolumeBoostController(serviceScope) }
-
     // ── 通知歌词模式 ──
     /** 原始元数据（切歌时快照；开启歌词模式后不从 player.currentMediaItem 读，防脏读） */
     private var originalTitle: CharSequence? = null
@@ -161,20 +158,17 @@ class PlaybackService : MediaSessionService() {
             )
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
-        val output = (application as? PlaybackAudioOutput)?.createAudioOutput(this)
-        val playerBuilder = if (output == null) ExoPlayer.Builder(this) else {
-            ExoPlayer.Builder(this, object : DefaultRenderersFactory(this) {
-                override fun buildAudioSink(
-                    context: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioOutputPlaybackParams: Boolean,
-                ): AudioSink =
-                    DefaultAudioSink.Builder(context)
-                        .setAudioOutputProvider(output)
-                        .build()
-            })
-        }
-        val player = playerBuilder
+        val output = (application as PlaybackAudioOutput).createAudioOutput(this)
+        val player = ExoPlayer.Builder(this, object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean,
+            ): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setAudioOutputProvider(output)
+                    .build()
+        })
             // 默认允许混音，持久化的音频焦点设置由下方监听即时应用。
             .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(true)
@@ -188,8 +182,6 @@ class PlaybackService : MediaSessionService() {
                 player.setAudioAttributes(audioAttributes, enabled)
             }
         }
-        // 内部音量补偿：跟随播放器实际音频会话，统一应用，不读取用户增益配置。
-        if (output == null) volumeBoost.attach(player)
         // 注：media3 1.11 无 Player.setPreloadItems（相邻预加载 API 在 1.13+），默认不会预加载整队列；
         // 真正触发 429 的是流播 Range 被 4 rps 限流饿死，已通过流播专用 client（named streamingOkHttp）剥离限流解决。
         // 若实测恢复队列（465 首）一次性 prepare 仍发全列请求，再改为「只 prepare 当前曲 + 下一首」分批加载。
@@ -241,11 +233,7 @@ class PlaybackService : MediaSessionService() {
                 callback: androidx.media3.session.MediaNotification.Provider.Callback,
             ): androidx.media3.session.MediaNotification {
                 return baseProvider.createNotification(session, customLayout, actionFactory, callback).also {
-                    com.muses.player.core.media.island.XiaomiIslandNotification.decorate(
-                        this@PlaybackService,
-                        it.notification,
-                        true,
-                    )
+                    decorateFocusNotification(it.notification)
                 }
             }
 
@@ -265,7 +253,6 @@ class PlaybackService : MediaSessionService() {
         // 09-07 通知歌词模式：监听开关 + 歌词 + 播放位置，动态替换 MediaMetadata
         startNotificationLyricsMonitoring(player)
         startDesktopLyricsMonitoring(player)
-        startVolumeBoostMonitoring()
         // ExoPlayer 只能在主线程访问：恢复流程在后台查库，player 操作投递主线程
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         serviceScope.launch {
@@ -296,30 +283,6 @@ class PlaybackService : MediaSessionService() {
             Player.REPEAT_MODE_ALL
         }
         player.shuffleModeEnabled = config.shuffleEnabled
-    }
-
-    // ── 音量增益 ──
-
-    /**
-     * 内部音量补偿：记录实际下发状态；失败时保留原有播放。
-     */
-    private fun startVolumeBoostMonitoring() {
-        serviceScope.launch {
-            var previousFailure: String? = null
-            volumeBoost.status.collect { status ->
-                val failure = status.error?.let { "${status.sessionId}/${status.requestedDb}/${it.message}" }
-                if (failure != null && failure != previousFailure) {
-                    errorLogStore.log(
-                        ErrorLogStore.Level.WARN, "Playback",
-                        "音量增益未生效：目标 +${status.requestedDb} dB，音频会话 ${status.sessionId}；将有限重试",
-                        status.error,
-                    )
-                } else if (status.appliedDb != null) {
-                    android.util.Log.i("VolumeBoost", "音量增益已应用：${status.appliedDb} dB，会话 ${status.sessionId}")
-                }
-                previousFailure = failure
-            }
-        }
     }
 
     // ── 通知歌词模式 ──
@@ -482,6 +445,36 @@ class PlaybackService : MediaSessionService() {
                     kotlinx.coroutines.delay(1_000)
                 }
             }
+        }
+    }
+
+    // 系统只接收已经构建好的模板与缩略图。附加失败时仍保留原媒体通知。
+    private fun decorateFocusNotification(notification: android.app.Notification) {
+        if (!PlaybackNative.focusSupported()) return
+        runCatching {
+            val extras = notification.extras ?: return
+            val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val artist = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+            val cover = runCatching icon@{
+                val drawable = notification.getLargeIcon()?.loadDrawable(this) ?: return@icon null
+                val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 128
+                val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 128
+                val scale = minOf(1.0, 128.0 / maxOf(w, h))
+                android.graphics.Bitmap.createBitmap(
+                    (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1),
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                ).also {
+                    drawable.setBounds(0, 0, it.width, it.height)
+                    drawable.draw(android.graphics.Canvas(it))
+                }
+            }.getOrNull()
+            val param = PlaybackNative.focusNotification(title.encodeToByteArray(), artist.encodeToByteArray(), cover != null)
+            if (param.isEmpty()) return
+            if (cover != null) extras.putBundle("miui.focus.pics", android.os.Bundle().apply {
+                putParcelable("miui.focus.pic_ticker", cover)
+                putParcelable("miui.focus.pic_cover", cover)
+            })
+            extras.putString("miui.focus.param", param.decodeToString())
         }
     }
 
@@ -935,10 +928,8 @@ class PlaybackService : MediaSessionService() {
      */
     private fun buildSessionActivity(): PendingIntent? {
         return runCatching {
-            val launchIntent = ((application as? PlaybackAudioOutput)?.playbackLaunchIntent(this)
-                ?: packageManager.getLaunchIntentForPackage(packageName))?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            } ?: return null
+            val launchIntent = (application as PlaybackAudioOutput).playbackLaunchIntent(this)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             PendingIntent.getActivity(
                 this,
                 0,
@@ -969,7 +960,6 @@ class PlaybackService : MediaSessionService() {
         }
         desktopLyricsOverlay?.hide()
         desktopLyricsOverlay = null
-        volumeBoost.release()
         serviceScope.cancel()
         clearNotificationLyrics()
         mediaSession?.run {
@@ -985,6 +975,8 @@ class PlaybackService : MediaSessionService() {
 internal object PlaybackNative {
     init { System.loadLibrary("mygoapp") }
     var error: String? = null
+    external fun focusSupported(): Boolean
+    external fun focusNotification(title: ByteArray, artist: ByteArray, cover: Boolean): ByteArray
     external fun reset()
     external fun recoverQueue(payload: ByteArray): ByteArray
 }

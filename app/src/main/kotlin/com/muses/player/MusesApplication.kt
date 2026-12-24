@@ -1,7 +1,6 @@
 package com.muses.player
 
 import android.app.Application
-import android.content.Intent
 import androidx.work.Configuration
 import com.muses.player.core.data.log.CrashHandler
 import com.muses.player.core.data.platform.PlatformDirs
@@ -18,8 +17,6 @@ const val OPEN_SETTINGS_ACTION = "com.muses.player.OPEN_SETTINGS"
  * 手动初始化，manifest 保持移除默认 Initializer 不变）。
  */
 open class MusesApplication : Application(), Configuration.Provider {
-    open fun myGoLaunchIntent(): Intent? = null
-
 
     override fun onCreate() {
         super.onCreate()

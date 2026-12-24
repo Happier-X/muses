@@ -20,8 +20,6 @@ import java.nio.ByteBuffer
 
 @UnstableApi
 class MusesMyGoApplication : MusesApplication(), PlaybackAudioOutput {
-    override fun myGoLaunchIntent(): Intent = Intent(this, MyGoActivity::class.java)
-
     override fun createAudioOutput(context: Context): AudioOutputProvider {
         HostImpl.startHeadless(this)
         return MyGoAudioOutputProvider(context)
@@ -62,25 +60,15 @@ private class MyGoAudioOutputProvider(context: Context) : ForwardingAudioOutputP
 private class MyGoAudioOutput(private val config: OutputConfig) : AudioOutput {
     private val channels = config.channelMask.countOneBits()
     private val listeners = mutableSetOf<AudioOutput.Listener>()
-    private var handle = open()
-    private var volume = 1f
-    private var playing = false
     private var reportedAdvance = false
     private val scratch by lazy { ByteBuffer.allocateDirect(16_384) }
 
-    private fun open(): Long = MusesPcm.open(config.sampleRate, channels).also { id ->
+    private val handle = MusesPcm.open(config.sampleRate, channels).also { id ->
         if (id == 0L) throw AudioOutputProvider.InitializationException()
     }
 
-    override fun play() {
-        playing = true
-        MusesPcm.control(handle, MusesPcm.PLAY)
-    }
-
-    override fun pause() {
-        playing = false
-        MusesPcm.control(handle, MusesPcm.PAUSE)
-    }
+    override fun play() = MusesPcm.control(handle, MusesPcm.PLAY)
+    override fun pause() = MusesPcm.control(handle, MusesPcm.PAUSE)
 
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
         if (!buffer.hasRemaining()) return true
@@ -102,26 +90,19 @@ private class MyGoAudioOutput(private val config: OutputConfig) : AudioOutput {
     }
 
     override fun flush() {
-        MusesPcm.control(handle, MusesPcm.RELEASE)
-        handle = open()
+        MusesPcm.control(handle, MusesPcm.FLUSH)
         reportedAdvance = false
-        MusesPcm.volume(handle, volume)
-        if (playing) MusesPcm.control(handle, MusesPcm.PLAY)
     }
 
     override fun stop() = MusesPcm.control(handle, MusesPcm.DRAIN)
 
     override fun release() {
         MusesPcm.control(handle, MusesPcm.RELEASE)
-        handle = 0
         listeners.toList().forEach { it.onReleased() }
         listeners.clear()
     }
 
-    override fun setVolume(volume: Float) {
-        this.volume = volume
-        MusesPcm.volume(handle, volume)
-    }
+    override fun setVolume(volume: Float) = MusesPcm.volume(handle, volume)
 
     override fun getPositionUs(): Long {
         val position = MusesPcm.positionUs(handle)
@@ -153,6 +134,7 @@ internal object MusesPcm {
     const val PAUSE = 1
     const val DRAIN = 2
     const val RELEASE = 3
+    const val FLUSH = 4
 
     @JvmStatic external fun open(rate: Int, channels: Int): Long
     @JvmStatic external fun write(handle: Long, buffer: ByteBuffer, offset: Int, size: Int): Int

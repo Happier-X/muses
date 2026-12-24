@@ -17,7 +17,7 @@ import (
 var mobileLogs errorLog
 var crashDirectory string
 
-func logString(env *C.JNIEnv, src C.jbyteArray) string {
+func jniUTF8(env *C.JNIEnv, src C.jbyteArray) string {
 	n := C.logSize(env, src)
 	if n <= 0 {
 		return ""
@@ -31,7 +31,7 @@ func logString(env *C.JNIEnv, src C.jbyteArray) string {
 func Java_com_muses_player_core_data_log_NativeErrorLog_restore(env *C.JNIEnv, receiver C.jobject, directory C.jbyteArray) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	crashDirectory = logString(env, directory)
+	crashDirectory = jniUTF8(env, directory)
 	if err := mobileLogs.restore(crashDirectory); err != nil {
 		log.Print(err)
 	}
@@ -45,14 +45,14 @@ func Java_com_muses_player_core_data_log_NativeErrorLog_record(env *C.JNIEnv, re
 	if isError != 0 {
 		level = "ERROR"
 	}
-	mobileLogs.add(logEntry{time.Now(), level, logString(env, tag), logString(env, message), false})
+	mobileLogs.add(logEntry{time.Now(), level, jniUTF8(env, tag), jniUTF8(env, message), false})
 }
 
 //export Java_com_muses_player_core_data_log_NativeErrorLog_crash
 func Java_com_muses_player_core_data_log_NativeErrorLog_crash(env *C.JNIEnv, receiver C.jobject, message C.jbyteArray) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := mobileLogs.crash(crashDirectory, logString(env, message)); err != nil {
+	if err := mobileLogs.crash(crashDirectory, jniUTF8(env, message)); err != nil {
 		log.Print(err)
 	}
 }

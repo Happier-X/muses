@@ -2,6 +2,10 @@ package main
 
 /*
 #include <jni.h>
+#include <sys/system_properties.h>
+static int focusProperty(int version, char *out){
+ return __system_property_get(version ? "ro.mi.os.version.name" : "ro.product.manufacturer",out);
+}
 static jint overlaySize(JNIEnv *env,jbyteArray src){return (*env)->GetArrayLength(env,src);}
 static void overlayRead(JNIEnv *env,jbyteArray src,jbyte* dst,jint size){(*env)->GetByteArrayRegion(env,src,0,size,dst);}
 static jbyteArray overlayBytes(JNIEnv *env,jbyte* src,jint size){
@@ -206,4 +210,27 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_recoverQueue(env *
 	}
 	out := androidRecovery.reply(data)
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(&out[0])), C.jint(len(out)))
+}
+
+var focusSupported = sync.OnceValue(func() bool {
+	var manufacturer, version [C.PROP_VALUE_MAX]C.char
+	C.focusProperty(0, &manufacturer[0])
+	C.focusProperty(1, &version[0])
+	return supportsFocusNotification(C.GoString(&manufacturer[0]), C.GoString(&version[0]))
+})
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_focusSupported
+func Java_com_muses_player_core_media_playback_PlaybackNative_focusSupported(env *C.JNIEnv, receiver C.jobject) C.jboolean {
+	if focusSupported() {
+		return 1
+	}
+	return 0
+}
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_focusNotification
+func Java_com_muses_player_core_media_playback_PlaybackNative_focusNotification(env *C.JNIEnv, receiver C.jobject, title, artist C.jbyteArray, cover C.jboolean) C.jbyteArray {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	out := focusNotification(jniUTF8(env, title), jniUTF8(env, artist), cover != 0)
+	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(out))), C.jint(len(out)))
 }
