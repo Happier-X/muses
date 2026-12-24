@@ -429,8 +429,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             cover(downloadQueue.taskArtwork(id.removePrefix("download:")))
                         } else {
                             val song = dao.getById(id)
-                            cover(recommendations.artwork(id)
-                                ?: song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: history.load().firstOrNull { it.songId == id }?.coverUri
+                            cover(song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: history.load().firstOrNull { it.songId == id }?.coverUri
                                 ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: playStats.load().songs[id]?.coverUri)
                         }
                     }
@@ -456,10 +455,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method.startsWith("/explore/recommendations")) {
                     val result = withContext(Dispatchers.IO) {
                         when (method) {
-                            "/explore/recommendations-preview" -> recommendations.preview(favorites.snapshot())
-                            "/explore/recommendations" -> recommendations.list()
-                            "/explore/recommendations-refill" -> recommendations.refill()
-                            "/explore/recommendations-dismiss" -> recommendations.dismiss(args.getString("songId"))
+                            "/explore/recommendations-store" -> recommendations.store(args.getString("previous"), args.getString("snapshot"))
+                            "/explore/recommendations-generate" -> recommendations.generate(args.getString("prompt"))
                             "/explore/recommendations-models" -> recommendations.models(args.optString("baseUrl"), args.optString("apiKey"))
                             "/explore/recommendations-editor" -> recommendations.configuration(includeKey = true)
                             "/explore/recommendations-settings" -> if (args.has("baseUrl")) {

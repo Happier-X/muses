@@ -1,7 +1,5 @@
 package com.muses.player.core.ai
 
-import com.muses.player.core.search.OnlineSearchResult
-
 /**
  * AI 推荐的有效配置（全部自填，走 **OpenAI 兼容**协议：`{baseUrl}/chat/completions`）。
  *
@@ -28,35 +26,6 @@ data class AiRecommendConfig(
     /** 是否具备发起请求的最小条件（缺一即不可用） */
     val isUsable: Boolean
         get() = apiKey.isNotBlank() && resolvedBaseUrl.isNotBlank() && resolvedModel.isNotBlank()
-}
-
-/** AI 给出的一条建议（**尚未**落地为可播曲目） */
-data class AiSongSuggestion(
-    val name: String,
-    val artist: String?,
-    /** AI 给的一句推荐理由（可空；展示在列表次要行） */
-    val reason: String? = null,
-)
-
-/** 已落地：建议 + 匹配到的平台真实曲目（可直接进播放链路） */
-data class AiRecommendedTrack(
-    val suggestion: AiSongSuggestion,
-    val result: OnlineSearchResult,
-)
-
-/**
- * 推荐结果。
- *
- * [suggested] 与 [tracks] 的差值即「AI 编造/平台搜不到」被丢弃的量，
- * UI 据此如实告知（如「AI 推荐 20 首，匹配到 13 首」），不掩盖失真。
- */
-data class AiRecommendResult(
-    val tracks: List<AiRecommendedTrack>,
-    val suggested: Int,
-    val unmatched: List<AiSongSuggestion>,
-) {
-    val matched: Int get() = tracks.size
-    val allUnmatched: Boolean get() = tracks.isEmpty() && suggested > 0
 }
 
 /** AI 调用/解析失败（网络、鉴权、限流、返回不可用） */

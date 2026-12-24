@@ -86,13 +86,11 @@ class MusicEngine(
         }
     }
 
-    suspend fun favoriteSnapshot() = favorites.snapshot()
-
-    suspend fun cover(songId: String, previewArtwork: String? = null): ByteArray? {
+    suspend fun cover(songId: String): ByteArray? {
         val cover = if (songId.startsWith("download:")) {
             downloadQueue.taskArtwork(songId.removePrefix("download:"))
         } else {
-            previewArtwork ?: songDao.getById(songId)?.coverUri
+            songDao.getById(songId)?.coverUri
                 ?: OnlineTrackSession.find(songId)?.coverUri
                 ?: search.find(songId)?.coverUri
                 ?: favorites.state.value.savedOnlineSong(songId)?.coverUri

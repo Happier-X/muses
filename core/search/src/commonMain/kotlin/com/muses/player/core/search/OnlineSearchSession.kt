@@ -52,13 +52,17 @@ class OnlineSearchSession(
             requireNotNull(pages[parent]?.takeIf { it.platform == platform }) { "搜索结果已失效，请重新搜索" }.songs
         }
         val result = service.search(platform, text("keyword"), page, size)
+        if (text("candidatesOnly") == "true") return buildJsonObject {
+            put("songs", Json.encodeToJsonElement(result.results))
+        }
         return publish(result.results, platform, previous, result.hasMore)
     }
 
     suspend fun publishCollection(body: JsonObject): JsonObject =
-        publish(Json.decodeFromJsonElement<List<OnlineSearchResult>>(body.getValue("songs")), echo = false)
+        publish(Json.decodeFromJsonElement<List<OnlineSearchResult>>(body.getValue("songs")),
+            platform = if (body["preview"]?.jsonPrimitive?.content == "true") "preview" else null, echo = false)
 
-    suspend fun publish(
+    private suspend fun publish(
         results: List<OnlineSearchResult>, platform: String? = null,
         previous: List<Song> = emptyList(), hasMore: Boolean? = null, echo: Boolean = true,
     ): JsonObject {

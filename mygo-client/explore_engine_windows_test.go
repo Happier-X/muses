@@ -162,4 +162,5 @@ func TestExploreEngine(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 	checkEngineSync(t, ctx)
+	checkRecommendationEngine(t, ctx)
 }

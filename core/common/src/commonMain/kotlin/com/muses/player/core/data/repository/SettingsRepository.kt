@@ -92,7 +92,6 @@ interface SettingsRepository {
 
     /** AI 模型名 */
     val aiModel: Flow<String>
-    val aiDailyRecommend: Flow<String>
 
     suspend fun setAiServiceName(name: String)
 
@@ -105,7 +104,7 @@ interface SettingsRepository {
         serviceName?.let { setAiServiceName(it) }
     }
 
-    suspend fun setAiDailyRecommend(snapshot: String)
+    suspend fun replaceRecommendationPool(previous: String, snapshot: String): Boolean
 
     /** 上次自动检查应用更新的日期（epoch day，-1 = 从未检查）：同一天只自动查一次。 */
     val lastUpdateCheckDay: Flow<Long>
@@ -214,9 +213,6 @@ class DataStoreSettingsRepository constructor(
     override val aiModel: Flow<String>
         get() = dataStore.data.map { prefs -> prefs[AI_MODEL].orEmpty() }
 
-    override val aiDailyRecommend: Flow<String>
-        get() = dataStore.data.map { prefs -> prefs[AI_DAILY_RECOMMEND].orEmpty() }
-
     override suspend fun setAiServiceName(name: String) {
         dataStore.edit { prefs -> prefs[AI_SERVICE_NAME] = name }
     }
@@ -248,8 +244,15 @@ class DataStoreSettingsRepository constructor(
         dataStore.edit { it[DOWNLOAD_DEVICE_DIRECTORY] = path }
     }
 
-    override suspend fun setAiDailyRecommend(snapshot: String) {
-        dataStore.edit { prefs -> prefs[AI_DAILY_RECOMMEND] = snapshot }
+    override suspend fun replaceRecommendationPool(previous: String, snapshot: String): Boolean {
+        var saved = false
+        dataStore.edit { prefs ->
+            if (prefs[AI_DAILY_RECOMMEND].orEmpty() == previous) {
+                prefs[AI_DAILY_RECOMMEND] = snapshot
+                saved = true
+            }
+        }
+        return saved
     }
 
     override val lastUpdateCheckDay: Flow<Long>

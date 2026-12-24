@@ -13,13 +13,17 @@ import (
 )
 
 func recommendationPreview(router *ui.Router) {
-	result := ui.NewAsync(func() string { return "/explore/recommendations-preview" }, func(ctx context.Context, path string) ([3]string, error) {
+	result := ui.NewAsync(func() bool { return true }, func(ctx context.Context, _ bool) ([3]string, error) {
 		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
-		var data struct{ CoverIDs []string }
 		var ids [3]string
-		if call(ctx, path, nil, &data) == nil {
-			copy(ids[:], data.CoverIDs)
+		data, err := recommendationList(ctx, true)
+		if err == nil {
+			for i, track := range data.Songs {
+				if i < len(ids) && track.HasCover {
+					ids[i] = track.ID
+				}
+			}
 		}
 		return ids, nil
 	})
@@ -83,7 +87,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 	reload := ui.NewSignal(0)
 	working := ui.NewSignal(false)
 	status := ui.NewSignal("")
-	run := func(path string, body any, timeout time.Duration, pending string, onSuccess func()) {
+	run := func(action func(context.Context) (string, error), timeout time.Duration, pending string, onSuccess func()) {
 		if working.Get() {
 			return
 		}
@@ -92,8 +96,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 		go func() {
 			request, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			var result struct{ Message string }
-			err := call(request, path, body, &result)
+			result, err := action(request)
 			mygo.RunOnMain(func() {
 				if ctx.Err() != nil {
 					return
@@ -102,7 +105,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 				if err != nil {
 					status.Set(err.Error())
 				} else {
-					status.Set(result.Message)
+					status.Set(result)
 				}
 				reload.Set(reload.Get() + 1)
 				if err == nil && onSuccess != nil && router.Path() == "/recommendations" {
@@ -138,7 +141,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 			}
 			refillStarted.Set(true)
 			refreshing.Set(true)
-			run("/explore/recommendations-refill", struct{}{}, 185*time.Second, "正在补充推荐…", nil)
+			run(refillRecommendations, 185*time.Second, "正在补充推荐…", nil)
 		}
 
 		type loadResult struct {
@@ -152,13 +155,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 		result := ui.NewAsync(reload.Get, func(ctx context.Context, _ int) (loadResult, error) {
 			request, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
-			var raw struct {
-				PageID  string
-				Songs   []catalogSong
-				Reasons map[string]string
-			}
-			err := call(request, "/explore/recommendations", nil, &raw)
-			data := recommendedSongs{PageID: raw.PageID, Songs: appendCatalog(nil, raw.Songs), Reasons: raw.Reasons}
+			data, err := recommendationList(request, false)
 			return loadResult{data, message(err)}, nil
 		})
 		ui.WatchFunc(result.Get, func(next, _ loadResult) {
@@ -260,7 +257,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 					v.songActionButton(songActions{
 						track: track, feedbackBusy: working.Get,
 						dismissRecommendation: func() {
-							run("/explore/recommendations-dismiss", map[string]string{"songId": track.ID}, 12*time.Second, "正在保存反馈…", func() {
+							run(func(ctx context.Context) (string, error) { return "", dismissRecommendation(ctx, track.ID) }, 12*time.Second, "正在保存反馈…", func() {
 								if config.Get().ready {
 									refill()
 								}

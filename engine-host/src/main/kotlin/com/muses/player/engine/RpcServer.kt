@@ -183,15 +183,13 @@ class RpcServer(
             )
         }
         route("/explore/platforms") { _, _ -> engine.search.platforms() }
-        route("/explore/recommendations-preview") { _, _ -> recommendations.preview(engine.favoriteSnapshot()) }
-        route("/explore/recommendations") { _, _ -> recommendations.list() }
-        route("/explore/recommendations-refill") { ex, _ ->
-            if (ex.requestMethod != "POST") return@route error("请从猜你喜欢补充推荐")
-            recommendations.refill()
+        route("/explore/recommendations-store") { ex, body ->
+            require(ex.requestMethod == "POST")
+            recommendations.store(requireNotNull(body.stringOrNull("previous")), requireNotNull(body.stringOrNull("snapshot")))
         }
-        route("/explore/recommendations-dismiss") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从猜你喜欢提交反馈")
-            recommendations.dismiss(body.stringOrNull("songId") ?: return@route error("缺少曲目"))
+        route("/explore/recommendations-generate") { ex, body ->
+            require(ex.requestMethod == "POST")
+            recommendations.generate(requireNotNull(body.stringOrNull("prompt")))
         }
         route("/explore/recommendations-editor") { _, _ ->
             if (token.isEmpty()) recommendations.configuration() else recommendations.configuration(includeKey = true)
@@ -255,7 +253,7 @@ class RpcServer(
                 return@createContext reply(ex, 401, "unauthorized")
             }
             val id = ex.queryParams["songId"].orEmpty()
-            val bytes = runBlocking { engine.cover(id, recommendations.artwork(id)) }
+            val bytes = runBlocking { engine.cover(id) }
             if (bytes == null) {
                 reply(ex, 404, "no cover")
             } else {
