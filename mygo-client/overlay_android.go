@@ -234,3 +234,11 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_focusNotification(
 	out := focusNotification(jniUTF8(env, title), jniUTF8(env, artist), cover != 0)
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(out))), C.jint(len(out)))
 }
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_notificationFavorite
+func Java_com_muses_player_core_media_playback_PlaybackNative_notificationFavorite(env *C.JNIEnv, receiver C.jobject, path, data C.jbyteArray) C.jbyteArray {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	out := notificationFavorite(jniUTF8(env, path), []byte(jniUTF8(env, data)))
+	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(out))), C.jint(len(out)))
+}

@@ -189,7 +189,7 @@ class PlaybackService : MediaSessionService() {
         // 通知卡片点击回应用：Media3 通知的 contentIntent 取自 sessionActivity，
         // 缺省 null 即点击无反应（小米等：别家点卡片回应用，我方无反应即此缺口）。
         // 本版 setSessionActivity 不接受 null，取不到启动意图时保持缺省（行为不变，不崩溃）。
-        val notificationActions = MediaNotificationActions(this, serviceScope, getKoin().get(), songRepository, settingsRepository)
+        val notificationActions = MediaNotificationActions(this, serviceScope, getKoin().get(), songRepository, settingsRepository, getKoin().get())
         val sessionBuilder = MediaSession.Builder(this, player).setCallback(notificationActions)
         buildSessionActivity()?.let { sessionBuilder.setSessionActivity(it) }
         mediaSession = sessionBuilder.build()
@@ -975,6 +975,7 @@ class PlaybackService : MediaSessionService() {
 internal object PlaybackNative {
     init { System.loadLibrary("mygoapp") }
     var error: String? = null
+    external fun notificationFavorite(path: ByteArray, snapshot: ByteArray): ByteArray
     external fun focusSupported(): Boolean
     external fun focusNotification(title: ByteArray, artist: ByteArray, cover: Boolean): ByteArray
     external fun reset()

@@ -21,10 +21,6 @@ import com.muses.player.feature.shell.di.MyGoCatalog
 import java.io.File
 import com.muses.player.download.MyGoDownloads
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -44,10 +40,7 @@ class MusicEngine(
     private val metadata: OnlineTrackMetadataResolver,
     downloads: () -> MyGoDownloads,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val favorites by lazy {
-        FavoriteSongsStore(engineSettings, RoomSongRepository(songDao), scope)
-    }
+    private val favorites by lazy { FavoriteSongsStore(engineSettings) }
     val downloadQueue by lazy { downloads() }
 
     suspend fun enqueueDownload(songId: String): JsonObject {
@@ -103,7 +96,7 @@ class MusicEngine(
     private suspend fun findPlaybackSong(songId: String): Song? =
         songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
             ?: OnlineTrackSession.find(songId)
-            ?: favorites.snapshot().savedOnlineSong(songId)
+            ?: favorites.savedOnlineSongs().get(songId)
             ?: listening<RecentPlayEntry>("listeningHistory", listOf(songId)).firstOrNull()?.onlineSong()
 
 
@@ -138,10 +131,6 @@ class MusicEngine(
                 put(if (kind == "file") "path" else "url", target)
             }
         }
-    }
-
-    fun close() {
-        scope.cancel()
     }
 
     private fun Song.toJson(): JsonObject = buildJsonObject {

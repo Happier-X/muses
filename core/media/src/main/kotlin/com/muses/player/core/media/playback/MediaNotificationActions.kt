@@ -19,6 +19,12 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.media.R
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackSession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
@@ -38,6 +44,7 @@ internal class MediaNotificationActions(
     private val favorites: FavoriteSongsStore,
     private val songs: SongRepository,
     private val settings: SettingsRepository,
+    private val database: com.muses.player.core.data.db.MusesDatabase,
 ) : MediaSession.Callback {
     private val toggleMutex = Mutex()
     private val currentSong = MutableStateFlow<Song?>(null)
@@ -51,6 +58,13 @@ internal class MediaNotificationActions(
                     .add(likeCommand).add(lyricsCommand).build())
                 .build(),
         )
+
+    private suspend fun favoriteDecision(song: Song) = withContext(Dispatchers.IO) {
+        val path = context.getDatabasePath("muses.db").absolutePath.encodeToByteArray()
+        val snapshot = favorites.selectionData(listOf(song)).toString().encodeToByteArray()
+        val reply = PlaybackNative.notificationFavorite(path, snapshot)
+        if (reply.isEmpty()) null else Json.parseToJsonElement(reply.decodeToString()).jsonObject
+    }
 
     fun bind(session: MediaSession) {
         val ids = MutableStateFlow(session.player.currentMediaItem?.mediaId)
@@ -68,16 +82,14 @@ internal class MediaNotificationActions(
                 }
         }
         scope.launch {
-            combine(currentSong, favorites.state, settings.desktopLyricsEnabled) { song, state, lyrics ->
+            val library = database.invalidationTracker.createFlow("songs")
+            combine(currentSong, favorites.changes, library, settings.desktopLyricsEnabled) { song, _, _, lyrics ->
+                val state = song?.let { favoriteDecision(it) }
                 listOf(
                     CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                        .setCustomIconResId(if (song != null && state.isLiked(song)) R.drawable.ic_notification_liked else R.drawable.ic_notification_like)
-                        .setDisplayName(when {
-                            song != null && state.isInLibrary(song) -> "曲库歌曲已喜欢"
-                            song != null && state.isLiked(song) -> "取消我喜欢"
-                            else -> "标记我喜欢"
-                        })
-                        .setEnabled(song != null && state.loaded)
+                        .setCustomIconResId(if (state?.get("current")?.jsonPrimitive?.boolean == true) R.drawable.ic_notification_liked else R.drawable.ic_notification_like)
+                        .setDisplayName(state?.get("label")?.jsonPrimitive?.content ?: "标记我喜欢")
+                        .setEnabled(state != null)
                         .setSessionCommand(likeCommand)
                         .setSlots(CommandButton.SLOT_OVERFLOW).build(),
                     CommandButton.Builder(CommandButton.ICON_UNDEFINED)
@@ -118,15 +130,16 @@ internal class MediaNotificationActions(
                         if (song == null || session.player.currentMediaItem?.mediaId != songId) {
                             SessionResult.RESULT_ERROR_INVALID_STATE
                         } else {
-                            val state = favorites.snapshot()
-                            if (session.player.currentMediaItem?.mediaId != songId) {
+                            val state = favoriteDecision(song)
+                            if (state == null || session.player.currentMediaItem?.mediaId != songId) {
                                 SessionResult.RESULT_ERROR_INVALID_STATE
-                            } else if (state.isInLibrary(song)) {
+                            } else if (state.getValue("fixed").jsonPrimitive.boolean) {
                                 showMessage("曲库歌曲固定为我喜欢")
                                 SessionResult.RESULT_SUCCESS
                             } else {
-                                favorites.setLiked(song, !state.isLiked(song))
-                                SessionResult.RESULT_SUCCESS
+                                val result = favorites.commitSelection(song, state)
+                                if (result.getValue("committed").jsonPrimitive.boolean) SessionResult.RESULT_SUCCESS
+                                else SessionResult.RESULT_ERROR_INVALID_STATE
                             }
                         }
                     }

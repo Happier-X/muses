@@ -198,7 +198,6 @@ class RpcServer(
 
     fun stop() {
         server.stop(0)
-        engine.close()
         executor.shutdownNow()
     }
 

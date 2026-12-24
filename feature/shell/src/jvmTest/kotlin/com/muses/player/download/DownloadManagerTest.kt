@@ -250,44 +250,22 @@ class DownloadManagerTest {
         assertNull(downloadQualityReport(LxQuality.FLAC, "flac", sixteenBit).warning)
     }
 
-    @Test fun favoriteMarksPersistAndLibrarySongsAreLikedByDefaultAcrossPlatforms() = runBlocking {
-        Harness().use { h ->
-            val online = h.song()
-            val library = kotlinx.coroutines.flow.MutableStateFlow(emptyList<Song>())
-            val repository = object : SongRepository by h.songs {
-                override fun observeSongs() = library
-            }
-            val favorites = com.muses.player.core.data.repository.FavoriteSongsStore(h.dataStore, repository, h.scope)
-            assertTrue(favorites.setLiked(online, false))
-            assertFalse(favorites.snapshot().isLiked(online))
-            library.value = listOf(online.copy(
-                id = "local:1", path = "/music/test.mp3", sourceType = SourceType.LOCAL))
-            assertTrue(favorites.snapshot().isLiked(online))
-            assertTrue(favorites.snapshot().isInLibrary(online))
-            assertFalse(favorites.setLiked(online, false))
-            val restored = com.muses.player.core.data.repository.FavoriteSongsStore(h.dataStore, repository, h.scope)
-            assertTrue(restored.snapshot().isLiked(online))
-            favorites.setLiked(online, true)
-            assertTrue(restored.snapshot().isLiked(online.copy(id = "online:wy:2")))
-            library.value = emptyList()
-            assertEquals(online.path, restored.snapshot().savedOnlineSong(online.id)?.path)
-            favorites.setLiked(online.copy(id = "online:wy:2"), true)
-            assertEquals(1, restored.snapshot().selections.count { it.liked })
-            assertFalse(restored.snapshot().isLiked(online.copy(id = "online:wy:3", title = "测试歌曲 (Live)")))
-            assertFalse(restored.snapshot().isLiked(online.copy(id = "online:wy:4", artist = "其他歌手")))
-            assertTrue(favorites.setLiked(online, false))
-            assertFalse(restored.snapshot().isLiked(online))
-            assertTrue(restored.snapshot().selections.none { it.liked })
-        }
+    private suspend fun FavoriteSongsStore.saveForTest(song: Song) {
+        val revision = selectionData(listOf(song)).getValue("revision")
+        val change = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"revision":$revision,"liked":true,"replace":[]}"""
+        ).jsonObject
+        assertEquals("true", commitSelection(song, change)["committed"].toString())
+        assertEquals(song.path, savedOnlineSongs()[song.id]?.path)
     }
 
     @Test fun favoriteDownloadExcludesExistingLibraryAndReusesCrossPlatformQueueTask() = runBlocking {
         Harness().use { h ->
             val existing = h.song().copy(id = "online:wy:existing", title = "已入库歌曲")
             h.librarySongs += existing.copy(id = "local:existing", path = "/music/old.mp3", sourceType = SourceType.LOCAL)
-            val favorites = com.muses.player.core.data.repository.FavoriteSongsStore(h.dataStore, h.songs, h.scope)
-            favorites.setLiked(existing, true)
-            favorites.setLiked(h.song().copy(id = "online:wy:liked"), true)
+            val favorites = FavoriteSongsStore(h.dataStore)
+            favorites.saveForTest(existing)
+            favorites.saveForTest(h.song().copy(id = "online:wy:liked"))
             h.manager.enqueueSong(h.song())
             val queuedId = h.store.load().single().id
             assertFalse(MyGoDownloads(h.manager, h.settings).snapshot().containsKey("favoriteCandidates"))
@@ -308,9 +286,8 @@ class DownloadManagerTest {
 
     @Test fun favoriteDownloadCreatesOnlyMissingTasksAndRepeatedClickDoesNotDuplicateDownload() = runBlocking {
         Harness().use { h ->
-            val favorites = com.muses.player.core.data.repository.FavoriteSongsStore(h.dataStore, h.songs, h.scope)
-            favorites.setLiked(h.song(), true)
-            favorites.setLiked(h.song().copy(id = "online:wy:2"), true)
+            val favorites = FavoriteSongsStore(h.dataStore)
+            favorites.saveForTest(h.song().copy(id = "online:wy:2"))
             h.store.setDefaultTarget(h.target)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())).setBodyDelay(250, TimeUnit.MILLISECONDS))
             val plan = com.muses.player.core.download.FavoriteBatch(

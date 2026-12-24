@@ -25,6 +25,7 @@ dependencies {
     implementation(project(":core:webdav"))
 
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
     // P2a Koin（BOM 统一 4.2.0；android 供 androidContext()）
     implementation(platform(libs.koin.bom))
     implementation(libs.bundles.koin.android.set)

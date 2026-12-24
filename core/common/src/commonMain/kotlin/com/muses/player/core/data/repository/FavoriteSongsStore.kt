@@ -5,17 +5,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.muses.player.core.model.Song
-import com.muses.player.core.model.SourceType
-import com.muses.player.core.model.sameSong
 import com.muses.player.core.model.download.DownloadTrack
 import com.muses.player.core.model.online.OnlineTrackRef
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -33,37 +27,19 @@ import java.security.MessageDigest
 @Serializable
 data class FavoriteSelection(val track: DownloadTrack, val liked: Boolean)
 
-data class FavoriteSongsState(
-    val selections: List<FavoriteSelection> = emptyList(),
-    val library: List<Song> = emptyList(),
-    val loaded: Boolean = false,
-) {
-    fun isInLibrary(song: Song): Boolean = library.any { sameSong(it, song) }
-
-    fun isLiked(song: Song): Boolean = isInLibrary(song) ||
-        selections.lastOrNull { sameSong(it.track.toSong(), song) }?.liked == true
-
-    fun savedOnlineSong(id: String): Song? =
-        selections.lastOrNull { it.track.id == id && OnlineTrackRef.parse(it.track.reference) != null }
-            ?.track?.toSong()
-}
-
-/** 喜欢标记独立持久化，保存在线曲目快照；曲库歌曲固定喜欢。 */
-class FavoriteSongsStore(
-    private val dataStore: DataStore<Preferences>,
-    songs: SongRepository,
-    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-) {
+class FavoriteSongsStore(private val dataStore: DataStore<Preferences>) {
     private val key = stringPreferencesKey("favorite_songs_v1")
     private val json = Json { ignoreUnknownKeys = true }
     private fun decode(prefs: Preferences): List<FavoriteSelection> =
         prefs[key]?.let { json.decodeFromString(it) } ?: emptyList()
     internal suspend fun selections(): List<FavoriteSelection> = decode(dataStore.data.first())
-    private val snapshots = combine(dataStore.data, songs.observeSongs()) { prefs, library ->
-        FavoriteSongsState(decode(prefs), library.filter { it.sourceType != SourceType.ONLINE }, loaded = true)
+    val changes = dataStore.data.map { it[key] }.distinctUntilChanged().map { Unit }
+
+    suspend fun savedOnlineSongs(): Map<String, Song> = buildMap {
+        for ((track, _) in selections()) {
+            if (OnlineTrackRef.parse(track.reference) != null) put(track.id, track.toSong())
+        }
     }
-    val state = snapshots.stateIn(scope, SharingStarted.Eagerly, FavoriteSongsState())
-    suspend fun snapshot(): FavoriteSongsState = snapshots.first()
 
     // 版本同时绑定收藏内容与操作目标，防止旧位置指向另一条记录。
     private fun revision(prefs: Preferences, track: DownloadTrack): String {
@@ -111,15 +87,5 @@ class FavoriteSongsStore(
             committed = true
         }
         return buildJsonObject { put("committed", committed) }
-    }
-
-    suspend fun setLiked(song: Song, liked: Boolean): Boolean {
-        if (!liked && snapshot().isInLibrary(song)) return false
-        dataStore.edit { prefs ->
-            val updated = decode(prefs).filterNot { sameSong(it.track.toSong(), song) } +
-                FavoriteSelection(DownloadTrack.from(song), liked)
-            prefs[key] = json.encodeToString(updated)
-        }
-        return true
     }
 }

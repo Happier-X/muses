@@ -165,7 +165,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         val song = dao.getById(id)?.takeUnless { it.missing }?.toDomain()
             ?: OnlineTrackSession.find(id)
             ?: search.find(id)
-            ?: favorites.snapshot().savedOnlineSong(id)
+            ?: favorites.savedOnlineSongs().get(id)
             ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
             ?: error("曲目不存在")
         val result = if (args.has("liked")) {
@@ -181,8 +181,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             Json.decodeFromString<List<SavedOnlineSong>>(raw.toString()).mapNotNull { it.toSong() }.associateBy { it.id }
         }.orEmpty()
         val local = dao.getPlayableInOrder(ordered.filterNot { it in online }).associate { it.id to it.toDomain() }
-        val saved = if (args.optString("scope") == "favorites") favorites.snapshot() else null
-        return ordered.mapNotNull { online[it] ?: local[it] ?: saved?.savedOnlineSong(it) }
+        val saved = if (args.optString("scope") == "favorites") favorites.savedOnlineSongs() else null
+        return ordered.mapNotNull { online[it] ?: local[it] ?: saved?.get(it) }
     }
 
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
@@ -239,7 +239,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val id = args.getString("songId")
                     val result = withContext(Dispatchers.IO) {
                         val song = OnlineTrackSession.find(id) ?: search.find(id)
-                            ?: favorites.snapshot().savedOnlineSong(id)
+                            ?: favorites.savedOnlineSongs().get(id)
                             ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
                             ?: error("曲目不存在，请刷新后重试")
                         downloadQueue.enqueue(song)
@@ -510,7 +510,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                 dao.getById(id)?.takeUnless { it.missing }?.toDomain()
                                     ?: OnlineTrackSession.find(id)
                                     ?: search.find(id)
-                                    ?: favorites.snapshot().savedOnlineSong(id)
+                                    ?: favorites.savedOnlineSongs().get(id)
                                     ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
                             } ?: error("曲目已失效，请刷新列表")
                             player.addToQueue(playbackPreferences.applyQuality(listOf(track)))

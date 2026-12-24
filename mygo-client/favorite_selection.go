@@ -22,8 +22,16 @@ type favoriteSnapshot struct {
 
 // 只取固定喜欢的曲目身份。读完立即释放 SQLite 事务，不跨请求持锁。
 func fixedFavorites(ctx context.Context) (favoriteIndex, error) {
+	path, err := libraryPath(ctx)
+	if err != nil {
+		return favoriteIndex{}, err
+	}
+	return fixedFavoritesFile(ctx, path)
+}
+
+func fixedFavoritesFile(ctx context.Context, path string) (favoriteIndex, error) {
 	index := newFavoriteIndex()
-	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
+	err := withLibraryFile(ctx, path, false, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, "SELECT id,title,coalesce(artist,'') FROM songs WHERE missing=0 AND sourceType<>'ONLINE'")
 		if err != nil {
 			return err

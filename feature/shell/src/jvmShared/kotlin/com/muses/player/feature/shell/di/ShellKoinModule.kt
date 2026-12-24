@@ -19,7 +19,7 @@ import org.koin.dsl.module
 val shellModule = module {
     single { com.muses.player.sync.SyncStorage(get(), get(), get(), get(), get(), get()) }
     single { com.muses.player.core.download.DownloadQueueStore(get()) }
-    single { com.muses.player.core.data.repository.FavoriteSongsStore(get(), get()) }
+    single { com.muses.player.core.data.repository.FavoriteSongsStore(get()) }
     single { com.muses.player.download.DownloadManager(get(), get(), get(), get(), get(), get(),
         getOrNull<OnlineTrackMetadataResolver>() ?: NoOpOnlineTrackMetadataResolver,
         getOrNull<LyricsMatcher>(), com.muses.player.download.createDownloadStorage(get()),
