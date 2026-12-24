@@ -37,3 +37,6 @@ func Java_dev_mygo_MusesCatalog_request(env *C.JNIEnv, receiver C.jobject, paylo
 	}
 	return C.writePayload(env, (*C.jbyte)(unsafe.Pointer(&result[0])), C.jint(len(result)))
 }
+
+// 安卓进程内调用由平台传入应用私有暂存目录。
+func transferDirectory() string { return "" }

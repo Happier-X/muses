@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -32,5 +36,55 @@ func TestCatalogCallback(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatal(calls)
+	}
+}
+
+func TestDownloadCallback(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	dir := transferDirectory()
+	if err := os.MkdirAll(filepath.Join(dir, "track"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "track", "audio.part")
+	if err := os.WriteFile(path, []byte("ID3"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "bytes=3-" {
+			t.Error("没有请求续传")
+		}
+		w.Header().Set("Content-Range", "bytes 3-5/6")
+		w.WriteHeader(206)
+		w.Write([]byte("xyz"))
+	}))
+	defer source.Close()
+	handler := catalogHandler("secret", nil)
+	type result struct {
+		Done             bool
+		Error, Extension string
+		Bytes            int64
+	}
+	call := func(action, directory string) result {
+		data, _ := json.Marshal(map[string]string{"op": "transferAudio", "action": action, "id": "download", "url": source.URL, "directory": directory, "task": "track", "validator": "\"tag\""})
+		r := httptest.NewRequest("POST", "/catalog", strings.NewReader(string(data)))
+		r.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		var state result
+		if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	if s := call("start", t.TempDir()); s.Error == "" {
+		t.Fatal("不应写入其他目录")
+	}
+	s := call("start", dir)
+	for i := 0; i < 15 && !s.Done; i++ {
+		s = call("poll", dir)
+	}
+	b, err := os.ReadFile(path)
+	if !s.Done || s.Error != "" || s.Extension != "mp3" || s.Bytes != 6 || err != nil || string(b) != "ID3xyz" {
+		t.Fatal(s, string(b), err)
 	}
 }

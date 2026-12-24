@@ -86,7 +86,7 @@ val engineModule: Module = module {
         DownloadManager(
             get(), get(), get(), get(), get(), get(),
             getOrNull<OnlineTrackMetadataResolver>() ?: NoOpOnlineTrackMetadataResolver,
-            getOrNull(), createDownloadStorage(get()), urlProbe = getOrNull(),
+            getOrNull(), createDownloadStorage(get()), transfer = CatalogClient::request, urlProbe = getOrNull(),
             errorLog = getOrNull(), candidateProvider = getOrNull(),
             scrapeUploads = PendingScrapeUploads.shared,
             scrapeUploadClient = DesktopScrapeGraph.webDavClient,

@@ -360,11 +360,20 @@ class DownloadManagerTest {
         /** 覆盖直链解析行为（默认恒定成功），用于模拟音源后端超时/拒绝 */
         var resolveOverride: (suspend (LxQuality) -> LxMusicUrl)? = null
         var resolveTrackOverride: (suspend (OnlineTrackRef, LxQuality) -> LxMusicUrl)? = null
+        private val host = lazy {
+            ProcessBuilder(checkNotNull(System.getProperty("muses.test.transfer")), File(root, "cache").absolutePath)
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        }
+        private val reader by lazy { host.value.inputStream.bufferedReader(Charsets.UTF_8) }
+        fun transfer(data: ByteArray): ByteArray = synchronized(host) {
+            host.value.outputStream.apply { write(data); write(10); flush() }
+            checkNotNull(reader.readLine()).encodeToByteArray()
+        }
         val manager = DownloadManager(store, settings, sources, credentials, songs, lx,
             metadataResolver, null, object : DownloadStorage by createDownloadStorage(settings) {
                 override val cacheDirectory = File(root, "cache")
                 override val stagingDirectory = File(root, "cache")
-            }, resolveTimeoutMs = resolveTimeoutMs, scope = scope, client = client, resolveAudio = if (useDefaultResolver) null else { ref, quality ->
+            }, transfer = ::transfer, resolveTimeoutMs = resolveTimeoutMs, scope = scope, client = client, resolveAudio = if (useDefaultResolver) null else { ref, quality ->
                 resolves++
                 resolveTrackOverride?.invoke(ref, quality) ?: resolveOverride?.invoke(quality)
                     ?: LxMusicUrl(server.url("/audio").toString(), LxQuality.Q_128K)
@@ -375,7 +384,16 @@ class DownloadManagerTest {
         suspend fun await(status: DownloadStatus): DownloadTask = withTimeout(15_000) {
             manager.tasks.first { list -> list.any { it.status == status } }.first { it.status == status }
         }
-        override fun close() { scope.cancel(); server.close(); root.deleteRecursively() }
+        override fun close() {
+            scope.cancel()
+            if (host.isInitialized()) {
+                host.value.outputStream.close()
+                host.value.waitFor(3, TimeUnit.SECONDS)
+                host.value.destroy()
+            }
+            server.close()
+            root.deleteRecursively()
+        }
     }
 
     @Test fun enqueueDoesNotResolveOrDownloadAndDeduplicates() = runBlocking {
@@ -767,7 +785,7 @@ class DownloadManagerTest {
                 NoOpOnlineTrackMetadataResolver, null, object : DownloadStorage by createDownloadStorage(h.settings) {
                     override val cacheDirectory = File(h.root, "cache")
                     override val stagingDirectory = File(h.root, "cache")
-                }, scope = h.scope, resolveAudio = { _, _ -> error("补传不能重新解析或下载") })
+                }, transfer = h::transfer, scope = h.scope, resolveAudio = { _, _ -> error("补传不能重新解析或下载") })
             restored.start(setOf(pending.id), target).join()
             val completed = withTimeout(5000) {
                 restored.tasks.first { it.singleOrNull()?.status == DownloadStatus.COMPLETED }.single()
@@ -809,7 +827,7 @@ class DownloadManagerTest {
             }
             var invalidated: String? = null
             val manager = DownloadManager(h.store, h.settings, h.sources, h.credentials, repository, h.lx,
-                NoOpOnlineTrackMetadataResolver, null, createDownloadStorage(h.settings), scope = h.scope,
+                NoOpOnlineTrackMetadataResolver, null, createDownloadStorage(h.settings), transfer = h::transfer, scope = h.scope,
                 scrapeUploads = queue, scrapeUploadClient = remote,
                 uploadedAudioInvalidator = com.muses.player.core.scrape.writeback.UploadedAudioInvalidator { invalidated = it })
             manager.retryScrapeUploads(setOf(task.id)).join()

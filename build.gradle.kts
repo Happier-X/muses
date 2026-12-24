@@ -8,21 +8,26 @@ plugins {
     alias(libs.plugins.ksp) apply false
 }
 
-// 在宿主 JVM 测试里使用与客户端相同的 Go 解析器。
-val lyricHost = layout.buildDirectory.file("test-tools/lyrics" + if (System.getProperty("os.name").startsWith("Windows")) ".exe" else "")
-val buildLyricHost = tasks.register<Exec>("buildLyricHost") {
-    inputs.files(fileTree("mygo-client/internal/lyric"), file("mygo-client/go.mod"))
-    outputs.file(lyricHost)
-    workingDir("mygo-client")
-    environment("CGO_ENABLED", "0")
-    commandLine("go", "build", "-o", lyricHost.get().asFile.absolutePath, "./internal/lyric/testdata/host")
-}
-subprojects {
-    if (path in setOf(":core:common", ":core:media", ":feature:scrape")) {
-        tasks.withType<Test>().configureEach {
-            dependsOn(buildLyricHost)
-            inputs.file(lyricHost)
-            systemProperty("muses.test.lyrics", lyricHost.get().asFile.absolutePath)
+// JVM 测试直接运行与客户端共用的 Go 实现。
+fun registerGoTestHost(name: String, directory: String, modules: Set<String>) {
+    val suffix = if (System.getProperty("os.name").startsWith("Windows")) ".exe" else ""
+    val host = layout.buildDirectory.file("test-tools/$name$suffix")
+    val buildHost = tasks.register<Exec>("build" + name.replaceFirstChar { it.uppercase() } + "Host") {
+        inputs.files(fileTree("mygo-client/internal/$directory"), file("mygo-client/go.mod"))
+        outputs.file(host)
+        workingDir("mygo-client")
+        environment("CGO_ENABLED", "0")
+        commandLine("go", "build", "-o", host.get().asFile.absolutePath, "./internal/$directory/testdata/host")
+    }
+    subprojects {
+        if (path in modules) {
+            tasks.withType<Test>().configureEach {
+                dependsOn(buildHost)
+                inputs.file(host)
+                systemProperty("muses.test.$name", host.get().asFile.absolutePath)
+            }
         }
     }
 }
+registerGoTestHost("lyrics", "lyric", setOf(":core:common", ":core:media", ":feature:scrape"))
+registerGoTestHost("transfer", "transfer", setOf(":feature:shell"))

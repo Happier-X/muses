@@ -24,7 +24,9 @@ import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import com.muses.player.core.scrape.ports.TagPort
 import java.io.File
-import java.io.FileOutputStream
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -46,6 +48,7 @@ class DownloadManager(
     private val metadata: OnlineTrackMetadataResolver,
     private val lyricsMatcher: LyricsMatcher?,
     private val storage: DownloadStorage,
+    private val transfer: suspend (ByteArray) -> ByteArray,
     /**
      * 单次「解析直链」的等待上限。
      * 音源脚本引擎在极端情况下会卡住不再回调（实测：脚本后端超时后，后续请求一直停在准备下载），
@@ -414,9 +417,8 @@ class DownloadManager(
             } else {
                 val ref = OnlineTrackRef.parse(task.track.reference) ?: error("在线歌曲信息无效，请重新加入队列")
                 val requested = LxQuality.fromKey(task.quality) ?: LxQuality.DEFAULT
-                val audioRef = if (candidateProvider != null) downloadAcrossPlatforms(task.id, ref, requested, scratch)
-                    else { downloadAudio(task.id, ref, requested, scratch); ref }
-                val extension = detectAudioExtension(scratch) ?: error("返回内容不是支持的音频格式，未保存到目标")
+                val (audioRef, extension) = if (candidateProvider != null) downloadAcrossPlatforms(task.id, ref, requested, scratch)
+                    else ref to downloadAudio(task.id, ref, requested, scratch)
                 val base = downloadBaseName(task.track)
                 audio = File(directory, "$base.$extension")
                 scratch.copyTo(audio, overwrite = true)
@@ -533,19 +535,19 @@ class DownloadManager(
         ref: OnlineTrackRef,
         requested: LxQuality,
         scratch: File,
-    ): OnlineTrackRef {
+    ): Pair<OnlineTrackRef, String> {
         var alternatives: List<OnlineTrackRef>? = null
         var lastError: Exception? = null
         var truncatedError: DownloadQualityUnavailable? = null
         val fallback = File(scratch.parentFile, "audio.fallback")
-        var fallbackRef: OnlineTrackRef? = null
+        var fallbackRef: Pair<OnlineTrackRef, String>? = null
         var fallbackUrl: com.muses.player.core.lxsdk.LxMusicUrl? = null
         var fallbackQuality: DownloadAudioQuality? = null
         val fetched = mutableSetOf<String>()
         val rejected = mutableSetOf<String>()
         val previewRetries = mutableMapOf<Pair<String, LxQuality>, Int>()
         var attemptedDownload = false
-        fun restoreFallback(): OnlineTrackRef {
+        fun restoreFallback(): Pair<OnlineTrackRef, String> {
             fallback.copyTo(scratch, overwrite = true)
             return checkNotNull(fallbackRef)
         }
@@ -584,10 +586,9 @@ class DownloadManager(
                         }
                         attemptedDownload = true
                         change(taskId) { it.copy(requestedQuality = url.quality?.key, status = DownloadStatus.DOWNLOADING) }
-                        fetchAudio(taskId, url, scratch)
+                        val extension = fetchAudio(taskId, url, scratch)
                         fetched += url.url
                         // 脚本声称无损但实际返回有损时，继续寻找其他平台的同档资源。
-                        val extension = detectAudioExtension(scratch) ?: throw DownloadQualityUnavailable("返回内容不是支持的音频格式")
                         val probe = File(scratch.parentFile, "quality-probe.$extension")
                         val actual = try {
                             scratch.copyTo(probe, overwrite = true)
@@ -597,7 +598,7 @@ class DownloadManager(
                             if (fallbackRef == null || (actual != null &&
                                     (fallbackQuality == null || actual.higherThan(fallbackQuality)))) {
                                 scratch.copyTo(fallback, overwrite = true)
-                                fallbackRef = candidate
+                                fallbackRef = candidate to extension
                                 fallbackUrl = url
                                 fallbackQuality = actual
                             }
@@ -609,7 +610,7 @@ class DownloadManager(
                                 downloadedBytes = scratch.length(), totalBytes = scratch.length(), resumeValidator = null) }
                             return chosen
                         }
-                        return candidate
+                        return candidate to extension
                     } catch (e: TimeoutCancellationException) {
                         currentCoroutineContext().ensureActive()
                         lastError = IllegalStateException("音源无响应（等待超时），请稍后重试或更换音源脚本")
@@ -649,7 +650,7 @@ class DownloadManager(
         ref: OnlineTrackRef,
         requested: LxQuality,
         scratch: File,
-    ): com.muses.player.core.lxsdk.LxMusicUrl {
+    ): String {
         var candidate: LxQuality? = requested
         var lastError: Exception? = null
         val rejected = mutableSetOf<String>()
@@ -670,8 +671,7 @@ class DownloadManager(
             }
             change(taskId) { it.copy(requestedQuality = url.quality?.key, status = DownloadStatus.DOWNLOADING) }
             try {
-                fetchAudio(taskId, url, scratch)
-                return url
+                return fetchAudio(taskId, url, scratch)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DownloadQualityUnavailable) {
@@ -690,20 +690,46 @@ class DownloadManager(
     }
 
     /** 单次音频抓取（音源支持时断点续传）；失败由 [downloadAudio] 决定是否降档重试。 */
-    private suspend fun fetchAudio(taskId: String, resolved: com.muses.player.core.lxsdk.LxMusicUrl, scratch: File) {
+    private suspend fun fetchAudio(taskId: String, resolved: com.muses.player.core.lxsdk.LxMusicUrl, scratch: File): String {
         val current = store.load().firstOrNull { it.id == taskId }
-        val validator = current?.resumeValidator
-        val resume = if (validator != null && current.requestedQuality == resolved.quality?.key) scratch.length() else 0L
-        try {
-            fetchAudioPart(taskId, resolved, scratch, if (resume > 0) validator else null, resume)
-        } catch (e: StaleDownloadPart) {
-            // 残留分片越界（上一轮音频其实已下完，失败发生在上传等后续阶段）：丢掉分片，从头再取一次
-            scratch.delete()
-            change(taskId) { it.copy(downloadedBytes = 0, totalBytes = null, resumeValidator = null) }
-            fetchAudioPart(taskId, resolved, scratch, null, 0L)
+        val validator = current?.resumeValidator?.takeIf { current.requestedQuality == resolved.quality?.key }
+        val session = UUID.randomUUID().toString()
+        suspend fun exchange(action: String): TransferState {
+            val input = buildJsonObject {
+                put("op", "transferAudio")
+                put("action", action)
+                put("id", session)
+                if (action == "start") {
+                    put("task", taskId)
+                    put("directory", storage.stagingDirectory.absolutePath)
+                    put("url", resolved.url)
+                    validator?.let { put("validator", it) }
+                }
+            }
+            return Json.decodeFromString<TransferState>(transfer(input.toString().encodeToByteArray()).decodeToString())
         }
+        var done = false
+        var extension = ""
+        try {
+            var action = "start"
+            while (!done) {
+                currentCoroutineContext().ensureActive()
+                val state = exchange(action)
+                done = state.Done
+                extension = state.Extension
+                if (state.Ready) change(taskId) {
+                    it.copy(totalBytes = state.Total, downloadedBytes = state.Bytes,
+                        resumeValidator = state.Validator.ifEmpty { null })
+                }
+                if (state.Unavailable) throw DownloadQualityUnavailable(state.Error)
+                check(state.Error.isEmpty()) { state.Error }
+                action = "poll"
+            }
+        } finally {
+            if (!done) withContext(NonCancellable) { runCatching { exchange("cancel") } }
+        }
+        if (extension.isEmpty()) throw DownloadQualityUnavailable("返回内容不是支持的音频格式")
         if (current != null) {
-            val extension = detectAudioExtension(scratch) ?: throw DownloadQualityUnavailable("返回内容不是支持的音频格式")
             val probe = File(scratch.parentFile, "duration-probe.$extension")
             try {
                 scratch.copyTo(probe, overwrite = true)
@@ -715,6 +741,7 @@ class DownloadManager(
                 throw e
             } finally { probe.delete() }
         }
+        return extension
     }
 
     private fun validateAudioDuration(audio: File, track: DownloadTrack) {
@@ -724,67 +751,6 @@ class DownloadManager(
         val actual = DownloadAudioQuality.durationMs(audio)
         if (isTruncatedOnlineAudio(actual, expected)) {
             throw DownloadQualityUnavailable("音源返回试听或截短片段（${actual!! / 1000} 秒，原曲 ${expected / 1000} 秒），未保存，请更换音源后重试", truncated = true)
-        }
-    }
-
-    private suspend fun fetchAudioPart(
-        taskId: String,
-        resolved: com.muses.player.core.lxsdk.LxMusicUrl,
-        scratch: File,
-        validator: String?,
-        resume: Long,
-    ) {
-        // 音源侧直链（网易等 CDN）会把 okhttp 的默认 UA 当爬虫直接 403，必须带音源生态自己的 UA
-        val request = Request.Builder().url(resolved.url.toHttpUrl())
-            .header("Accept-Encoding", "identity")
-            .header("User-Agent", AUDIO_USER_AGENT)
-            .apply {
-            if (resume > 0) {
-                header("Range", "bytes=$resume-")
-                header("If-Range", validator!!)
-            }
-        }.build()
-        network(request) { response ->
-            // 416：本地分片已经到文件末尾，续传范围不可能满足，交给外层丢掉分片重下
-            if (response.code == 416) throw StaleDownloadPart()
-            if (response.code == 403 || response.code == 404 || response.code == 410) {
-                throw DownloadQualityUnavailable("下载地址不可用：HTTP ${response.code}")
-            }
-            check(response.isSuccessful) { "HTTP ${response.code}" }
-            val body = response.body
-            val append = response.code == 206 && resume > 0
-            if (response.code == 206) {
-                check(response.header("Content-Range")?.startsWith("bytes $resume-") == true) {
-                    "音源返回的续传位置无效，请重试"
-                }
-            }
-            val offset = if (append) resume else 0L
-            val length = body.contentLength().takeIf { it >= 0 }?.plus(offset)
-            val newValidator = response.header("ETag")?.takeUnless { it.startsWith("W/") }
-                ?: response.header("Last-Modified")
-            change(taskId) { it.copy(totalBytes = length, downloadedBytes = offset, resumeValidator = newValidator) }
-            var downloaded = offset
-            var reported = 0L
-            body.byteStream().use { input ->
-                FileOutputStream(scratch, append).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        downloaded += count
-                        check(downloaded <= 4L * 1024 * 1024 * 1024) { "音频文件超过支持的大小" }
-                        val now = System.nanoTime()
-                        if (now - reported > 250_000_000) {
-                            change(taskId) { it.copy(downloadedBytes = downloaded) }
-                            reported = now
-                        }
-                    }
-                }
-            }
-            check(downloaded > 0 && (length == null || downloaded == length)) { "音频文件未完整下载，请重试" }
-            change(taskId) { it.copy(downloadedBytes = downloaded) }
         }
     }
 
@@ -1150,17 +1116,17 @@ class DownloadManager(
     }
 }
 
-/** 音源脚本生态约定的 UA；用 okhttp 默认 UA 会被网易 CDN 直接拒绝 */
-private const val AUDIO_USER_AGENT = "lx-music"
+@kotlinx.serialization.Serializable
+private data class TransferState(
+    val Ready: Boolean, val Done: Boolean, val Unavailable: Boolean, val Bytes: Long,
+    val Total: Long?, val Validator: String, val Error: String, val Extension: String,
+)
 
 private class UploadCommitTimeoutException : IllegalStateException(
     "等待服务器保存超时，尚未确认远端文件完整。下载缓存已保留，请稍后重试；重试会先核验已上传文件",
 )
 
 private class DownloadQualityUnavailable(message: String, val truncated: Boolean = false) : Exception(message)
-
-/** 本地残留分片与远端对不上（例如上一轮音频已下完、这次续传越界），需要丢掉分片重下 */
-private class StaleDownloadPart : Exception("续传位置无效")
 
 /** 展示根因而不是「下载失败」四个字：音源拒绝、格式不支持等都要能直接看到。 */
 internal fun downloadFailureMessage(e: Exception): String {
@@ -1175,21 +1141,6 @@ internal fun downloadFailureMessage(e: Exception): String {
         .lastOrNull()
     val detail = (root ?: e::class.simpleName.orEmpty()).replace(Regex("\\s+"), " ").trim()
     return if (detail.isBlank()) "下载失败，请检查音源与保存位置后重试" else "下载失败：${detail.take(160)}"
-}
-
-internal fun detectAudioExtension(file: File): String? {
-    val bytes = file.inputStream().use { input -> ByteArray(16).let { bytes -> val size = input.read(bytes); bytes.copyOf(size.coerceAtLeast(0)) } }
-    val magic = bytes.toString(Charsets.ISO_8859_1)
-    return when {
-        magic.startsWith("fLaC") -> "flac"
-        magic.startsWith("ID3") -> "mp3"
-        magic.startsWith("OggS") -> "ogg"
-        magic.startsWith("RIFF") && magic.substring(8).startsWith("WAVE") -> "wav"
-        magic.length >= 8 && magic.substring(4, 8) == "ftyp" -> "m4a"
-        bytes.size >= 2 && bytes[0].toInt() and 0xff == 0xff && bytes[1].toInt() and 0xe0 == 0xe0 ->
-            if (bytes[1].toInt() and 0xf6 == 0xf0) "aac" else "mp3"
-        else -> null
-    }
 }
 
 private fun java.io.InputStream.readBounded(limit: Int): ByteArray? {

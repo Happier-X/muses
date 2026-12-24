@@ -23,6 +23,7 @@ val shellModule = module {
     single { com.muses.player.download.DownloadManager(get(), get(), get(), get(), get(), get(),
         getOrNull<OnlineTrackMetadataResolver>() ?: NoOpOnlineTrackMetadataResolver,
         getOrNull<LyricsMatcher>(), com.muses.player.download.createDownloadStorage(get()),
+        transfer = get<MyGoCatalog>().request,
         runningChanged = { com.muses.player.download.keepDownloadsRunning(it) },
         urlProbe = getOrNull(), errorLog = getOrNull(), candidateProvider = getOrNull(),
         scrapeUploads = com.muses.player.core.scrape.writeback.PendingScrapeUploads.shared,
@@ -36,7 +37,7 @@ fun catalogModule(request: suspend (ByteArray) -> ByteArray) = module {
 }
 
 /** 只负责宿主模型与 Go 目录之间的转换，复用播放快照的引用格式。 */
-class MyGoCatalog(private val request: suspend (ByteArray) -> ByteArray) :
+class MyGoCatalog(val request: suspend (ByteArray) -> ByteArray) :
     OnlinePlayableUrlProbe, OnlineTrackCandidateProvider {
     private suspend fun call(op: String, body: JsonObjectBuilder.() -> Unit) =
         request(buildJsonObject { put("op", op); body() }.toString().encodeToByteArray())

@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"muses/mygo-client/internal/lyric"
+	"muses/mygo-client/internal/transfer"
 	"net/http"
 	"strings"
 	"time"
 )
+
+var audioTransfers transfer.Manager
 
 type catalogCommand struct {
 	Op, URL    string
@@ -26,6 +29,8 @@ func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []
 
 func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []byte, lookup providerLookup) []byte {
 	switch command.Op {
+	case "transferAudio":
+		return audioTransfers.Dispatch(data, transferDirectory())
 	case "parseLyrics":
 		return lyric.Dispatch(data)
 	case "tracks":

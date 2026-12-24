@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -63,3 +64,5 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 		w.Write(dispatchCatalogCommand(r.Context(), cmd, data, lookup))
 	})
 }
+
+func transferDirectory() string { return filepath.Join(appDataDirectory(), "pending-downloads") }
