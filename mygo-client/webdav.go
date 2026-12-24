@@ -130,7 +130,7 @@ func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollSta
 			}
 		})
 	}
-	run := func(status *ui.Signal[string], pending, endpoint string, body map[string]any, fetch func(context.Context, string, map[string]any) (func(), error)) {
+	run := func(status *ui.Signal[string], pending string, body map[string]any, fetch func(context.Context, map[string]any) (func(), error)) {
 		if working.Get() {
 			return
 		}
@@ -139,7 +139,7 @@ func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollSta
 		go func() {
 			request, stop := context.WithTimeout(ctx, 30*time.Second)
 			defer stop()
-			done, err := fetch(request, endpoint, body)
+			done, err := fetch(request, body)
 			mygo.RunOnMain(func() {
 				if ctx.Err() != nil {
 					return
@@ -160,7 +160,7 @@ func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollSta
 		}
 		args := connection()
 		args["path"] = directory
-		run(browserStatus, readingDirectory, "", args, func(ctx context.Context, _ string, args map[string]any) (func(), error) {
+		run(browserStatus, readingDirectory, args, func(ctx context.Context, args map[string]any) (func(), error) {
 			data, err := browseWebDav(ctx, args)
 			return func() {
 				if browserOpen.Peek() {
@@ -172,7 +172,7 @@ func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollSta
 	openBrowser := func(directory string) {
 		args := connection()
 		args["path"] = "/"
-		run(status, readingDirectory, "", args, func(ctx context.Context, _ string, args map[string]any) (func(), error) {
+		run(status, readingDirectory, args, func(ctx context.Context, args map[string]any) (func(), error) {
 			root, err := browseWebDav(ctx, args)
 			return func() {
 				browserStatus.Set("")
@@ -193,16 +193,9 @@ func webDavForm(initial webDavSettings, close func(string), scroll *ui.ScrollSta
 		}
 		args := connection()
 		args["name"], args["paths"] = name.Get(), slices.Clone(paths.Get())
-		run(status, "正在保存…", "/sources/webdav-save", args, func(ctx context.Context, endpoint string, args map[string]any) (func(), error) {
-			if err := prepareWebDavSave(args); err != nil {
-				return nil, err
-			}
-			var data struct{ Message string }
-			err := call(ctx, endpoint, args, &data)
-			return func() {
-				password.Set("")
-				close(data.Message)
-			}, err
+		run(status, "正在保存…", args, func(ctx context.Context, args map[string]any) (func(), error) {
+			err := saveDavSource(ctx, args)
+			return func() { password.Set(""); close("已保存 WebDAV 音源") }, err
 		})
 	}
 	sourceEditorBody(scroll, func() {

@@ -34,14 +34,11 @@ include(":core:lxsdk")
 
 // 在线搜索（各平台官方接口直连，为在线音源提供 songmid）
 include(":core:search")
-// AI 推荐（曲库画像 → LLM → 歌名/歌手 → 平台匹配，供首页「猜你喜欢」）
+// 标签刮削与写回
 include(":feature:scrape")
 
 // 下载、同步与更新安装等后台服务（界面已统一由 MyGo 绘制）
 include(":feature:shell")
-
-// Windows 曲库、凭据和 WebDAV 支持。
-include(":desktop")
 
 // Windows 上仍由 MyGo 调用的后台服务。
 include(":engine-host")

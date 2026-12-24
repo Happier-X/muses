@@ -85,6 +85,8 @@ type davStream struct {
 
 func webDavPlayback(ctx context.Context, row songRow) (playbackSourceResult, error) {
 	var result playbackSourceResult
+	davCredentials.RLock()
+	defer davCredentials.RUnlock()
 	settings, err := loadWebDavSettings(ctx, row.SourceID)
 	if err != nil {
 		return result, err

@@ -8,7 +8,6 @@ import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.RoomSongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJson
-import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.libraryQualityLabel
@@ -57,7 +56,7 @@ class MusicEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val favorites by lazy {
-        FavoriteSongsStore(DesktopContainer.settingsStore, RoomSongRepository(songDao, albumDao, artistDao), scope)
+        FavoriteSongsStore(engineSettings, RoomSongRepository(songDao, albumDao, artistDao), scope)
     }
     val downloadQueue by lazy { downloads(favorites) }
 
@@ -66,9 +65,9 @@ class MusicEngine(
         return downloadQueue.enqueue(song)
     }
 
-    private val songDao get() = DesktopContainer.database().songDao()
-    private val albumDao get() = DesktopContainer.database().albumDao()
-    private val artistDao get() = DesktopContainer.database().artistDao()
+    private val songDao get() = engineDatabase.songDao()
+    private val albumDao get() = engineDatabase.albumDao()
+    private val artistDao get() = engineDatabase.artistDao()
 
     suspend fun lyrics(songId: String): JsonObject {
         val song = songDao.getById(songId)

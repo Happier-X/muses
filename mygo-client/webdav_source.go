@@ -136,9 +136,9 @@ func parentWebDavPath(value string) *string {
 }
 
 func validateWebDavURL(raw string) (*url.URL, error) {
-	trimmed := strings.TrimSuffix(strings.TrimSpace(raw), "/")
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
 	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
+	if err != nil || parsed.Hostname() == "" || strings.ContainsAny(trimmed, "\\#") || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
 		parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return nil, errors.New("请输入有效的 WebDAV 服务器地址")
 	}
@@ -411,7 +411,16 @@ func resolveDavItem(base *url.URL, href string, dir bool) (webDavItem, bool) {
 		return webDavItem{}, false
 	}
 	name := path[strings.LastIndex(path, "/")+1:]
-	return webDavItem{Name: name, URL: resolved.String(), IsDirectory: dir}, name != ""
+	// 旧安卓扫描器按表单语义解码加号。仅用于匹配历史编号，绝不拿来发请求。
+	decoded, _ := url.QueryUnescape(href)
+	legacy := decoded
+	switch {
+	case strings.HasPrefix(decoded, "/"):
+		legacy = base.Scheme + "://" + base.Host + decoded
+	case !strings.HasPrefix(decoded, "http://") && !strings.HasPrefix(decoded, "https://"):
+		legacy = strings.TrimRight(base.String(), "/") + "/" + decoded
+	}
+	return webDavItem{Name: name, URL: resolved.String(), LegacyURL: legacy, IsDirectory: dir}, name != ""
 }
 
 func decodeWebDavBody(body []byte, contentType string) string {

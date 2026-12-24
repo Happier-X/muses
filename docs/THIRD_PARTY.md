@@ -13,9 +13,11 @@ U24 起连 `lyrics-core` 外部依赖也已摘除（唯一消费者随 U21 删�
 
 ---
 
-## VLC 运行时（Windows 桌面端，二进制随包内置）
+## 旧版 Windows 客户端的 VLC 运行时
 
-Windows 桌面安装包（MSI / EXE）内置一份裁剪后的 VLC 原生库（约 40MB），安装后位于
+以下记录适用于旧版安装包。当前 MyGo 客户端已移除独立的桌面模块及其 VLCJ 绑定。
+
+旧版 Windows 桌面安装包（MSI / EXE）内置一份裁剪后的 VLC 原生库（约 40MB），安装后位于
 `app/resources/vlc`，由 VLCJ 经 JNA 加载 `libvlc.dll` 完成音频解码与输出
 （发现顺序与裁剪白名单见 `desktop/.../JvmPlayerPort.resolveVlcDir()`、`scripts/vlc-trim-keep.txt`）。
 
@@ -26,7 +28,7 @@ Windows 桌面安装包（MSI / EXE）内置一份裁剪后的 VLC 原生库（�
 - **许可**：VLC 为 GPLv2+ / LGPLv2.1+ 双许可项目。随包分发的副本保留了其
   `COPYING.txt` / `AUTHORS.txt` / `THANKS.txt` / `README.txt` / `NEWS.txt`（安装目录 `app/resources/vlc` 下）。
 - **对应源码**：<https://code.videolan.org/videolan/vlc>（tag `3.0.21`）。
-- **Java 绑定**：`uk.co.caprica:vlcj`（4.8.2，GPLv3）+ `vlcj-natives`，仅 `:desktop` 模块依赖，
+- **Java 绑定**：`uk.co.caprica:vlcj`（4.8.2，GPLv3）+ `vlcj-natives`，仅旧版桌面模块依赖，
   不进 `commonMain`，不随安卓包分发
 
 ---

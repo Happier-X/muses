@@ -20,8 +20,6 @@ val webdavCoreModule = module {
         )
     }
 
-    singleOf(::WebDavSourceManager)
-
     /** 共享限流器：WebDAV 播放 + 刮削全局 4 rps，供 OkHttp 流播与 WebDavClient 双链路共享 */
     single { WebDavRateLimiter() }
 }

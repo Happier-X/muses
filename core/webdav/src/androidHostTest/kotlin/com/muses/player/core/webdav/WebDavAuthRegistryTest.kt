@@ -5,6 +5,7 @@ import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
 import java.util.Base64
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -156,5 +157,27 @@ class WebDavAuthRegistryTest {
 
     private fun FakeCredentialsRepository.savePasswordSync(sourceId: String, password: String) {
         passwords[sourceId] = password
+    }
+
+    @Test
+    fun 只有原账号可读取密码且取消后恢复旧凭据() = runTest {
+        val url = "https://example.com/dav"
+        sourceRepository.upsert(webdavSource("w", url))
+        credentialsRepository.savePassword("w", "old")
+        assertEquals("old", registry.savedPassword("w", url, "alice"))
+        for ((server, user) in listOf(url to "bob", "https://other.test" to "alice")) {
+            check(runCatching { registry.savedPassword("w", server, user) }.isFailure)
+        }
+        check(runCatching { registry.credential("prepare", "ai-recommend", "t", "") }.isFailure)
+        registry.credential("prepare", "w", "t", "")
+        registry.credential("save", "w", "t", "new")
+        check(runCatching { registry.credential("rollback", "w", "other", "") }.isFailure)
+        assertEquals("new", credentialsRepository.getPassword("w"))
+        registry.credential("rollback", "w", "t", "")
+        assertEquals("old", credentialsRepository.getPassword("w"))
+        registry.credential("prepare", "w", "2", "")
+        registry.credential("clear", "w", "2", "")
+        registry.credential("commit", "w", "2", "")
+        assertNull(credentialsRepository.getPassword("w"))
     }
 }

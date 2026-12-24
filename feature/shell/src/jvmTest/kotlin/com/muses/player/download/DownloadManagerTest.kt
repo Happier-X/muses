@@ -809,17 +809,12 @@ class DownloadManagerTest {
             val remote = object : com.muses.player.core.webdav.WebDavClient {
                 var bytes = original.readBytes()
                 override fun authenticate(username: String, password: String) = Unit
-                override suspend fun probe(baseUrl: String) = true
-                override suspend fun list(url: String) = emptyList<com.muses.player.core.webdav.WebDavItem>()
                 override suspend fun get(url: String, dest: File) = dest.apply { writeBytes(bytes) }
                 override suspend fun strongETag(url: String) = "\"original\""
                 override suspend fun put(url: String, source: File) { bytes = source.readBytes() }
                 override suspend fun putIfMatch(url: String, source: File, eTag: String?) {
                     assertEquals("\"original\"", eTag); put(url, source)
                 }
-                override suspend fun delete(url: String) = error("禁止删除")
-                override suspend fun move(source: String, dest: String) = error("禁止移动")
-                override suspend fun getString(url: String): String? = null
             }
             var invalidated: String? = null
             val manager = DownloadManager(h.store, h.settings, h.sources, h.credentials, repository, h.lx,

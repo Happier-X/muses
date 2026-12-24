@@ -3,6 +3,10 @@ package com.muses.player.core.webdav
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.model.SourceType
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
@@ -18,6 +22,55 @@ class WebDavAuthRegistry constructor(
     private val sourceRepository: SourceRepository,
     private val credentialsRepository: CredentialsRepository,
 ) {
+
+    // 只有凭据保管和播放认证缓存留在宿主。Go 持有曲库写锁时不能再从 Room 读取。
+    private val changes = Mutex()
+    private class Pending(val id: String, val token: String, val old: String?, val existing: Boolean) {
+        var applied = false
+    }
+    private var pending: Pending? = null
+
+    suspend fun savedPassword(id: String, url: String, username: String): String = changes.withLock {
+        val source = sourceRepository.getSource(id)
+        require(source?.type == SourceType.WEBDAV && source.url == url && source.username == username) {
+            "服务器或用户名已更改，请重新输入密码"
+        }
+        requireNotNull(credentialsRepository.getPassword(id)) { "请重新输入 WebDAV 密码" }
+    }
+
+    suspend fun credential(action: String, id: String, token: String, password: String) = changes.withLock {
+        require(id.isNotBlank() && token.isNotBlank())
+        if (action == "prepare") {
+            val source = sourceRepository.getSource(id)
+            if (source == null) require(java.util.UUID.fromString(id).toString() == id)
+            else require(source.type == SourceType.WEBDAV)
+            val old = credentialsRepository.getPassword(id)
+            require(source != null || old == null)
+            pending = Pending(id, token, old, source != null)
+            return@withLock
+        }
+        val previous = pending
+        require(previous != null && previous.token == token && previous.id == id) { "音源更新已失效" }
+        withContext(NonCancellable) {
+            when (action) {
+                "save", "clear" -> {
+                    require(if (action == "save") password.isNotEmpty() else previous.existing)
+                    previous.applied = true
+                    if (action == "save") credentialsRepository.savePassword(id, password)
+                    else credentialsRepository.clearPassword(id)
+                }
+                "commit", "rollback" -> {
+                    if (action == "rollback" && previous.applied) {
+                        if (previous.old == null) credentialsRepository.clearPassword(id)
+                        else credentialsRepository.savePassword(id, previous.old)
+                    }
+                    pending = null
+                    invalidate()
+                }
+                else -> error("未知凭据操作")
+            }
+        }
+    }
 
     /** 单条注册项（baseUrl 已归一化） */
     private data class RegisteredSource(

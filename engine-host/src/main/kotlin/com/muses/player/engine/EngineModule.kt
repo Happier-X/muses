@@ -1,7 +1,10 @@
 package com.muses.player.engine
 
 import com.muses.player.core.data.log.ErrorLogStore
+import com.muses.player.core.data.db.createJvmDatabase
 import com.muses.player.core.data.log.RingBufferErrorLogStore
+import com.muses.player.core.data.repository.PlatformCredentials
+import com.muses.player.core.data.store.createDataStore
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.DataStoreSettingsRepository
 import com.muses.player.core.data.repository.PlayStatsRepository
@@ -17,7 +20,6 @@ import com.muses.player.core.search.di.searchModule
 import com.muses.player.core.scrape.writeback.PendingScrapeUploads
 import com.muses.player.core.scrape.writeback.UploadedAudioInvalidator
 import com.muses.player.core.webdav.webdavCoreModule
-import com.muses.player.desktop.di.DesktopContainer
 import com.muses.player.desktop.DesktopScrapeGraph
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
@@ -46,17 +48,44 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
+// 同一个偏好文件只能有一个活动实例。凭据和设置共用引擎的数据目录。
+internal val engineSettings by lazy { createDataStore() }
+internal val engineDatabase by lazy { createJvmDatabase() }
+internal val engineCredentials by lazy { PlatformCredentials(engineSettings) }
+
+internal fun invalidateAudioCache(url: String) {
+    runCatching {
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        File(PlatformDirs.cacheDir(), "webdav-cache").listFiles()
+            ?.filter { it.name.startsWith("$key.") }?.forEach { it.delete() }
+    }
+}
+
+private class EngineLog(private val buffer: RingBufferErrorLogStore = RingBufferErrorLogStore()) :
+    ErrorLogStore by buffer {
+    @Synchronized
+    override fun log(level: ErrorLogStore.Level, tag: String, message: String, throwable: Throwable?) {
+        buffer.log(level, tag, message, throwable)
+        runCatching {
+            val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+            val stack = throwable?.let { "\n" + it.stackTraceToString() }.orEmpty()
+            File(PlatformDirs.errorLogDir(), "crash-latest.txt").appendText("[$now][$level][$tag] $message$stack\n")
+        }
+    }
+}
+
 val engineModule: Module = module {
-    single { DesktopContainer.settingsStore }
-    single<SettingsRepository> { DataStoreSettingsRepository(DesktopContainer.settingsStore) }
-    single<CredentialsRepository> { DesktopContainer.credentials() }
-    single { DesktopContainer.database().songDao() }
+    single { engineSettings }
+    single<SettingsRepository> { DataStoreSettingsRepository(engineSettings) }
+    single<CredentialsRepository> { engineCredentials }
+    single { engineDatabase.songDao() }
     single<SongRepository> {
-        val db = DesktopContainer.database()
+        val db = engineDatabase
         RoomSongRepository(db.songDao(), db.albumDao(), db.artistDao())
     }
-    single<SourceRepository> { RoomSourceRepository(DesktopContainer.database().sourceDao()) }
-    single<ErrorLogStore> { RingBufferErrorLogStore() }
+    single<SourceRepository> { RoomSourceRepository(engineDatabase.sourceDao()) }
+    single<ErrorLogStore> { EngineLog() }
     single { DesktopListeningStore() }
     single { RecentPlaysRepository(get<DesktopListeningStore>()) }
     single { PlayStatsRepository(get<DesktopListeningStore>()) }
@@ -81,7 +110,7 @@ val engineModule: Module = module {
             errorLog = getOrNull(), candidateProvider = getOrNull(),
             scrapeUploads = PendingScrapeUploads.shared,
             scrapeUploadClient = DesktopScrapeGraph.webDavClient,
-            uploadedAudioInvalidator = UploadedAudioInvalidator { DesktopContainer.invalidateAudioCache(it) },
+            uploadedAudioInvalidator = UploadedAudioInvalidator { invalidateAudioCache(it) },
             scrapeQueueStore = DesktopScrapeGraph.queueStore,
         )
     }
@@ -105,7 +134,7 @@ private class DesktopListeningStore : DataStore<Preferences> {
                     lock.channel.lock(0, 1, false).use {
                         val values = if (file.exists()) Json.decodeFromString<Map<String, String>>(file.readText())
                         else {
-                            val prefs = DesktopContainer.settingsStore.data.first()
+                            val prefs = engineSettings.data.first()
                             keys.mapNotNull { key -> prefs[key]?.let { key.name to it } }.toMap()
                         }
                         val current = mutablePreferencesOf()

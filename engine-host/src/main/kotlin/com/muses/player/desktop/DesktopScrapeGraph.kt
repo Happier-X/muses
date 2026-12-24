@@ -38,9 +38,13 @@ import com.muses.player.core.scrape.writeback.RollbackJournalStore
 import com.muses.player.core.scrape.writeback.WebDavAudioTagFileWriter
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
 import com.muses.player.core.webdav.WebDavRateLimiter
-import com.muses.player.desktop.di.DesktopContainer
-import com.muses.player.desktop.log.DesktopErrorLogStore
-import com.muses.player.desktop.webdav.DesktopWebDavClient
+import com.muses.player.core.webdav.WebDavClient
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+import com.muses.player.engine.engineDatabase
+import com.muses.player.engine.engineCredentials
+import com.muses.player.engine.engineSettings
+import com.muses.player.engine.invalidateAudioCache
 import java.io.File
 
 /**
@@ -53,15 +57,12 @@ import java.io.File
  * - 写回：[WritebackOrchestrator] + jvmShared [JaudiotaggerTagPort]（jaudiotagger 纯 JVM 双端共用）；
  *   文件写入按 `song.sourceType` 分流（Web writeback.ts writeFile 分派语义）：
  *   WEBDAV → 下载-写标签-上传（[WebDavAudioTagFileWriter]），其余 → 本地直写（[LocalAudioTagFileWriter]）；
- * - 三仓库：[DesktopContainer.database] 的 commonMain 仓库实例 + [DesktopCredentials]；
- * - WebDAV：[DesktopWebDavClient]（desktop 模块，与安卓 KtorWebDavClient 同契约：429/401/Retry-After）。
+ * - 曲库、设置与凭据由引擎统一提供。
+ * - WebDAV 写回与安卓共用传输实现和凭据接口。
  *
- * DataStore 用独立文件名：`createDataStore()` 默认文件（muses_settings）已被
- * DesktopCredentials 等各自实例化，同文件多 DataStore 实例会抛
- * 「multiple DataStores active」—— 刮削队列/journal/历史三 store 共用同一
- * `muses_scrape.preferences_pb` 实例（key 互不相交），彻底规避冲突。
+ * 刮削队列、回滚记录和历史共用单独的偏好文件。
  */
-internal object DesktopScrapeGraph {
+internal object DesktopScrapeGraph : KoinComponent {
 
     private val scrapeDataStore: DataStore<Preferences> by lazy {
         createDataStore(fileName = "muses_scrape.preferences_pb")
@@ -71,7 +72,7 @@ internal object DesktopScrapeGraph {
         ScrapeQueueStore(
             dataStore = scrapeDataStore,
             existingSongIds = {
-                DesktopContainer.database().songDao().getAll().map { it.id }.toSet()
+                engineDatabase.songDao().getAll().map { it.id }.toSet()
             },
         )
     }
@@ -85,11 +86,11 @@ internal object DesktopScrapeGraph {
     }
 
     /** 共享限流桶：默认 4 rps（文本/封面/封面字节/WebDAV 客户端全链共用，防叠加 burst） */
-    private val rateLimiter: WebDavRateLimiter by lazy { WebDavRateLimiter() }
+    private val rateLimiter: WebDavRateLimiter by inject()
 
     private val http: ScrapeHttp by lazy { ScrapeHttp(rateLimiter = rateLimiter) }
     private val gdClient by lazy {
-        val settings = DataStoreSettingsRepository(DesktopContainer.settingsStore)
+        val settings = DataStoreSettingsRepository(engineSettings)
         GdScrapeClient(http, enabled = { settings.builtinLxSourcesEnabled.first() })
     }
 
@@ -125,7 +126,7 @@ internal object DesktopScrapeGraph {
     }
 
     private val musicBrainzClient by lazy { MusicBrainzClient(http) }
-    val lrcApiSettings by lazy { LrcApiSettingsStore(DesktopContainer.settingsStore) }
+    val lrcApiSettings by lazy { LrcApiSettingsStore(engineSettings) }
     private val reviewTextProviders by lazy {
         TextMetaMatcher.defaultProviders(http).filter { it.id != com.muses.player.core.model.scrape.OnlineTextSource.MUSICBRAINZ } +
             listOf(GdTextProvider(gdClient), MusicBrainzTextProvider(musicBrainzClient))
@@ -164,13 +165,10 @@ internal object DesktopScrapeGraph {
         CoverMatcher(reviewCoverProviders)
     }
 
-    /** 桌面 WebDAV 客户端（写回上传/下载 + 未来浏览复用；限流与刮削共享同桶） */
-    val webDavClient: DesktopWebDavClient by lazy {
-        DesktopWebDavClient(rateLimiter = rateLimiter, errorLogStore = DesktopErrorLogStore)
-    }
+    val webDavClient: WebDavClient by inject()
 
     private val songRepository: SongRepository by lazy {
-        val db = DesktopContainer.database()
+        val db = engineDatabase
         RoomSongRepository(songDao = db.songDao(), albumDao = db.albumDao(), artistDao = db.artistDao())
     }
 
@@ -180,8 +178,8 @@ internal object DesktopScrapeGraph {
 
     private val webdavWriter: WebDavAudioTagFileWriter by lazy {
         WebDavAudioTagFileWriter(
-            sourceRepository = RoomSourceRepository(DesktopContainer.database().sourceDao()),
-            credentialsRepository = DesktopContainer.credentials(),
+            sourceRepository = RoomSourceRepository(engineDatabase.sourceDao()),
+            credentialsRepository = engineCredentials,
             webDavClientFactory = { webDavClient },
             tagPort = tagPort,
             tempDir = File(PlatformDirs.cacheDir(), "scrape-writeback"),
@@ -223,7 +221,7 @@ internal object DesktopScrapeGraph {
             nowMs = { System.currentTimeMillis() },
             // 写文件成功后失效桌面 WebDAV 播放缓存（对齐安卓 AudioTagReader.invalidate：
             // 播放链整文件入缓存，写回后必须删旧文件；本地路径 sha256 键不命中为 no-op）
-            audioTagCacheInvalidator = { path -> DesktopContainer.invalidateAudioCache(path) },
+            audioTagCacheInvalidator = { path -> invalidateAudioCache(path) },
         )
     }
 }

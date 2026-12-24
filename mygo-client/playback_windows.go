@@ -243,20 +243,19 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			SongIDs []string
 			Message string
 		}
-		if args, ok := cmd.body.(map[string]string); ok && args["type"] == "LOCAL" {
-			ids, message, err := removeLocalSource(ctx, args["id"])
+		if args, ok := cmd.body.(map[string]string); ok && (args["type"] == "LOCAL" || args["type"] == "WEBDAV") {
+			ids, message, err := removeDesktopSource(ctx, args["id"], args["type"])
 			if err != nil {
 				return err
 			}
 			result.SongIDs, result.Message = ids, message
 		} else {
-			endpoint := "/sources/remove"
-			body := cmd.body
-			if args, ok := cmd.body.(map[string]string); ok && args["type"] == "ONLINE" {
-				endpoint = "/sources/lx-delete"
-				body = map[string]any{"id": args["id"], "cleanup": true}
+			args, ok := cmd.body.(map[string]string)
+			if !ok || args["type"] != "ONLINE" {
+				return errors.New("不支持的音源类型")
 			}
-			if err := call(ctx, endpoint, body, &result); err != nil {
+			body := map[string]any{"id": args["id"], "cleanup": true}
+			if err := call(ctx, "/sources/lx-delete", body, &result); err != nil {
 				return err
 			}
 		}

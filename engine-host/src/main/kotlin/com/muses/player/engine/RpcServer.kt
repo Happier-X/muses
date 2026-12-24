@@ -5,11 +5,8 @@ import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.lxsdk.store.LxSourceManager
-import com.muses.player.core.model.SourceType
-import com.muses.player.core.webdav.WebDavSourceManager
-import com.muses.player.desktop.di.DesktopContainer
+import com.muses.player.core.webdav.WebDavAuthRegistry
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
 import com.muses.player.sync.SyncStorage
@@ -47,7 +44,7 @@ import kotlinx.serialization.json.putJsonArray
 class RpcServer(
     private val engine: MusicEngine,
     credentials: CredentialsRepository,
-    private val webDav: WebDavSourceManager,
+    private val webDav: WebDavAuthRegistry,
     private val online: LxSourceManager,
     private val settings: SettingsRepository,
     private val errorLog: ErrorLogStore,
@@ -79,24 +76,9 @@ class RpcServer(
                 put("version", EngineHost.version)
             }
         }
-        route("/sources/remove") { ex, body ->
-            if (ex.requestMethod != "POST" || ex.requestHeaders.getFirst("Content-Type") != "application/json") {
-                return@route error("请从音源页移除音源")
-            }
-            val id = body.stringOrNull("id") ?: return@route error("缺少音源")
-            val ids = when (body.stringOrNull("type")) {
-                "WEBDAV" -> webDav.remove(id) { DesktopContainer.database().removeLibrarySource(id, SourceType.WEBDAV) }
-                else -> return@route error("请选择 WebDAV 音源")
-            }
-            val cleaned = engine.removeSourceHistory(ids)
-            buildJsonObject {
-                putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
-                put("message", if (cleaned) "已移除音源" else "已移除音源，部分历史记录未能清理")
-            }
-        }
         route("/library/enqueue-untagged") { ex, _ ->
             require(ex.requestMethod == "POST") { "请从音源扫描触发自动刮削" }
-            scrape().enqueueUntaggedAfterScan(settings, DesktopContainer.database().songDao())
+            scrape().enqueueUntaggedAfterScan(settings, engineDatabase.songDao())
             emptyJson()
         }
         route("/library/playback-source") { _, body ->
@@ -114,10 +96,11 @@ class RpcServer(
             } else return@route error("请提交播放设置")
             buildJsonObject { }
         }
-        route("/sources/webdav-save") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从音源页保存配置")
-            val paths = body["paths"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
-            webDav.save(body.webDavConnection(), body.stringOrNull("name").orEmpty(), paths)
+        route("/sources/webdav-credential") { ex, body ->
+            require(token.isNotEmpty() && ex.requestMethod == "POST") { "请从客户端管理音源" }
+            webDav.credential(body.stringOrNull("action").orEmpty(), body.stringOrNull("id").orEmpty(),
+                body.stringOrNull("token").orEmpty(), body.stringOrNull("password").orEmpty())
+            emptyJson()
         }
         route("/sources/lx-list") { _, _ -> online.list() }
         route("/sources/lx-edit-details") { _, body -> online.editDetails(body.stringOrNull("id").orEmpty()) }
@@ -288,11 +271,6 @@ class RpcServer(
     }
 
     private fun emptyJson(): JsonObject = buildJsonObject { }
-
-    private fun JsonObject.webDavConnection() = WebDavSourceManager.Connection(
-        stringOrNull("id").orEmpty(), stringOrNull("url").orEmpty(),
-        stringOrNull("username").orEmpty(), stringOrNull("password").orEmpty(),
-    )
 
     private fun error(message: String): JsonObject = buildJsonObject { put("error", message) }
 

@@ -1,7 +1,6 @@
 package com.muses.player.core.scrape.writeback
 
 import com.muses.player.core.webdav.WebDavClient
-import com.muses.player.core.webdav.WebDavItem
 import com.muses.player.core.webdav.WebDavRequestException
 import java.io.File
 import java.nio.file.Files
@@ -18,8 +17,6 @@ class PendingScrapeUploadsTest {
         var beforePut: (() -> Unit)? = null
         var afterPut: (() -> Unit)? = null
         override fun authenticate(username: String, password: String) = Unit
-        override suspend fun probe(baseUrl: String) = true
-        override suspend fun list(url: String) = emptyList<WebDavItem>()
         override suspend fun strongETag(url: String) = version
         override suspend fun putIfMatch(url: String, source: File, eTag: String?) {
             assertEquals("\"version\"", eTag)
@@ -35,9 +32,6 @@ class PendingScrapeUploadsTest {
             bytes = source.readBytes()
             afterPut?.invoke()
         }
-        override suspend fun delete(url: String) = error("禁止删除远端文件")
-        override suspend fun move(source: String, dest: String) = error("禁止移动远端文件")
-        override suspend fun getString(url: String): String? = null
     }
 
     @Test fun exportUsesIndependentCopyWhileAnotherTaskUploads() = runBlocking {

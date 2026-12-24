@@ -16,13 +16,11 @@ import com.muses.player.BuildConfig
 import com.muses.player.OPEN_SETTINGS_ACTION
 import com.muses.player.core.data.repository.RecommendationStorage
 import com.muses.player.core.data.dao.SongDao
-import com.muses.player.core.data.db.MusesDatabase
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlayStatsRepository
 import com.muses.player.core.data.repository.PlaybackStateRepository
-import com.muses.player.core.data.repository.removeLibrarySource
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.data.repository.FavoriteSongsStore
@@ -37,7 +35,6 @@ import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.model.Song
-import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.download.DownloadTargetKind
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
@@ -47,7 +44,7 @@ import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.core.playback.PlaybackStates
 import com.muses.player.core.search.OnlineSearchSession
-import com.muses.player.core.webdav.WebDavSourceManager
+import com.muses.player.core.webdav.WebDavAuthRegistry
 import com.muses.player.core.media.cover.decodeCoverPixels
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
@@ -69,8 +66,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -110,9 +105,7 @@ internal fun registerPlugins() {
 private class MusesPlugin : MyGoPlugin, KoinComponent {
     private var startupPermissionsHost: WeakReference<MyGoActivity>? = null
     private val dao: SongDao by inject()
-    private val database: MusesDatabase by inject()
     private val playbackState: PlaybackStateRepository by inject()
-    private val localSourceChanges = Mutex()
     private val player: PlaybackPort by inject()
     private val playbackPreferences: PlaybackPreferences by inject()
     private val onlineMetadata: OnlineTrackMetadataResolver by inject()
@@ -138,7 +131,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     }
     private val songRepository: SongRepository by inject()
     private val libraryScanner: LocalLibraryScanner by inject()
-    private val webDav: WebDavSourceManager by inject()
+    private val webDav: WebDavAuthRegistry by inject()
     private val onlineSources: LxSourceManager by inject()
     private var activityObserver: Job? = null
     private var observedHost: WeakReference<MyGoActivity>? = null
@@ -354,22 +347,19 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
-                if (method.startsWith("/sources/webdav-")) {
-                    val result = withContext(Dispatchers.IO) {
-                        val id = args.optString("id")
-                        val connection = WebDavSourceManager.Connection(
-                            id, args.optString("url"), args.optString("username"), args.optString("password"),
-                        )
-                        when (method) {
-                            "/sources/webdav-save" -> {
-                                val paths = args.getJSONArray("paths")
-                                webDav.save(connection, args.optString("name"), List(paths.length()) { paths.getString(it) })
-                            }
-                            "/sources/webdav-list" -> webDav.listSaved(connection, args.getString("path"))
-                            else -> error("未知的 WebDAV 操作")
-                        }
+                if (method == "/sources/webdav-secret") {
+                    val value = withContext(Dispatchers.IO) {
+                        webDav.savedPassword(args.getString("id"), args.getString("url"), args.getString("username"))
                     }
-                    reply.success(JSONObject(result.toString()))
+                    reply.success(JSONObject().put("password", value))
+                    return@launch
+                }
+                if (method == "/sources/webdav-credential") {
+                    withContext(Dispatchers.IO) {
+                        webDav.credential(args.getString("action"), args.getString("id"),
+                            args.getString("token"), args.optString("password"))
+                    }
+                    reply.success(JSONObject())
                     return@launch
                 }
                 if (method == "/library/local-permission") {
@@ -384,9 +374,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/sources/scan-local") {
                     if (args.getBoolean("fresh")) host.requireMusicPermission(args.getString("path"))
-                    val count = localSourceChanges.withLock {
-                        withContext(Dispatchers.IO) { libraryScanner.request(args) }
-                    }
+                    val count = withContext(Dispatchers.IO) { libraryScanner.request(args) }
                     reply.success(JSONObject().put("count", count))
                     return@launch
                 }
@@ -509,8 +497,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     "/player/source-remove" -> withContext(NonCancellable) {
                         val id = args.getString("id")
                         val removed = when (args.getString("type")) {
-                            "LOCAL" -> localSourceChanges.withLock { database.removeLibrarySource(id, SourceType.LOCAL) }
-                            "WEBDAV" -> webDav.remove(id) { database.removeLibrarySource(id, SourceType.WEBDAV) }
+                            "LOCAL", "WEBDAV" -> {
+                                val ids = args.getJSONArray("songIds")
+                                buildSet { for (i in 0 until ids.length()) add(ids.getString(i)) }
+                            }
                             "ONLINE" -> {
                                 onlineSources.delete(id)
                                 val ids = dao.getBySource(id).map { it.id }.toSet()

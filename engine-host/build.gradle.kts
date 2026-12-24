@@ -17,7 +17,6 @@ dependencies {
     testImplementation(libs.junit)
     implementation(project(":core:common"))
     // 复用旧版曲库、凭据存储和 WebDAV 支持。
-    implementation(project(":desktop"))
     implementation(project(":core:webdav"))
     // 在线音源和候选地址解析。
     implementation(project(":core:lxsdk"))
@@ -30,7 +29,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
 
-    // 数据栈不透传（与 :desktop 同版本线，只复用不升级）
     implementation(platform(libs.ktor.bom))
     implementation(libs.ktor.client.cio)
     implementation(libs.room.runtime)

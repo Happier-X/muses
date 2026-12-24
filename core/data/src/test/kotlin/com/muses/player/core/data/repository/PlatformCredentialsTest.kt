@@ -4,6 +4,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import java.io.File
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -20,15 +22,15 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * 凭据仓库测试：用 JVM AES-GCM 引擎替代 AndroidKeyStore（Keystore 在 JVM 单测不可用），
- * 验证存取/清除/密文不落明文语义；AndroidKeystoreCryptoEngine 的加解密路径在真机回归覆盖。
+ * 验证存取/清除/密文不落明文语义；安卓系统密钥 的加解密路径在真机回归覆盖。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class AndroidKeyStoreCredentialsRepositoryTest {
+class PlatformCredentialsTest {
 
     @get:Rule
     val tmpFolder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
 
-    private lateinit var repository: AndroidKeyStoreCredentialsRepository
+    private lateinit var repository: PlatformCredentials
     private lateinit var dataStoreFile: File
 
     /** createRepository() 创建的 DataStore 引用，供密文校验用例读取内存快照 */
@@ -43,12 +45,13 @@ class AndroidKeyStoreCredentialsRepositoryTest {
         dataStoreFile = File(tmpFolder.root, "test_credentials.preferences_pb")
     }
 
-    private fun TestScope.createRepository(): AndroidKeyStoreCredentialsRepository {
+    private fun TestScope.createRepository(): PlatformCredentials {
         val ds = PreferenceDataStoreFactory.create(scope = this, produceFile = { dataStoreFile })
         dataStore = ds
-        return AndroidKeyStoreCredentialsRepository(
+        return PlatformCredentials(
             dataStore = ds,
-            cryptoEngine = jvmCryptoEngine,
+            encrypt = jvmCryptoEngine::encrypt,
+            decrypt = jvmCryptoEngine::decrypt,
         )
     }
 
@@ -95,5 +98,23 @@ class AndroidKeyStoreCredentialsRepositoryTest {
     fun 空密码拒绝写入() = runTest(StandardTestDispatcher()) {
         repository = createRepository()
         repository.savePassword("y", "")
+    }
+}
+
+/** 供测试注入的 JVM AES-GCM 实现（密钥由外部给定，非 Keystore） */
+private class AesGcmCryptoEngine(private val key: javax.crypto.spec.SecretKeySpec) {
+    private fun newCipher(): Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+
+    fun encrypt(plain: ByteArray): ByteArray {
+        val cipher = newCipher()
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        return cipher.iv + cipher.doFinal(plain)
+    }
+
+    fun decrypt(blob: ByteArray): ByteArray {
+        require(blob.size > 12) { "密文长度非法" }
+        val cipher = newCipher()
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, blob, 0, 12))
+        return cipher.doFinal(blob, 12, blob.size - 12)
     }
 }

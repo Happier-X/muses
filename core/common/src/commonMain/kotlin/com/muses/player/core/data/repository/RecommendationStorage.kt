@@ -40,7 +40,8 @@ class RecommendationStorage(
             try {
                 settings.setAiEndpoint(baseUrl, model, serviceName)
             } catch (failure: Exception) {
-                credentials.savePassword(AI_API_KEY_SOURCE_ID, previous.orEmpty())
+                if (previous == null) credentials.clearPassword(AI_API_KEY_SOURCE_ID)
+                else credentials.savePassword(AI_API_KEY_SOURCE_ID, previous)
                 throw failure
             }
             snapshot(false)

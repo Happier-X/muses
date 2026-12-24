@@ -163,4 +163,5 @@ func TestExploreEngine(t *testing.T) {
 	}
 	checkEngineSync(t, ctx)
 	checkRecommendationEngine(t, ctx)
+	checkEngineDavSource(t, ctx)
 }
