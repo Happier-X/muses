@@ -319,23 +319,30 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/sources/lx-pick") {
                     val uri = host.awaitResult(ActivityResultContracts.OpenDocument(), arrayOf("*/*"))
-                    val script = if (uri == null) "" else withContext(Dispatchers.IO) {
+                    val script = if (uri == null) null else withContext(Dispatchers.IO) {
                         val input = requireNotNull(host.contentResolver.openInputStream(uri)) { "无法读取脚本文件" }
-                        LxSourceManager.readScript(input)
+                        input.use {
+                            val limit = 2 * 1024 * 1024
+                            val bytes = ByteArray(limit + 1)
+                            var size = 0
+                            while (size < bytes.size) {
+                                val count = it.read(bytes, size, bytes.size - size)
+                                if (count <= 0) break
+                                size += count
+                            }
+                            Base64.encodeToString(bytes, 0, size, Base64.NO_WRAP)
+                        }
                     }
-                    reply.success(JSONObject().put("script", script))
+                    reply.success(JSONObject().put("bytes", script))
                     return@launch
                 }
                 if (method.startsWith("/sources/lx-")) {
                     val result = withContext(Dispatchers.IO) {
                         when (method) {
-                            "/sources/lx-list" -> onlineSources.list()
-                            "/sources/lx-edit-details" -> onlineSources.editDetails(args.getString("id"))
-                            "/sources/lx-qualities" -> onlineSources.qualities()
-                            "/sources/lx-validate" -> onlineSources.validate(args.getString("script"))
-                            "/sources/lx-validate-url" -> onlineSources.validateUrl(args.getString("url"), args.optString("id").takeIf { it.isNotEmpty() })
+                            "/sources/lx-runtime" -> onlineSources.runtimeState(args.optBoolean("includeBuiltins"))
+                            "/sources/lx-stage" -> onlineSources.stage(args.getString("script"),
+                                args.optString("url").takeIf { it.isNotBlank() }, args.optString("id").takeIf { it.isNotBlank() })
                             "/sources/lx-rename" -> onlineSources.rename(args.getString("id"), args.getString("name"))
-                            "/sources/lx-check-update" -> onlineSources.validateUpdate(args.getString("id"))
                             "/sources/lx-delete" -> onlineSources.delete(args.getString("id"))
                             "/sources/lx-import" -> onlineSources.confirmImport(args.getString("token"), args.optString("name"))
                             "/sources/lx-enabled" -> onlineSources.setEnabled(args.getString("id"), args.getBoolean("enabled"))

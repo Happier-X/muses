@@ -140,10 +140,9 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan, scr
 		var out sourcesResult
 		localSources, localErr := loadLibrarySources(request)
 		out.sources = localSources
-		var lx lxListing
-		lxErr := call(request, lxListPath, nil, &lx)
+		lx, lxErr := loadLxScripts(request)
 		if lxErr == nil {
-			for _, script := range lx.Scripts {
+			for _, script := range lx {
 				out.sources = append(out.sources, musicSource{ID: script.ID, Name: script.Name, Type: "ONLINE"})
 			}
 		}

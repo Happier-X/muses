@@ -15,7 +15,7 @@ import (
 type lxScript struct {
 	ID, Name, Author, Version, Description, LoadError string
 	Enabled                                           bool
-	Platforms                                         []string
+	Platforms, QualityKeys                            []string
 }
 
 type lxFileImport struct {
@@ -25,11 +25,8 @@ type lxFileImport struct {
 type lxUrlImport struct{}
 
 const (
-	lxListPath     = "/sources/lx-list"
 	lxBuiltinsPath = "/sources/lx-builtins"
 )
-
-type lxListing struct{ Scripts []lxScript }
 
 func onlineSourcesScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() bool { return router.Path() == "/online-sources" }, func(visible bool) {
@@ -84,9 +81,8 @@ func visibleOnlineSources(router *ui.Router, scroll *ui.ScrollState) {
 	})
 	refreshing := ui.NewSignal(false)
 	scripts := loadExploreSection(revision.Get, "在线音源脚本加载失败，请重试", func(ctx context.Context, _ bool) ([]lxScript, string, error) {
-		var listing lxListing
-		err := call(ctx, lxListPath, nil, &listing)
-		return listing.Scripts, "", err
+		listing, err := loadLxScripts(ctx)
+		return listing, "", err
 	})
 	ui.Watch(func() bool { return scripts.Get().revision == revision.Get() }, func(done, _ bool) {
 		refreshing.Set(!done)
@@ -189,8 +185,7 @@ func visibleOnlineSources(router *ui.Router, scroll *ui.ScrollState) {
 			request, cancel := context.WithTimeout(dialogCtx, 30*time.Second)
 			pendingCancel = cancel
 			go func() {
-				var data lxValidation
-				err := call(request, "/sources/lx-validate", map[string]string{"script": source}, &data)
+				data, err := validateLxScript(request, source, "", "")
 				mygo.RunOnMain(func() {
 					cancel()
 					if dialogCtx.Err() != nil || mine != seq {
@@ -299,28 +294,7 @@ func visibleOnlineSources(router *ui.Router, scroll *ui.ScrollState) {
 					adding.Set(true)
 					errMessage.Set("")
 					go func() {
-						request, cancel := context.WithTimeout(dialogCtx, 70*time.Second)
-						var validated lxValidation
-						err := call(request, "/sources/lx-validate-url", map[string]string{"url": value}, &validated)
-						cancel()
-						if err != nil {
-							mygo.RunOnMain(func() {
-								if dialogCtx.Err() != nil {
-									return
-								}
-								adding.Set(false)
-								errMessage.Set(err.Error())
-							})
-							return
-						}
-						name := validated.Name
-						if name == "" {
-							name = "未命名脚本"
-						}
-						request, cancel = context.WithTimeout(dialogCtx, 15*time.Second)
-						defer cancel()
-						var result struct{ Message string }
-						err = call(request, "/sources/lx-import", map[string]string{"token": validated.Token, "name": name}, &result)
+						_, err := importLxURL(dialogCtx, value, "", "")
 						mygo.RunOnMain(func() {
 							if dialogCtx.Err() != nil {
 								return
@@ -421,12 +395,9 @@ func lxMetadata(author, version string) string {
 }
 
 type lxValidation struct {
-	Token, Name, Author, Version string
-	Platforms                    []string
-	Unchanged, Downloaded        bool
+	Token, Name string
+	Platforms   []string
 }
-
-const maxLxScriptBytes = 2 * 1024 * 1024
 
 func lxPlatformNames(platforms []string) string {
 	names := map[string]string{"wy": "网易云", "tx": "QQ 音乐", "kg": "酷狗", "kw": "酷我", "mg": "咪咕", "local": "本地"}
@@ -474,11 +445,7 @@ func lxSourceEditor(router *ui.Router, route *ui.Route, scroll *ui.ScrollState) 
 			lxSourceForm(router, "", lxEditDetails{}, scroll)
 			return
 		}
-		loadExplorePart(editor.id, func(ctx context.Context, id string) (lxEditDetails, error) {
-			var details lxEditDetails
-			err := call(ctx, "/sources/lx-edit-details", map[string]string{"id": id}, &details)
-			return details, err
-		}, func(details lxEditDetails) { lxSourceForm(router, editor.id, details, scroll) })
+		loadExplorePart(editor.id, readLxEditDetails, func(details lxEditDetails) { lxSourceForm(router, editor.id, details, scroll) })
 	})
 }
 
@@ -511,19 +478,7 @@ func lxSourceForm(router *ui.Router, id string, details lxEditDetails, scroll *u
 					err = call(request, "/sources/lx-rename", map[string]string{"id": id, "name": displayName}, &result)
 					stop()
 				} else {
-					args := map[string]string{"url": scriptURL}
-					if id != "" {
-						args["id"] = id
-					}
-					request, stop := context.WithTimeout(ctx, 70*time.Second)
-					var validated lxValidation
-					err = call(request, "/sources/lx-validate-url", args, &validated)
-					stop()
-					if err == nil && ctx.Err() == nil {
-						request, stop := context.WithTimeout(ctx, 15*time.Second)
-						err = call(request, "/sources/lx-import", map[string]string{"token": validated.Token, "name": displayName}, &result)
-						stop()
-					}
+					result.Message, err = importLxURL(ctx, scriptURL, id, displayName)
 				}
 				view.Post(func() {
 					if ctx.Err() != nil {

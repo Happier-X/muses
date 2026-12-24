@@ -2,10 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
-	"io"
 	"os"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 )
@@ -26,15 +23,5 @@ func pickLxScript(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxLxScriptBytes+1))
-	if err != nil {
-		return "", err
-	}
-	if len(data) > maxLxScriptBytes {
-		return "", errors.New("脚本超过 2 MiB")
-	}
-	if !utf8.Valid(data) {
-		return "", errors.New("请选择 UTF-8 编码的脚本")
-	}
-	return string(data), nil
+	return readLxScript(file)
 }

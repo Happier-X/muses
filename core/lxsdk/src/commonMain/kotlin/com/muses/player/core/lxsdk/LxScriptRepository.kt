@@ -145,23 +145,13 @@ class LxScriptRepository(
      * 触发全部脚本加载（供 UI 展示源列表与加载错误）。
      * 加载失败的脚本不抛错，错误记录在各自的 [LoadedLxScript.loadError] 上。
      */
-    suspend fun loadAll(): List<LoadedLxScript> {
+    suspend fun loadAll(exclude: Set<String> = emptySet()): List<LoadedLxScript> {
         ensureSynced()
-        val snapshot = mutex.withLock { scripts.toList() }
+        val snapshot = mutex.withLock { scripts.filterNot { it.scriptId in exclude } }
         coroutineScope {
             snapshot.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()
         }
         return snapshot
-    }
-
-    /** 汇总已启用且成功加载的脚本声明的音质档位。 */
-    suspend fun availableQualities(): List<LxQuality> {
-        val keys = loadAll().asSequence()
-            .filter { it.loadError == null }
-            .flatMap { it.sources.values.asSequence() }
-            .flatMap { it.qualitys.asSequence() }
-            .toSet()
-        return LxQuality.ordered().filter { it.key in keys }
     }
 
     /**

@@ -102,20 +102,12 @@ class RpcServer(
                 body.stringOrNull("token").orEmpty(), body.stringOrNull("password").orEmpty())
             emptyJson()
         }
-        route("/sources/lx-list") { _, _ -> online.list() }
-        route("/sources/lx-edit-details") { _, body -> online.editDetails(body.stringOrNull("id").orEmpty()) }
-        route("/sources/lx-qualities") { _, _ -> online.qualities() }
-        route("/sources/lx-validate") { ex, body ->
+        route("/sources/lx-runtime") { _, body ->
+            online.runtimeState(body["includeBuiltins"]?.jsonPrimitive?.booleanOrNull == true)
+        }
+        route("/sources/lx-stage") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页校验脚本")
-            online.validate(body.stringOrNull("script").orEmpty())
-        }
-        route("/sources/lx-validate-url") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从在线音源页下载脚本")
-            online.validateUrl(body.stringOrNull("url").orEmpty(), body.stringOrNull("id"))
-        }
-        route("/sources/lx-check-update") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从在线音源页检查更新")
-            online.validateUpdate(body.stringOrNull("id").orEmpty())
+            online.stage(body.stringOrNull("script").orEmpty(), body.stringOrNull("url"), body.stringOrNull("id"))
         }
         route("/sources/lx-rename") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请从在线音源页编辑名称")

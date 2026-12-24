@@ -227,6 +227,7 @@ func TestExploreEngine(t *testing.T) {
 	if saved, err = onlineFavorites(ctx); err != nil || len(saved) != 0 {
 		t.Fatal(saved, err)
 	}
+	checkLxEngine(t, ctx)
 	checkEngineSync(t, ctx)
 	checkRecommendationEngine(t, ctx)
 	checkEngineDavSource(t, ctx)

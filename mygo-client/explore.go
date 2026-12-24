@@ -138,7 +138,9 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			if key.active {
 				request, cancel := context.WithTimeout(ctx, 25*time.Second)
 				defer cancel()
-				options.err = message(call(request, "/sources/lx-qualities", nil, &options))
+				var err error
+				options, err = readLxQualityOptions(request)
+				options.err = message(err)
 			}
 			return options, nil
 		})
