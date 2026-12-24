@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"muses/mygo-client/internal/preferences"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +52,21 @@ func TestExploreEngine(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+	coverServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write([]byte("cover"))
+	}))
+	defer coverServer.Close()
+	extra := songs[0]
+	extra.SongID = "900"
+	extra.CoverURL = coverServer.URL
+	if _, err := registerCatalog(ctx, "wy", "", []catalogSong{extra}); err != nil {
+		t.Fatal(err)
+	}
+	var cover []byte
+	if err := media(ctx, "/cover", "online:wy:900", &cover); err != nil || string(cover) != "cover" {
+		t.Fatal("引擎读取 Go 目录封面失败", err, string(cover))
 	}
 	providers := catalogPlatforms()
 	if len(providers) != 5 {

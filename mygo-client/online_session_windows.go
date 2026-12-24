@@ -12,22 +12,6 @@ import (
 	"muses/mygo-client/internal/preferences"
 )
 
-// 只持久化可重新解析的引用，不能把带时效的直链或歌词写进播放快照。
-type savedOnlineSong struct {
-	ID         string `json:"id"`
-	SourceID   string `json:"sourceId"`
-	Path       string `json:"path"`
-	Title      string `json:"title"`
-	Artist     string `json:"artist,omitempty"`
-	Album      string `json:"album,omitempty"`
-	DurationMS int64  `json:"durationMs,omitempty"`
-	CoverURI   string `json:"coverUri,omitempty"`
-}
-
-func (s savedOnlineSong) track() song {
-	return song{ID: s.ID, Title: s.Title, Artist: s.Artist, Album: s.Album, DurationMs: s.DurationMS, HasCover: strings.TrimSpace(s.CoverURI) != ""}
-}
-
 func onlineQueueIDs(queue []string) []string {
 	var ids []string
 	seen := make(map[string]bool)

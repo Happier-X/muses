@@ -75,9 +75,8 @@ func fetchProviderPage(ctx context.Context, request providerRequest) (providerPa
 }
 
 func publishSearchPage(ctx context.Context, request providerRequest, page providerPage) (providerPage, error) {
-	var registration struct{ PageID string }
-	err := call(ctx, "/explore/publish", map[string]any{"platform": request.Platform, "appendTo": request.AppendTo, "songs": page.Songs}, &registration)
-	page.PageID = registration.PageID
+	var err error
+	page.PageID, err = registerCatalog(ctx, request.Platform, request.AppendTo, page.Songs)
 	return page, err
 }
 

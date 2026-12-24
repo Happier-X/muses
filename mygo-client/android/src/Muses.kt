@@ -43,7 +43,7 @@ import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.core.playback.PlaybackStates
-import com.muses.player.core.search.OnlineSearchSession
+import com.muses.player.feature.shell.di.MyGoCatalog
 import com.muses.player.core.webdav.WebDavAuthRegistry
 import com.muses.player.core.media.cover.decodeCoverPixels
 import com.muses.player.feature.scrape.MyGoScrape
@@ -110,7 +110,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val playbackPreferences: PlaybackPreferences by inject()
     private val onlineMetadata: OnlineTrackMetadataResolver by inject()
     private val recommendations by lazy { RecommendationStorage(settings, syncCredentials) }
-    private val search: OnlineSearchSession by inject()
+    private val search: MyGoCatalog by inject()
     private val history: RecentPlaysRepository by inject()
     private val playStats: PlayStatsRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
@@ -428,14 +428,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     !host.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     return@launch reply.failure(PluginFailure("Inactive", "等待返回前台"))
                 }
-                if (method == "/explore/publish") {
-                    val result = withContext(Dispatchers.IO) {
-                        val body = Json.parseToJsonElement(args.toString()).jsonObject
-                        search.publishCollection(body)
-                    }
-                    reply.success(JSONObject(result.toString()))
-                    return@launch
-                }
                 if (method.startsWith("/explore/recommendations")) {
                     val result = withContext(Dispatchers.IO) {
                         when (method) {
@@ -645,5 +637,5 @@ private suspend fun authorizeDownloadTarget(host: MyGoActivity, directory: Strin
 
 internal object MusesCatalog {
     init { System.loadLibrary("mygoapp") }
-    external fun candidates(data: ByteArray): ByteArray
+    external fun request(data: ByteArray): ByteArray
 }

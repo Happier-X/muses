@@ -1,0 +1,91 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type catalogCommand struct {
+	Op, URL    string
+	ExpectedMS int64
+	Pages, IDs []string
+}
+
+func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []byte {
+	var command catalogCommand
+	if json.Unmarshal(data, &command) != nil {
+		return []byte("[]")
+	}
+	switch command.Op {
+	case "tracks":
+		tracks := currentCatalog.selectTracks(command.Pages, command.IDs)
+		b, err := json.Marshal(tracks)
+		if err == nil {
+			return b
+		}
+	case "image":
+		return catalogMedia(ctx, command.URL, true, 0)
+	case "probe":
+		return catalogMedia(ctx, command.URL, false, command.ExpectedMS)
+	case "candidates":
+		return catalogCandidates(ctx, data, lookup)
+	}
+	return []byte("[]")
+}
+
+func catalogMedia(ctx context.Context, rawURL string, image bool, expected int64) []byte {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil || req.URL.Host == "" || req.URL.User != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
+		return nil
+	}
+	inspect := expected >= 90000
+	if image {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
+	} else {
+		req.Header.Set("User-Agent", "LX-Music-Mobile")
+		req.Header.Set("Range", "bytes=0-0")
+		if inspect {
+			req.Header.Set("Range", "bytes=0-65535")
+		}
+	}
+	client := http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil
+	}
+	kind, _, _ := strings.Cut(strings.ToLower(resp.Header.Get("Content-Type")), ";")
+	kind = strings.TrimSpace(kind)
+	if image {
+		if !strings.HasPrefix(kind, "image/") {
+			return nil
+		}
+		const limit = 2 << 20
+		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil || len(data) > limit {
+			return nil
+		}
+		return data
+	}
+	if strings.HasPrefix(kind, "text/") || strings.HasSuffix(kind, "/json") || strings.HasSuffix(kind, "+json") {
+		return nil
+	}
+	if inspect {
+		prefix, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+		if err != nil {
+			return nil
+		}
+		actual := audioHeaderDuration(prefix)
+		if actual > 0 && actual+20000 < expected && float64(actual) < float64(expected)*0.75 {
+			return nil
+		}
+	}
+	return []byte{1}
+}

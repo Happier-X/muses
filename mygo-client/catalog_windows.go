@@ -20,7 +20,7 @@ var catalogCallback = sync.OnceValue(func() string {
 	var secret [32]byte
 	rand.Read(secret[:])
 	token := hex.EncodeToString(secret[:])
-	server := &http.Server{Handler: catalogHandler(token, queryCatalog), ReadTimeout: 3 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}
+	server := &http.Server{Handler: catalogHandler(token, queryCatalog), ReadTimeout: 3 * time.Second, WriteTimeout: 18 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}
 	go server.Serve(listener)
 	return strconv.Itoa(listener.Addr().(*net.TCPAddr).Port) + ":" + token
 })
@@ -28,7 +28,7 @@ var catalogCallback = sync.OnceValue(func() string {
 func catalogHandler(token string, lookup providerLookup) http.Handler {
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/candidates" || r.Header.Get("Authorization") != "Bearer "+token {
+		if r.Method != http.MethodPost || r.URL.Path != "/catalog" || r.Header.Get("Authorization") != "Bearer "+token {
 			http.NotFound(w, r)
 			return
 		}
@@ -44,7 +44,7 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(catalogCandidates(r.Context(), data, lookup))
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write(catalogDispatch(r.Context(), data, lookup))
 	})
 }

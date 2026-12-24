@@ -74,7 +74,6 @@ dependencies {
     implementation(project(":core:webdav"))
     implementation(project(":core:media"))
     implementation(project(":core:lxsdk"))
-    implementation(project(":core:search"))
     implementation(project(":core:scrape"))
     implementation(project(":feature:scrape"))
     implementation(project(":feature:shell"))

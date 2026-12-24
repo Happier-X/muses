@@ -182,7 +182,6 @@ class RpcServer(
                 body.stringOrNull("apiKey").orEmpty(), body.stringOrNull("serviceName"),
             )
         }
-        route("/explore/publish") { _, body -> engine.search.publishCollection(body) }
         route("/explore/favorite-candidates") { _, body ->
             engine.searchFavorites(body["pageIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
         }

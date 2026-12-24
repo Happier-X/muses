@@ -17,12 +17,12 @@ func TestCatalogCallback(t *testing.T) {
 		method, path, token string
 		status              int
 	}{
-		{"GET", "/candidates", "secret", 404},
-		{"POST", "/candidates", "bad", 404},
+		{"GET", "/catalog", "secret", 404},
+		{"POST", "/catalog", "bad", 404},
 		{"POST", "/other", "secret", 404},
-		{"POST", "/candidates", "secret", 200},
+		{"POST", "/catalog", "secret", 200},
 	} {
-		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"platform":"kw","platforms":["wy"],"musicInfoJson":"{\"artist\":\"甲\",\"name\":\"乙\"}"}`))
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"op":"candidates","platform":"kw","platforms":["wy"],"musicInfoJson":"{\"artist\":\"甲\",\"name\":\"乙\"}"}`))
 		r.Header.Set("Authorization", "Bearer "+tc.token)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)

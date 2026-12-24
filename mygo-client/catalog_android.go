@@ -10,7 +10,7 @@ static void readPayload(JNIEnv *env,jbyteArray data,jbyte *dst,jint size){
 }
 static jbyteArray writePayload(JNIEnv *env,jbyte *src,jint size){
  jbyteArray result=(*env)->NewByteArray(env,size);
- if(result) (*env)->SetByteArrayRegion(env,result,0,size,src);
+ if(result && size) (*env)->SetByteArrayRegion(env,result,0,size,src);
  return result;
 }
 */
@@ -21,8 +21,8 @@ import (
 	"unsafe"
 )
 
-//export Java_dev_mygo_MusesCatalog_candidates
-func Java_dev_mygo_MusesCatalog_candidates(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) C.jbyteArray {
+//export Java_dev_mygo_MusesCatalog_request
+func Java_dev_mygo_MusesCatalog_request(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) C.jbyteArray {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	size := C.payloadSize(env, payload)
@@ -30,7 +30,10 @@ func Java_dev_mygo_MusesCatalog_candidates(env *C.JNIEnv, receiver C.jobject, pa
 	if size > 0 && size <= 1<<20 {
 		data := make([]byte, size)
 		C.readPayload(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), size)
-		result = catalogCandidates(context.Background(), data, queryCatalog)
+		result = catalogDispatch(context.Background(), data, queryCatalog)
+	}
+	if len(result) == 0 {
+		return C.writePayload(env, nil, 0)
 	}
 	return C.writePayload(env, (*C.jbyte)(unsafe.Pointer(&result[0])), C.jint(len(result)))
 }

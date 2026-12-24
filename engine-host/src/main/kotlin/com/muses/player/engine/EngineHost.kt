@@ -32,7 +32,7 @@ fun main() {
     val koin = startKoin { modules(engineModules) }.koin
 
     val engine = MusicEngine(
-        koin.get(), koin.get(), koin.get(),
+        koin.get(), koin.get(),
         koin.get(), koin.get(), koin.get(), koin.get(),
         downloads = { favorites -> MyGoDownloads(koin.get(), favorites, koin.get()) },
     )

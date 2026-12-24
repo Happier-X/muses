@@ -19,8 +19,7 @@ import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.model.playback.toSavedOnlineSong
-import com.muses.player.core.search.OnlineSearchSession
-import com.muses.player.core.search.http.SearchHttp
+import com.muses.player.feature.shell.di.MyGoCatalog
 import java.io.File
 import com.muses.player.download.MyGoDownloads
 import kotlinx.coroutines.CancellationException
@@ -46,8 +45,7 @@ import kotlinx.serialization.json.putJsonObject
  */
 class MusicEngine(
     private val online: OnlineTrackResolver,
-    val search: OnlineSearchSession,
-    private val searchHttp: SearchHttp,
+    val search: MyGoCatalog,
     private val history: RecentPlaysRepository,
     val playbackPreferences: PlaybackPreferences,
     private val metadata: OnlineTrackMetadataResolver,
@@ -98,7 +96,7 @@ class MusicEngine(
         } ?: return null
         if (cover.startsWith("https://") || cover.startsWith("http://")) {
             return try {
-                searchHttp.getImage(cover)
+                search.image(cover)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

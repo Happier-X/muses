@@ -251,11 +251,15 @@ func recommendationList(ctx context.Context, preview bool) (recommendedSongs, er
 	if len(rows) == 0 {
 		return result, nil
 	}
-	var registered struct{ PageID string }
-	if err := call(ctx, "/explore/publish", map[string]any{"songs": rows, "preview": preview}, &registered); err != nil {
+	group := ""
+	if preview {
+		group = "preview"
+	}
+	pageID, err := registerCatalog(ctx, group, "", rows)
+	if err != nil {
 		return result, err
 	}
-	return recommendedSongs{registered.PageID, appendCatalog(nil, rows), reasons}, nil
+	return recommendedSongs{pageID, appendCatalog(nil, rows), reasons}, nil
 }
 func dismissRecommendation(ctx context.Context, id string) error {
 	_, err := editPool(ctx, func(p *recommendationPool) bool {

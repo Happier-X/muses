@@ -16,7 +16,7 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.download.DownloadQueueStore
 import com.muses.player.core.lxsdk.di.lxSdkModule
-import com.muses.player.core.search.di.searchModule
+import com.muses.player.feature.shell.di.catalogModule
 import com.muses.player.core.scrape.writeback.PendingScrapeUploads
 import com.muses.player.core.scrape.writeback.UploadedAudioInvalidator
 import com.muses.player.core.webdav.webdavCoreModule
@@ -116,7 +116,7 @@ val engineModule: Module = module {
     }
 }
 
-val engineModules: List<Module> = listOf(engineModule, lxSdkModule(), searchModule(CatalogClient::candidates), webdavCoreModule)
+val engineModules: List<Module> = listOf(engineModule, lxSdkModule(), catalogModule(CatalogClient::request), webdavCoreModule)
 
 // 仅供现有同步与在线服务读取或合并 Go 的听歌记录。文件锁与 Go 共用，不另存副本。
 private class DesktopListeningStore : DataStore<Preferences> {
@@ -168,22 +168,25 @@ internal object CatalogClient {
         if (format.matches(value) && value.substringBefore(':').toInt() in 1..65535) endpoint = value
     }
 
-    suspend fun candidates(data: ByteArray): ByteArray = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun request(data: ByteArray): ByteArray = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val address = endpoint ?: return@withContext "[]".encodeToByteArray()
         val port = address.substringBefore(':')
-        val url = java.net.URI("http://127.0.0.1:$port/candidates").toURL()
+        val url = java.net.URI("http://127.0.0.1:$port/catalog").toURL()
         val connection = url.openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 1000
-            connection.readTimeout = 7500
+            connection.readTimeout = 17000
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(data.size)
             connection.setRequestProperty("Authorization", "Bearer " + address.substringAfter(':'))
             connection.setRequestProperty("Content-Type", "application/json")
             connection.outputStream.use { it.write(data) }
-            connection.inputStream.use { it.readNBytes(4 * 1024 * 1024) }
+            connection.inputStream.use {
+                val limit = 32 * 1024 * 1024
+                it.readNBytes(limit + 1).also { bytes -> require(bytes.size <= limit) { "目录响应过大" } }
+            }
         } finally {
             connection.disconnect()
         }
