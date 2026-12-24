@@ -47,7 +47,6 @@ class ScrapePendingUndoTest {
         override fun observeSongs() = MutableStateFlow(songs.values.toList())
         override suspend fun getSong(id: String) = songs[id]
         override suspend fun upsert(song: Song) { songs[song.id] = song; updates.add(song.id) }
-        override suspend fun rebuildDerivedIndexes() = Unit
         override suspend fun deleteSourceSongs(sourceId: String): Unit = error("本测试不删除歌曲")
     }
 

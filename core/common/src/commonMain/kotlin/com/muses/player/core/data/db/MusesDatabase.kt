@@ -3,8 +3,6 @@ package com.muses.player.core.data.db
 import androidx.room.ConstructedBy
 import androidx.room.Database
 import androidx.room.RoomDatabase
-import com.muses.player.core.data.dao.AlbumDao
-import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.dao.SourceDao
 
@@ -35,7 +33,5 @@ import com.muses.player.core.data.dao.SourceDao
 @ConstructedBy(MusesDatabaseConstructor::class)
 abstract class MusesDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
-    abstract fun albumDao(): AlbumDao
-    abstract fun artistDao(): ArtistDao
     abstract fun sourceDao(): SourceDao
 }

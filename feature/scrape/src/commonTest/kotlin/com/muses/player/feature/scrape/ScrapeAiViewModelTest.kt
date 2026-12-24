@@ -69,7 +69,6 @@ class ScrapeAiViewModelTest {
             check(!failUpdates) { "模拟曲库更新失败" }
             this.song = song; updates++
         }
-        override suspend fun rebuildDerivedIndexes() = Unit
         override suspend fun deleteSourceSongs(sourceId: String): Unit = error("本测试不删除歌曲")
     }
 

@@ -66,7 +66,7 @@ val engineModule: Module = module {
     single { engineDatabase.songDao() }
     single<SongRepository> {
         val db = engineDatabase
-        RoomSongRepository(db.songDao(), db.albumDao(), db.artistDao())
+        RoomSongRepository(db.songDao())
     }
     single<SourceRepository> { RoomSourceRepository(engineDatabase.sourceDao()) }
     single<ErrorLogStore> { EngineLog() }

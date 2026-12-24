@@ -72,7 +72,7 @@ internal object DesktopScrapeGraph : KoinComponent {
         ScrapeQueueStore(
             dataStore = scrapeDataStore,
             existingSongIds = {
-                engineDatabase.songDao().getAll().map { it.id }.toSet()
+                engineDatabase.songDao().visibleSongIds().toSet()
             },
         )
     }
@@ -169,7 +169,7 @@ internal object DesktopScrapeGraph : KoinComponent {
 
     private val songRepository: SongRepository by lazy {
         val db = engineDatabase
-        RoomSongRepository(songDao = db.songDao(), albumDao = db.albumDao(), artistDao = db.artistDao())
+        RoomSongRepository(songDao = db.songDao())
     }
 
     private val localWriter: LocalAudioTagFileWriter by lazy {

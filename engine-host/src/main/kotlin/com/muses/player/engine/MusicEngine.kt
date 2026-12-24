@@ -51,7 +51,7 @@ class MusicEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val favorites by lazy {
-        FavoriteSongsStore(engineSettings, RoomSongRepository(songDao, albumDao, artistDao), scope)
+        FavoriteSongsStore(engineSettings, RoomSongRepository(songDao), scope)
     }
     val downloadQueue by lazy { downloads(favorites) }
 
@@ -61,8 +61,6 @@ class MusicEngine(
     }
 
     private val songDao get() = engineDatabase.songDao()
-    private val albumDao get() = engineDatabase.albumDao()
-    private val artistDao get() = engineDatabase.artistDao()
 
     suspend fun lyrics(songId: String): JsonObject {
         val song = songDao.getById(songId)
@@ -166,7 +164,7 @@ class MusicEngine(
 
     suspend fun removeSourceSongs(id: String): Set<String> {
         val ids = songDao.getBySource(id).map { it.id }.toSet()
-        RoomSongRepository(songDao, albumDao, artistDao).deleteSourceSongs(id)
+        RoomSongRepository(songDao).deleteSourceSongs(id)
         return ids
     }
 

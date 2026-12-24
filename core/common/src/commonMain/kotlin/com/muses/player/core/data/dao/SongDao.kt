@@ -4,8 +4,6 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
-import com.muses.player.core.data.db.SongAlbumCrossRef
-import com.muses.player.core.data.db.SongArtistCrossRef
 import com.muses.player.core.data.db.SongEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -21,9 +19,8 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE missing = 0 ORDER BY title COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<SongEntity>>
 
-    /** 全量可见歌曲（派生索引重建 / AI 画像用；丢失歌不参与） */
-    @Query("SELECT * FROM songs WHERE missing = 0")
-    suspend fun getAll(): List<SongEntity>
+    @Query("SELECT id FROM songs WHERE missing = 0")
+    suspend fun visibleSongIds(): List<String>
 
     /** M3 自动补缺：未读过标签的歌（文件名建库 tagsVersion=0 或本地未扫）；丢失歌不参与 */
     @Query("SELECT id FROM songs WHERE tagsVersion < 1 AND missing = 0")
@@ -69,17 +66,4 @@ interface SongDao {
 
     @Query("SELECT COUNT(*) FROM songs")
     suspend fun count(): Int
-
-    /** 清空专辑/艺术家索引（重建前调用） */
-    @Query("DELETE FROM song_album_cross_ref")
-    suspend fun clearSongAlbumRefs()
-
-    @Query("DELETE FROM song_artist_cross_ref")
-    suspend fun clearSongArtistRefs()
-
-    @Upsert
-    suspend fun insertSongAlbumRefs(refs: List<SongAlbumCrossRef>)
-
-    @Upsert
-    suspend fun insertSongArtistRefs(refs: List<SongArtistCrossRef>)
 }

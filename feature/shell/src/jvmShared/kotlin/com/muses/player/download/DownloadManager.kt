@@ -844,7 +844,6 @@ class DownloadManager(
                     sourceType = if (target.kind == DownloadTargetKind.WEBDAV) SourceType.WEBDAV else SourceType.LOCAL,
                 ),
             )
-            songs.rebuildDerivedIndexes()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

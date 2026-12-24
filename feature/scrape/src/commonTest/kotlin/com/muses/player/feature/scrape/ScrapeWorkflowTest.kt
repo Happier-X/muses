@@ -62,7 +62,6 @@ class ScrapeWorkflowTest {
             return songs[id]
         }
         override suspend fun upsert(song: Song) { songs[song.id] = song }
-        override suspend fun rebuildDerivedIndexes() = Unit
         override suspend fun deleteSourceSongs(sourceId: String): Unit = error("本测试不删除歌曲")
     }
 

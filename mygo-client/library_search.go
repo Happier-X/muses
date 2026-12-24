@@ -43,7 +43,7 @@ func searchLibrary(ctx context.Context, keyword string) (searchPage, []collectio
 	lowerTerm := strings.ToLower(term)
 	page := searchPage{}
 	var albums, artists []collection
-	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
+	err := withIndexedLibrary(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path
  FROM songs WHERE missing=0 AND (title LIKE '%'||?||'%' COLLATE NOCASE OR artist LIKE '%'||?||'%' COLLATE NOCASE OR albumTitle LIKE '%'||?||'%' COLLATE NOCASE)
  ORDER BY title COLLATE NOCASE ASC`, term, term, term)

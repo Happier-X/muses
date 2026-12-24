@@ -25,7 +25,7 @@ class MyGoPersonalTest {
         }
         val db = createJvmInMemoryDatabase()
         try {
-            val favorites = FavoriteSongsStore(store, RoomSongRepository(db.songDao(), db.albumDao(), db.artistDao()), backgroundScope)
+            val favorites = FavoriteSongsStore(store, RoomSongRepository(db.songDao()), backgroundScope)
             val track = Song("online", "来源", OnlineTrackRef("wy", "{}", "来源").encode(), "线上", "甲", "专辑",
                 durationMs = 2000, coverUri = "封面", sourceType = SourceType.ONLINE)
             favorites.setLiked(track, true)

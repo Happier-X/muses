@@ -64,7 +64,6 @@ class WritebackOrchestratorTest {
             songs.entries.removeIf { it.value.sourceId == sourceId }
         }
 
-        override suspend fun rebuildDerivedIndexes() = Unit
 
         override suspend fun getSong(id: String): Song? {
             check(id !in failedReads) { "模拟单曲读取失败" }

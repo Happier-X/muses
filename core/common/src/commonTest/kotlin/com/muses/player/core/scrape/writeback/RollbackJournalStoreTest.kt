@@ -149,7 +149,6 @@ class RollbackJournalStoreTest {
                 override fun observeSongs() = error("本测试不读取曲库")
                 override suspend fun getSong(id: String) = error("本测试不读取曲库")
                 override suspend fun upsert(song: Song) = error("本测试不写曲库")
-                override suspend fun rebuildDerivedIndexes() = Unit
                 override suspend fun deleteSourceSongs(sourceId: String) = error("本测试不删除歌曲")
             },
             journalStore = RollbackJournalStore(delayedStore),

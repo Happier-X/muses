@@ -355,7 +355,6 @@ class DownloadManagerTest {
         val songs = object : SongRepository {
             override fun observeSongs() = flowOf(librarySongs.toList())
             override suspend fun deleteSourceSongs(sourceId: String) = error("不能删除曲库")
-            override suspend fun rebuildDerivedIndexes() = Unit
             override suspend fun getSong(id: String): Song? = null
             override suspend fun upsert(song: Song) { added += song }
         }

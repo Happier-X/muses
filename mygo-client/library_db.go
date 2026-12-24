@@ -98,13 +98,17 @@ func libraryQueue(ctx context.Context, body any) (string, []string, error) {
 }
 
 func collectionSongs(ctx context.Context, field, id string, out *library) error {
-	return withLibrary(ctx, false, func(tx *sql.Tx) error {
+	read := func(tx *sql.Tx) error {
 		tracks, err := readSongs(ctx, tx, field, id)
 		if err == nil {
 			out.Songs = tracks
 		}
 		return err
-	})
+	}
+	if field == "albumId" || field == "artistId" {
+		return withIndexedLibrary(ctx, read)
+	}
+	return withLibrary(ctx, false, read)
 }
 
 func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error) {
@@ -172,7 +176,7 @@ func audioFormat(path string) string {
 
 func loadCollections(ctx context.Context, path string) ([]collection, error) {
 	var result []collection
-	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
+	err := withIndexedLibrary(ctx, func(tx *sql.Tx) error {
 		var err error
 		result, err = readCollections(ctx, tx, path)
 		return err

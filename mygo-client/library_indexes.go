@@ -3,12 +3,63 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 )
 
-func refreshLibraryIndexes(ctx context.Context) error {
-	return withLibrary(ctx, true, func(tx *sql.Tx) error {
-		return rebuildDerivedIndexes(ctx, tx)
+// 后台下载和标签写回可在 MyGo 未运行时修改曲库。标记与歌曲在同一事务提交。
+func trackLibraryChanges(ctx context.Context, tx *sql.Tx) error {
+	for _, stmt := range []string{
+		"CREATE TABLE IF NOT EXISTS muses_index_dirty (id INTEGER PRIMARY KEY CHECK(id=1))",
+		`CREATE TRIGGER IF NOT EXISTS muses_index_insert AFTER INSERT ON songs
+ BEGIN INSERT INTO muses_index_dirty SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM muses_index_dirty); END`,
+		`CREATE TRIGGER IF NOT EXISTS muses_index_delete AFTER DELETE ON songs
+ BEGIN INSERT INTO muses_index_dirty SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM muses_index_dirty); END`,
+		`CREATE TRIGGER IF NOT EXISTS muses_index_update AFTER UPDATE OF id,artist,albumTitle,missing ON songs
+ WHEN OLD.id IS NOT NEW.id OR OLD.artist IS NOT NEW.artist OR OLD.albumTitle IS NOT NEW.albumTitle OR OLD.missing IS NOT NEW.missing
+ BEGIN INSERT INTO muses_index_dirty SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM muses_index_dirty); END`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var errIndexDirty = errors.New("曲库索引待刷新")
+
+// 在读取结果的同一快照检查标记。仅首次使用或歌曲归属变化时切换到写事务。
+func withIndexedLibrary(ctx context.Context, run func(*sql.Tx) error) error {
+	path, err := libraryPath(ctx)
+	if err != nil {
+		return err
+	}
+	err = withLibraryFile(ctx, path, false, func(tx *sql.Tx) error {
+		var ready bool
+		if err := tx.QueryRowContext(ctx, `SELECT count(*)=4 FROM sqlite_master WHERE name IN
+ ('muses_index_dirty','muses_index_insert','muses_index_delete','muses_index_update')`).Scan(&ready); err != nil {
+			return err
+		}
+		if !ready {
+			return errIndexDirty
+		}
+		var dirty bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM muses_index_dirty)").Scan(&dirty); err != nil {
+			return err
+		}
+		if dirty {
+			return errIndexDirty
+		}
+		return run(tx)
+	})
+	if !errors.Is(err, errIndexDirty) {
+		return err
+	}
+	return withLibraryFile(ctx, path, true, func(tx *sql.Tx) error {
+		if err := rebuildDerivedIndexes(ctx, tx); err != nil {
+			return err
+		}
+		return run(tx)
 	})
 }
 
@@ -20,6 +71,12 @@ func nullableString(value sql.NullString) any {
 }
 
 func rebuildDerivedIndexes(ctx context.Context, tx *sql.Tx) error {
+	if err := trackLibraryChanges(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM muses_index_dirty"); err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, "SELECT id,artist,albumTitle FROM songs WHERE missing=0 ORDER BY rowid")
 	if err != nil {
 		return err

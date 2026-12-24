@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.muses.player.core.data.db.MusesDatabase
-import com.muses.player.core.data.db.SongAlbumCrossRef
 import com.muses.player.core.data.db.SongEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -122,10 +121,10 @@ class SongDaoTest {
     @Test
     fun crossRefs_cascade_delete_with_songs() = runTest {
         songDao.insertAll(listOf(song("a", "t")))
-        database.albumDao().insertAll(
-            listOf(com.muses.player.core.data.db.AlbumEntity(id = "al1", title = "Album")),
-        )
-        songDao.insertSongAlbumRefs(listOf(SongAlbumCrossRef(songId = "a", albumId = "al1")))
+        database.openHelper.writableDatabase.apply {
+            execSQL("INSERT INTO albums(id,title,songCount) VALUES('al1','Album',1)")
+            execSQL("INSERT INTO song_album_cross_ref(songId,albumId) VALUES('a','al1')")
+        }
 
         songDao.deleteBySource("s1")
         val refs = database.openHelper.writableDatabase

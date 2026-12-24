@@ -96,15 +96,19 @@ func testRoomLibrary(t *testing.T) (*sql.DB, string) {
 }
 
 func TestLibraryRoomQueries(t *testing.T) {
-	testRoomLibrary(t)
+	db, _ := testRoomLibrary(t)
+	if _, err := db.Exec("UPDATE songs SET albumTitle='专辑',artist='歌手' WHERE id!='x'"); err != nil {
+		t.Fatal(err)
+	}
 	ctx := t.Context()
 	var all library
 	if err := loadLibrary(ctx, &all); err != nil || len(all.Songs) != 3 {
 		t.Fatal(all, err)
 	}
-	for _, tc := range []struct{ route, field, id string }{{"/albums", "albumId", "al"}, {"/artists", "artistId", "ar"}} {
+	for _, tc := range []struct{ route, field, id string }{{"/albums", "albumId", "album:专辑"}, {"/artists", "artistId", "artist:歌手"}} {
 		items, err := loadCollections(ctx, tc.route)
-		if err != nil || len(items) != 1 || items[0].CoverSongID != "a" || items[0].SongCount != 2 {
+		pos := slices.IndexFunc(items, func(c collection) bool { return c.ID == tc.id })
+		if err != nil || len(items) != 2 || pos < 0 || items[pos].CoverSongID != "a" || items[pos].SongCount != 2 {
 			t.Fatal(items, err)
 		}
 		var list library
@@ -132,9 +136,6 @@ func TestCollectionRefreshAfterMissingSong(t *testing.T) {
 	}
 	check := func(want []string) {
 		t.Helper()
-		if err := refreshLibraryIndexes(ctx); err != nil {
-			t.Fatal(err)
-		}
 		page, albums, artists, err := searchLibrary(ctx, "青山")
 		if err != nil || len(page.Songs) != len(want) || len(albums) != 1 || len(artists) != 1 {
 			t.Fatal(page, albums, artists, err)
@@ -223,5 +224,40 @@ func TestFavoritesRoomQueue(t *testing.T) {
 	id, ids, err := libraryQueue(t.Context(), map[string]string{"scope": "favorites", "songId": "online"})
 	if err != nil || id != "online" || !slices.Equal(ids, []string{"z", "a", "online"}) {
 		t.Fatal(id, ids, err)
+	}
+}
+
+func TestLibraryIndexExternalWrites(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	ctx := t.Context()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id string, n int) {
+		t.Helper()
+		var list library
+		if err := collectionSongs(ctx, "artistId", id, &list); err != nil || len(list.Songs) != n {
+			t.Fatal(id, list, err)
+		}
+	}
+	check("artist:未知艺术家", 3)
+	exec("BEGIN;DELETE FROM songs;ROLLBACK;UPDATE songs SET title='改名',artist=artist")
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM muses_index_dirty").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+	exec(`INSERT INTO songs(id,sourceId,sourceType,path,title,artist,durationMs,durationSec,tagsVersion,missing) VALUES
+ ('t','l','LOCAL','t','T',' 新人 ',1,1,1,0),('u','l','LOCAL','u','U','新人',1,1,1,0)`)
+	check("artist:新人", 2)
+	exec("UPDATE songs SET artist=NULL WHERE id='t'")
+	check("artist:新人", 1)
+	exec("DELETE FROM songs")
+	for _, route := range []string{"/albums", "/artists"} {
+		if items, err := loadCollections(ctx, route); err != nil || len(items) != 0 {
+			t.Fatal(items, err)
+		}
 	}
 }

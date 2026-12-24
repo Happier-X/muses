@@ -199,15 +199,21 @@ func TestStartupIndexRebuildIsAtomic(t *testing.T) {
 			t.Fatal(count, artists, links, err)
 		}
 	}
-	if err := refreshLibraryIndexes(ctx); err != nil {
+	if _, err := loadCollections(ctx, "/albums"); err != nil {
 		t.Fatal(err)
 	}
 	check()
-	if _, err := db.Exec(`CREATE TRIGGER fail_index BEFORE INSERT ON artists BEGIN SELECT RAISE(ABORT,'模拟写入失败'); END`); err != nil {
+	if _, err := db.Exec(`UPDATE songs SET artist=NULL,albumTitle=NULL; CREATE TRIGGER fail_index BEFORE INSERT ON artists BEGIN SELECT RAISE(ABORT,'模拟写入失败'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := refreshLibraryIndexes(ctx); err == nil {
+	if _, err := loadCollections(ctx, "/albums"); err == nil {
 		t.Fatal("重建失败必须回滚")
 	}
 	check()
+	if _, err := db.Exec("DROP TRIGGER fail_index"); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := loadCollections(ctx, "/albums"); err != nil || len(items) != 1 || items[0].ID != "album:未知专辑" {
+		t.Fatal(items, err)
+	}
 }

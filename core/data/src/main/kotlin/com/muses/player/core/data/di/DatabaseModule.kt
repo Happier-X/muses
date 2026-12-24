@@ -3,8 +3,6 @@ package com.muses.player.core.data.di
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
-import com.muses.player.core.data.dao.AlbumDao
-import com.muses.player.core.data.dao.ArtistDao
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.dao.SourceDao
 import com.muses.player.core.data.db.MIGRATION_1_2
@@ -43,10 +41,6 @@ val databaseModule = module {
     factory<SongDao> { get<MusesDatabase>().songDao() }
 
     factory<SourceDao> { get<MusesDatabase>().sourceDao() }
-
-    factory<AlbumDao> { get<MusesDatabase>().albumDao() }
-
-    factory<ArtistDao> { get<MusesDatabase>().artistDao() }
 
     single<DataStore<Preferences>> {
         initDataStoreDir(androidContext().filesDir)
