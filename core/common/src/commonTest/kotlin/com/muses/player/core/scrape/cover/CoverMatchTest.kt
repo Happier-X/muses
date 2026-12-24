@@ -9,6 +9,7 @@ import kotlin.test.assertTrue
 
 /** 规格 = src/features/cover/match.ts matchOnlineCoverRemote 主流程 */
 class CoverMatchTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     private class FakeProvider(
         override val id: OnlineCoverSource,

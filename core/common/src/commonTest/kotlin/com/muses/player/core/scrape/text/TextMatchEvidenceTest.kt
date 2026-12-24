@@ -8,6 +8,7 @@ import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 
 class TextMatchEvidenceTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private fun evidence(query: String, candidate: String) = evaluateTextMatch(
         TextMetaHit(candidate, "歌手", "专辑", OnlineTextSource.WY),
         OnlineTextQuery("歌曲", query, artist = "歌手", album = "专辑"),

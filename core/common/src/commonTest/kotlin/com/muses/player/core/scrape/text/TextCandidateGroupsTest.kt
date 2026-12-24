@@ -4,6 +4,7 @@ import com.muses.player.core.model.scrape.*
 import kotlin.test.*
 
 class TextCandidateGroupsTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private fun hit(title: String = "曲名", artist: String? = "歌手", album: String? = "专辑", duration: Double? = 180.0,
         source: OnlineTextSource = OnlineTextSource.WY, recording: String? = null, release: String? = null) =
         TextMetaHit(title, artist, album, source, duration, recording, release)

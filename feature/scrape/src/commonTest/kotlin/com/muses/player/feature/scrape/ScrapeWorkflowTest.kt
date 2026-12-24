@@ -41,7 +41,7 @@ import kotlin.test.assertTrue
 
 /** 只使用内存曲库、存储和匹配源，验证用户的选择不会在异步操作中丢失。 */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ScrapeWorkflowTest {
+class ScrapeWorkflowTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private class MemoryStore : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {

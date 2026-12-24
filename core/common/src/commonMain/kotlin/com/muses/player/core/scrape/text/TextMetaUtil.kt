@@ -1,94 +1,32 @@
 package com.muses.player.core.scrape.text
 
-import com.muses.player.core.model.scrape.MetaSources
-import com.muses.player.core.model.scrape.OnlineTextQuery
-import com.muses.player.core.model.scrape.TextMetaHit
+import com.muses.player.core.model.scrape.*
+import com.muses.player.core.scrape.GoMetadata
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
 
-// 规格书 = src/features/metadata/util.ts（逐函数翻译）
-// normalize 逻辑 = src/features/lyrics/normalize.ts（core 层尚无对应实现，此处一并翻译）
+fun isBlank(value: String?): Boolean = value.isNullOrBlank()
 
-/** util.ts isBlank */
-fun isBlank(value: String?): Boolean = value?.trim().isNullOrEmpty()
+internal inline fun <reified T, reified Q> match(stage: String, query: Q, hit: TextMetaHit? = null,
+    hits: List<TextMetaHit>? = null, max: Int = 0): T =
+    Json.decodeFromString(GoMetadata.call("text") {
+        put("stage", stage)
+        put("query", when (query) {
+            is OnlineTextQuery -> Json.encodeToJsonElement(query.copy(durationSec = validTextDuration(query.durationSec)))
+            is OnlineTextNeedQuery -> Json.encodeToJsonElement(query.copy(durationSec = validTextDuration(query.durationSec)))
+            else -> Json.encodeToJsonElement(query)
+        })
+        hit?.let { put("hit", Json.encodeToJsonElement(it.copy(durationSec = validTextDuration(it.durationSec)))) }
+        hits?.let { rows ->
+            put("hits", Json.encodeToJsonElement(rows.map { it.copy(durationSec = validTextDuration(it.durationSec)) }))
+            put("max", max)
+        }
+    })
 
-/**
- * W2 上收：commonMain 无 java.text.Normalizer，NFKC 归一化下沉为 expect/actual
- * （android/jvm 两端 actual 均为 JDK `Normalizer.normalize(NFKC)`，逐字节一致，行为冻结）。
- */
-internal expect fun normalizeNfkc(value: String): String
+fun isWeakTitle(title: String?, path: String?): Boolean = match("weak", OnlineTextNeedQuery(title, path = path))
+fun titlesRelated(a: String?, b: String?): Boolean = match("related", OnlineTextNeedQuery(a), TextMetaHit(title = b, source = OnlineTextSource.WY))
 
-/**
- * normalize.ts normalizeText：
- * - NFKC 全角半角统一
- * - 小写
- * - 去掉常见括号与装饰符号
- * - 去掉 live/remix 等常见后缀词
- * - 折叠空白
- *
- * 字符类与后缀词正则逐字符对照 Web 源码（含 0x22/0x27 引号、0x5c 反斜杠）。
- */
-private val DECOR_CHARS =
-    Regex("""[「」『』【】\[\]()（）{}<>《》"'']""")
-private val SUFFIX_WORDS =
-    Regex("""\b(live|remix|remaster(?:ed)?|ver\.?|version|acoustic|instrumental|off\s*vocal|karaoke|edit|mix)\b""", RegexOption.IGNORE_CASE)
-private val PUNCT_CHARS =
-    Regex("""[-–—_:|/\\·•~,，.。!！?？+]+""")
-private val WHITESPACE_CHARS =
-    Regex("[\u3000\\s]+")
-
-internal fun normalizeText(input: String?): String {
-    if (input.isNullOrEmpty()) return ""
-    return input
-        .let { normalizeNfkc(it) }
-        .lowercase()
-        .replace(DECOR_CHARS, " ")
-        .replace(SUFFIX_WORDS, " ")
-        .replace(PUNCT_CHARS, " ")
-        .replace(WHITESPACE_CHARS, " ")
-        .trim()
-}
-
-// audio.ts getFileNameFromPath：按 / 与 \ 切分取最后一段
-internal fun getFileNameFromPath(path: String): String =
-    path.split('/', '\\').lastOrNull { it.isNotEmpty() } ?: path
-
-// audio.ts getTitleFromPath：去扩展名（extensionIndex > 0 才去，避免隐藏文件误伤）
-internal fun getTitleFromPath(path: String): String {
-    val fileName = getFileNameFromPath(path)
-    val extensionIndex = fileName.lastIndexOf('.')
-    return if (extensionIndex > 0) fileName.take(extensionIndex) else fileName
-}
-
-/**
- * 弱 title：与去扩展名文件名 normalize 后相等（扫描无内嵌标题时的兜底形态）。
- * path 无效或基名为空时不视为弱，避免误覆盖。（util.ts isWeakTitle）
- */
-fun isWeakTitle(title: String?, path: String?): Boolean {
-    val t = title?.trim()
-    val p = path?.trim()
-    if (t.isNullOrEmpty() || p.isNullOrEmpty()) {
-        return false
-    }
-    val base = getTitleFromPath(p).trim()
-    if (base.isEmpty()) {
-        return false
-    }
-    return normalizeText(t) == normalizeText(base)
-}
-
-/** 标题相关：normalize 后相等或互相包含（util.ts titlesRelated） */
-fun titlesRelated(a: String?, b: String?): Boolean {
-    val na = normalizeText(a)
-    val nb = normalizeText(b)
-    if (na.isEmpty() || nb.isEmpty()) {
-        return false
-    }
-    return na == nb || na.contains(nb) || nb.contains(na)
-}
-
-/**
- * needsOnlineTextMeta 的入参形状（util.ts OnlineTextNeedQuery）：
- * Pick<OnlineTextQuery,...> + 用户手改保护 + metaSources + duration。
- */
+@Serializable
 data class OnlineTextNeedQuery(
     val title: String?,
     val artist: String? = null,
@@ -122,61 +60,14 @@ fun OnlineTextQuery.toNeedQuery(userEditedFields: List<String> = emptyList()): O
  * artist/album 空，或 title 为弱标签时需要匹配；手改字段不参与缺口判定。
  * （util.ts needsOnlineTextMeta，含 child4 R4-2 cloud 来源再补约束）
  */
-fun needsOnlineTextMeta(query: OnlineTextNeedQuery): Boolean {
-    val protectedFields = query.userEditedFields
-    val titleProtected = "title" in protectedFields
-    val artistProtected = "artist" in protectedFields
-    val albumProtected = "album" in protectedFields
-    // 三字段均手改：在线文本补缺无意义
-    if (titleProtected && artistProtected && albumProtected) {
-        return false
-    }
-    val needArtist = !artistProtected && isBlank(query.artist)
-    val needAlbum = !albumProtected && isBlank(query.album)
-    val needWeakTitle = !titleProtected && isWeakTitle(query.title, query.path)
-    // child4 R4-2：weak title 来源已是 cloud（上次低质量补缺）时，
-    // 要求齐备 duration+artist 才再补，避免低质量循环重写
-    // （JS !query.duration 对 undefined/null/0 均成立，此处对齐为 null 或 0.0）
-    val titleFromCloud = query.metaSources?.title == com.muses.player.core.model.scrape.MetaFieldSource.CLOUD
-    val durationMissing = query.durationSec == null || query.durationSec == 0.0
-    val cloudTitleBlocked = needWeakTitle && titleFromCloud && (durationMissing || isBlank(query.artist))
-    return needArtist || needAlbum || (needWeakTitle && !cloudTitleBlocked)
-}
+fun needsOnlineTextMeta(query: OnlineTextNeedQuery): Boolean = match("need", query)
 
-/** util.ts buildKeyword：title/artist/album 过滤空白后以空格连接 */
 fun buildKeyword(query: OnlineTextQuery): String =
-    listOfNotNull(
-        query.title?.takeIf { it.isNotBlank() },
-        query.artist?.takeIf { it.isNotBlank() },
-        query.album?.takeIf { it.isNotBlank() },
-    ).joinToString(" ").trim()
+    match("keyword", OnlineTextNeedQuery(query.title, query.artist, query.album))
 
-/**
- * 命中是否对当前缺口有用：补空 artist/album，或弱 title 的相关 title。
- * （util.ts hitFillsMissing）
- */
-fun hitFillsMissing(hit: TextMetaHit, query: OnlineTextNeedQuery): Boolean {
-    val protectedFields = query.userEditedFields
-    val needArtist = "artist" !in protectedFields && isBlank(query.artist)
-    val needAlbum = "album" !in protectedFields && isBlank(query.album)
-    if (needArtist && !hit.artist?.trim().isNullOrEmpty()) {
-        return true
-    }
-    if (needAlbum && !hit.album?.trim().isNullOrEmpty()) {
-        return true
-    }
-    if (
-        "title" !in protectedFields &&
-        isWeakTitle(query.title, query.path) &&
-        !hit.title?.trim().isNullOrEmpty() &&
-        titlesRelated(hit.title, query.title)
-    ) {
-        return true
-    }
-    return false
-}
+fun hitFillsMissing(hit: TextMetaHit, query: OnlineTextNeedQuery): Boolean = match("fills", query, hit)
 
-/** 合并输入形状（util.ts MergeBase） */
+@Serializable
 data class TextMetaMergeInput(
     val title: String,
     val path: String? = null,
@@ -196,60 +87,17 @@ data class TextMetaMergeOutcome(val next: TextMetaMergeInput, val changed: Boole
  * 手改字段双保险：merge 前 strip（upsert 也会保护）。（util.ts mergeTextMetaFillEmpty）
  */
 fun mergeTextMetaFillEmpty(latest: TextMetaMergeInput, hit: TextMetaHit): TextMetaMergeOutcome {
-    val protectedFields = latest.userEditedFields
-    val titleProtected = "title" in protectedFields
-    val artistProtected = "artist" in protectedFields
-    val albumProtected = "album" in protectedFields
-
-    val weak = !titleProtected && isWeakTitle(latest.title, latest.path)
-    val hitTitle = hit.title?.trim()
-    val canWriteTitle = weak && !hitTitle.isNullOrEmpty() && titlesRelated(hitTitle, latest.title)
-
-    val nextTitle = if (canWriteTitle) hitTitle!! else latest.title
-    // JS `hit.artist?.trim() || latest.artist`：trim 后为空串也回退 latest，用 normalizeTrimmed 对齐
-    val nextArtist =
-        if (artistProtected || !isBlank(latest.artist)) latest.artist else normalizeTrimmed(hit.artist, latest.artist)
-    val nextAlbum =
-        if (albumProtected || !isBlank(latest.album)) latest.album else normalizeTrimmed(hit.album, latest.album)
-
-    val changed =
-        nextTitle != latest.title ||
-            (nextArtist ?: "") != (latest.artist ?: "") ||
-            (nextAlbum ?: "") != (latest.album ?: "")
-
-    return TextMetaMergeOutcome(
-        next = latest.copy(title = nextTitle, artist = nextArtist, album = nextAlbum),
-        changed = changed,
-    )
+    val fields: Map<String, String> = match("merge", latest, hit)
+    val next = latest.copy(title = fields["title"] ?: latest.title, artist = fields["artist"] ?: latest.artist,
+        album = fields["album"] ?: latest.album)
+    return TextMetaMergeOutcome(next, next != latest)
 }
 
-// 归一化「trim 后为空串视为无值」（JS `x?.trim() || fallback` 语义）
-internal fun normalizeTrimmed(value: String?, fallback: String?): String? =
-    value?.trim()?.ifEmpty { null } ?: fallback
+fun pickBestHit(hits: List<TextMetaHit>, query: OnlineTextQuery): TextMetaHit? =
+    if (hits.isEmpty()) null else hits.getOrNull(match("pick", query, hits = hits))
 
-/** 单条命中的打分（util.ts scoreTextHit）：title=10 / artist=6 / album=3 / 有 artist+1 / 有 album+1 */
-internal fun scoreTextHit(hit: TextMetaHit, query: OnlineTextQuery): Int {
-    val title = normalizeText(hit.title)
-    val artist = normalizeText(hit.artist)
-    val album = normalizeText(hit.album)
-    val qTitle = normalizeText(query.title)
-    val qArtist = normalizeText(query.artist)
-    val qAlbum = normalizeText(query.album)
-
-    var score = 0
-    fun related(a: String, b: String): Boolean = a == b || a.contains(b) || b.contains(a)
-    if (title.isNotEmpty() && qTitle.isNotEmpty() && related(title, qTitle)) score += 10
-    if (artist.isNotEmpty() && qArtist.isNotEmpty() && related(artist, qArtist)) score += 6
-    if (album.isNotEmpty() && qAlbum.isNotEmpty() && related(album, qAlbum)) score += 3
-    if (!hit.artist?.trim().isNullOrEmpty()) score += 1
-    if (!hit.album?.trim().isNullOrEmpty()) score += 1
-    return score
-}
-
-/** 排序取最高分命中（util.ts pickBestHit；稳定排序，同分保持原序与 Web sort 一致） */
-fun pickBestHit(hits: List<TextMetaHit>, query: OnlineTextQuery): TextMetaHit? {
-    if (hits.isEmpty()) {
-        return null
-    }
-    return hits.sortedByDescending { scoreTextHit(it, query) }.firstOrNull()
+fun rankTextHits(hits: List<TextMetaHit>, query: OnlineTextQuery, max: Int): List<TextMetaHit> {
+    if (hits.isEmpty()) return emptyList()
+    val indices: List<Int> = match("rank", query, hits = hits, max = max)
+    return indices.map(hits::get)
 }

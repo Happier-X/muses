@@ -1,0 +1,73 @@
+package com.muses.player.core.scrape
+
+import com.muses.player.core.model.scrape.*
+import com.muses.player.core.network.observeProviderRequest
+import com.muses.player.core.scrape.cover.*
+import com.muses.player.core.scrape.http.ScrapeHttp
+import com.muses.player.core.scrape.text.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+
+object GoMetadata {
+    lateinit var request: (ByteArray) -> ByteArray
+
+    fun call(action: String, body: JsonObjectBuilder.() -> Unit): String {
+        val input = buildJsonObject { put("op", "metadata"); put("action", action); body() }
+        return request(input.toString().encodeToByteArray()).decodeToString()
+    }
+}
+
+@Serializable
+private data class Plan(val url: String, val headers: Map<String, String>)
+
+@Serializable
+private data class Result(
+    val hits: List<TextMetaHit> = emptyList(),
+    val cover: String? = null,
+    val details: List<String> = emptyList(),
+)
+
+private suspend fun ScrapeHttp.searchSource(
+    source: String, title: String?, artist: String?, album: String?, cover: Boolean, candidates: Boolean,
+): Result {
+    fun run(action: String, raw: String? = null) = GoMetadata.call(action) {
+        put("source", source)
+        put("title", title)
+        put("artist", artist)
+        put("album", album)
+        put("cover", cover)
+        put("candidates", candidates)
+        raw?.let { put("raw", it) }
+    }
+    val plan = Json.decodeFromString<Plan?>(run("plan")) ?: return Result()
+    val raw = getText(plan.url, plan.headers)
+    val result = observeProviderRequest(plan.url) {
+        Json.decodeFromString<Result?>(run("parse", raw)) ?: error("搜索返回结构无效")
+    }
+    for (url in result.details) {
+        try {
+            val headers = if (source == "kw") plan.headers + ("Accept" to "text/plain,*/*") else plan.headers
+            val pic = Json.decodeFromString<String>(run("detail", getText(url, headers)))
+            if (pic.isNotEmpty()) return Result(cover = pic)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (source != "wy") throw e
+        }
+    }
+    return result
+}
+
+open class GoTextProvider(private val http: ScrapeHttp, override val id: OnlineTextSource) : TextMetaProvider {
+    private suspend fun hits(q: OnlineTextQuery, candidates: Boolean) =
+        http.searchSource(id.wire, q.title, q.artist, q.album, false, candidates).hits
+
+    override suspend fun search(query: OnlineTextQuery) = pickBestHit(hits(query, false), query)
+    override suspend fun searchCandidates(query: OnlineTextQuery) = hits(query, true)
+}
+
+open class GoCoverProvider(private val http: ScrapeHttp, override val id: OnlineCoverSource) : CoverProvider {
+    override suspend fun searchCoverUrl(query: OnlineCoverQuery) =
+        http.searchSource(id.wire, query.title, query.artist, query.album, true, false).cover
+}

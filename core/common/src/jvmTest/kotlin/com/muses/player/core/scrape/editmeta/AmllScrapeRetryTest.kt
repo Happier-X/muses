@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-class AmllScrapeRetryTest {
+class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private val index = """{"rawLyricFile":"测试.ttml","metadata":[["musicName",["曲名"]],["artists",["歌手"]]]}"""
     private val query = EditCloudMetaQuery("歌曲", "曲名", "歌手")
 

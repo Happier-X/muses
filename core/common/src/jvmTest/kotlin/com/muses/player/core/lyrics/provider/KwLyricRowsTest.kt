@@ -4,6 +4,22 @@ import com.muses.player.core.lyrics.parser.GoLyrics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlinx.serialization.json.*
+import com.muses.player.core.scrape.GoMetadata
+
+private data class LrcLine(val time: Double, val text: String)
+
+private fun parseKwLyricRows(rows: List<LrcLine>) = Json.decodeFromString<LyricStep>(GoMetadata.call("lyrics") {
+    put("source", "kw")
+    put("stage", "rows")
+    put("raw", buildJsonObject {
+        putJsonObject("data") {
+            putJsonArray("lrclist") {
+                rows.forEach { row -> addJsonObject { put("time", row.time); put("lineLyric", row.text) } }
+            }
+        }
+    }.toString())
+}).hit()
 
 class KwLyricRowsTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private val rows = listOf(
@@ -41,6 +57,6 @@ class KwLyricRowsTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
         val changed = rows.toMutableList().apply { this[3] = this[3].copy(time = 49.0) }
         val hit = parseKwLyricRows(changed)!!
         assertNull(hit.translationText)
-        assertEquals(linesToLrc(changed), hit.text)
+        assertEquals("[00:00.000]示例歌曲\n[00:46.950]以下歌词翻译由文曲大模型提供\n[00:46.950]First line\n[00:49.000]第一行译文\n[00:50.410]Second line\n[00:53.150]第二行译文\n[00:53.150]Last line\n[00:56.740]末行译文", hit.text)
     }
 }

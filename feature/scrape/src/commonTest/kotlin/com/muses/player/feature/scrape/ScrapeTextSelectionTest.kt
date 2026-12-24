@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class ScrapeTextSelectionTest {
+class ScrapeTextSelectionTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private fun review() = ScrapeReviewState.Review(
         song = Song("歌曲", "来源", "/歌曲.mp3", "本地标题", "本地歌手", "本地专辑"),
         text = EditDimResult(EditDimStatus.OK, listOf(

@@ -20,6 +20,7 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.*
 
 class InternationalProvidersTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private val query = EditCloudMetaQuery("歌曲", "童年", "罗大佑", "专辑乙")
     private val recordings = """{"recordings":[{"id":"recording-1","length":180000,"title":"童年","artist-credit":[{"name":"罗大佑"}],"releases":[
         {"id":"11111111-1111-1111-1111-111111111111","title":"专辑甲"},
@@ -51,7 +52,7 @@ class InternationalProvidersTest {
             val original = mb.search(q)
             body = recordings.replace("童年", "诊断新结果")
             val fresh = kotlinx.coroutines.withContext(com.muses.player.core.network.ProviderDiagnosticContext) { mb.search(q) }
-            assertEquals("诊断新结果", fresh.first().hit.title)
+            assertEquals("诊断新结果", fresh.first().title)
             assertEquals(original, mb.search(q))
             assertEquals(2, requests.size)
         }

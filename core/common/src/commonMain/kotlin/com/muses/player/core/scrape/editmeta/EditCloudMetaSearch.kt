@@ -3,8 +3,7 @@ package com.muses.player.core.scrape.editmeta
 import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.model.scrape.TextMetaHit
 import com.muses.player.core.scrape.cover.CoverProvider
-import com.muses.player.core.scrape.text.normalizeNfkc
-import com.muses.player.core.scrape.text.evaluateTextMatch
+import com.muses.player.core.scrape.text.rankTextHits
 import com.muses.player.core.network.ProviderFailureKind
 import com.muses.player.core.network.ProviderHttpException
 import com.muses.player.core.network.ProviderTimeoutException
@@ -104,6 +103,7 @@ data class SearchOptions(
 // ── 歌词 provider 接口缝（具体实现属歌词域，本任务不接线）──
 
 /** 单条歌词命中 */
+@kotlinx.serialization.Serializable
 data class LyricsHit(
     val text: String,
     val format: String,
@@ -277,27 +277,6 @@ class EditCloudMetaSearch(
 
     // ── 文本维度 ──────────────────────────────────────────
 
-    private fun textDedupKey(hit: TextMetaHit): String =
-        listOf(
-            normalizeNfkc(hit.title.orEmpty()).trim().lowercase(),
-            normalizeNfkc(hit.artist.orEmpty()).trim().lowercase(),
-            normalizeNfkc(hit.album.orEmpty()).trim().lowercase(),
-            hit.source.wire,
-            hit.recordingId.orEmpty(), hit.releaseId.orEmpty(), hit.candidateId.orEmpty(), hit.versionInfo.orEmpty(),
-            com.muses.player.core.scrape.text.validTextDuration(hit.durationSec)?.toString().orEmpty(),
-        ).joinToString("\u0001")
-
-    private fun rankAndCapText(hits: List<TextMetaHit>, query: OnlineTextQuery, max: Int): List<TextMetaHit> {
-        val seen = mutableSetOf<String>()
-        val unique = hits.filter { seen.add(textDedupKey(it)) }
-        return unique.map { it to evaluateTextMatch(it, query) }.sortedWith(
-            compareBy<Pair<TextMetaHit, com.muses.player.core.scrape.text.TextMatchEvidence>> { it.second.requiresReview }
-                .thenByDescending { it.second.identityScore }
-                .thenByDescending { it.second.releaseScore ?: -1 }
-                .thenByDescending { it.second.completeness },
-        ).map { it.first }.take(max)
-    }
-
     private suspend fun searchTextDimension(
         query: OnlineTextQuery,
         max: Int,
@@ -330,7 +309,7 @@ class EditCloudMetaSearch(
             }
         }
 
-        return finalizeDim(rankAndCapText(collected, query, max), sawNetwork, aborted, failedSources)
+        return finalizeDim(rankTextHits(collected, query, max), sawNetwork, aborted, failedSources)
     }
 
     // ── 封面维度 ──────────────────────────────────────────

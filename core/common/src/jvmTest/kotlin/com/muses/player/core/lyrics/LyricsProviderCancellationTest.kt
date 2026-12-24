@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 
-class LyricsProviderCancellationTest {
+class LyricsProviderCancellationTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private fun query(source: String? = null, identity: String = "{}") = OnlineLyricsQuery(
         "歌曲", "曲名", "歌手", trackRef = source?.let { OnlineTrackRef(it, identity, "来源") },
     )

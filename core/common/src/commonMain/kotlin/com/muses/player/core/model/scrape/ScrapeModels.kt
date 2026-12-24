@@ -43,6 +43,7 @@ enum class MetaFieldSource(val wire: String) {
 }
 
 /** 各字段的来源标记（Web 为 Partial<Record>，此处逐字段可空对齐） */
+@kotlinx.serialization.Serializable
 data class MetaSources(
     val title: MetaFieldSource? = null,
     val artist: MetaFieldSource? = null,
@@ -67,6 +68,7 @@ enum class LyricsSource(val wire: String) {
 }
 
 /** 在线文本元信息查询 */
+@kotlinx.serialization.Serializable
 data class OnlineTextQuery(
     val songId: String,
     val title: String,
@@ -84,6 +86,7 @@ data class OnlineTextQuery(
 )
 
 /** 单源命中的文本元信息 */
+@kotlinx.serialization.Serializable
 data class TextMetaHit(
     val title: String? = null,
     val artist: String? = null,
@@ -123,6 +126,7 @@ sealed interface OnlineTextMatchResult {
 // ── 写回编排（scrape/writeback.ts）─────────────────────────
 
 /** 回滚快照中的歌曲旧值（RollbackEntry.songBefore，Pick<SongItem,...> 对齐） */
+@kotlinx.serialization.Serializable
 data class RollbackSongSnapshot(
     val title: String,
     val artist: String?,
@@ -135,6 +139,7 @@ data class RollbackSongSnapshot(
 )
 
 /** 单曲回滚条目 */
+@kotlinx.serialization.Serializable
 data class RollbackEntry(
     val songId: String,
     val songBefore: RollbackSongSnapshot,
@@ -155,6 +160,7 @@ data class RollbackEntry(
 )
 
 /** 回滚 journal 持久化 snapshot（version=1，上限 200 条由存储层保证） */
+@kotlinx.serialization.Serializable
 data class RollbackJournal(
     val version: Int,
     val journalId: String,
@@ -210,6 +216,7 @@ data class ScrapeCandidate(
     val expectedFileRevision: String? = null,
 )
 
+@kotlinx.serialization.Serializable
 data class ScrapeQueueItem(
     val songId: String,
     /** ISO 时间 */
@@ -217,6 +224,7 @@ data class ScrapeQueueItem(
 )
 
 /** 队列持久化 snapshot（version=1；入队幂等、懒清理由存储层保证） */
+@kotlinx.serialization.Serializable
 data class ScrapeQueueSnapshot(
     val version: Int,
     val items: List<ScrapeQueueItem>,
@@ -231,6 +239,7 @@ typealias ScrapeHistoryStatus = WritebackStatus
  * 刮削历史条目：自带歌名快照，删歌后仍可展示。
  * 滚动上限 200 条由存储层保证。
  */
+@kotlinx.serialization.Serializable
 data class ScrapeHistoryEntry(
     /** 唯一 id */
     val id: String,
@@ -251,6 +260,7 @@ data class ScrapeHistoryEntry(
 )
 
 /** 历史持久化 snapshot（version=1） */
+@kotlinx.serialization.Serializable
 data class ScrapeHistorySnapshot(
     val version: Int,
     val entries: List<ScrapeHistoryEntry>,

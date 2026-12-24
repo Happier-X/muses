@@ -47,7 +47,7 @@ import kotlin.test.assertTrue
 
 /** 模拟候选和 AI 请求，只验证选择与写回边界，不访问实际曲库或外部服务。 */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ScrapeAiViewModelTest {
+class ScrapeAiViewModelTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private class MemoryStore : DataStore<Preferences> {
         var failUpdates = false
         override val data = MutableStateFlow(emptyPreferences())

@@ -17,6 +17,7 @@ import org.junit.Test
 
 /** 规格 = src/features/scrape/queue.ts 主流程（幂等入队 / 懒清理 / 移除） */
 class ScrapeQueueStoreTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     private var testDir: File? = null
 

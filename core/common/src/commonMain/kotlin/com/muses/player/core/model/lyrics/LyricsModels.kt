@@ -85,16 +85,6 @@ sealed interface OnlineLyricsMatchResult {
 
 // ── AMLL TTML DB（types.ts）───────────────────────────────
 
-/** amll-ttml-db 索引行（解析后的结构化字段） */
-data class AmllIndexEntry(
-    val musicName: String,
-    val artists: List<String>,
-    val album: String? = null,
-    /** 曲目时长（秒）；索引行可选携带，用于匹配质量时长约束（child4） */
-    val durationSec: Double? = null,
-    val rawLyricFile: String,
-)
-
 /** 匹配查询 */
 data class AmllMatchQuery(
     val songId: String,

@@ -29,6 +29,7 @@ import kotlin.test.assertTrue
  * 兼容别名，本轮已删除）→ 直接引用 `com.muses.player.core.webdav.WebDavRateLimiter`，编译期等价。
  */
 class TextMetaMatcherTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     // ── fake provider ───────────────────────────────────────
 

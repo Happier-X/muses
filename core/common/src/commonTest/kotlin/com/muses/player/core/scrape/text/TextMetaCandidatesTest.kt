@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 class TextMetaCandidatesTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     @Test fun `五个平台保留多条结果且目录名专辑不参与审核检索`() = runTest {
         val bodies = mapOf(
             "search.kuwo.cn" to """{"abslist":[{"SONGNAME":"曲名","ARTIST":"歌手","ALBUM":"真实专辑","DURATION":"180","MUSICRID":"MUSIC_123"},{"SONGNAME":"曲名 (Live)","ARTIST":"歌手","ALBUM":"现场专辑"}]}""",

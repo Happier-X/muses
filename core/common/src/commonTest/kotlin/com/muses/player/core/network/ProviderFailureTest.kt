@@ -26,6 +26,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class ProviderFailureTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     @Test fun `HTTP失败按状态分类且未知错误不伪装成无匹配`() {
         for ((status, kind) in listOf(401 to ProviderFailureKind.AUTH, 403 to ProviderFailureKind.AUTH,
             429 to ProviderFailureKind.RATE_LIMITED, 408 to ProviderFailureKind.TIMEOUT,

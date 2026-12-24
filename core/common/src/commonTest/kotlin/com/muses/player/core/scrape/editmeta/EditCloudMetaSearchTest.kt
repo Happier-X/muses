@@ -17,6 +17,7 @@ import kotlin.test.assertFailsWith
 
 /** 规格 = src/features/editMeta/searchEditCloudMeta.ts 编排主流程（fake provider 注入） */
 class EditCloudMetaSearchTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     private class FakeText(
         override val id: OnlineTextSource,

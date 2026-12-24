@@ -40,7 +40,7 @@ import kotlin.test.assertTrue
 
 /** 不访问实际音频或网络，验证整批写回、出队和失败重试的协作行为。 */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ScrapeBatchWritebackTest {
+class ScrapeBatchWritebackTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private class MemoryStore : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {

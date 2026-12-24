@@ -1,7 +1,6 @@
 package com.muses.player.core.scrape.cover
 
 import com.muses.player.core.data.store.platformNowMs
-import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.scrape.cover.provider.ItunesCoverProvider
 import com.muses.player.core.scrape.cover.provider.KgCoverProvider
 import com.muses.player.core.scrape.cover.provider.KwCoverProvider
@@ -11,9 +10,6 @@ import com.muses.player.core.scrape.cover.provider.WyCoverProvider
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.text.NegativeCache
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.json.Json
 
 /**
  * 多源封面匹配编排（规格书 = src/features/cover/match.ts matchOnlineCoverRemote）：
@@ -46,7 +42,7 @@ class CoverMatcher(
             return OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NO_MATCH)
         }
 
-        val queryKey = buildQueryKey(query)
+        val queryKey = NegativeCache.key(query.title, query.artist, query.album)
         val cached = negativeCache.get(query.songId)
         if (cached != null && cached.queryKey == queryKey && cached.expiresAt > platformNowMs()) {
             return OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NO_MATCH)
@@ -71,13 +67,7 @@ class CoverMatcher(
         // 仅 NO_MATCH 写入负缓存；NETWORK（含 429）不入缓存以支持限流后重试（由限流器控频）
         val failReason = if (sawNetworkError) OnlineCoverMatchFailReason.NETWORK else OnlineCoverMatchFailReason.NO_MATCH
         if (failReason == OnlineCoverMatchFailReason.NO_MATCH) {
-            negativeCache.put(
-                query.songId,
-                NegativeCache.NegativeEntry(
-                    queryKey = queryKey,
-                    expiresAt = platformNowMs() + NEGATIVE_CACHE_TTL_MS,
-                ),
-            )
+            negativeCache.miss(query.songId, queryKey, platformNowMs())
         }
 
         return OnlineCoverMatchResult.Fail(failReason)
@@ -90,23 +80,6 @@ class CoverMatcher(
         /** /^https?:\/\//i 命中校验 */
         private val HTTPS_URL_PREFIX = Regex("^https?://", RegexOption.IGNORE_CASE)
 
-        private val json = Json
-        private val stringListSerializer = ListSerializer(String.serializer())
-
-        /** match.ts buildQueryKey：JSON.stringify([title.trim(), artist?.trim() || '', album?.trim() || '']) */
-        private fun buildQueryKey(query: OnlineCoverQuery): String =
-            json.encodeToString(
-                stringListSerializer,
-                listOf(
-                    query.title.trim(),
-                    query.artist?.trim().orEmpty(),
-                    query.album?.trim().orEmpty(),
-                ),
-            )
-
-        /**
-         * 默认链：iTunes → kw → tx → wy → kg → mg（match.ts defaultProviders）
-         */
         fun defaultProviders(http: ScrapeHttp): List<CoverProvider> = listOf(
             ItunesCoverProvider(http),
             KwCoverProvider(http),

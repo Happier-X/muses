@@ -27,6 +27,26 @@ import org.junit.Test
 
 /** 规格 = src/features/scrape/writeback.ts 回滚 journal 存储语义（DataStore 替换 localStorage） */
 class RollbackJournalStoreTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
+
+    @Test
+    fun `历史转换失败时保留已有快照`() = runTest {
+        val store = newStore()
+        fun batch(id: String) = RollbackJournal(1, id, listOf(entry(id)))
+        store.write(batch("旧"))
+        store.write(batch("当前"))
+        val bridge = com.muses.player.core.scrape.GoMetadata
+        val normal = bridge.request
+        try {
+            bridge.request = {
+                if (it.decodeToString().contains("\"journalId\":\"旧\"")) "[]".encodeToByteArray() else normal(it)
+            }
+            kotlin.test.assertFailsWith<IllegalStateException> { store.write(batch("新")) }
+        } finally {
+            bridge.request = normal
+        }
+        assertEquals(listOf(batch("当前"), batch("旧")), store.readHistory())
+    }
 
     private var testDir: File? = null
 

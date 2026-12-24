@@ -8,6 +8,7 @@ import kotlin.test.assertTrue
 
 /** 规格 = src/features/metadata/match.ts 负缓存常量 + src/features/runtime/boundedCache.ts LRU 语义 */
 class NegativeCacheTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     @Test
     fun `TTL与容量常量对齐Web`() {

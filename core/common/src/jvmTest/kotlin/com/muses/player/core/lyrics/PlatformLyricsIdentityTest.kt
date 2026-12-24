@@ -1,8 +1,8 @@
 package com.muses.player.core.lyrics
 
 import com.muses.player.core.lyrics.http.LyricsHttp
-import com.muses.player.core.lyrics.provider.ScoreableHit
-import com.muses.player.core.lyrics.provider.pickBest
+import com.muses.player.core.scrape.GoMetadata
+import kotlinx.serialization.json.*
 import com.muses.player.core.lyrics.provider.platformId
 import com.muses.player.core.lyrics.provider.searchWyLyrics
 import com.muses.player.core.model.lyrics.OnlineLyricsQuery
@@ -17,9 +17,33 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class PlatformLyricsIdentityTest {
-    private data class Hit(override val title: String?, override val artist: String?,
-        override val album: String? = null, override val durationSec: Double? = null) : ScoreableHit
+class PlatformLyricsIdentityTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
+    private data class Hit(val title: String?, val artist: String?,
+        val album: String? = null, val durationSec: Double? = null)
+
+    private fun pickBest(items: List<Hit>, query: OnlineLyricsQuery): Hit? {
+        val reply = GoMetadata.call("lyrics") {
+            put("source", "wy")
+            put("stage", "platformSearch")
+            put("title", query.title)
+            put("artist", query.artist)
+            put("duration", query.durationSec)
+            put("raw", buildJsonObject {
+                putJsonObject("result") {
+                    putJsonArray("songs") {
+                        items.forEachIndexed { i, hit -> addJsonObject {
+                            put("id", i + 1)
+                            put("name", hit.title)
+                            put("duration", hit.durationSec?.times(1000))
+                            putJsonArray("artists") { addJsonObject { put("name", hit.artist) } }
+                        } }
+                    }
+                }
+            }.toString())
+        }
+        val index = Json.parseToJsonElement(reply).jsonObject["value"]?.jsonPrimitive?.int ?: return null
+        return items[index - 1]
+    }
 
     @Test fun `无关歌曲同名翻唱和现场版都不能冒充嗜好`() {
         val query = OnlineLyricsQuery("online:wy:123", "嗜好", "颜人中")

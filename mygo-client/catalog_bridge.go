@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"muses/mygo-client/internal/lyric"
+	metasearch "muses/mygo-client/internal/metadata"
 	"muses/mygo-client/internal/transfer"
 	"net/http"
 	"strings"
@@ -21,7 +22,7 @@ type catalogCommand struct {
 
 func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []byte {
 	var command catalogCommand
-	if json.Unmarshal(data, &command) != nil || len(data) > 1<<20 && command.Op != "parseLyrics" {
+	if json.Unmarshal(data, &command) != nil || len(data) > 1<<20 && command.Op != "parseLyrics" && command.Op != "metadata" {
 		return []byte("[]")
 	}
 	return dispatchCatalogCommand(ctx, command, data, lookup)
@@ -33,6 +34,8 @@ func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []
 		return listeningRequest(ctx, data)
 	case "transferAudio":
 		return audioTransfers.Dispatch(data, transferDirectory())
+	case "metadata":
+		return metasearch.Dispatch(data)
 	case "parseLyrics":
 		return lyric.Dispatch(data)
 	case "tracks":

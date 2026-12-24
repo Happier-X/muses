@@ -24,6 +24,7 @@ import kotlin.test.assertTrue
  * 兼容别名，本轮已删除）→ 直接引用 `com.muses.player.core.webdav.WebDavRateLimiter`，编译期等价。
  */
 class CoverProviderParseTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     private data class MockResp(val status: Int, val body: String)
 

@@ -1,9 +1,6 @@
 package com.muses.player.core.scrape.text
 
 import com.muses.player.core.model.scrape.OnlineTextQuery
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.json.Json
 
 /**
  * 歌曲级负缓存（规格书 = src/features/metadata/match.ts）：
@@ -59,21 +56,12 @@ class NegativeCache {
         const val NEGATIVE_CACHE_TTL_MS: Long = 45 * 60 * 1000L
         const val MAX_SIZE: Int = 256
 
-        private val json = Json
-        private val stringListSerializer = ListSerializer(String.serializer())
+        fun buildQueryKey(query: OnlineTextQuery) = key(query.title, query.artist, query.album)
 
-        /**
-         * match.ts buildQueryKey：
-         * JSON.stringify([title.trim(), artist?.trim() || '', album?.trim() || ''])
-         */
-        fun buildQueryKey(query: OnlineTextQuery): String =
-            json.encodeToString(
-                stringListSerializer,
-                listOf(
-                    query.title.trim(),
-                    query.artist?.trim().orEmpty(),
-                    query.album?.trim().orEmpty(),
-                ),
-            )
+        internal fun key(title: String, artist: String?, album: String?): String =
+            match("cacheKey", OnlineTextNeedQuery(title, artist, album))
     }
+
+    internal fun miss(songId: String, key: String, now: Long) =
+        put(songId, NegativeEntry(key, now + NEGATIVE_CACHE_TTL_MS))
 }

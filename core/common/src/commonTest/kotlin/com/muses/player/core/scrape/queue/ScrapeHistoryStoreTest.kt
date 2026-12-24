@@ -17,6 +17,7 @@ import org.junit.Test
 
 /** 规格 = src/features/scrape/history.ts（滚动 200 条 / at 倒序 / 歌名快照） */
 class ScrapeHistoryStoreTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     private var testDir: File? = null
 

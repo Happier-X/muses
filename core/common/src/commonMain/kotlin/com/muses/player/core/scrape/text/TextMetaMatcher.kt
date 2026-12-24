@@ -72,13 +72,7 @@ class TextMetaMatcher(
         // 仅 NO_MATCH 写入负缓存；NETWORK（含 429）不入缓存以支持限流后重试（由限流器控频）
         val failReason = if (sawNetworkError) OnlineTextMatchFailReason.NETWORK else OnlineTextMatchFailReason.NO_MATCH
         if (failReason == OnlineTextMatchFailReason.NO_MATCH) {
-            negativeCache.put(
-                query.songId,
-                NegativeCache.NegativeEntry(
-                    queryKey = queryKey,
-                    expiresAt = platformNowMs() + NEGATIVE_CACHE_TTL_MS,
-                ),
-            )
+            negativeCache.miss(query.songId, queryKey, platformNowMs())
         }
 
         return OnlineTextMatchResult.Fail(failReason)

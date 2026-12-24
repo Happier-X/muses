@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 
 /** 规格 = src/features/metadata/util.ts classifyTextMetaConfidence（child4 R4-2）逐条规则 */
 class TextMetaConfidenceTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     @Test
     fun `title或query为空归low`() {

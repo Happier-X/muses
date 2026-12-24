@@ -35,6 +35,7 @@ import org.junit.Test
  * W3 随实现迁 :core:common commonTest；TagPort 收口后 FakeWriter 捕获 ScrapeChanges/封面字节。
  */
 class WritebackOrchestratorTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     private var testDir: File? = null
 

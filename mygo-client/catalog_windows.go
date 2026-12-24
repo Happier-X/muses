@@ -48,7 +48,7 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		var cmd catalogCommand
-		if json.Unmarshal(data, &cmd) != nil || len(data) > 1<<20 && cmd.Op != "parseLyrics" {
+		if json.Unmarshal(data, &cmd) != nil || len(data) > 1<<20 && cmd.Op != "parseLyrics" && cmd.Op != "metadata" {
 			w.Write([]byte("[]"))
 			return
 		}

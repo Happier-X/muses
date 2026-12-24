@@ -29,6 +29,7 @@ object EngineHost {
 
 fun main() {
     com.muses.player.core.lyrics.parser.GoLyrics.request = CatalogClient::exchange
+    com.muses.player.core.scrape.GoMetadata.request = CatalogClient::exchange
     System.setProperty("java.awt.headless", "true")
     val logOffset = runCatching { engineLogFile().length() }.getOrDefault(0L)
     val koin = startKoin { modules(engineModules) }.koin

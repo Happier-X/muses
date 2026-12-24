@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
 class GdScrapeProvidersTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private val rows = """[
         {"id":"1","name":"测试歌曲 (Live)","artist":["测试歌手"],"album":"现场版","pic_id":"11","lyric_id":"12","source":"netease"},
         {"id":"2","name":"测试歌曲","artist":["测试歌手"],"album":"测试专辑","pic_id":"21","lyric_id":"22","source":"netease"}

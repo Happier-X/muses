@@ -46,9 +46,11 @@ class RollbackJournalStore(private val dataStore: DataStore<Preferences>) {
         }
     }
 
-    private fun decodeHistory(raw: String?): List<RollbackJournal> = try {
-        if (raw == null) emptyList() else Json.decodeFromString<List<String>>(raw).mapNotNull(WritebackJson::decodeJournal)
-    } catch (_: Exception) { emptyList() }
+    private fun decodeHistory(raw: String?): List<RollbackJournal> {
+        if (raw == null) return emptyList()
+        val journals = runCatching { Json.decodeFromString<List<String>>(raw) }.getOrNull().orEmpty()
+        return journals.mapNotNull(WritebackJson::decodeJournal)
+    }
 
     /** 一次读取包含当前与旧批次的已确认历史，原始下标与歌曲编号不改写。 */
     suspend fun readHistory(): List<RollbackJournal> {

@@ -10,6 +10,7 @@ import kotlin.test.assertTrue
 
 /** 规格 = src/features/metadata/util.ts（needsOnlineTextMeta / titlesRelated / isWeakTitle 等） */
 class TextMetaUtilTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     // ── isWeakTitle 边界 ────────────────────────────────────
 

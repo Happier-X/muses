@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
 
 /** 撤销记录跨重启保留：队列页必须能看到并恢复，未确认条目跳过但保留记录。 */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ScrapePendingUndoTest {
+class ScrapePendingUndoTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private class MemoryStore : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
