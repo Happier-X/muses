@@ -3,11 +3,7 @@ package com.muses.player.feature.scrape
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import com.muses.player.core.ai.AiRecommendConfig
-import com.muses.player.core.ai.AiScrapeChoice
-import com.muses.player.core.ai.AiScrapeDecision
-import com.muses.player.core.ai.AiScrapeInput
-import com.muses.player.core.ai.AiScrapeMatcher
+import kotlinx.coroutines.launch
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.FileWriteResult
@@ -79,8 +75,8 @@ class ScrapeAiViewModelTest {
 
     private class Fixture {
         val repo = MemorySongs()
-        var config = AiRecommendConfig("https://example.com/v1", "fake-model", "fake-key")
-        var behavior: suspend (AiScrapeInput) -> AiScrapeDecision = { decision(1, 1) }
+        var config = true
+        var behavior: suspend () -> AiScrapeDecision = { decision(1, 1) }
         var requests = 0
         var fileRevision: String? = "初始文件版本"
         val writes = mutableListOf<ScrapeChanges>()
@@ -127,11 +123,22 @@ class ScrapeAiViewModelTest {
                     }
                 }, readReviewFileRevision = { fileRevision }),
                 ScrapeQueueStore(MemoryStore(), existingSongIds = { setOf("song") }),
-                AiScrapeMatcher { input, _ -> requests++; behavior(input) },
-                readAiConfig = { config },
                 draftStore = draftStore,
                 readDraftFileRevision = { fileRevision },
             )
+        }
+
+        fun matchWithAi() {
+            val seq = vm.beginAiMatching() ?: return
+            if (!config) {
+                vm.finishAiMatching(seq, null, "缺少配置")
+                return
+            }
+            requests++
+            vm.workflowScope.launch {
+                val result = runCatching { behavior() }
+                vm.finishAiMatching(seq, result.getOrNull(), result.exceptionOrNull()?.message)
+            }
         }
 
         fun review() = vm.state.value as ScrapeReviewState.Review
@@ -364,7 +371,7 @@ class ScrapeAiViewModelTest {
         val originalCover = f.review().selectedCoverIndex
         val expectedAlbum = f.review().text.items[1].album
         val expectedLyrics = f.review().lyrics.items[1].text
-        f.vm.matchWithAi()
+        f.matchWithAi()
         advanceUntilIdle()
         assertEquals(1, f.review().selectedTextIndex)
         assertEquals(1, f.review().selectedLyricsIndex)
@@ -408,7 +415,7 @@ class ScrapeAiViewModelTest {
         f.vm.toggleField("lyrics")
         val edited = f.review()
         f.vm.apply()
-        f.vm.matchWithAi()
+        f.matchWithAi()
         assertTrue(f.writes.isEmpty())
         assertEquals(ScrapeAiState.Idle, f.vm.aiState.value)
         response.complete(Unit)
@@ -482,7 +489,7 @@ class ScrapeAiViewModelTest {
         f.vm.selectTextCandidate(1)
         assertTextUnchecked()
         f.behavior = { decision(0, null) }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         advanceUntilIdle()
         assertTextUnchecked()
         assertTrue(f.writes.isEmpty())
@@ -650,7 +657,7 @@ class ScrapeAiViewModelTest {
         f.vm.updateEditTitle("手动标题")
         val original = f.review()
         f.behavior = { decision(null, 1) }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         advanceUntilIdle()
         assertEquals(original.selectedTextIndex, f.review().selectedTextIndex)
         assertEquals("手动标题", f.review().editTitle)
@@ -664,7 +671,7 @@ class ScrapeAiViewModelTest {
         f.vm.updateEditTitle("手动标题")
         f.vm.toggleField("title")
         f.vm.updateEditArtist("手动歌手")
-        f.vm.matchWithAi()
+        f.matchWithAi()
         advanceUntilIdle()
         assertEquals(1, f.review().selectedTextIndex)
         assertEquals("手动标题", f.review().editTitle)
@@ -678,7 +685,7 @@ class ScrapeAiViewModelTest {
     fun `人工选择后迟到的 AI 结果不得覆盖`() = workflow { f ->
         val response = CompletableDeferred<AiScrapeDecision>()
         f.behavior = { withContext(NonCancellable) { response.await() } }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         runCurrent()
         f.vm.selectTextCandidate(1)
         response.complete(decision(0, 1))
@@ -692,7 +699,7 @@ class ScrapeAiViewModelTest {
     fun `重新搜索后旧 AI 结果不污染新候选`() = workflow { f ->
         val response = CompletableDeferred<AiScrapeDecision>()
         f.behavior = { withContext(NonCancellable) { response.await() } }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         runCurrent()
         f.vm.updateKeywordTitle("另一首歌曲")
         f.vm.search()
@@ -708,11 +715,11 @@ class ScrapeAiViewModelTest {
     fun `两个 AI 请求逆序返回只采纳最新结果`() = workflow { f ->
         val oldResponse = CompletableDeferred<AiScrapeDecision>()
         f.behavior = { withContext(NonCancellable) { oldResponse.await() } }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         runCurrent()
         f.vm.cancelAiMatching()
         f.behavior = { decision(1, 1) }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         runCurrent()
         assertEquals(1, f.review().selectedTextIndex)
         oldResponse.complete(decision(0, 0))
@@ -725,7 +732,7 @@ class ScrapeAiViewModelTest {
     fun `修改字段勾选或覆写会取消 AI 选择`() = workflow { f ->
         val response = CompletableDeferred<AiScrapeDecision>()
         f.behavior = { withContext(NonCancellable) { response.await() } }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         runCurrent()
         f.vm.toggleField("cover")
         f.vm.updateEditTitle("手动标题")
@@ -739,15 +746,15 @@ class ScrapeAiViewModelTest {
     @Test
     fun `配置缺失和请求失败不改变原选择`() = workflow { f ->
         val original = f.review()
-        f.config = AiRecommendConfig()
-        f.vm.matchWithAi()
+        f.config = false
+        f.matchWithAi()
         advanceUntilIdle()
         assertEquals(0, f.requests)
         assertEquals(original, f.review())
         assertTrue(f.vm.aiState.value is ScrapeAiState.Failed)
-        f.config = AiRecommendConfig("https://example.com/v1", "fake-model", "fake-key")
+        f.config = true
         f.behavior = { error("模拟服务失败") }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         advanceUntilIdle()
         assertEquals(original, f.review())
         assertTrue(f.vm.aiState.value is ScrapeAiState.Failed)
@@ -758,7 +765,7 @@ class ScrapeAiViewModelTest {
     fun `AI 分析进行中不能触发写回`() = workflow { f ->
         val response = CompletableDeferred<AiScrapeDecision>()
         f.behavior = { response.await() }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         runCurrent()
         f.vm.apply()
         assertTrue(f.writes.isEmpty())
@@ -795,7 +802,7 @@ class ScrapeAiViewModelTest {
     fun `单字段手选后迟到的AI结果不能覆盖且再次匹配保留来源`() = workflow { f ->
         val response = CompletableDeferred<AiScrapeDecision>()
         f.behavior = { withContext(NonCancellable) { response.await() } }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         runCurrent()
         f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, 1)
         val manual = f.review()
@@ -804,7 +811,7 @@ class ScrapeAiViewModelTest {
         assertEquals(manual, f.review())
         assertEquals(ScrapeAiState.Idle, f.vm.aiState.value)
         f.behavior = { decision(0, 0) }
-        f.vm.matchWithAi()
+        f.matchWithAi()
         advanceUntilIdle()
         assertEquals(manual.resolvedAlbum(), f.review().resolvedAlbum())
         assertEquals(1, f.review().textFieldIndices[ReviewTextField.ALBUM])

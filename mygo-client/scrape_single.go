@@ -15,6 +15,7 @@ import (
 const singleReviewPath = "/library/scrape-review"
 
 type singleReviewState struct {
+	MatchInput                                                       *matchInput
 	Stage, Error, EmptyReason, Message, NextID, WrittenID, SongTitle string
 	Title, Artist, Album                                             string
 	ResolvedTitle, ResolvedArtist, ResolvedAlbum                     string
@@ -107,6 +108,16 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 			search:   ui.NewSignal(false), failures: ui.NewSignal(false), aiDetails: ui.NewSignal(false),
 			group: ui.NewSignal(-1), dialog: ui.NewSignal[*singleReviewDialog](nil),
 		}
+		var stopMatch context.CancelFunc
+		var pendingMatch map[string]any
+		clearMatch := func() {
+			if stopMatch != nil {
+				stopMatch()
+				stopMatch = nil
+			}
+			pendingMatch = nil
+		}
+		ui.OnCleanup(clearMatch)
 		var send func(string, map[string]any)
 		send = func(action string, extras map[string]any) {
 			if busy.Peek() || ctx.Err() != nil {
@@ -149,6 +160,26 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 						}
 						return
 					}
+					if !data.AI.Running {
+						clearMatch()
+					} else if input := data.MatchInput; input != nil {
+						data.MatchInput = nil
+						clearMatch()
+						matchCtx, stop := context.WithCancel(ctx)
+						stopMatch = stop
+						go func() {
+							result := input.result(matchCtx)
+							view.Post(func() {
+								if matchCtx.Err() != nil {
+									return
+								}
+								pendingMatch = result
+								if !closing && !busy.Peek() {
+									send("finishAi", result)
+								}
+							})
+						}()
+					}
 					previous := state.Peek()
 					if !dirtyKeywords && (previous == nil || previous.Stage == "searching") {
 						page.keywords[0].Set(data.TitleQuery)
@@ -186,6 +217,10 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 						send("stopDiagnostics", nil)
 					} else if dirtyKeywords && status.Peek() == "" && (data.Stage == "review" || data.Stage == "empty") {
 						send("saveKeywords", nil)
+					} else if data.AI.Running && pendingMatch != nil {
+						send("finishAi", pendingMatch)
+					} else if data.AI.Running && stopMatch == nil {
+						send("cancelAi", nil)
 					} else if data.Stage == "searching" || data.Stage == "writing" || data.AI.Running || data.Diagnostics.Running || data.RetryingSources {
 						send("", nil)
 					}

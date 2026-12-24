@@ -82,7 +82,7 @@ interface SettingsRepository {
 
     suspend fun updateLastScanTimestamp(timestampMillis: Long)
 
-    // ── AI 推荐（首页「猜你喜欢」，见 :core:ai）──
+    // ── AI 推荐（首页「猜你喜欢」，由 MyGo 处理）──
 
     /** AI 服务名称（用户自填，仅展示用，如 DeepSeek） */
     val aiServiceName: Flow<String>

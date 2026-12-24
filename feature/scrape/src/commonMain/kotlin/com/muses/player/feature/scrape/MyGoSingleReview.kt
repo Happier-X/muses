@@ -1,8 +1,5 @@
 package com.muses.player.feature.scrape
 
-import com.muses.player.core.ai.AiScrapeMatcher
-import com.muses.player.core.data.repository.CredentialsRepository
-import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.scrape.OnlineTextQuery
@@ -44,10 +41,7 @@ class MyGoSingleReview(
     private val search: EditCloudMetaSearch,
     private val orchestrator: WritebackOrchestrator,
     private val songs: SongRepository,
-    private val aiMatcher: AiScrapeMatcher,
     private val drafts: ScrapeReviewDraftStore,
-    private val settings: SettingsRepository,
-    private val credentials: CredentialsRepository,
     private val lrcApiSettings: LrcApiSettingsStore,
     private val onSaved: suspend (String) -> Unit,
 ) {
@@ -76,7 +70,7 @@ class MyGoSingleReview(
                 active?.scope?.cancel()
                 val scope = CoroutineScope(SupervisorJob() + dispatcher)
                 val vm = ScrapeReviewViewModel(id, ids.joinToString(","), search, songs, orchestrator, queue,
-                    aiMatcher, { readScrapeAiConfig(settings, credentials) }, draftStore = drafts, lrcApiSettings = lrcApiSettings, workflowScope = scope)
+                    draftStore = drafts, lrcApiSettings = lrcApiSettings, workflowScope = scope)
                 val activeSession = Session(id, scope, vm)
                 active = activeSession
                 scope.launch {
@@ -150,7 +144,21 @@ class MyGoSingleReview(
                     val review = state as? ScrapeReviewState.Review ?: error("请先等待候选加载")
                     check(body["revision"]?.jsonPrimitive?.longOrNull == session.revision) { "候选已经变更，请重新确认" }
                     when (action) {
-                        "matchAi" -> vm.matchWithAi()
+                        "matchAi" -> {
+                            val input = review.matchInput()
+                            val seq = vm.beginAiMatching() ?: return@withLock snapshot(session)
+                            return@withLock JsonObject(snapshot(session) + ("matchInput" to
+                                JsonObject(input + ("seq" to kotlinx.serialization.json.JsonPrimitive(seq)))))
+                        }
+                        "finishAi" -> {
+                            val seq = requireNotNull(body["seq"]?.jsonPrimitive?.intOrNull)
+                            fun choice(key: String) = AiScrapeChoice(
+                                body[key + "Index"]?.jsonPrimitive?.intOrNull?.takeIf { it in 0 until 12 },
+                                body.string(key + "Reason").orEmpty().take(320),
+                            )
+                            val error = body.string("error")
+                            vm.finishAiMatching(seq, if (error == null) AiScrapeDecision(choice("text"), choice("lyrics")) else null, error)
+                        }
                         "retrySources" -> vm.retryFailedSources()
                         "text" -> vm.selectTextCandidate(index)
                         "textField" -> vm.selectTextFieldCandidate(
@@ -384,3 +392,48 @@ class MyGoSingleReview(
 }
 
 private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+
+// 桥接当前候选的有限字段，文件路径、音源地址和凭据均不跨出审核会话。
+private fun ScrapeReviewState.Review.matchInput(): JsonObject = buildJsonObject {
+    put("original", buildJsonObject {
+        put("title", song.title.take(200))
+        put("artist", song.artist.orEmpty().take(200))
+        put("album", song.album.orEmpty().take(200))
+        put("durationSec", song.durationMs.takeIf { it > 0 }?.div(1000.0) ?: song.durationSec.toDouble())
+        put("titleSource", song.metaSources?.title?.wire ?: "unknown")
+        put("artistSource", song.metaSources?.artist?.wire ?: "unknown")
+        put("albumSource", song.metaSources?.album?.wire ?: "unknown")
+        put("lyricsExcerpt", lyricsExcerpt(song.lyrics.orEmpty()))
+    })
+    put("search", buildJsonObject {
+        put("title", keyword.title.take(200))
+        put("artist", keyword.artist.take(200))
+        put("album", keyword.album.take(200))
+    })
+    putJsonArray("textCandidates") {
+        text.items.take(12).forEach { hit ->
+            add(buildJsonObject {
+                put("title", hit.title.orEmpty().take(200))
+                put("artist", hit.artist.orEmpty().take(200))
+                put("album", hit.album.orEmpty().take(200))
+                put("source", hit.source.wire)
+                com.muses.player.core.scrape.text.validTextDuration(hit.durationSec)?.let { put("durationSec", it) }
+                hit.recordingId?.let { put("recordingId", it.take(200)) }
+                hit.releaseId?.let { put("releaseId", it.take(200)) }
+                hit.versionInfo?.let { put("versionInfo", it.take(200)) }
+            })
+        }
+    }
+    putJsonArray("lyricsCandidates") {
+        lyrics.items.take(12).forEach { hit ->
+            add(buildJsonObject {
+                put("source", hit.source.take(40))
+                put("format", hit.format.take(40))
+                put("excerpt", lyricsExcerpt(hit.text))
+            })
+        }
+    }
+}
+
+private fun lyricsExcerpt(text: String): String =
+    if (text.length <= 1400) text else text.take(1000) + "\n（中间内容已省略）\n" + text.takeLast(400)

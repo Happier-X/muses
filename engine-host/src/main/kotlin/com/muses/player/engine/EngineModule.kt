@@ -1,6 +1,5 @@
 package com.muses.player.engine
 
-import com.muses.player.core.ai.di.aiModule
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.RingBufferErrorLogStore
 import com.muses.player.core.data.repository.CredentialsRepository
@@ -71,7 +70,7 @@ val engineModule: Module = module {
     single {
         val batch = get<MyGoScrape>()
         MyGoSingleReview(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.editSearch,
-            DesktopScrapeGraph.orchestrator, get(), get(), get(), get(), get(),
+            DesktopScrapeGraph.orchestrator, get(), get(),
             DesktopScrapeGraph.lrcApiSettings, batch::refreshAfterSingleWriteback)
     }
     single {
@@ -88,7 +87,7 @@ val engineModule: Module = module {
     }
 }
 
-val engineModules: List<Module> = listOf(engineModule, lxSdkModule(), searchModule(), aiModule(), webdavCoreModule)
+val engineModules: List<Module> = listOf(engineModule, lxSdkModule(), searchModule(), webdavCoreModule)
 
 // 仅供现有同步与在线服务读取或合并 Go 的听歌记录。文件锁与 Go 共用，不另存副本。
 private class DesktopListeningStore : DataStore<Preferences> {

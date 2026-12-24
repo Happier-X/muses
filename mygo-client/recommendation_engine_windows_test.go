@@ -23,12 +23,27 @@ func checkRecommendationEngine(t *testing.T, ctx context.Context) {
 	}
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" && r.Header.Get("Authorization") == "Bearer mock-local-key" {
+			fmt.Fprint(w, `{"data":[{"id":"local-test"}]}`)
+			return
+		}
 		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer mock-local-key" {
 			t.Error("推荐接口配置错误")
 			w.WriteHeader(400)
 			return
 		}
 		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), "连通性测试助手") {
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"正常"}}]}`)
+			return
+		}
+		if strings.Contains(string(raw), "音乐标签候选审核助手") {
+			if !strings.Contains(string(raw), "text-0") || strings.Contains(string(raw), "mock-local-key") {
+				t.Error("审核输入异常")
+			}
+			json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `{"text":{"candidateId":"text-0","confidence":"high","reason":"标题相同"}}`}}}})
+			return
+		}
 		if !strings.Contains(string(raw), "本地艺人") || strings.Contains(string(raw), "private-file-never-exported") || strings.Contains(string(raw), "mock-local-key") {
 			t.Error("画像字段异常")
 		}
@@ -38,8 +53,22 @@ func checkRecommendationEngine(t *testing.T, ctx context.Context) {
 		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 	}))
 	defer server.Close()
-	if err := call(ctx, "/explore/recommendations-settings", map[string]string{"model": "local-test", "apiKey": "mock-local-key", "baseUrl": server.URL + "/v1"}, &struct{}{}); err != nil {
-		t.Fatal(err)
+	cfg := recommendationConfig{BaseURL: server.URL + "/v1/", Model: " local-test ", APIKey: "mock-local-key", ServiceName: "本地测试"}
+	saved, err := saveAI(ctx, cfg, true)
+	if err != nil || !saved.HasKey || saved.APIKey != "" || saved.TestStatus != "连接成功" || saved.Model != "local-test" {
+		t.Fatal("保存或测试失败", err)
+	}
+	if _, err := aiEndpoint(ctx, server.URL+"/other", ""); err == nil {
+		t.Fatal("修改服务地址后不应复用密钥")
+	}
+	models, err := aiModels(ctx, cfg.BaseURL, "")
+	if err != nil || len(models) != 1 || models[0] != "local-test" {
+		t.Fatal(models, err)
+	}
+	input := matchInput{Seq: 8, Text: []matchText{{matchFields: matchFields{Title: "已有"}}}}
+	choice, err := input.resolve(ctx)
+	if err != nil || choice.TextIndex == nil || *choice.TextIndex != 0 || choice.LyricsIndex != nil {
+		t.Fatal(choice, err)
 	}
 	var looked atomic.Int32
 	status, err := fillRecommendations(ctx, func(request context.Context, platform, term string) ([]catalogSong, error) {

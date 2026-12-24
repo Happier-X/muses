@@ -1,6 +1,7 @@
 package com.muses.player.feature.scrape
 
-import com.muses.player.core.ai.AiScrapeDecision
+data class AiScrapeChoice(val index: Int? = null, val reason: String)
+data class AiScrapeDecision(val text: AiScrapeChoice, val lyrics: AiScrapeChoice)
 
 sealed interface ScrapeAiState {
     data object Idle : ScrapeAiState

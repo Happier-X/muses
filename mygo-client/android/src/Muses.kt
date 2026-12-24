@@ -14,7 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.muses.player.BuildConfig
 import com.muses.player.OPEN_SETTINGS_ACTION
-import com.muses.player.core.ai.OnlineRecommendationSession
+import com.muses.player.core.data.repository.RecommendationStorage
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.db.MusesDatabase
 import com.muses.player.core.data.log.ErrorLogStore
@@ -116,7 +116,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val player: PlaybackPort by inject()
     private val playbackPreferences: PlaybackPreferences by inject()
     private val onlineMetadata: OnlineTrackMetadataResolver by inject()
-    private val recommendations: OnlineRecommendationSession by inject()
+    private val recommendations by lazy { RecommendationStorage(settings, syncCredentials) }
     private val search: OnlineSearchSession by inject()
     private val history: RecentPlaysRepository by inject()
     private val playStats: PlayStatsRepository by inject()
@@ -133,7 +133,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     }
     private val singleReview by lazy {
         val koin = getKoin()
-        MyGoSingleReview(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(),
+        MyGoSingleReview(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(),
             scrape::refreshAfterSingleWriteback)
     }
     private val songRepository: SongRepository by inject()
@@ -456,13 +456,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val result = withContext(Dispatchers.IO) {
                         when (method) {
                             "/explore/recommendations-store" -> recommendations.store(args.getString("previous"), args.getString("snapshot"))
-                            "/explore/recommendations-generate" -> recommendations.generate(args.getString("prompt"))
-                            "/explore/recommendations-models" -> recommendations.models(args.optString("baseUrl"), args.optString("apiKey"))
                             "/explore/recommendations-editor" -> recommendations.configuration(includeKey = true)
                             "/explore/recommendations-settings" -> if (args.has("baseUrl")) {
                                 recommendations.saveConfiguration(args.getString("baseUrl"), args.optString("model"),
-                                    args.optString("apiKey"), args.optString("serviceName").takeIf { args.has("serviceName") },
-                                    args.optBoolean("testConnection"))
+                                    args.optString("apiKey"), args.optString("serviceName").takeIf { args.has("serviceName") })
                             } else recommendations.configuration()
                             else -> error("未知的推荐操作")
                         }

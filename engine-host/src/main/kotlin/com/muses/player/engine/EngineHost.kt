@@ -37,7 +37,7 @@ fun main() {
         downloads = { favorites -> MyGoDownloads(koin.get(), favorites, koin.get()) },
     )
     val server = RpcServer(
-        engine, koin.get(), koin.get(), koin.get(), settings = koin.get(), errorLog = koin.get(),
+        engine, credentials = koin.get(), webDav = koin.get(), online = koin.get(), settings = koin.get(), errorLog = koin.get(),
         scrape = { koin.get() }, singleReview = { koin.get() }, sync = { koin.get() },
     )
     server.start()

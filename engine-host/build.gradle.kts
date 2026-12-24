@@ -22,7 +22,6 @@ dependencies {
     // 在线音源和候选地址解析。
     implementation(project(":core:lxsdk"))
     implementation(project(":core:search"))
-    implementation(project(":core:ai"))
     implementation(project(":feature:shell"))
     implementation(project(":feature:scrape"))
 

@@ -1,9 +1,5 @@
 package com.muses.player.feature.scrape
 
-import com.muses.player.core.ai.AiRecommendConfig
-import com.muses.player.core.ai.AiScrapeInput
-import com.muses.player.core.ai.AiScrapeMatcher
-import com.muses.player.core.ai.AiServiceUrlException
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.LyricsFormat
@@ -148,8 +144,6 @@ class ScrapeReviewViewModel constructor(
     private val songRepository: SongRepository,
     private val writebackOrchestrator: WritebackOrchestrator,
     private val queueStore: com.muses.player.core.scrape.queue.ScrapeQueueStore,
-    private val aiMatcher: AiScrapeMatcher,
-    private val readAiConfig: suspend () -> AiRecommendConfig,
     private val draftStore: ScrapeReviewDraftStore? = null,
     private val readDraftFileRevision: suspend (Song) -> String? = ::readLocalAudioRevision,
     private val lrcApiSettings: com.muses.player.core.scrape.international.LrcApiSettingsStore? = null,
@@ -181,7 +175,6 @@ class ScrapeReviewViewModel constructor(
 
     private val _aiState = MutableStateFlow<ScrapeAiState>(ScrapeAiState.Idle)
     val aiState: StateFlow<ScrapeAiState> = _aiState.asStateFlow()
-    private var aiJob: Job? = null
     private var aiSeq = 0
 
     /** 搜索词输入（三输入框绑定源；横跨 Searching/Review/Empty 各态可编辑） */
@@ -341,53 +334,38 @@ class ScrapeReviewViewModel constructor(
         saveDraft()
     }
 
-    /** 用户主动调用；AI 返回候选判断后只更新本页，写回仍走手动应用。 */
-    fun matchWithAi() {
-        val review = _state.value as? ScrapeReviewState.Review ?: return
-        if (review.retryingFailures) return
-        if (_aiState.value == ScrapeAiState.Matching) return
+    // 仅在同一审核快照内接收一次 MyGo 返回的选择，手动编辑或取消会使旧编号失效。
+    private var aiReview: ScrapeReviewState.Review? = null
+
+    internal fun beginAiMatching(): Int? {
+        val review = _state.value as? ScrapeReviewState.Review ?: return null
+        if (review.retryingFailures || _aiState.value == ScrapeAiState.Matching) return null
         if (review.text.items.isEmpty() && review.lyrics.items.isEmpty()) {
             _aiState.value = ScrapeAiState.Failed("没有可供 AI 比较的歌曲信息或歌词候选")
-            return
+            return null
         }
-        val seq = ++aiSeq
+        aiReview = review
         _aiState.value = ScrapeAiState.Matching
-        aiJob = workflowScope.launch {
-            try {
-                val config = readAiConfig()
-                if (!config.isUsable) {
-                    if (seq == aiSeq) _aiState.value = ScrapeAiState.Failed("请先在设置中填写 AI 服务地址、模型和 API Key")
-                    return@launch
-                }
-                val result = aiMatcher.match(
-                    AiScrapeInput(
-                        song = review.song,
-                        searchTitle = review.keyword.title, searchArtist = review.keyword.artist,
-                        searchAlbum = review.keyword.album,
-                        textCandidates = review.text.items, lyricsCandidates = review.lyrics.items,
-                    ), config,
-                )
-                // 绑定请求代数和审核快照，人工操作、重搜或离开审核态后，旧结果不得回写。
-                if (seq != aiSeq || _state.value !== review) return@launch
-                reviewState = review.withAiSelection(result)
-                _aiState.value = ScrapeAiState.Ready(result)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (seq == aiSeq && _state.value === review) {
-                    if (e is AiServiceUrlException) {
-                        _aiState.value = ScrapeAiState.Failed(e.message ?: "AI 服务地址无效")
-                    } else {
-                        _aiState.value = ScrapeAiState.Failed("AI 匹配失败，原选择已保留，请检查配置或网络后重试")
-                    }
-                }
-            }
+        return ++aiSeq
+    }
+
+    internal fun finishAiMatching(seq: Int, decision: AiScrapeDecision?, error: String?) {
+        val review = aiReview ?: return
+        if (seq != aiSeq) return
+        aiReview = null
+        if (_state.value !== review) {
+            _aiState.value = ScrapeAiState.Idle
+        } else if (decision == null) {
+            _aiState.value = ScrapeAiState.Failed(error ?: "AI 匹配失败，原选择已保留")
+        } else {
+            reviewState = review.withAiSelection(decision)
+            _aiState.value = ScrapeAiState.Ready(decision)
         }
     }
 
     fun cancelAiMatching() {
         ++aiSeq
-        aiJob?.cancel()
+        aiReview = null
         _aiState.value = ScrapeAiState.Idle
     }
 

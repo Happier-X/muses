@@ -289,14 +289,15 @@ func fillRecommendations(ctx context.Context, lookup recLookup) (string, error) 
 		missing := recommendationLimit - len(pool.Tracks)
 		n := missing + missing/2
 		current := profile.withPool(pool)
-		var reply struct{ Content, Message string }
-		if err := call(ctx, "/explore/recommendations-generate", map[string]string{"prompt": current.prompt(n)}, &reply); err != nil {
+		cfg, err := aiConfigured(ctx)
+		if err != nil {
 			return "", err
 		}
-		if reply.Message != "" {
-			return reply.Message, nil
+		content, err := aiComplete(ctx, cfg, recommendationSystem, current.prompt(n), 0.7)
+		if err != nil {
+			return "", err
 		}
-		suggestions := parseSuggestions(reply.Content)
+		suggestions := parseSuggestions(content)
 		suggestions = slices.DeleteFunc(suggestions, func(s suggestion) bool { return current.excludes(recID(s.Name, s.Artist)) })
 		if len(suggestions) == 0 {
 			return "匹配到的新歌曲暂时不足，已保留现有推荐", nil

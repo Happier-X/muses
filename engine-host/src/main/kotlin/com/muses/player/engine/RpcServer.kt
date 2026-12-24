@@ -1,6 +1,7 @@
 package com.muses.player.engine
 
-import com.muses.player.core.ai.OnlineRecommendationSession
+import com.muses.player.core.data.repository.RecommendationStorage
+import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
@@ -45,7 +46,7 @@ import kotlinx.serialization.json.putJsonArray
  */
 class RpcServer(
     private val engine: MusicEngine,
-    private val recommendations: OnlineRecommendationSession,
+    credentials: CredentialsRepository,
     private val webDav: WebDavSourceManager,
     private val online: LxSourceManager,
     private val settings: SettingsRepository,
@@ -54,6 +55,8 @@ class RpcServer(
     private val singleReview: () -> MyGoSingleReview,
     private val sync: () -> SyncStorage,
 ) {
+
+    private val recommendations = RecommendationStorage(settings, credentials)
 
     /** 开发模式（MUSES_ENGINE_DEV=1）：固定端口、免鉴权，供本机开发调试 */
     private val devMode = System.getenv("MUSES_ENGINE_DEV") == "1"
@@ -187,10 +190,6 @@ class RpcServer(
             require(ex.requestMethod == "POST")
             recommendations.store(requireNotNull(body.stringOrNull("previous")), requireNotNull(body.stringOrNull("snapshot")))
         }
-        route("/explore/recommendations-generate") { ex, body ->
-            require(ex.requestMethod == "POST")
-            recommendations.generate(requireNotNull(body.stringOrNull("prompt")))
-        }
         route("/explore/recommendations-editor") { _, _ ->
             if (token.isEmpty()) recommendations.configuration() else recommendations.configuration(includeKey = true)
         }
@@ -199,12 +198,7 @@ class RpcServer(
             else recommendations.saveConfiguration(
                 body.stringOrNull("baseUrl").orEmpty(), body.stringOrNull("model").orEmpty(),
                 body.stringOrNull("apiKey").orEmpty(), body.stringOrNull("serviceName"),
-                body["testConnection"]?.jsonPrimitive?.booleanOrNull ?: false,
             )
-        }
-        route("/explore/recommendations-models") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从推荐设置获取模型列表")
-            recommendations.models(body.stringOrNull("baseUrl").orEmpty(), body.stringOrNull("apiKey").orEmpty())
         }
         route("/explore/publish") { _, body -> engine.search.publishCollection(body) }
         route("/explore/favorite-candidates") { _, body ->

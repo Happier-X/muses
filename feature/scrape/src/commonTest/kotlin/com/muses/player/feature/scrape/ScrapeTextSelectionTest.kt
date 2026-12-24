@@ -1,7 +1,5 @@
 package com.muses.player.feature.scrape
 
-import com.muses.player.core.ai.AiScrapeChoice
-import com.muses.player.core.ai.AiScrapeDecision
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.OnlineTextSource
 import com.muses.player.core.model.scrape.TextMetaHit

@@ -285,13 +285,13 @@ func recommendationSettings(router *ui.Router, scroll *ui.ScrollState) {
 		if !visible {
 			return
 		}
-		loadExplorePart("/explore/recommendations-editor", loadRecommendationConfig, func(initial recommendationConfig) {
+		loadExplorePart(aiSettings, loadRecommendationConfig, func(initial recommendationConfig) {
 			ctx, stop := context.WithCancel(context.Background())
 			ui.OnCleanup(stop)
 			name := ui.NewSignal(initial.ServiceName)
 			address := ui.NewSignal(initial.BaseURL)
 			model := ui.NewSignal(initial.Model)
-			key := ui.NewSignal(initial.APIKey)
+			key := ui.NewSignal("")
 			hasKey := ui.NewSignal(initial.HasKey)
 			saving := ui.NewSignal(false)
 			fetching := ui.NewSignal(false)
@@ -312,8 +312,7 @@ func recommendationSettings(router *ui.Router, scroll *ui.ScrollState) {
 				go func() {
 					request, cancel := context.WithTimeout(ctx, 15*time.Second)
 					defer cancel()
-					var result struct{ Models []string }
-					err := call(request, "/explore/recommendations-models", map[string]string{"baseUrl": target, "apiKey": enteredKey}, &result)
+					models, err := aiModels(request, target, enteredKey)
 					mygo.RunOnMain(func() {
 						if ctx.Err() != nil {
 							return
@@ -326,15 +325,15 @@ func recommendationSettings(router *ui.Router, scroll *ui.ScrollState) {
 							failure.Set(err.Error())
 							return
 						}
-						modelChoices.Set(result.Models)
-						if len(result.Models) == 0 {
+						modelChoices.Set(models)
+						if len(models) == 0 {
 							failure.Set("该服务返回了空模型列表")
 							return
 						}
 						if strings.TrimSpace(model.Peek()) == "" {
-							model.Set(result.Models[0])
+							model.Set(models[0])
 						}
-						failure.Set(fmt.Sprintf("已获取 %d 个模型", len(result.Models)))
+						failure.Set(fmt.Sprintf("已获取 %d 个模型", len(models)))
 					})
 				}()
 			}
@@ -360,15 +359,11 @@ func recommendationSettings(router *ui.Router, scroll *ui.ScrollState) {
 				} else {
 					failure.Set("正在保存…")
 				}
-				body := map[string]any{
-					"serviceName": name.Get(), "baseUrl": address.Get(), "model": model.Get(),
-					"apiKey": key.Get(), "testConnection": test,
-				}
+				input := recommendationConfig{ServiceName: name.Peek(), BaseURL: address.Peek(), Model: model.Peek(), APIKey: key.Peek()}
 				go func() {
 					request, cancel := context.WithTimeout(ctx, 25*time.Second)
 					defer cancel()
-					var result recommendationConfig
-					err := call(request, "/explore/recommendations-settings", body, &result)
+					result, err := saveAI(request, input, test)
 					mygo.RunOnMain(func() {
 						if ctx.Err() != nil {
 							return
@@ -382,6 +377,7 @@ func recommendationSettings(router *ui.Router, scroll *ui.ScrollState) {
 						address.Set(result.BaseURL)
 						model.Set(result.Model)
 						hasKey.Set(result.HasKey)
+						key.Set("")
 						if test {
 							failure.Set(result.TestStatus)
 						} else {
