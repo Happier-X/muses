@@ -1,6 +1,7 @@
 package com.muses.player.core.network
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.store.platformNowMs
@@ -24,12 +25,7 @@ class ProviderRequestGate(
         /** 每次真实请求（包括重试）均经过此处；取消等待不会预占未来许可。 */
         suspend fun beforeRequest() {
             val wait = lastStart?.let {
-                workflow<Long>("providerPolicy") {
-                    put("cmd", "delay")
-                    put("last", it)
-                    put("interval", intervalMs)
-                    put("now", nowMs())
-                }
+                hostResult<Long>(HostApi.providerPolicyDelay(last = it, interval = intervalMs, now = nowMs()))
             } ?: 0L
             if (wait > 0L) delay(wait)
             lastStart = nowMs()
@@ -52,10 +48,6 @@ class ProviderRequestGate(
     }
 }
 
-private fun providerPermit(url: String, interval: Long) = workflow<JsonObject>("providerPolicy") {
-    put("cmd", "permit")
-    put("host", Url(url).host)
-    put("interval", interval)
-}
+private fun providerPermit(url: String, interval: Long) = hostResult<JsonObject>(HostApi.providerPolicyPermit(host = Url(url).host, interval = interval))
 
 internal fun providerRequestKey(url: String) = providerPermit(url, 0).getValue("key").jsonPrimitive.content

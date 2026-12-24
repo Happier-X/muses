@@ -1,6 +1,7 @@
 package com.muses.player.core.scrape.writeback
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.*
 
 import java.io.File
@@ -21,11 +22,11 @@ class CoverSnapshotStore(private val directory: File, private val maxTotalBytes:
         val temporary = File.createTempFile("snapshot-", ".tmp", directory)
         try {
             temporary.outputStream().use { it.write(bytes); it.fd.sync() }
-            val result = workflow<JsonObject?>("coverStore") {
-                put("directory", directory.absolutePath)
-                put("temporary", temporary.name)
-                put("limit", maxTotalBytes)
-            } ?: error("无法保存主封面快照")
+            val result = hostResult<JsonObject?>(HostApi.coverStore(
+                directory = directory.absolutePath,
+                temporary = temporary.name,
+                limit = maxTotalBytes,
+            )) ?: error("无法保存主封面快照")
             result["id"]?.jsonPrimitive?.content ?: error(result.getValue("error").jsonPrimitive.content)
         } finally { temporary.delete() }
     }

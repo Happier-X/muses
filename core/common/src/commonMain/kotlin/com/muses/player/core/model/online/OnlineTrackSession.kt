@@ -1,6 +1,7 @@
 package com.muses.player.core.model.online
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -54,12 +55,11 @@ object OnlineTrackSession {
         val path = resolved.encode()
         songs.update { current ->
             val changed = current.entries.chunked(64).flatMap { batch ->
-                workflow<List<String>>("sessionPlan") {
-                    put("cmd", "remap")
-                    put("original", payload(original))
-                    put("resolved", payload(resolved))
-                    put("paths", payload(batch.associate { it.key to it.value.path }))
-                }
+                hostResult<List<String>>(HostApi.sessionPlanRemap(
+                    original = payload(original),
+                    resolved = payload(resolved),
+                    paths = payload(batch.associate { it.key to it.value.path }),
+                ))
             }.toSet()
             if (changed.isEmpty()) current else current.mapValues { (id, song) ->
                 if (id in changed) song.copy(path = path, lyrics = null) else song
@@ -83,10 +83,7 @@ object OnlineTrackSession {
         if (online.isEmpty()) return
         // 新一轮入队不能在解析成功前沿用上次播放的跨平台引用。
         val incomingRefs = online.chunked(64).flatMap { batch ->
-            workflow<List<String>>("sessionPlan") {
-                put("cmd", "keys")
-                put("paths", payload(batch.map { it.path }))
-            }
+            hostResult<List<String>>(HostApi.sessionPlanKeys(paths = payload(batch.map { it.path })))
         }.toSet()
         resolvedReferences.update { current -> current - incomingRefs }
         songs.update { current -> current + online.associateBy { it.id } }

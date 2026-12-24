@@ -7,9 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.muses.player.core.model.scrape.ScrapeHistoryEntry
-import com.muses.player.core.model.scrape.ScrapeHistorySnapshot
 import com.muses.player.core.data.store.platformNowIso
-import com.muses.player.core.scrape.writeback.WritebackJson
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
@@ -26,42 +24,29 @@ class ScrapeHistoryStore(
     private val nowIso: () -> String = { platformNowIso() },
 ) {
 
-    companion object {
-        /** Web SCRAPE_HISTORY_KEY = 'muses:scrape-history' */
-        private val KEY = stringPreferencesKey("scrape_history")
-        private const val SNAPSHOT_VERSION = 1
+    private val key = stringPreferencesKey("scrape_history")
+    private val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val updated: SharedFlow<Unit> = updates
 
-        /** Web MAX_HISTORY_ENTRIES：滚动清理上限 */
-        const val MAX_ENTRIES: Int = 200
-
-        /** Web genId 降级分支风格：时间戳（ISO）+ 批内序号 + 随机段保证批内唯一 */
-    }
-
-    private val _updated = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val updated: SharedFlow<Unit> = _updated
-
-    private fun sorted(raw: String?, added: List<ScrapeHistoryEntry>): List<ScrapeHistoryEntry> =
-        workflow("records") {
-            put("cmd", "history")
-            put("items", payload(WritebackJson.decodeHistory(raw)?.entries.orEmpty()))
-            if (added.isNotEmpty()) {
-                put("append", payload(added))
-                put("limit", MAX_ENTRIES)
-                put("at", nowIso())
-            }
-        }
-
-    suspend fun load() = sorted(dataStore.data.first()[KEY], emptyList())
+    suspend fun load() = hostResult<List<ScrapeHistoryEntry>>(
+        HostApi.scrapeHistory(dataStore.data.first()[key], JsonNull, null, false)
+    )
 
     suspend fun append(entries: List<ScrapeHistoryEntry>) {
-        if (entries.isEmpty()) return
-        dataStore.edit { it[KEY] = WritebackJson.encodeHistory(ScrapeHistorySnapshot(1, sorted(it[KEY], entries))) }
-        _updated.tryEmit(Unit)
+        if (entries.isNotEmpty()) change(entries)
     }
 
-    suspend fun clear() {
-        if (load().isEmpty()) return
-        dataStore.edit { it[KEY] = WritebackJson.encodeHistory(ScrapeHistorySnapshot(1, emptyList())) }
-        _updated.tryEmit(Unit)
+    suspend fun clear() = change(null)
+
+    private suspend fun change(entries: List<ScrapeHistoryEntry>?) {
+        var changed = false
+        dataStore.edit { prefs ->
+            val next = hostResult<JsonObject?>(HostApi.scrapeHistory(
+                prefs[key], payload(entries), entries?.let { nowIso() }, entries == null
+            )) ?: return@edit
+            prefs[key] = next.toString()
+            changed = true
+        }
+        if (changed) updates.tryEmit(Unit)
     }
 }

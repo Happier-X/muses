@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"muses/mygo-client/internal/contract"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -19,23 +20,7 @@ type downloadPreferences struct {
 	Targets, Qualities                      []downloadOption
 }
 
-func downloadQualityLabel(key string) string {
-	switch key {
-	case "flac":
-		return "无损"
-	case "flac24bit":
-		return "24bit"
-	case "hires":
-		return "Hi-Res"
-	case "atmos":
-		return "全景声"
-	case "atmos_plus":
-		return "全景声+"
-	case "master":
-		return "母带"
-	}
-	return key
-}
+func downloadQualityLabel(key string) string { return contract.QualityLabel(key) }
 
 func (prefs *downloadPreferences) UnmarshalJSON(data []byte) error {
 	type fields downloadPreferences

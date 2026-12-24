@@ -77,8 +77,15 @@ open class GoCoverProvider(private val http: ScrapeHttp, override val id: Online
 val workflowJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
 inline fun <reified T> payload(value: T) = workflowJson.encodeToJsonElement(value)
-fun workflowRaw(stage: String, body: JsonObjectBuilder.() -> Unit): String =
-    GoMetadata.call("workflow") { put("stage", stage); body() }
+internal fun bindHost(binding: String, arguments: List<JsonElement>, extra: (JsonObjectBuilder.() -> Unit)? = null): String {
+    val raw = GoMetadata.call("workflow") {
+        put("stage", "binding")
+        put("binding", binding)
+        put("arguments", JsonArray(arguments))
+        if (extra != null) put("extra", buildJsonObject(extra))
+    }
+    check(raw != "\"__incompatible_binding__\"") { "客户端与宿主接口版本不一致" }
+    return raw
+}
 
-inline fun <reified T> workflow(stage: String, crossinline body: JsonObjectBuilder.() -> Unit): T =
-    workflowJson.decodeFromString(workflowRaw(stage) { body() })
+inline fun <reified T> hostResult(raw: String): T = workflowJson.decodeFromString(raw)

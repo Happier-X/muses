@@ -1,6 +1,7 @@
 package com.muses.player.core.scrape.ports
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -58,11 +59,10 @@ object JaudiotaggerTagPort : TagPort {
             runCatching {
                 if (file.length() > 4L * 1024 * 1024) return@runCatching null
                 val bytes = file.readBytes()
-                val version = workflow<Int?>("tagPlan") {
-                    put("cmd", "id3")
-                    put("prefix", java.util.Base64.getEncoder().encodeToString(bytes.copyOf(minOf(10, bytes.size))))
-                    put("length", bytes.size)
-                } ?: return@runCatching null
+                val version = hostResult<Int?>(HostApi.tagPlanId3(
+                    prefix = java.util.Base64.getEncoder().encodeToString(bytes.copyOf(minOf(10, bytes.size))),
+                    length = bytes.size,
+                )) ?: return@runCatching null
                 val buffer = java.nio.ByteBuffer.wrap(bytes)
                 val tag = when (version) {
                     4 -> org.jaudiotagger.tag.id3.ID3v24Tag(buffer)
@@ -87,11 +87,9 @@ object JaudiotaggerTagPort : TagPort {
      */
     override fun writeTags(file: File, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {
         // 在读取或修改音频前拒绝错误页、文本和无法识别的封面数据。
-        val plan = workflow<TagPlan>("tagPlan") {
-            put("cmd", "plan")
-            put("changes", payload(changes))
-            coverBytes?.let { put("prefix", java.util.Base64.getEncoder().encodeToString(it.copyOf(minOf(it.size, 256 * 1024)))) }
-        }
+        val plan = hostResult<TagPlan>(HostApi.tagHeader(
+            payload(changes), coverBytes?.let { java.util.Base64.getEncoder().encodeToString(it.copyOf(minOf(it.size, 256 * 1024))) }
+        ))
         plan.error?.let { return it }
         return try {
             val audioFile = AudioFileIO.read(file)

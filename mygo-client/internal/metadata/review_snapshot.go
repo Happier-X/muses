@@ -1,5 +1,15 @@
 package metadata
 
+import "muses/mygo-client/internal/contract"
+
+func cloudKeys(lyrics bool) []string {
+	var target any = contract.CloudPlatformId("")
+	if lyrics {
+		target = contract.CloudLyricsPlatformId("")
+	}
+	return contract.Wires(target)
+}
+
 // 审核界面与候选详情使用同一份来源和诊断快照。
 func reviewSnapshot(m object) any {
 	s := obj(m, "state")
@@ -14,11 +24,7 @@ func reviewSnapshot(m object) any {
 	out["stage"] = m["page"]
 	for _, k := range []string{"metadata", "lyrics"} {
 		out[k+"Source"] = wire(get(m, "sources", k))
-		keys := []string{}
-		for _, v := range list(m, k+"Platforms") {
-			keys = append(keys, wire(v))
-		}
-		out[k+"Keys"] = keys
+		out[k+"Keys"] = cloudKeys(k == "lyrics")
 	}
 	if get(m, "diagnostics", "query") != nil {
 		out["diagnosticMetadata"] = wire(get(m, "diagnostics", "sources", "metadata"))

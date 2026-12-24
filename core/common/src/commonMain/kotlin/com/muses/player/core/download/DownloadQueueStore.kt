@@ -1,6 +1,7 @@
 package com.muses.player.core.download
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -39,32 +40,40 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
             val queue = decode(prefs[key])
             val saved = json.decodeFromString<List<FavoriteSelection>>(
                 prefs[stringPreferencesKey("favorite_songs_v1")] ?: "[]"
-            ).filter { it.liked }
-            val indices = workflow<List<Int>?>("queue") {
-                put("cmd", "favorites")
-                put("queue", payload(queue.map { it.brief() }))
-                put("plan", payload(plan))
-                put("favorites", payload(saved.map { it.track.brief() }))
-            } ?: return@edit
-            val quality = prefs[stringPreferencesKey("download_quality")] ?: "320k"
-            val additions = indices.map {
-                DownloadTask(java.util.UUID.randomUUID().toString(), saved[it].track, quality)
-            }
-            val keep = queue.filterNot { it.id in plan.remove }
-            prefs[key] = json.encodeToString(keep + additions)
-            accepted = plan.resume + additions.associate { it.id to it.status.name }
+            )
+            val edit = hostResult<FavoriteEdit?>(HostApi.queueFavorites(
+                queue = payload(queue.map { it.brief() }),
+                plan = payload(plan),
+                favorites = payload(saved.map { Bookmark(it.track.brief(), it.liked) }),
+                quality = prefs[stringPreferencesKey("download_quality")],
+            )) ?: return@edit
+            prefs[key] = json.encodeToString(edit.keep.map(queue::get) + edit.add.map {
+                DownloadTask(it.id, saved[it.source].track, it.quality)
+            })
+            accepted = edit.accepted
         }
         return accepted
     }
 
-    suspend fun enqueue(task: DownloadTask): Boolean {
-        var added = false
-        update { existing ->
-            if (existing.any { it.track.id == task.track.id }) existing
-            else (existing + task).also { added = true }
+    @kotlinx.serialization.Serializable
+    private data class Commit(val message: String, val index: Int? = null)
+
+    // 检查与替换在同一笔事务内完成，旧任务已被移除时不能再次加入。
+    private suspend fun commit(task: DownloadTask, previous: String?): Commit {
+        lateinit var plan: Commit
+        update { tasks ->
+            plan = hostResult(HostApi.downloadCommit(task.track.id, previous, payload(tasks.map { it.brief() })))
+            when (val index = plan.index) {
+                null -> tasks
+                -1 -> tasks + task
+                else -> tasks.toMutableList().apply { this[index] = task }
+            }
         }
-        return added
+        return plan
     }
+
+    suspend fun enqueue(task: DownloadTask) = commit(task, null).index != null
+    suspend fun enqueueOrReplace(task: DownloadTask, previous: String?) = commit(task, previous).message
 
     /** 进程中断后保留任务；必须由用户手动继续，不自动开始待下载项。 */
     suspend fun recoverInterrupted() = transition("recover")
@@ -76,22 +85,21 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
     ): Set<String> {
         var accepted = emptySet<String>()
         update { tasks ->
-            val patches = workflow<Map<String, Patch>>("queue") {
-                put("cmd", cmd)
-                put("id", id)
-                put("ids", payload(ids()))
-                put("expected", payload(expected))
-                put("quality", quality)
-                put("queue", payload(tasks.map { it.brief() }))
-            }
+            val patches = hostResult<Map<String, Patch>>(HostApi.queue(
+                cmd = cmd,
+                id = id,
+                ids = payload(ids()),
+                expected = payload(expected),
+                quality = quality,
+                queue = payload(tasks.map { it.brief() }),
+                target = payload(target),
+            ))
             accepted = patches.keys
             tasks.map { task ->
                 val patch = patches[task.id] ?: return@map task
-                when (cmd) {
-                    "start" -> task.copy(target = task.target ?: target, error = null)
-                    "configure" -> task.copy(target = target ?: task.target, quality = quality ?: task.quality)
-                    else -> task.copy(status = requireNotNull(patch.status), error = patch.error ?: task.error)
-                }
+                task.copy(status = patch.status ?: task.status, target = patch.target ?: task.target,
+                    quality = patch.quality ?: task.quality,
+                    error = if (patch.clearError) null else patch.error ?: task.error)
             }
         }
         return accepted
@@ -109,17 +117,23 @@ data class FavoriteBatch(
 )
 
 @kotlinx.serialization.Serializable
-private data class Patch(val status: DownloadStatus? = null, val error: String? = null)
+private data class Patch(val status: DownloadStatus? = null, val error: String? = null,
+    val target: DownloadTarget? = null, val quality: String? = null, val clearError: Boolean = false)
+
+@kotlinx.serialization.Serializable
+private data class Bookmark(val track: TrackKey, val liked: Boolean)
+@kotlinx.serialization.Serializable
+private data class Addition(val id: String, val source: Int, val quality: String)
+@kotlinx.serialization.Serializable
+private data class FavoriteEdit(val keep: List<Int>, val add: List<Addition>, val accepted: Map<String, String>)
 
 @kotlinx.serialization.Serializable
 private data class TrackKey(val id: String, val title: String, val artist: String?)
 
 @kotlinx.serialization.Serializable
 private data class QueueRow(
-    val id: String, val status: DownloadStatus, val active: Boolean, val local: Boolean,
-    val webdav: Boolean, val track: TrackKey,
+    val id: String, val status: DownloadStatus, val local: Boolean, val kind: String?, val track: TrackKey,
 )
 
 private fun com.muses.player.core.model.download.DownloadTrack.brief() = TrackKey(id, title, artist)
-private fun DownloadTask.brief() = QueueRow(id, status, status.active, localAudioPath != null,
-    target?.kind == com.muses.player.core.model.download.DownloadTargetKind.WEBDAV, track.brief())
+private fun DownloadTask.brief() = QueueRow(id, status, localAudioPath != null, target?.kind?.name, track.brief())

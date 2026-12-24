@@ -1,6 +1,7 @@
 package com.muses.player.core.scrape.writeback
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -21,10 +22,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-fun audioFileHash(file: File): String = workflow<JsonObject>("pendingAudio") {
-    put("cmd", "digest")
-    put("file", file.absolutePath)
-}["hash"]?.jsonPrimitive?.content ?: error("本地音频完整性核验失败")
+fun audioFileHash(file: File): String = hostResult<JsonObject>(HostApi.pendingAudioDigest(file = file.absolutePath))["hash"]?.jsonPrimitive?.content ?: error("本地音频完整性核验失败")
 
 @Serializable
 data class PendingScrapeUpload(
@@ -77,12 +75,7 @@ class PendingScrapeUploads(private val directory: File) {
     private data class Outcome(val tasks: List<PendingScrapeUpload>? = null, val copy: String? = null, val problem: String? = null)
 
     private fun command(cmd: String, id: String, input: JsonObjectBuilder.() -> Unit = {}): Outcome {
-        val outcome = workflow<Outcome>("pendingAudio") {
-            put("cmd", cmd)
-            put("directory", directory.absolutePath)
-            put("id", id)
-            input()
-        }
+        val outcome = hostResult<Outcome>(HostApi.pendingAudio(cmd, directory.absolutePath, id, input))
         outcome.problem?.let { error(it) }
         outcome.tasks?.let { state.value = it }
         return outcome
@@ -123,14 +116,13 @@ class PendingScrapeUploads(private val directory: File) {
                 check(audio.isFile && audioFileHash(audio) == task.preparedHash) { "本地音频完整性核验失败" }
                 val eTag = withTimeout(90_000) { client.strongETag(task.url) }
                 withTimeout(90_000) { client.get(task.url, probe) }
-                fun decision(verify: Boolean) = workflow<String>("dav") {
-                    put("cmd", "upload")
-                    put("hash", audioFileHash(probe))
-                    put("original", task.originalHash)
-                    put("prepared", task.preparedHash)
-                    put("tag", eTag)
-                    put("verify", verify)
-                }
+                fun decision(verify: Boolean) = hostResult<String>(HostApi.davUpload(
+                    hash = audioFileHash(probe),
+                    original = task.originalHash,
+                    prepared = task.preparedHash,
+                    tag = eTag,
+                    verify = verify,
+                ))
                 when (val next = decision(false)) {
                     "done" -> Unit
                     "write" -> {

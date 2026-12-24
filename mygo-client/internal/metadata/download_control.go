@@ -1,0 +1,107 @@
+package metadata
+
+import (
+	"regexp"
+	"strings"
+)
+
+var addressInError = regexp.MustCompile("(?i)https?://[^[:space:]]+")
+
+func downloadControl(m object) any {
+	switch m["cmd"] {
+	case "retry":
+		seen := map[string]bool{}
+		for _, id := range list(m, "scheduled") {
+			seen[val(id)] = true
+		}
+		ids := []string{}
+		for _, id := range list(m, "requested") {
+			if !seen[val(id)] {
+				ids = append(ids, val(id))
+				seen[val(id)] = true
+			}
+		}
+		return ids
+	case "saved":
+		path := val(m, "location")
+		if path == "" {
+			return -3
+		}
+		if !strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "https://") {
+			return -2
+		}
+		for i, v := range list(m, "servers") {
+			if get(v, "type") != "WEBDAV" || m["id"] != nil && m["id"] != get(v, "id") {
+				continue
+			}
+			base := strings.TrimRight(val(v, "url"), "/")
+			if base != "" && strings.HasPrefix(path, base+"/") && dav(object{"cmd": "sameServer", "url": path, "server": base}) == true {
+				return i
+			}
+		}
+		return -1
+	case "commit":
+		index := -1
+		for i, v := range list(m, "queue") {
+			if get(v, "track", "id") == m["id"] {
+				index = i
+				break
+			}
+		}
+		if m["previous"] != nil {
+			queue := list(m, "queue")
+			if index < 0 || get(queue[index], "id") != m["previous"] || get(queue[index], "status") != "COMPLETED" {
+				return object{"message": "下载队列已变更，请重试"}
+			}
+		} else if index >= 0 {
+			return object{"message": "歌曲已在下载队列中"}
+		}
+		return object{"message": "已添加到下载队列", "index": index}
+	case "export":
+		switch {
+		case m["found"] != true:
+			return "下载任务不存在"
+		case m["busy"] == true || m["scheduled"] == true:
+			return "请先暂停任务"
+		case m["path"] == nil:
+			return "没有待上传音频"
+		}
+	case "integrity":
+		if m["valid"] != true {
+			return "已保存的本地音频不存在，请检查本地文件"
+		}
+		if m["hash"] == nil || m["expected"] != m["hash"] {
+			if m["export"] == true {
+				return "本地音频完整性核验失败"
+			}
+			return "本地音频完整性核验失败，已停止上传"
+		}
+	case "upload":
+		source := obj(m, "server")
+		if source == nil {
+			return object{"error": "保存位置的 WebDAV 音源已被删除，请重新选择保存位置"}
+		}
+		if source["type"] != "WEBDAV" {
+			return object{"error": "保存目标不是 WebDAV 音源"}
+		}
+		folder := davTarget(object{"server": source["url"], "path": m["path"], "directory": true})
+		if folder == nil {
+			return object{"error": "保存目录无效"}
+		}
+		return object{"directory": folder}
+	case "diagnostic":
+		lines := []string{}
+		for _, v := range list(m, "causes") {
+			line := val(v, "type")
+			if msg := val(v, "detail"); strings.TrimSpace(msg) != "" {
+				line += ": " + addressInError.ReplaceAllString(msg, "[地址已隐藏]")
+			}
+			lines = append(lines, line)
+			for _, frame := range list(v, "frames") {
+				lines = append(lines, "    at "+val(frame))
+			}
+		}
+		return "阶段=" + val(m, "phase") + "；" + val(m, "message") + "\n" + strings.Join(lines, "\n")
+	}
+	return nil
+}

@@ -1,6 +1,7 @@
 package com.muses.player.download
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -18,7 +19,6 @@ import com.muses.player.core.lyrics.LyricsMatcher
 import com.muses.player.core.lyrics.matchDocument
 import com.muses.player.core.lyrics.parser.LxLyricParser
 import com.muses.player.core.model.Song
-import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.download.*
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackRef
@@ -83,7 +83,7 @@ class DownloadManager(
     fun scheduledScrapeUploadIds(): Set<String> = synchronized(scrapeJobs) { scheduledScrape.toSet() }
 
     fun retryScrapeUploads(ids: Set<String>): Job = synchronized(scrapeJobs) {
-        val requested = ids - scheduledScrape
+        val requested = hostResult<Set<String>>(HostApi.downloadRetry(payload(ids), payload(scheduledScrape)))
         if (requested.isEmpty()) return@synchronized CompletableDeferred(Unit)
         scheduledScrape.addAll(requested)
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -101,12 +101,11 @@ class DownloadManager(
                     for (task in queue.tasks.value.filter { it.id in requested }) {
                         try {
                             val source = sources.getSource(task.sourceId)
-                            val problem = workflow<String>("downloadMeta") {
-                            put("cmd", "upload")
-                            put("server", payload(source))
-                            put("original", task.sourceUrl)
-                            put("url", task.url)
-                        }
+                            val problem = hostResult<String>(HostApi.downloadMetaUpload(
+                                server = payload(source),
+                                original = task.sourceUrl,
+                                url = task.url,
+                            ))
                         check(problem.isEmpty()) { problem }
                         val password = credentials.getPassword(task.sourceId) ?: error("WebDAV 密码未配置")
                             client.authenticate(requireNotNull(source).username.orEmpty(), password)
@@ -134,11 +133,7 @@ class DownloadManager(
     private suspend fun completeScrapeUpload(task: com.muses.player.core.scrape.writeback.PendingScrapeUpload) {
         val song = songs.getSong(task.songId)
         if (song != null && song.sourceId == task.sourceId) {
-            songs.upsert(workflow("dav") {
-                put("cmd", "complete")
-                put("song", payload(song))
-                put("changes", payload(task.metadata))
-            })
+            songs.upsert(hostResult(HostApi.davComplete(song = payload(song), changes = payload(task.metadata))))
             uploadedAudioInvalidator?.invalidate(song.path)
             scrapeQueueStore?.remove(listOf(song.id))
         }
@@ -150,13 +145,22 @@ class DownloadManager(
     }
 
     suspend fun exportDownloadFile(id: String) {
-        val task = currentTasks().firstOrNull { it.id == id } ?: error("下载任务不存在")
-        check(!task.status.active && task.id !in scheduledTaskIds()) { "请先暂停任务" }
-        val audio = task.localAudioPath?.let(::File) ?: error("没有待上传音频")
-        check(audio.isFile && com.muses.player.core.scrape.writeback.audioFileHash(audio) == task.localAudioHash) { "本地音频完整性核验失败" }
-        storage.save(listOf(audio), DownloadTarget()) { _, _ -> }
+        val task = currentTasks().firstOrNull { it.id == id }
+        hostResult<String?>(HostApi.downloadExport(task != null, task?.status?.active, id in scheduledTaskIds(),
+            task?.localAudioPath))?.let { error(it) }
+        storage.save(listOf(verifiedAudio(requireNotNull(task), null)), DownloadTarget()) { _, _ -> }
     }
-    // WebDAV 使用 HTTP/1.1，提高部分 Android / 代理组合上传时的连接兼容性。
+
+    private fun verifiedAudio(task: DownloadTask, directory: File?): File {
+        val audio = File(requireNotNull(task.localAudioPath))
+        val valid = audio.isFile && (directory == null ||
+            (audio.length() > 0 && audio.canonicalFile.parentFile == directory.canonicalFile))
+        val hash = if (valid) com.muses.player.core.scrape.writeback.audioFileHash(audio) else null
+        hostResult<String?>(HostApi.downloadIntegrity(valid, hash, task.localAudioHash, directory == null))
+            ?.let { error(it) }
+        return audio
+    }
+
     private val webDavClient = client.newBuilder().protocols(listOf(Protocol.HTTP_1_1))
         // PUT 可能已经落盘，断连后先核验；禁止底层在未确认结果时自动重发。
         .retryOnConnectionFailure(false)
@@ -223,35 +227,26 @@ class DownloadManager(
         val existing = store.load().firstOrNull { it.track.id == song.id }
         val quality = settings.downloadPreferredQuality.first()
         val exists = existing?.status == DownloadStatus.COMPLETED && savedDownloadStillExists(existing)
-        workflow<String?>("queue") {
-            put("cmd", "enqueue")
-            put("status", existing?.status?.name)
-            put("exists", exists)
-            put("rank", LxQuality.fromKey(quality)?.rank ?: 0)
-            put("previous", existing?.let { LxQuality.fromKey(it.quality)?.rank } ?: 0)
-        }?.let { return it }
+        hostResult<String?>(HostApi.queueEnqueue(
+            status = existing?.status?.name,
+            exists = exists,
+            rank = LxQuality.fromKey(quality)?.rank ?: 0,
+            previous = existing?.let { LxQuality.fromKey(it.quality)?.rank } ?: 0,
+        ))?.let { return it }
         val replacement = DownloadTask(UUID.randomUUID().toString(), DownloadTrack.from(song), quality)
-        if (existing == null) return if (store.enqueue(replacement)) "已添加到下载队列" else "歌曲已在下载队列中"
-        var replaced = false
-        store.update { list -> list.map { task ->
-            if (task.id == existing.id && task.status == DownloadStatus.COMPLETED) {
-                replaced = true
-                replacement
-            } else task
-        } }
-        return if (replaced) "已添加到下载队列" else "下载队列已变更，请重试"
+        return store.enqueueOrReplace(replacement, existing?.id)
     }
 
-    /** 已完成任务的产物是否还在；WebDAV 用一次 HEAD 问远端。 */
     private suspend fun savedDownloadStillExists(task: DownloadTask): Boolean {
         val location = task.savedLocation ?: return false
-        if (!location.startsWith("http://") && !location.startsWith("https://")) return storage.exists(task)
-        val targetId = task.target?.sourceId
-        val source = currentSources().firstOrNull { source ->
-            val base = source.url?.trimEnd('/') ?: return@firstOrNull false
-            source.type == SourceType.WEBDAV && (targetId == null || targetId == source.id) &&
-                base.isNotEmpty() && location.startsWith("$base/")
-        } ?: return true
+        val servers = if (location.startsWith("http")) currentSources() else emptyList()
+        val index = hostResult<Int>(HostApi.downloadSaved(location, task.target?.sourceId, payload(servers)))
+        val source = when (index) {
+            -3 -> return false
+            -2 -> return storage.exists(task)
+            -1 -> return true
+            else -> servers[index]
+        }
         val authorization = Credentials.basic(source.username.orEmpty(), credentials.getPassword(source.id).orEmpty())
         return runCatching {
             network(Request.Builder().url(location.toHttpUrl()).header("Authorization", authorization).head().build(), webDavClient) { response ->
@@ -332,17 +327,16 @@ class DownloadManager(
         // MyGo 可直接更新曲库，保存前重新查询，避免使用上次订阅的旧音源。
         val available = currentSources()
         val configured = currentDefaultTarget()
-        return workflow("destination") {
-            put("cmd", "effective")
-            put("preferred", payload(preferred))
-            put("configured", payload(configured))
-            put("sources", payload(available))
-        }
+        return hostResult(HostApi.destinationEffective(
+            preferred = payload(preferred),
+            configured = payload(configured),
+            sources = payload(available),
+        ))
     }
 
     private suspend fun execute(task: DownloadTask) {
         try {
-            change(task.id) { it.transition("begin") }
+            change(task.id) { it.transition(HostApi.taskBegin(it.summary())) }
             if (task.localAudioPath == null && !confirmLibraryDuplicate(task.track.toSong(), task.quality)) {
                 change(task.id) { it.copy(status = DownloadStatus.PAUSED, error = "已取消下载：曲库中已存在这首歌") }
                 return
@@ -353,13 +347,7 @@ class DownloadManager(
             val audio: File
             val embeddedLyrics: String?
             if (task.localAudioPath != null) {
-                audio = File(task.localAudioPath)
-                check(audio.isFile && audio.length() > 0 && audio.canonicalFile.parentFile == directory.canonicalFile) {
-                    "已保存的本地音频不存在，请检查本地文件"
-                }
-                check(task.localAudioHash != null && com.muses.player.core.scrape.writeback.audioFileHash(audio) == task.localAudioHash) {
-                    "本地音频完整性核验失败，已停止上传"
-                }
+                audio = verifiedAudio(task, directory)
                 validateAudioDuration(audio, task.track)
                 embeddedLyrics = task.localLyrics
                 // 旧版本留下的待补传音频也要核验，不能继续只显示所选档位。
@@ -405,27 +393,26 @@ class DownloadManager(
             val files = listOf(audio)
             val previousTarget = task.target
             val target = effectiveTarget(previousTarget)
-            workflow<String?>("downloadMeta") {
-                put("cmd", "target")
-                put("previous", payload(previousTarget))
-                put("target", payload(target))
-                put("changed", previousTarget != target)
-            }?.let {
+            hostResult<String?>(HostApi.downloadMetaTarget(
+                previous = payload(previousTarget),
+                target = payload(target),
+                changed = previousTarget != target,
+            ))?.let {
                 warnings += it
                 change(task.id) { row -> row.copy(target = target) }
             }
             val total = files.sumOf { it.length() }
-            change(task.id) { it.transition("transfer") {
-                put("target", payload(target))
-                put("total", total)
-                put("warnings", payload(warnings.toList()))
-            } }
-            val recoverUpload = workflow<Boolean>("taskFlow") {
-                put("cmd", "recover")
-                put("task", payload(task.copy(track = task.track.copy(lyrics = null), localLyrics = null)))
-                put("target", payload(target))
-                put("total", total)
-            }
+            change(task.id) { it.transition(HostApi.taskTransfer(
+                task = it.summary(),
+                target = payload(target),
+                total = total,
+                warnings = payload(warnings.toList()),
+            )) }
+            val recoverUpload = hostResult<Boolean>(HostApi.taskFlowRecover(
+                task = payload(task.copy(track = task.track.copy(lyrics = null), localLyrics = null)),
+                target = payload(target),
+                total = total,
+            ))
             val uploaded = if (target.kind == DownloadTargetKind.WEBDAV) upload(files, target, task.id, recoverUpload) else null
             // 提交阶段不可取消：否则暂停会留下已落盘的音频，却把任务标成失败。
             withContext(NonCancellable) {
@@ -434,51 +421,49 @@ class DownloadManager(
                 }
                 warnings.addAll(saved.warnings)
                 if (!saved.skippedExisting) syncLibrary(target, saved, task, embeddedLyrics, warnings)
-                change(task.id) { it.transition("complete") {
-                    put("location", saved.location)
-                    put("warnings", payload(warnings.toList()))
-                    put("total", total)
-                    put("skipped", saved.skippedExisting)
-                } }
+                change(task.id) { it.transition(HostApi.taskComplete(
+                    task = it.summary(),
+                    location = saved.location,
+                    warnings = payload(warnings.toList()),
+                    total = total,
+                    skipped = saved.skippedExisting,
+                )) }
             }
             scratch.delete()
             files.forEach { it.delete() }
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { change(task.id) { it.transition("cancel") } }
+            withContext(NonCancellable) { change(task.id) { it.transition(HostApi.taskCancel(it.summary())) } }
             throw e
         } catch (e: Exception) {
             val stage = store.load().firstOrNull { it.id == task.id }?.status
             val message = when (e) {
                 is UploadCommitTimeoutException -> e.message.orEmpty()
-                is java.io.IOException -> workflow<String>("taskFlow") {
-                    put("cmd", "message")
-                    put("stageName", stage?.name)
-                    put("kind", when (e) {
-                        is java.net.SocketTimeoutException -> "timeout"
-                        is java.net.UnknownHostException -> "host"
-                        is javax.net.ssl.SSLException -> "tls"
-                        else -> "io"
-                    })
-                }
+                is java.io.IOException -> hostResult<String>(HostApi.taskMessage(stage?.name, when (e) {
+                    is java.net.SocketTimeoutException -> "timeout"
+                    is java.net.UnknownHostException -> "host"
+                    is javax.net.ssl.SSLException -> "tls"
+                    else -> "io"
+                }))
                 else -> downloadFailureMessage(e)
             }
-            val diagnostic = generateSequence(e as Throwable) { it.cause }.joinToString("\n") { cause ->
-                val detail = if (cause is javax.net.ssl.SSLException || cause is java.net.SocketTimeoutException)
-                    cause.message.orEmpty().replace(Regex("https?://\\S+"), "[地址已隐藏]") else ""
-                cause.javaClass.name + (if (detail.isNotBlank()) ": $detail\n" else "\n") +
-                    cause.stackTrace.joinToString("\n") { "    at $it" }
-            }
-            errorLog?.log(ErrorLogStore.Level.ERROR, "Download", "阶段=$stage；$message\n$diagnostic")
-            change(task.id) { it.transition("error") { put("message", message) } }
+            errorLog?.log(ErrorLogStore.Level.ERROR, "Download", hostResult(HostApi.downloadDiagnostic(
+                stage.toString(), message, buildJsonArray {
+                    generateSequence(e as Throwable) { it.cause }.forEach { cause -> addJsonObject {
+                        put("type", cause.javaClass.name)
+                        if (cause is javax.net.ssl.SSLException || cause is java.net.SocketTimeoutException)
+                            put("detail", cause.message)
+                        put("frames", payload(cause.stackTrace.map { it.toString() }))
+                    } }
+                }
+            )))
+            change(task.id) { it.transition(HostApi.taskError(task = it.summary(), message = message)) }
         }
     }
 
-    private fun DownloadTask.transition(cmd: String, body: JsonObjectBuilder.() -> Unit = {}): DownloadTask {
-        val result = workflow<DownloadTask>("taskFlow") {
-            put("cmd", cmd)
-            put("task", payload(this@transition.copy(track = track.copy(lyrics = null), localLyrics = null)))
-            body()
-        }
+    private fun DownloadTask.summary() = payload(copy(track = track.copy(lyrics = null), localLyrics = null))
+
+    private fun DownloadTask.transition(raw: String): DownloadTask {
+        val result = hostResult<DownloadTask>(raw)
         return result.copy(track = track, localLyrics = if (result.status == DownloadStatus.COMPLETED) null else localLyrics)
     }
 
@@ -501,31 +486,26 @@ class DownloadManager(
             withTimeoutOrNull(15_000) { provider.candidates(ref, platforms) }.orEmpty()
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { return emptyList() }
-        return workflow<List<Int>>("routing") {
-            put("cmd", "alternatives")
-            put("original", payload(ref))
-            put("platforms", payload(platforms))
-            put("items", payload(items))
-        }.map(items::get)
+        return hostResult<List<Int>>(HostApi.routingAlternatives(
+            original = payload(ref),
+            platforms = payload(platforms),
+            items = payload(items),
+        )).map(items::get)
     }
 
     private suspend fun downloadAudio(
         taskId: String, ref: OnlineTrackRef, requested: LxQuality, scratch: File,
     ): Pair<OnlineTrackRef, String> {
         var state = buildJsonObject { }
-        fun advance(event: String, args: JsonObjectBuilder.() -> Unit = {}): String {
-            state = workflow<JsonObject>("downloadAttempt") {
-                put("event", event)
-                put("state", state)
-                args()
-            }
+        fun advance(raw: String): String {
+            state = hostResult(raw)
             return state.getValue("Next").jsonPrimitive.content
         }
-        var next = advance("start") {
-            put("keys", payload(LxQuality.ordered().map { it.key }))
-            put("requested", requested.key)
-            put("multi", candidateProvider != null)
-        }
+        var next = advance(HostApi.attemptStart(
+            state = state,
+            requested = requested.key,
+            multi = candidateProvider != null,
+        ))
         val items = mutableListOf(ref)
         val fallback = File(scratch.parentFile, "audio.fallback")
         var saved: Pair<OnlineTrackRef, String>? = null
@@ -540,7 +520,7 @@ class DownloadManager(
                 when (next) {
                     "alternatives" -> {
                         items.addAll(alternatives(ref))
-                        next = advance("alternatives") { put("count", items.size - 1) }
+                        next = advance(HostApi.attemptAlternatives(state = state, count = items.size - 1))
                         continue
                     }
                     "restore" -> {
@@ -561,10 +541,11 @@ class DownloadManager(
                 try {
                     val resolved = withTimeout(resolveTimeoutMs) { resolveDownloadAudio(taskId, item, quality, rejected) }
                     url = resolved
-                    next = advance("url") {
-                        put("actual", resolved.quality?.key)
-                        put("duplicate", resolved.url in fetched)
-                    }
+                    next = advance(HostApi.attemptUrl(
+                        state = state,
+                        actual = resolved.quality?.key,
+                        duplicate = resolved.url in fetched,
+                    ))
                     if (next != "fetch") continue
                     if (state.getValue("Reset").jsonPrimitive.boolean) {
                         scratch.delete()
@@ -580,10 +561,7 @@ class DownloadManager(
                             DownloadAudioQuality.read(probe)
                         } finally { probe.delete() }
                     }
-                    next = advance("audio") {
-                        put("selected", quality.name)
-                        put("actual", payload(actual))
-                    }
+                    next = advance(HostApi.attemptAudio(state = state, selected = quality.name, actual = payload(actual)))
                     if (next == "accept") return item to ext
                     if (state.getValue("Save").jsonPrimitive.boolean) {
                         scratch.copyTo(fallback, overwrite = true)
@@ -593,22 +571,23 @@ class DownloadManager(
                 } catch (e: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
                     lastError = IllegalStateException("音源无响应（等待超时），请稍后重试或更换音源脚本")
-                    next = advance("timeout")
+                    next = advance(HostApi.attemptTimeout(state))
                 } catch (e: CancellationException) { throw e }
                 catch (e: com.muses.player.core.lxsdk.LxResolveException) {
                     if (candidateProvider != null || rejected.isEmpty()) lastError = e
-                    next = advance("resolveError") { put("rejected", rejected.isNotEmpty()) }
+                    next = advance(HostApi.attemptResolveerror(state = state, rejected = rejected.isNotEmpty()))
                 } catch (e: DownloadQualityUnavailable) {
                     lastError = e
                     if (e.truncated) {
                         truncated = e
                         url?.let { rejected.add(it.url) }
                     }
-                    next = advance("unavailable") {
-                        put("truncated", e.truncated)
-                        put("retry", resolveAudio == null)
-                        put("actual", url?.quality?.key)
-                    }
+                    next = advance(HostApi.attemptUnavailable(
+                        state = state,
+                        truncated = e.truncated,
+                        retry = resolveAudio == null,
+                        actual = url?.quality?.key,
+                    ))
                 }
             }
         } finally { if (candidateProvider != null) fallback.delete() }
@@ -655,14 +634,13 @@ class DownloadManager(
         lyrics: String?,
         warnings: MutableList<String>,
     ) {
-        val song = workflow<Song?>("downloadMeta") {
-            put("cmd", "library")
-            put("target", payload(target))
-            put("track", payload(task.track.copy(lyrics = null)))
-            put("physical", saved.physicalPath)
-            put("location", saved.location)
-            put("lyrics", lyrics)
-        } ?: return
+        val song = hostResult<Song?>(HostApi.downloadMetaLibrary(
+            target = payload(target),
+            track = payload(task.track.copy(lyrics = null)),
+            physical = saved.physicalPath,
+            location = saved.location,
+            lyrics = lyrics,
+        )) ?: return
         try {
             songs.upsert(song)
         } catch (e: CancellationException) {
@@ -673,11 +651,7 @@ class DownloadManager(
     }
 
     private suspend fun collectMetadata(task: DownloadTask, ref: OnlineTrackRef, warnings: MutableList<String>): Pair<String?, ByteArray?> {
-        val seed = workflow<JsonObject>("downloadMeta") {
-            put("cmd", "seed")
-            put("track", payload(task.track))
-            put("ref", payload(ref))
-        }
+        val seed = hostResult<JsonObject>(HostApi.downloadMetaSeed(track = payload(task.track), ref = payload(ref)))
         var lyrics = seed["lyrics"]?.jsonPrimitive?.contentOrNull
         var coverUrl = seed["cover"]?.jsonPrimitive?.contentOrNull
         try {
@@ -686,10 +660,9 @@ class DownloadManager(
             val doc = if (script?.lines?.any { it.syllables.isNotEmpty() } == true) script else
                 withTimeoutOrNull(20_000) { lyricsMatcher?.matchDocument(task.track.id, task.track.title,
                     task.track.artist, task.track.album, task.track.durationMs, songPath = ref.encode()) } ?: script
-            if (doc != null) lyrics = workflow<String>("downloadMeta") {
-                put("cmd", "lyrics")
-                put("lines", payload(doc.lines.map { it.copy(syllables = emptyList()) }))
-            }
+            if (doc != null) lyrics = hostResult<String>(HostApi.downloadMetaLyrics(
+                lines = payload(doc.lines.map { it.copy(syllables = emptyList()) }),
+            ))
         } catch (e: CancellationException) { throw e } catch (_: Exception) { warnings += "歌词获取失败" }
         if (lyrics.isNullOrBlank()) warnings += "未找到歌词"
         try { coverUrl = withTimeoutOrNull(8000) { metadata.resolveCover(ref) }?.takeIf { it.isNotBlank() } ?: coverUrl }
@@ -709,14 +682,11 @@ class DownloadManager(
     }
 
     private suspend fun upload(files: List<File>, target: DownloadTarget, taskId: String, recoverUpload: Boolean): SavedDownload {
-        val source = target.sourceId?.let { sources.getSource(it) } ?: error("保存位置的 WebDAV 音源已被删除，请重新选择保存位置")
-        check(source.type == SourceType.WEBDAV) { "保存目标不是 WebDAV 音源" }
-        val directory = workflow<String?>("dav") {
-            put("cmd", "target")
-            put("directory", true)
-            put("server", source.url)
-            put("path", target.directory)
-        } ?: error("保存目录无效")
+        val server = target.sourceId?.let { sources.getSource(it) }
+        val plan = hostResult<JsonObject>(HostApi.downloadUpload(payload(server), target.directory))
+        plan["error"]?.let { error(it.jsonPrimitive.content) }
+        val directory = plan.getValue("directory").jsonPrimitive.content
+        val source = requireNotNull(server)
         val authorization = Credentials.basic(source.username.orEmpty(),
             credentials.getPassword(source.id) ?: error("WebDAV 密码不存在，请重新配置该音源"))
         val audio = files.single()
@@ -832,11 +802,10 @@ private class UploadCommitTimeoutException : IllegalStateException(
 private class DownloadQualityUnavailable(message: String, val truncated: Boolean = false) : Exception(message)
 
 /** 展示根因而不是「下载失败」四个字：音源拒绝、格式不支持等都要能直接看到。 */
-internal fun downloadFailureMessage(e: Exception): String = workflow("routing") {
-    put("cmd", "failure")
-    put("type", e::class.simpleName)
-    put("messages", payload(generateSequence(e as Throwable) { it.cause }.mapNotNull { it.message }.toList()))
-}
+internal fun downloadFailureMessage(e: Exception): String = hostResult(HostApi.routingFailure(
+    type = e::class.simpleName,
+    messages = payload(generateSequence(e as Throwable) { it.cause }.mapNotNull { it.message }.toList()),
+))
 
 private fun java.io.InputStream.readBounded(limit: Int): ByteArray? {
     val output = java.io.ByteArrayOutputStream()

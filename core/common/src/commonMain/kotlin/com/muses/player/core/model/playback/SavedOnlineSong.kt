@@ -1,6 +1,7 @@
 package com.muses.player.core.model.playback
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -19,13 +20,7 @@ data class SavedOnlineSong(
     val coverUri: String? = null,
     val durationMs: Long = 0,
 ) {
-    fun toSong(): Song? = workflow("listeningFlow") {
-        put("cmd", "read")
-        put("song", payload(this@SavedOnlineSong))
-    }
+    fun toSong(): Song? = hostResult(HostApi.listeningFlowRead(song = payload(this@SavedOnlineSong)))
 }
 
-fun Song.toSavedOnlineSong(): SavedOnlineSong? = workflow("listeningFlow") {
-    put("cmd", "save")
-    put("song", payload(this@toSavedOnlineSong.copy(lyrics = null)))
-}
+fun Song.toSavedOnlineSong(): SavedOnlineSong? = hostResult(HostApi.listeningFlowSave(song = payload(this@toSavedOnlineSong.copy(lyrics = null))))

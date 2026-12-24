@@ -26,24 +26,6 @@ internal inline fun <reified T, reified Q> match(stage: String, query: Q, hit: T
 fun isWeakTitle(title: String?, path: String?): Boolean = match("weak", OnlineTextNeedQuery(title, path = path))
 fun titlesRelated(a: String?, b: String?): Boolean = match("related", OnlineTextNeedQuery(a), TextMetaHit(title = b, source = OnlineTextSource.WY))
 
-@Serializable
-data class OnlineTextNeedQuery(
-    val title: String?,
-    val artist: String? = null,
-    val album: String? = null,
-    val path: String? = null,
-    /** 可选：用户手改保护；全保护时早退 */
-    val userEditedFields: List<String> = emptyList(),
-    /**
-     * 可选：现字段来源标记（child4 R4-2）。
-     * 当被补字段来源已是 cloud（上次低质量补缺）时，要求齐备 duration+artist 才再补，
-     * 避免低质量循环重写。
-     */
-    val metaSources: MetaSources? = null,
-    /** 查询时长（秒）；可选，参与 cloud 来源字段的再补约束（child4 R4-2） */
-    val durationSec: Double? = null,
-)
-
 /** OnlineTextQuery → OnlineTextNeedQuery（title 在 query 中非空保证） */
 fun OnlineTextQuery.toNeedQuery(userEditedFields: List<String> = emptyList()): OnlineTextNeedQuery =
     OnlineTextNeedQuery(
@@ -66,21 +48,6 @@ fun buildKeyword(query: OnlineTextQuery): String =
     match("keyword", OnlineTextNeedQuery(query.title, query.artist, query.album))
 
 fun hitFillsMissing(hit: TextMetaHit, query: OnlineTextNeedQuery): Boolean = match("fills", query, hit)
-
-@Serializable
-data class TextMetaMergeInput(
-    val title: String,
-    val path: String? = null,
-    val artist: String? = null,
-    val album: String? = null,
-    val userEditedFields: List<String> = emptyList(),
-)
-
-/**
- * 合并结果：next 为合并后的新值；changed 标记是否有实际变化。
- * （util.ts mergeTextMetaFillEmpty 返回 { next, changed }）
- */
-data class TextMetaMergeOutcome(val next: TextMetaMergeInput, val changed: Boolean)
 
 /**
  * 合并：弱 title + 相关 hit.title 可改 title；artist/album 仅补空。

@@ -1,6 +1,7 @@
 package com.muses.player.core.lyrics
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -20,13 +21,12 @@ class LyricsMatcher(
 ) {
 
     suspend fun match(query: OnlineLyricsQuery): OnlineLyricsMatchResult {
-        val order = workflow<List<Int>>("lyricPlan") {
-            put("cmd", "plan")
-            put("title", query.title)
-            put("songId", query.songId)
-            put("platform", query.trackRef?.platform)
-            put("providers", payload(fallbackProviders.map { it.id.wire }))
-        }
+        val order = hostResult<List<Int>>(HostApi.lyricPlanPlan(
+            title = query.title,
+            songId = query.songId,
+            platform = query.trackRef?.platform,
+            providers = payload(fallbackProviders.map { it.id.wire }),
+        ))
         var amllFailure: AmllFailReason? = null
         var network = false
         for (index in order) {
@@ -46,18 +46,16 @@ class LyricsMatcher(
                 if (amllFailure != null) network = true
                 continue
             } ?: continue
-            val result = workflow<OnlineLyricsProviderHit?>("lyricPlan") {
-                put("cmd", "hit")
-                put("native", amllFailure == null)
-                put("hit", payload(hit))
-            } ?: continue
+            val result = hostResult<OnlineLyricsProviderHit?>(HostApi.lyricPlanHit(
+                native = amllFailure == null,
+                hit = payload(hit),
+            )) ?: continue
             return OnlineLyricsMatchResult.Ok(result.text, result.format, provider.id, result.translationText)
         }
-        return OnlineLyricsMatchResult.Fail(workflow("lyricPlan") {
-            put("cmd", "failure")
-            put("network", network)
-            put("empty", fallbackProviders.isEmpty())
-            put("reason", amllFailure?.name)
-        })
+        return OnlineLyricsMatchResult.Fail(hostResult(HostApi.lyricPlanFailure(
+            network = network,
+            empty = fallbackProviders.isEmpty(),
+            reason = amllFailure?.name,
+        )))
     }
 }

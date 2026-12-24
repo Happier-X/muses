@@ -1,6 +1,7 @@
 package com.muses.player.engine
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -91,7 +92,6 @@ class MusicEngine(
             ?: favorites.savedOnlineSongs().get(songId)
             ?: listening<RecentPlayEntry>("listeningHistory", listOf(songId)).firstOrNull()?.onlineSong()
 
-
     suspend fun favorite(songId: String, body: JsonObject): JsonObject {
         val song = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
         return if ("liked" in body) favorites.commitSelection(song, body) else favorites.selectionData(listOf(song))
@@ -116,12 +116,12 @@ class MusicEngine(
 }
 
 private fun Song.playerData(method: String, resolved: String? = null): JsonObject {
-    val result = workflow<JsonObject>("playerCommand") {
-        put("method", method)
-        put("song", payload(this@playerData.copy(lyrics = null)))
-        put("resolved", resolved)
-        put("label", libraryQualityLabel)
-    }
+    val result = hostResult<JsonObject>(HostApi.playerCommand(
+        method = method,
+        song = payload(this@playerData.copy(lyrics = null)),
+        resolved = resolved,
+        label = libraryQualityLabel,
+    ))
     result["error"]?.let { error(it.jsonPrimitive.content) }
     return result
 }

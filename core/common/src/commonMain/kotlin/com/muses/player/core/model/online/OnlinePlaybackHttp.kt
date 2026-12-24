@@ -1,6 +1,7 @@
 package com.muses.player.core.model.online
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -8,8 +9,5 @@ import kotlinx.serialization.json.*
 object OnlinePlaybackHttp {
     const val USER_AGENT = "LX-Music-Mobile"
 
-    fun requestHeaders(existing: Map<String, String>): Map<String, String> = workflow("sessionPlan") {
-        put("cmd", "headers")
-        put("headers", payload(existing))
-    }
+    fun requestHeaders(existing: Map<String, String>): Map<String, String> = hostResult(HostApi.sessionPlanHeaders(headers = payload(existing)))
 }

@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class AudioQualityTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     @Test fun `无损高位深与高采样率和有损码率分开判断`() {
         assertEquals("Hi-Res", classifyAudioQuality(true, 24, 96_000, 4608))
         assertEquals("SQ", classifyAudioQuality(true, 16, 44_100, 900))

@@ -1,47 +1,27 @@
 package metadata
 
 import (
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strconv"
 	"strings"
 )
 
-// 保留旧 DataStore 键名。播放设置只接受此表中声明的项目。
-type setting struct {
-	Key         string `json:"key"`
-	Default     any    `json:"default"`
-	AndroidOnly string `json:"-"`
-}
-
-var playerSettings = map[string]setting{
-	"quality":            {"online_preferred_quality", "320k", ""},
-	"miniLyrics":         {"mini_player_lyrics_enabled", false, ""},
-	"translation":        {"lyric_translation_enabled", true, ""},
-	"romanization":       {"lyric_romanization_enabled", true, ""},
-	"coverContentColor":  {"cover_content_color_enabled", true, ""},
-	"notificationLyrics": {"notification_lyrics_enabled", false, "通知栏歌词"},
-	"audioFocus":         {"audio_focus_enabled", false, "音频焦点"},
-	"desktopLyrics":      {"desktop_lyrics_enabled", false, ""},
-	"desktopLocked":      {"desktop_lyrics_locked", false, ""},
-	"desktopFontSize":    {"desktop_lyrics_font_size", 22, ""},
-	"desktopColor":       {"desktop_lyrics_color", 0, ""},
-}
+var playerSettings = func() map[string]contract.Setting {
+	out := map[string]contract.Setting{}
+	for _, s := range contract.Settings {
+		if s.Name != "" {
+			out[s.Name] = s
+		}
+	}
+	return out
+}()
 
 func settings(m object) any {
 	switch m["cmd"] {
-	case "schema":
-		out := map[string]setting{}
-		for k, v := range playerSettings {
-			out[k] = v
-		}
-		for key, v := range (object{"auto_scrape_enabled": false, "last_scan_timestamp": 0, "builtin_lx_sources_enabled": true,
-			"ai_service_name": "", "ai_model": "", "ai_base_url": "", "ai_daily_recommend": "", "download_quality": "320k", "download_device_directory": ""}) {
-			out[key] = setting{key, v, ""}
-		}
-		return out
 	case "quality":
 		key := val(m, "value")
-		if !slices.Contains(as[[]string](m["keys"]), key) {
+		if !slices.Contains(contract.QualityKeys(), key) {
 			key = "320k"
 		}
 		return key
@@ -67,7 +47,7 @@ func settings(m object) any {
 	result := object{}
 	switch key {
 	case "quality":
-		if !slices.Contains(as[[]string](m["keys"]), value) {
+		if !slices.Contains(contract.QualityKeys(), value) {
 			return object{"error": "不支持此在线音质"}
 		}
 		result["value"] = value
@@ -77,7 +57,7 @@ func settings(m object) any {
 			if e != nil {
 				return object{"error": "无效的歌词字号"}
 			}
-			n = max(14, min(n, 40))
+			n = max(int64(item.Min), min(n, int64(item.Max)))
 		} else if e != nil || n < 0 || n > 0xffffffff {
 			return object{"error": "无效的歌词颜色"}
 		}

@@ -78,11 +78,10 @@ class WritebackOrchestrator(
     // ── 步骤 1：写前快照 ─────────────────────────────────
 
     private fun snapshotSong(song: Song, tags: com.muses.player.core.scrape.ports.TagPortTags?): RollbackSongSnapshot =
-        workflow("writePlan") {
-            put("cmd", "snapshot")
-            put("song", payload(song))
-            tags?.let { put("tags", payload(mapOf("title" to it.title, "artist" to it.artist, "album" to it.album, "lyrics" to it.lyrics))) }
-        }
+        hostResult(HostApi.writeSnapshot(
+            payload(song), payload(tags?.let { mapOf("title" to it.title, "artist" to it.artist,
+                "album" to it.album, "lyrics" to it.lyrics) })
+        ))
 
     private suspend fun captureEntry(song: Song, fields: Set<String>?): RollbackEntry {
         val revision = if (coverSnapshotStore != null) readReviewFileRevision(song) else null
@@ -114,12 +113,11 @@ class WritebackOrchestrator(
         if (!fileOk) return false
 
         val song = songRepository.getSong(songId) ?: return false
-        songRepository.upsert(workflow<Song>("records") {
-            put("cmd", "update")
-            put("song", payload(song))
-            put("changes", payload(changes))
-            put("written", coverWritten)
-        })
+        songRepository.upsert(hostResult<Song>(HostApi.recordsUpdate(
+            song = payload(song),
+            changes = payload(changes),
+            written = coverWritten,
+        )))
         return true
     }
 
@@ -128,12 +126,11 @@ class WritebackOrchestrator(
     @kotlinx.serialization.Serializable
     private data class Cover(val requested: Boolean, val location: String, val network: Boolean, val local: Boolean)
 
-    private fun coverPlan(changes: ScrapeChanges) = workflow<Cover>("writePlan") {
-        put("cmd", "cover")
-        put("uri", changes.coverUri)
-        put("remote", changes.coverRemoteUrl)
-        put("file", changes.coverUri?.let { java.io.File(it).isFile } == true)
-    }
+    private fun coverPlan(changes: ScrapeChanges) = hostResult<Cover>(HostApi.writePlanCover(
+        uri = changes.coverUri,
+        remote = changes.coverRemoteUrl,
+        file = changes.coverUri?.let { java.io.File(it).isFile } == true,
+    ))
 
     private suspend fun fetchCoverBytes(plan: Cover): ByteArray? = when {
         plan.local -> readLocalCoverBytes(plan.location)
@@ -148,16 +145,12 @@ class WritebackOrchestrator(
         changesMap: Map<String, ScrapeChanges>,
         journalId: String,
     ): List<ScrapeHistoryEntry> {
-        return workflow("records") {
-            put("cmd", "log")
-            put("timestamp", nowMs())
-            put("journalId", journalId)
-            put("songs", buildJsonObject {
+        return hostResult(HostApi.writeLog(
+            timestamp = nowMs(), journalId = journalId, songs = buildJsonObject {
                 candidates.forEach { putJsonObject(it.songId) { put("title", it.song.title); put("artist", it.song.artist) } }
-            })
-            put("results", payload(results))
-            put("changes", payload(changesMap.mapValues { (_, c) -> c.copy(lyrics = c.lyrics?.let { "" }) }))
-        }
+            }, results = payload(results),
+            changes = payload(changesMap.mapValues { (_, c) -> c.copy(lyrics = c.lyrics?.let { "" }) })
+        ))
     }
 
     @kotlinx.serialization.Serializable
@@ -193,17 +186,11 @@ class WritebackOrchestrator(
                 false
             } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
             currentCoroutineContext().ensureActive()
-            val failure = workflow<WritebackResult?>("writePlan") {
-                put("cmd", "check")
-                put("id", candidate.songId)
-                put("failed", failed)
-                put("song", payload(current))
-                candidate.expectedFileRevision?.let {
-                    put("expected", it)
-                    put("revision", revision)
-                    put("original", payload(candidate.song))
-                }
-            }
+            val failure = hostResult<WritebackResult?>(HostApi.writeCheck(
+                id = candidate.songId, failed = failed, song = payload(current),
+                expected = candidate.expectedFileRevision, revision = revision,
+                original = payload(candidate.expectedFileRevision?.let { candidate.song })
+            ))
             if (failure != null) preparationFailures.add(failure)
             else checked.add(candidate.copy(song = requireNotNull(current)))
         }
@@ -247,33 +234,26 @@ class WritebackOrchestrator(
                     false
                 }
 
-
-                workflow<WritebackResult>("writePlan") {
-                    put("cmd", "result")
-                    put("id", candidate.songId)
-                    put("file", payload(fileResult))
-                    put("updated", libraryUpdated)
-                    put("written", outcome.coverWritten)
-                }
+                hostResult<WritebackResult>(HostApi.writePlanResultFile(
+                    id = candidate.songId,
+                    file = payload(fileResult),
+                    updated = libraryUpdated,
+                    written = outcome.coverWritten,
+                ))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                workflow("writePlan") {
-                    put("cmd", "result")
-                    put("id", candidate.songId)
-                    put("exception", e.message ?: "写回失败")
-                }
+                hostResult(HostApi.writePlanResult(id = candidate.songId, exception = e.message ?: "写回失败"))
             }
         }
 
         suspend fun finish(results: List<WritebackResult>?) {
             if (checked.isEmpty()) return
-            val rows = workflow<List<Saved>?>("writePlan") {
-                put("cmd", "journal")
-                put("keys", payload(entries.map { it.songId }))
-                put("covers", payload(coverWrites.toMap()))
-                put("cancelled", results == null)
-                put("results", payload(results))
-            }
+            val rows = hostResult<List<Saved>?>(HostApi.writePlanJournal(
+                keys = payload(entries.map { it.songId }),
+                covers = payload(coverWrites.toMap()),
+                cancelled = results == null,
+                results = payload(results),
+            ))
             if (rows == null) journalStore.replaceIfUnchanged(pendingJournal, previousJournal)
             else journalStore.write(pendingJournal.copy(entries = rows.map { row ->
                 val entry = entries[row.index]
@@ -353,7 +333,6 @@ class WritebackOrchestrator(
 
     // ── 撤销 ─────────────────────────────────────────────
 
-
     /**
      * 恢复：先写回旧标签并核验，再同步数据库；失败条目保留以便重试。
      * journalId 不匹配当前 journal → 不动作（对齐 revertScrapeJournal 防御）。
@@ -382,12 +361,9 @@ class WritebackOrchestrator(
                     remaining.add(entry)
                     continue
                 }
-                val plan = workflow<Restore?>("writePlan") {
-                    put("cmd", "revert")
-                    put("song", payload(song))
-                    put("entry", payload(entry))
-                    entry.coverSnapshot?.takeIf { it.isNotEmpty() }?.let { put("location", coverSnapshotStore?.location(it)) }
-                }
+                val plan = hostResult<Restore?>(HostApi.writeRevert(
+                    payload(song), payload(entry), entry.coverSnapshot?.takeIf { it.isNotEmpty() }?.let { coverSnapshotStore?.location(it) }
+                ))
                 if (plan == null) { remaining.add(entry); continue }
                 val changes = plan.changes
                 val bytes = if (!plan.key.isNullOrEmpty()) requireNotNull(coverSnapshotStore).read(plan.key)
@@ -449,15 +425,14 @@ class WritebackOrchestrator(
         val current = songRepository.getSong(selected.songId) ?: error("歌曲已不在曲库中")
         val revision = readReviewFileRevision(current)
         fun validate(audit: RollbackEntry? = null): String {
-            val decision = workflow<JsonObject>("writePlan") {
-                put("cmd", "history")
-                put("same", selected == preview.entry)
-                put("entry", payload(selected))
-                put("current", current == preview.current)
-                put("revision", revision)
-                put("expected", preview.revision)
-                put("audit", payload(audit))
-            }
+            val decision = hostResult<JsonObject>(HostApi.writePlanHistory(
+                same = selected == preview.entry,
+                entry = payload(selected),
+                current = current == preview.current,
+                revision = revision,
+                expected = preview.revision,
+                audit = payload(audit),
+            ))
             decision["error"]?.let { error(it.jsonPrimitive.content) }
             return decision.getValue("key").jsonPrimitive.content
         }
@@ -517,12 +492,6 @@ class WritebackOrchestrator(
 /** 其他页面有写回或恢复在进行，本次未启动且可稍后重试。 */
 class WritebackInProgressException : IllegalStateException("正在写回或恢复标签，请等待完成后重试")
 
-private fun ScrapeChanges.changedFields(): Set<String> = workflow("records") {
-    put("cmd", "fields")
-    put("changes", payload(this@changedFields))
-}
+private fun ScrapeChanges.changedFields(): Set<String> = hostResult(HostApi.recordsFields(changes = payload(this@changedFields)))
 
-internal fun Long.isoUtc(): String = workflow("records") {
-    put("cmd", "utc")
-    put("timestamp", this@isoUtc)
-}
+internal fun Long.isoUtc(): String = hostResult(HostApi.recordsUtc(timestamp = this@isoUtc))

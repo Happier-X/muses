@@ -1,6 +1,7 @@
 package com.muses.player.sync
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 
 import androidx.datastore.core.DataStore
@@ -45,12 +46,11 @@ class SyncStorage(
                 val config = body.getValue("config").jsonObject
                 val previous = json.parseToJsonElement(dataStore.data.first()[CONFIG] ?: "{}").jsonObject
                 val password = body.text("password")
-                val plan = requireNotNull(workflow<JsonObject?>("syncPlan") {
-                    put("cmd", "save")
-                    put("config", config)
-                    put("previous", previous)
-                    put("hasPassword", password.isNotEmpty())
-                }) { "更换同步账户需要重新输入密码" }
+                val plan = requireNotNull(hostResult<JsonObject?>(HostApi.syncPlanSave(
+                    config = config,
+                    previous = previous,
+                    hasPassword = password.isNotEmpty(),
+                ))) { "更换同步账户需要重新输入密码" }
                 if (password.isNotEmpty()) credentials.savePassword(CREDENTIAL_ID, password)
                 require(!credentials.getPassword(CREDENTIAL_ID).isNullOrEmpty())
                 dataStore.edit {
@@ -62,13 +62,12 @@ class SyncStorage(
             "apply" -> {
                 val entries = body["scripts"]?.jsonObject
                 val builtins = if (body.getValue("selection").jsonObject.enabled("sources")) scripts.builtinIds().toList() else emptyList()
-                val plan = requireNotNull(workflow<JsonObject?>("syncPlan") {
-                    put("cmd", "apply")
-                    put("baseline", body.getValue("baseline"))
-                    put("selection", body.getValue("selection"))
-                    put("scripts", payload(entries?.keys.orEmpty().toList()))
-                    put("builtins", payload(builtins.toList()))
-                }) { "同步数据无效" }
+                val plan = requireNotNull(hostResult<JsonObject?>(HostApi.syncPlanApply(
+                    baseline = body.getValue("baseline"),
+                    selection = body.getValue("selection"),
+                    scripts = payload(entries?.keys.orEmpty().toList()),
+                    builtins = payload(builtins.toList()),
+                ))) { "同步数据无效" }
                 plan["scripts"]?.jsonArray?.let { ids ->
                     val before = body.getValue("originalScripts").jsonObject
                     for (id in ids.map { it.jsonPrimitive.content }) {
@@ -88,12 +87,11 @@ class SyncStorage(
                                 }
                             }
                         }
-                        val patch = workflow<JsonObject>("syncPlan") {
-                            put("cmd", "preferences")
-                            put("before", body.getValue("originalPreferences"))
-                            put("current", current)
-                            put("values", body.getValue("preferences"))
-                        }
+                        val patch = hostResult<JsonObject>(HostApi.syncPlanPreferences(
+                            before = body.getValue("originalPreferences"),
+                            current = current,
+                            values = body.getValue("preferences"),
+                        ))
                         for ((key, entry) in patch) {
                             if (entry.jsonPrimitive.isString) prefs[stringPreferencesKey(key)] = entry.jsonPrimitive.content
                             else prefs[booleanPreferencesKey(key)] = entry.jsonPrimitive.boolean

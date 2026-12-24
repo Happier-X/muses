@@ -1,6 +1,7 @@
 package com.muses.player.core.scrape.text
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -24,13 +25,7 @@ class NegativeCache {
 
     private val scope = java.util.UUID.randomUUID().toString()
     private inline fun <reified T> request(cmd: String, id: String = "", crossinline args: JsonObjectBuilder.() -> Unit = {}): T =
-        workflow("memo") {
-            put("scope", scope)
-            put("capacity", MAX_SIZE)
-            put("cmd", cmd)
-            put("id", id)
-            args()
-        }
+        hostResult(HostApi.memo(scope, MAX_SIZE, cmd, id, { args() }))
 
     fun ttlMs() = NEGATIVE_CACHE_TTL_MS
     fun get(songId: String): NegativeEntry? = request("get", songId)

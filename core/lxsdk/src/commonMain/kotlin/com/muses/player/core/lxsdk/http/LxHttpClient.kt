@@ -50,10 +50,7 @@ class LxHttpClient(
 
     private suspend fun execute(url: String, optionsJson: String?): HttpResponse {
         val raw = optionsJson?.let { runCatching { json.parseToJsonElement(it).toString() }.getOrNull() }
-        val plan = workflow<com.muses.player.core.lyrics.http.HttpPlan>("requestPlan") {
-            put("cmd", "script")
-            put("raw", raw ?: "{}")
-        }
+        val plan = hostResult<com.muses.player.core.lyrics.http.HttpPlan>(HostApi.requestPlanScript(raw = raw ?: "{}"))
         return plan.execute(client, url)
     }
 

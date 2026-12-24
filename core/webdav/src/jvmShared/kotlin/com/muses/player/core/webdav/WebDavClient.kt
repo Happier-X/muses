@@ -1,6 +1,7 @@
 package com.muses.player.core.webdav
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.log.ErrorLogStore
@@ -46,18 +47,17 @@ internal class KtorWebDavClient constructor(
     private fun responsePolicy(response: HttpResponse, head: Boolean = false, conditional: Boolean = false,
         upload: Boolean = false, attempt: Int = 0): JsonObject {
         val status = response.status.value
-        val plan = workflow<JsonObject>("httpPolicy") {
-            put("cmd", "response")
-            put("dav", true)
-            put("head", head)
-            put("tag", response.headers["ETag"])
-            put("status", status)
-            put("attempt", attempt)
-            put("conditional", conditional)
-            put("upload", upload)
-            put("header", response.headers["Retry-After"])
-            put("now", System.currentTimeMillis())
-        }
+        val plan = hostResult<JsonObject>(HostApi.httpPolicyResponse(
+            dav = true,
+            head = head,
+            tag = response.headers["ETag"],
+            status = status,
+            attempt = attempt,
+            conditional = conditional,
+            upload = upload,
+            header = response.headers["Retry-After"],
+            now = System.currentTimeMillis(),
+        ))
         plan["error"]?.let {
             val message = it.jsonPrimitive.content
             if (plan["auth"]?.jsonPrimitive?.boolean == true) throw WebDavAuthException(message)
@@ -137,10 +137,7 @@ internal class KtorWebDavClient constructor(
     }
 
     companion object {
-        internal fun encodeUrl(raw: String): String = workflow("transport") {
-            put("cmd", "url")
-            put("raw", raw)
-        }
+        internal fun encodeUrl(raw: String): String = hostResult(HostApi.transportUrl(raw = raw))
 
         @OptIn(ExperimentalEncodingApi::class)
         fun basicHeader(username: String?, password: String): String {

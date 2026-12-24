@@ -1,6 +1,6 @@
 package com.muses.player.core.webdav
+import com.muses.player.core.scrape.HostApi
 
-import com.muses.player.core.scrape.workflowRaw
 import kotlinx.serialization.json.*
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -29,10 +29,7 @@ val webdavModule = module {
 
 /** 流播直连，不占用扫描和预取的限流配额。 */
 private fun webDavHttp(registry: WebDavAuthRegistry, limiter: WebDavRateLimiter?): OkHttpClient {
-    val profile = Json.parseToJsonElement(workflowRaw("httpPolicy") {
-        put("cmd", "profile")
-        put("stream", limiter == null)
-    }).jsonObject
+    val profile = Json.parseToJsonElement(HostApi.httpPolicyProfile(stream = limiter == null)).jsonObject
     fun seconds(key: String) = profile.getValue(key).jsonPrimitive.long
     val client = OkHttpClient.Builder()
         .connectTimeout(seconds("connect"), TimeUnit.SECONDS)

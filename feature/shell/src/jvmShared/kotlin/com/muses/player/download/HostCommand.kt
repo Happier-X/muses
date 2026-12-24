@@ -1,8 +1,9 @@
 package com.muses.player.download
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
 import com.muses.player.core.data.repository.RecommendationStorage
 import com.muses.player.core.lxsdk.store.LxSourceManager
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.model.download.DownloadTarget
 import kotlinx.serialization.json.*
 
@@ -12,15 +13,15 @@ class HostCommand(path: String, val body: JsonObject, verb: String? = null) {
     fun text(key: String) = body[key]?.jsonPrimitive?.contentOrNull
     fun required(key: String) = requireNotNull(text(key)) { "缺少参数 $key" }
     fun flag(key: String) = body[key]?.jsonPrimitive?.booleanOrNull
-    val name = workflow<JsonObject>("hostRoute") {
-        put("path", path)
-        put("android", android)
-        put("verb", verb)
-        put("enabled", "enabled" in body)
-        put("hasConfig", "baseUrl" in body)
-        put("operation", (body["action"] as? JsonPrimitive)?.contentOrNull)
-        put("cleanup", (body["cleanup"] as? JsonPrimitive)?.booleanOrNull)
-    }.let { it["command"]?.jsonPrimitive?.content ?: error(it.getValue("error").jsonPrimitive.content) }
+    val name = hostResult<JsonObject>(HostApi.hostRoute(
+        path = path,
+        android = android,
+        verb = verb,
+        enabled = "enabled" in body,
+        hasConfig = "baseUrl" in body,
+        operation = (body["action"] as? JsonPrimitive)?.contentOrNull,
+        cleanup = (body["cleanup"] as? JsonPrimitive)?.booleanOrNull,
+    )).let { it["command"]?.jsonPrimitive?.content ?: error(it.getValue("error").jsonPrimitive.content) }
 
     fun pageIds() = body["pageIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
 

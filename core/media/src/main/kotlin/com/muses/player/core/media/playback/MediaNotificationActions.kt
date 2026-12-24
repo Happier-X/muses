@@ -1,4 +1,5 @@
 package com.muses.player.core.media.playback
+import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
 import android.content.Context
@@ -86,10 +87,7 @@ internal class MediaNotificationActions(
             val library = database.invalidationTracker.createFlow("songs")
             combine(currentSong, favorites.changes, library, settings.desktopLyricsEnabled) { song, _, _, lyrics ->
                 val state = song?.let { favoriteDecision(it) }
-                val buttons = mediaPlan<JsonArray>("buttons") {
-                    put("state", state ?: JsonNull)
-                    put("enabled", lyrics)
-                }
+                val buttons = Json.decodeFromString<JsonArray>(HostApi.mediaButtons(state = state ?: JsonNull, enabled = lyrics))
                 buttons.mapIndexed { index, item ->
                     val row = item.jsonObject
                     val selected = row.getValue("selected").jsonPrimitive.boolean
@@ -125,13 +123,13 @@ internal class MediaNotificationActions(
                     val enabled = lyrics && settings.desktopLyricsEnabled.first()
                     val song = if (lyrics) null else songId?.let { songs.getSong(it) ?: OnlineTrackSession.find(it) }
                     val state = song?.takeIf { session.player.currentMediaItem?.mediaId == songId }?.let { favoriteDecision(it) }
-                    val plan = mediaPlan<JsonObject>("toggle") {
-                        put("lyrics", lyrics)
-                        put("enabled", enabled)
-                        put("permission", lyrics && Settings.canDrawOverlays(context))
-                        put("same", session.player.currentMediaItem?.mediaId == songId)
-                        put("state", state ?: JsonNull)
-                    }
+                    val plan = Json.decodeFromString<JsonObject>(HostApi.mediaToggle(
+                        lyrics = lyrics,
+                        enabled = enabled,
+                        permission = lyrics && Settings.canDrawOverlays(context),
+                        same = session.player.currentMediaItem?.mediaId == songId,
+                        state = state ?: JsonNull,
+                    ))
                     plan["message"]?.let { showMessage(it.jsonPrimitive.content) }
                     when (plan.getValue("cmd").jsonPrimitive.content) {
                         "permission" -> SessionResult.RESULT_ERROR_PERMISSION_DENIED

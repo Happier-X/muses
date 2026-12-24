@@ -1,6 +1,7 @@
 package com.muses.player.core.scrape.cover
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.scrape.cover.provider.ItunesCoverProvider
@@ -47,7 +48,7 @@ class CoverMatcher(
             { network -> OnlineCoverMatchResult.Fail(if (network) OnlineCoverMatchFailReason.NETWORK else OnlineCoverMatchFailReason.NO_MATCH) }
         ) { provider ->
             val url = provider.searchCoverUrl(query) ?: return@search null
-            if (workflow<Boolean>("memo") { put("cmd", "url"); put("url", url) })
+            if (hostResult<Boolean>(HostApi.memoUrl(url = url)))
                 OnlineCoverMatchResult.Ok(remoteUrl = url, source = provider.id) else null
         }
     }

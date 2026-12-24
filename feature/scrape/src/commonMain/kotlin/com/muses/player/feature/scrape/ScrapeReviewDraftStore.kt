@@ -24,13 +24,13 @@ internal data class ReviewDraft(val doc: JsonObject) {
     val input get() = doc.getValue("input").jsonArray.map { it.jsonPrimitive.content }
     val inputSources get() = doc.getValue("inputSources").jsonArray.map { it.jsonPrimitive.content }
     fun restore(song: Song, nextId: String?, currentRevision: String?): ScrapeReviewState.Review =
-        workflow("draft") {
-            put("doc", doc)
-            put("song", payload(song))
-            put("baseline", draftBaseline(song))
-            put("revision", currentRevision)
-            put("next", nextId)
-        }
+        hostResult(HostApi.draftDoc(
+            doc = doc,
+            song = payload(song),
+            baseline = draftBaseline(song),
+            revision = currentRevision,
+            next = nextId,
+        ))
 }
 
 internal fun List<String>.keyword() = ReviewKeyword(getOrElse(0) { "" }, getOrElse(1) { "" }, getOrElse(2) { "" })
@@ -39,13 +39,13 @@ internal fun draftBaseline(song: Song): String = MessageDigest.getInstance("SHA-
     .digest(song.toString().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
 internal fun reviewDraft(s: ScrapeReviewState.Review, input: ReviewKeyword, sources: ScrapeSearchSources,
-    fileRevision: String?, baseline: String) = ReviewDraft(workflow("draft") {
-    put("state", payload(s))
-    put("input", payload(input))
-    put("sources", payload(sources))
-    put("baseline", baseline)
-    put("revision", fileRevision)
-})
+    fileRevision: String?, baseline: String) = ReviewDraft(hostResult(HostApi.draft(
+        state = payload(s),
+        input = payload(input),
+        sources = payload(sources),
+        baseline = baseline,
+        revision = fileRevision,
+    )))
 
 /** 单一顺序队列独立于页面生命周期，防止退出页面丢写或旧保存复活已清理的草稿。 */
 class ScrapeReviewDraftStore(
@@ -93,12 +93,11 @@ class ScrapeReviewDraftStore(
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { false }
             failedWrites = try {
-                workflow<Set<String>>("journalPlan") {
-                    put("cmd", "draftResult")
-                    put("failed", payload(failedWrites))
-                    put("id", songId)
-                    put("ok", success)
-                }
+                hostResult<Set<String>>(HostApi.journalPlanDraftResult(
+                    failed = payload(failedWrites),
+                    id = songId,
+                    ok = success,
+                ))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -108,9 +107,5 @@ class ScrapeReviewDraftStore(
         }
     }
 
-    private fun key(songId: String, size: Int = 0) = stringPreferencesKey(requireNotNull(workflow<String?>("journalPlan") {
-        put("cmd", "draft")
-        put("id", songId)
-        put("size", size)
-    }) { "审核草稿过大，未保存" })
+    private fun key(songId: String, size: Int = 0) = stringPreferencesKey(requireNotNull(hostResult<String?>(HostApi.journalPlanDraft(id = songId, size = size))) { "审核草稿过大，未保存" })
 }

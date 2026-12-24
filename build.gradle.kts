@@ -14,7 +14,7 @@ fun registerGoTestHost(name: String, directory: String, modules: Set<String>) {
     val host = layout.buildDirectory.file("test-tools/$name$suffix")
     val buildHost = tasks.register<Exec>("build" + name.replaceFirstChar { it.uppercase() } + "Host") {
         inputs.files(fileTree("mygo-client/internal/$directory"), file("mygo-client/go.mod"))
-        if (directory == "lyric") inputs.files(fileTree("mygo-client/internal/metadata"))
+        if (directory == "lyric") inputs.files(fileTree("mygo-client/internal/metadata"), fileTree("mygo-client/internal/contract"))
         outputs.file(host)
         workingDir("mygo-client")
         environment("CGO_ENABLED", "0")

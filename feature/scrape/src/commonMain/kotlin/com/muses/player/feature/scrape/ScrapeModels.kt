@@ -1,6 +1,7 @@
 package com.muses.player.feature.scrape
 
 import com.muses.player.core.model.scrape.WritebackResult
+import com.muses.player.core.scrape.*
 
 /** 页面四态（对照 ScrapePage.vue pageState: queue/matching/preview/result） */
 
@@ -75,11 +76,5 @@ data class PreviewCandidate(
     fun hasLyricsChange(): Boolean = !resolvedLyrics().isNullOrBlank()
 
     /** 只允许选择确实存在的新值，空候选不能产生无效写回。 */
-    fun availableFields(): Set<String> = buildSet {
-        if (!resolvedTitle().isNullOrBlank() && resolvedTitle() != currentTitle) add("title")
-        if (!resolvedArtist().isNullOrBlank() && resolvedArtist() != currentArtist) add("artist")
-        if (!resolvedAlbum().isNullOrBlank() && resolvedAlbum() != currentAlbum) add("album")
-        if (!coverUrl.isNullOrBlank() && coverUrl != currentCoverUri) add("cover")
-        if (!resolvedLyrics().isNullOrBlank() && resolvedLyrics() != currentLyrics) add("lyrics")
-    }
+    fun availableFields(): Set<String> = hostResult(HostApi.reviewAvailable(payload(this)))
 }

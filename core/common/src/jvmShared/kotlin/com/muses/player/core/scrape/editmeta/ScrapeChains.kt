@@ -17,7 +17,7 @@ class ScrapeChains(
     http: ScrapeHttp, lyrics: LyricsHttp, amll: AmllTtmlDbClient, lrc: LrclibProvider,
     gd: GdScrapeClient, mb: MusicBrainzClient, settings: LrcApiSettingsStore, desktop: Boolean,
 ) {
-    private val order = workflow<Map<String, List<String>>>("chains") { put("desktop", desktop) }
+    private val order = hostResult<Map<String, List<String>>>(HostApi.chains(desktop = desktop))
     private val text = order.getValue("text").map {
         when (it) {
             "GD" -> GdTextProvider(gd)

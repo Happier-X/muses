@@ -1,6 +1,7 @@
 package com.muses.player.core.lxsdk
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -130,16 +131,14 @@ class LxScriptRepository(
         val stored = provider()
         mutex.withLock {
             val sources = stored.toMap()
-            val plan = workflow<JsonObject>("lxRuntime") {
-                put("cmd", "sync")
-                put("stored", payload(stored.map { it.first }))
-                putJsonArray("running") {
+            val plan = hostResult<JsonObject>(HostApi.syncScripts(
+                payload(stored.map { it.first }), buildJsonArray {
                     scripts.forEach { script -> addJsonObject {
                         put("id", script.scriptId)
                         put("same", sources[script.scriptId] == script.source)
                     } }
                 }
-            }
+            ))
             val keep = plan.getValue("keep").jsonArray.map { it.jsonPrimitive.int }.toSet()
             val retained = scripts.filterIndexed { index, script ->
                 (index in keep).also { if (!it) script.close() }
@@ -167,11 +166,10 @@ class LxScriptRepository(
     suspend fun loadAll(exclude: Set<String> = emptySet()): List<LoadedLxScript> {
         ensureSynced()
         val all = scripts()
-        val snapshot = workflow<List<Int>>("lxRuntime") {
-            put("cmd", "load")
-            put("stored", payload(all.map { it.scriptId }))
-            put("exclude", payload(exclude))
-        }.map(all::get)
+        val snapshot = hostResult<List<Int>>(HostApi.lxRuntimeLoad(
+            stored = payload(all.map { it.scriptId }),
+            exclude = payload(exclude),
+        )).map(all::get)
         coroutineScope {
             snapshot.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()
         }
@@ -205,10 +203,7 @@ class LxScriptRepository(
      */
     suspend fun declarationsFor(platform: String): List<Pair<String, LxSourceDeclaration>> {
         val all = scripts()
-        return workflow<List<Int>>("lxRuntime") {
-            put("cmd", "providers")
-            put("declarations", payload(all.map { it.sources[platform] }))
-        }.map { index ->
+        return hostResult<List<Int>>(HostApi.lxRuntimeProviders(declarations = payload(all.map { it.sources[platform] }))).map { index ->
             val script = all[index]
             (script.meta.name ?: script.scriptId) to script.sources.getValue(platform)
         }
@@ -270,14 +265,12 @@ class LxScriptRepository(
             script.engine.takeIf { loaded[index] }
         }
         val levels = LxQuality.ordered()
-        val groups = workflow<List<List<Int>>>("routing") {
-            put("cmd", "engines")
-            put("keys", payload(levels.map { it.key }))
-            put("requested", (quality ?: LxQuality.DEFAULT).key)
-            put("platform", platform)
-            put("exact", exactQuality)
-            put("declarations", payload(engines.map { it?.sources?.get(platform) }))
-        }
+        val groups = hostResult<List<List<Int>>>(HostApi.routingEngines(
+            requested = (quality ?: LxQuality.DEFAULT).key,
+            platform = platform,
+            exact = exactQuality,
+            declarations = payload(engines.map { it?.sources?.get(platform) }),
+        ))
         for (group in groups) {
             val effectiveQuality = levels.getOrNull(group.first())
             val attempts = group.drop(1)
@@ -395,24 +388,16 @@ class LxScriptRepository(
 class LxResolveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 private fun resolutionError(platform: String, action: String, failures: List<String>) =
-    LxResolveException(workflow("routing") {
-        put("cmd", "resolution")
-        put("platform", platform)
-        put("operation", action)
-        put("failures", payload(failures))
-    })
+    LxResolveException(hostResult(HostApi.routingResolution(platform = platform, operation = action, failures = payload(failures))))
 
 suspend fun LxScriptRepository.musicPlatforms(): List<String> {
     val loaded = loadAll().filter { it.loadError == null }
-    return workflow("routing") {
-        put("cmd", "platforms")
-        putJsonArray("scripts") {
-            for (script in loaded) addJsonArray {
-                for ((key, source) in script.sources) addJsonObject {
-                    put("key", key)
-                    put("actions", payload(source.actions))
-                }
+    return hostResult(HostApi.musicPlatforms(buildJsonArray {
+        for (script in loaded) addJsonArray {
+            for ((key, source) in script.sources) addJsonObject {
+                put("key", key)
+                put("actions", payload(source.actions))
             }
         }
-    }
+    }))
 }

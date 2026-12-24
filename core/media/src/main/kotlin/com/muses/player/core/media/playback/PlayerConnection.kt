@@ -1,12 +1,12 @@
 @file:Suppress("UnsafeOptInUsageError")
 
 package com.muses.player.core.media.playback
+import com.muses.player.core.scrape.HostApi
 
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import kotlinx.serialization.json.*
-import com.muses.player.core.scrape.workflowRaw
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -242,12 +242,7 @@ class PlayerConnection(
         clearPlaybackError()
         if (player.mediaItemCount <= 1) return player.seekTo(0)
         val order = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
-        val target = workflowRaw("sessionPlan") {
-            put("cmd", "skip")
-            put("index", player.currentMediaItemIndex)
-            put("delta", delta)
-            putJsonArray("order") { order.forEach { add(it) } }
-        }.toInt()
+        val target = HostApi.skipTrack(player.currentMediaItemIndex, delta, JsonArray(order.map { JsonPrimitive(it) })).toInt()
         if (target != C.INDEX_UNSET) player.seekTo(target, 0)
     }
 

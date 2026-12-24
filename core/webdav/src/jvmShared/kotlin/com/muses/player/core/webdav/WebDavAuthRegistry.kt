@@ -1,6 +1,7 @@
 package com.muses.player.core.webdav
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -35,12 +36,7 @@ class WebDavAuthRegistry constructor(
 
     suspend fun savedPassword(id: String, url: String, username: String): String = changes.withLock {
         val source = sourceRepository.getSource(id)
-        require(workflow<Boolean>("credentialPlan") {
-            put("cmd", "read")
-            put("server", payload(source))
-            put("url", url)
-            put("username", username)
-        }) { "服务器或用户名已更改，请重新输入密码" }
+        require(hostResult<Boolean>(HostApi.credentialPlanRead(server = payload(source), url = url, username = username))) { "服务器或用户名已更改，请重新输入密码" }
         requireNotNull(credentialsRepository.getPassword(id)) { "请重新输入 WebDAV 密码" }
     }
 
@@ -51,17 +47,16 @@ class WebDavAuthRegistry constructor(
         val source = if (preparing) sourceRepository.getSource(id) else null
         val previous = if (preparing) Pending(id, token, credentialsRepository.getPassword(id), source != null)
             else requireNotNull(pending) { "音源更新已失效" }
-        val operation = requireNotNull(workflow<String?>("credentialPlan") {
-            put("cmd", "change")
-            put("operation", action)
-            put("id", id)
-            put("type", source?.type?.name)
-            put("valid", previous.token == token && previous.id == id)
-            put("hasOld", previous.old != null)
-            put("applied", previous.applied)
-            put("existing", previous.existing)
-            put("password", password.isNotEmpty())
-        }) { "音源更新已失效" }
+        val operation = requireNotNull(hostResult<String?>(HostApi.credentialPlanChange(
+            operation = action,
+            id = id,
+            type = source?.type?.name,
+            valid = previous.token == token && previous.id == id,
+            hasOld = previous.old != null,
+            applied = previous.applied,
+            existing = previous.existing,
+            password = password.isNotEmpty(),
+        ))) { "音源更新已失效" }
         withContext(NonCancellable) {
             when (operation) {
                 "prepare" -> pending = previous
@@ -99,10 +94,7 @@ class WebDavAuthRegistry constructor(
      */
     suspend fun refresh() {
         val sources = sourceRepository.observeSources().first()
-        val indices = workflow<List<Int>>("credentialPlan") {
-            put("cmd", "servers")
-            put("sources", payload(sources))
-        }
+        val indices = hostResult<List<Int>>(HostApi.credentialPlanServers(sources = payload(sources)))
         registered = indices.mapNotNull { index ->
             val source = sources[index]
             val password = runCatching { credentialsRepository.getPassword(source.id) }.getOrNull()
@@ -128,19 +120,12 @@ class WebDavAuthRegistry constructor(
             runBlocking { refresh() }
         }
         val snapshot = registered
-        val index = workflow<Int?>("dav") {
-            put("cmd", "account")
-            put("url", url)
-            put("servers", payload(snapshot.map { it.baseUrl }))
-        } ?: return null
+        val index = hostResult<Int?>(HostApi.davAccount(url = url, servers = payload(snapshot.map { it.baseUrl }))) ?: return null
         val match = snapshot[index]
         return KtorWebDavClient.basicHeader(match.username.orEmpty(), match.password)
     }
 
     companion object {
-        internal fun normalizeBaseUrl(url: String): String = workflow("dav") {
-            put("cmd", "base")
-            put("url", url)
-        }
+        internal fun normalizeBaseUrl(url: String): String = hostResult(HostApi.davBase(url = url))
     }
 }

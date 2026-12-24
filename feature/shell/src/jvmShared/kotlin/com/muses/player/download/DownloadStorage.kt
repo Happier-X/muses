@@ -1,6 +1,7 @@
 package com.muses.player.download
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -37,14 +38,13 @@ internal data class StoragePlan(val root: String, val grant: Boolean, val types:
 
 internal class DownloadCopy(files: List<File>, target: DownloadTarget, configured: String, default: File,
     private val progress: suspend (Long, Long) -> Unit) {
-    val plan = workflow<StoragePlan>("storagePlan") {
-        put("cmd", "save")
-        put("directory", target.directory)
-        put("kind", target.kind.name)
-        put("configured", configured)
-        put("default", default.absolutePath)
-        put("extensions", payload(files.map { it.extension }))
-    }
+    val plan = hostResult<StoragePlan>(HostApi.storagePlanSave(
+        directory = target.directory,
+        kind = target.kind.name,
+        configured = configured,
+        default = default.absolutePath,
+        extensions = payload(files.map { it.extension }),
+    ))
     private val total = files.sumOf { it.length() }
     private val buffer = ByteArray(plan.buffer)
     private var copied = 0L

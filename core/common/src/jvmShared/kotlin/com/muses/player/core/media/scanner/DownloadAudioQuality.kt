@@ -1,7 +1,8 @@
 package com.muses.player.core.media.scanner
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
 import com.muses.player.core.scrape.payload
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.put
 
 import java.io.File
@@ -16,11 +17,7 @@ data class DownloadAudioQuality(
     val bitrate: Long,
     val codec: String,
 ) {
-    fun higherThan(other: DownloadAudioQuality): Boolean = workflow("audio") {
-        put("cmd", "higher")
-        put("actual", payload(this@DownloadAudioQuality))
-        put("other", payload(other))
-    }
+    fun higherThan(other: DownloadAudioQuality): Boolean = hostResult(HostApi.audioHigher(actual = payload(this@DownloadAudioQuality), other = payload(other)))
 
     companion object {
         /** 完整文件核验，不受远程头部范围和 M4A 尾部元数据位置限制。 */
@@ -33,12 +30,13 @@ data class DownloadAudioQuality(
 
         fun read(file: File): DownloadAudioQuality? = try {
             val header = AudioFileIO.read(file).audioHeader
-            val result = DownloadAudioQuality(header.isLossless,
-                runCatching { header.bitsPerSample }.getOrDefault(0),
-                runCatching { header.sampleRateAsNumber }.getOrDefault(0),
-                runCatching { header.bitRateAsNumber }.getOrDefault(0),
-                runCatching { header.encodingType.lowercase() }.getOrDefault(""))
-            result.takeIf { if (it.lossless) it.bitDepth > 0 && it.sampleRate > 0 else it.bitrate > 0 }
+            hostResult<DownloadAudioQuality?>(HostApi.audioMeasure(
+                lossless = header.isLossless,
+                bitDepth = runCatching { header.bitsPerSample }.getOrDefault(0),
+                sampleRate = runCatching { header.sampleRateAsNumber }.getOrDefault(0),
+                bitrate = runCatching { header.bitRateAsNumber }.getOrDefault(0L),
+                codec = runCatching { header.encodingType }.getOrDefault("")
+            ))
         } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException || e is InterruptedException) throw e
             null

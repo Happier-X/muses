@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"encoding/json"
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,7 +48,24 @@ func workflow(data []byte, stage string) any {
 	if !decode(data, &m) {
 		return nil
 	}
+	if stage == "binding" {
+		var ok bool
+		stage, m, ok = contract.Bind(val(m, "binding"), list(m, "arguments"), obj(m, "extra"))
+		if !ok {
+			return "__incompatible_binding__"
+		}
+	}
 	switch stage {
+	case "downloadAction":
+		return downloadAction(m)
+	case "sessionStore":
+		return sessionStore(m)
+	case "downloadControl":
+		return downloadControl(m)
+	case "reviewSession":
+		return reviewSession(m)
+	case "queueEdit":
+		return planQueueEdit(m)
 	case "providerPolicy":
 		return providerPolicy(m)
 	case "journalPlan":

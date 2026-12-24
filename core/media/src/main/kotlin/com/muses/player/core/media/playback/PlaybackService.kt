@@ -1,7 +1,7 @@
 package com.muses.player.core.media.playback
+import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
-import com.muses.player.core.scrape.workflowRaw
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
@@ -538,14 +538,11 @@ class PlaybackService : MediaSessionService() {
         }
         if (player.currentMediaItem?.mediaId != item.mediaId) return
         val online = com.muses.player.core.model.online.OnlineTrackSession.find(item.mediaId)
-        val original = mediaPlan<JsonObject>("metadata") {
-            putJsonObject("library") { put("title", dbSong?.title); put("artist", dbSong?.artist) }
-            putJsonObject("online") { put("title", online?.title); put("artist", online?.artist) }
-            putJsonObject("item") {
-                put("title", item.mediaMetadata.title?.toString())
-                put("artist", item.mediaMetadata.artist?.toString())
-            }
-        }
+        val original = Json.decodeFromString<JsonObject>(HostApi.mediaMetadata(
+            library = buildJsonObject { put("title", dbSong?.title); put("artist", dbSong?.artist) },
+            online = buildJsonObject { put("title", online?.title); put("artist", online?.artist) },
+            item = buildJsonObject { put("title", item.mediaMetadata.title?.toString()); put("artist", item.mediaMetadata.artist?.toString()) },
+        ))
         originalTitle = original["title"]?.jsonPrimitive?.contentOrNull
         originalArtist = original["artist"]?.jsonPrimitive?.contentOrNull
         trackLabel = original.getValue("label").jsonPrimitive.content
@@ -655,11 +652,11 @@ class PlaybackService : MediaSessionService() {
         val onlineById = online.associateBy { it.id }
         val ids = snapshot.items.map { it.songId }
         val local = ids.distinct().chunked(900).flatMap { songDao.getByIds(it) }.associate { it.id to it.toDomain() }
-        val order = mediaPlan<List<String>>("restore") {
-            put("queue", Json.encodeToJsonElement(ids))
-            put("local", Json.encodeToJsonElement(local.keys.toList()))
-            put("online", Json.encodeToJsonElement(onlineById.keys.toList()))
-        }
+        val order = Json.decodeFromString<List<String>>(HostApi.mediaRestore(
+            queue = Json.encodeToJsonElement(ids),
+            local = Json.encodeToJsonElement(local.keys.toList()),
+            online = Json.encodeToJsonElement(onlineById.keys.toList()),
+        ))
         val resolved = order.mapNotNull { local[it] ?: onlineById[it] }
         if (resolved.isEmpty()) return
 
@@ -683,12 +680,12 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun saveSnapshotNow(player: Player) {
         val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        val snapshot = mediaPlan<PlaybackStateRepository.PlaybackSnapshot>("snapshot") {
-            put("queue", Json.encodeToJsonElement(ids))
-            put("current", player.currentMediaItem?.mediaId)
-            put("index", player.currentMediaItemIndex)
-            put("position", player.currentPosition)
-        }
+        val snapshot = Json.decodeFromString<PlaybackStateRepository.PlaybackSnapshot>(HostApi.mediaSnapshot(
+            queue = Json.encodeToJsonElement(ids),
+            current = player.currentMediaItem?.mediaId,
+            index = player.currentMediaItemIndex,
+            position = player.currentPosition,
+        ))
         val online = com.muses.player.core.model.online.OnlineTrackSession.findAll(ids).values.mapNotNull { it.toSavedOnlineSong() }
         playbackStateRepository.writeSnapshot(snapshot.copy(onlineSongs = online))
     }
@@ -721,16 +718,16 @@ class PlaybackService : MediaSessionService() {
             )
 
             // R2 埋点：播放失败留痕（含限流/恢复链分支），供设置页复制反馈
-            val report = mediaPlan<JsonObject>("failure") {
-                put("message", errorCopy)
-                put("code", error.errorCode)
-                put("sourceType", sourceType?.name)
-                put("http", httpCode)
-                put("name", player.currentMediaItem?.mediaMetadata?.title?.toString())
-                put("platform", onlineRef?.platform)
-                put("script", onlineRef?.sourceId)
-                put("host", response?.dataSpec?.uri?.host)
-            }
+            val report = Json.decodeFromString<JsonObject>(HostApi.mediaFailure(
+                message = errorCopy,
+                code = error.errorCode,
+                sourceType = sourceType?.name,
+                http = httpCode,
+                name = player.currentMediaItem?.mediaMetadata?.title?.toString(),
+                platform = onlineRef?.platform,
+                script = onlineRef?.sourceId,
+                host = response?.dataSpec?.uri?.host,
+            ))
             errorLogStore.log(ErrorLogStore.Level.ERROR, "Playback", report.getValue("detail").jsonPrimitive.content, error)
             report["warning"]?.let { errorLogStore.log(ErrorLogStore.Level.WARN, "Playback", it.jsonPrimitive.content, error) }
             val candidateIndex = decision.getInt("Next")
@@ -906,9 +903,3 @@ internal object PlaybackNative {
     external fun reset()
     external fun recoverQueue(payload: ByteArray): ByteArray
 }
-
-internal inline fun <reified T> mediaPlan(command: String, crossinline input: JsonObjectBuilder.() -> Unit): T =
-    Json.decodeFromString(workflowRaw("mediaPlan") {
-        put("cmd", command)
-        input()
-    })

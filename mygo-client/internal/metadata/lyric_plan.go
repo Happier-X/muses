@@ -57,6 +57,26 @@ func lyricPlan(m object) any {
 			return "PARSE"
 		}
 		return "NO_MATCH"
+	case "step":
+		out := object{"timeout": 8000}
+		switch m["phase"] {
+		case "shared":
+			if m["shared"] != nil {
+				out["publish"] = "shared"
+				out["done"] = m["shared"] == "precise"
+			}
+		case "script":
+			if m["selected"] == nil && m["script"] == "line" {
+				out["publish"] = "script"
+			}
+			out["match"] = integer(m["attempt"]) == 0 && m["script"] != "precise"
+		case "finish":
+			m["cmd"] = "select"
+			choice := lyricPlan(m).(string)
+			out["publish"] = choice
+			out["done"] = m[choice] == "precise"
+		}
+		return out
 	case "delays":
 		return []int{0, 1500, 3000}
 	case "select":

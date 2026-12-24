@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,7 +57,7 @@ func playerCommand(m object) any {
 			return problem("播放队列已变化，请重新确认")
 		}
 	case "repeat":
-		i := slices.Index(list(m, "modes"), args["mode"])
+		i := slices.Index(contract.Wires(contract.RepeatMode("")), val(args, "mode"))
 		if i < 0 {
 			return problem("无效的循环模式")
 		}

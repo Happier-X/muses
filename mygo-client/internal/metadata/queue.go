@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strconv"
 )
@@ -17,7 +18,7 @@ func queueFlow(m object) any {
 		case nil, "target":
 			return ""
 		case "quality":
-			if !slices.Contains(list(m, "qualities"), m["value"]) {
+			if !slices.Contains(contract.QualityKeys(), val(m, "value")) {
 				return "无效的下载音质"
 			}
 		case "directory":

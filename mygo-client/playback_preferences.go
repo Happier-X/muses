@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"muses/mygo-client/internal/contract"
 	"runtime"
 
 	"muses/mygo-client/internal/preferences"
@@ -47,4 +48,4 @@ func decodePlaybackSettings(p preferences.Snapshot, android bool) playbackSettin
 	return result
 }
 
-var playbackQualityKeys = []string{"128k", "192k", "320k", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master"}
+var playbackQualityKeys = contract.QualityKeys()

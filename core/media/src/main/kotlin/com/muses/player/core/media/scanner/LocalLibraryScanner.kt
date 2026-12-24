@@ -1,6 +1,6 @@
 package com.muses.player.core.media.scanner
+import com.muses.player.core.scrape.HostApi
 
-import com.muses.player.core.scrape.workflowRaw
 import kotlinx.serialization.json.*
 import android.content.Context
 import android.media.MediaScannerConnection
@@ -33,13 +33,13 @@ class LocalLibraryScanner constructor(
             List(values.length()) { values.getString(it) }
         }
         val files = if (action == "list") emptyList() else strings("files")
-        val plan = requireNotNull(scan<JsonObject?>("request") {
-            put("root", root.canonicalFile.invariantSeparatorsPath)
-            put("operation", action)
-            put("files", Json.encodeToJsonElement(files.map { File(it).canonicalFile.invariantSeparatorsPath }))
-            put("fresh", args.optBoolean("fresh"))
-            put("output", args.optString("output"))
-        }) { "扫描参数无效或音乐路径超出音源目录" }
+        val plan = requireNotNull(Json.decodeFromString<JsonObject?>(HostApi.scannerRequest(
+            root = root.canonicalFile.invariantSeparatorsPath,
+            operation = action,
+            files = Json.encodeToJsonElement(files.map { File(it).canonicalFile.invariantSeparatorsPath }),
+            fresh = args.optBoolean("fresh"),
+            output = args.optString("output"),
+        ))) { "扫描参数无效或音乐路径超出音源目录" }
         if (action == "index") {
             withTimeoutOrNull(plan.getValue("timeout").jsonPrimitive.long) {
                 suspendCancellableCoroutine<Unit> { continuation ->
@@ -84,12 +84,12 @@ class LocalLibraryScanner constructor(
         var count = 0
         fun flush() {
             if (batch.isEmpty()) return
-            val rows = scan<JsonArray>("rows") {
-                put("rows", Json.encodeToJsonElement(batch))
-                put("prefix", prefix)
-                put("collection", collection.toString())
-                put("unknown", MediaStore.UNKNOWN_STRING)
-            }
+            val rows = Json.decodeFromString<JsonArray>(HostApi.scannerRows(
+                rows = Json.encodeToJsonElement(batch),
+                prefix = prefix,
+                collection = collection.toString(),
+                unknown = MediaStore.UNKNOWN_STRING,
+            ))
             rows.forEach { output.appendLine(it.toString()) }
             count += rows.size
             batch.clear()
@@ -125,21 +125,18 @@ class LocalLibraryScanner constructor(
 }
 
 /** 只传标准文本和 Go 请求的补充字段，避免将封面二进制转成字符串。 */
-private inline fun <reified T> scan(cmd: String, crossinline args: JsonObjectBuilder.() -> Unit): T =
-    Json.decodeFromString(workflowRaw("scanPlan") { put("cmd", cmd); args() })
-
 internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> = buildMap {
     if (tag == null) return@buildMap
     val raw = runCatching { tag.fields.asSequence().toList() }.getOrDefault(emptyList())
-    val plan = scan<JsonObject>("fields") {
-        put("allowed", Json.encodeToJsonElement(fields))
-        put("names", Json.encodeToJsonElement(raw.map { it.id }))
-        putJsonObject("standard") {
+    val plan = Json.decodeFromString<JsonObject>(HostApi.scannerFields(
+        allowed = Json.encodeToJsonElement(fields),
+        names = Json.encodeToJsonElement(raw.map { it.id }),
+        standard = buildJsonObject {
             for (key in listOf(FieldKey.TITLE, FieldKey.ARTIST, FieldKey.ALBUM, FieldKey.LYRICS)) {
                 put(key.name, runCatching { tag.getFirst(key) }.getOrNull())
             }
-        }
-    }
+        },
+    ))
     plan.getValue("fields").jsonObject.forEach { (key, v) -> put(key, v.jsonPrimitive.content) }
     plan.getValue("names").jsonArray.forEachIndexed { i, v ->
         val key = v.jsonPrimitive.content

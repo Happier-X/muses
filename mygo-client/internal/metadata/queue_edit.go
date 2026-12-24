@@ -1,0 +1,86 @@
+package metadata
+
+import (
+	"crypto/rand"
+	"fmt"
+)
+
+// 主机只传任务摘要，音频、歌词和登录信息始终留在原事务内。
+func planQueueEdit(m object) any {
+	rows := list(m, "queue")
+	for _, raw := range rows {
+		r := obj(raw)
+		switch r["status"] {
+		case "PREPARING", "DOWNLOADING", "METADATA", "SAVING", "UPLOADING":
+			r["active"] = true
+		}
+		r["webdav"] = r["kind"] == "WEBDAV"
+	}
+	switch m["cmd"] {
+	case "favorites":
+		favorites := []any{}
+		indices := []int{}
+		for i, v := range list(m, "favorites") {
+			if get(v, "liked") == true {
+				favorites = append(favorites, get(v, "track"))
+				indices = append(indices, i)
+			}
+		}
+		m["favorites"] = favorites
+		selected, ok := favoritePlan(m, rows).([]int)
+		if !ok {
+			return nil
+		}
+		plan := obj(m, "plan")
+		keep := []int{}
+		removed := map[string]bool{}
+		for _, id := range list(plan, "remove") {
+			removed[val(id)] = true
+		}
+		for i, r := range rows {
+			if !removed[val(r, "id")] {
+				keep = append(keep, i)
+			}
+		}
+		accepted := obj(plan, "resume")
+		if accepted == nil {
+			accepted = object{}
+		}
+		add := []object{}
+		quality := m["quality"]
+		if quality == nil {
+			quality = "320k"
+		}
+		for _, index := range selected {
+			var b [16]byte
+			rand.Read(b[:])
+			b[6] = b[6]&15 | 64
+			b[8] = b[8]&63 | 128
+			id := fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+			accepted[id] = "WAITING"
+			add = append(add, object{"id": id, "source": indices[index], "quality": quality})
+		}
+		return object{"accepted": accepted, "keep": keep, "add": add}
+	}
+	patches, ok := queueFlow(m).(object)
+	if !ok {
+		return nil
+	}
+	for _, r := range rows {
+		patch := obj(patches, val(r, "id"))
+		if patch == nil {
+			continue
+		}
+		switch m["cmd"] {
+		case "start":
+			patch["clearError"] = true
+			if get(r, "kind") == nil {
+				patch["target"] = m["target"]
+			}
+		case "configure":
+			patch["target"] = m["target"]
+			patch["quality"] = m["quality"]
+		}
+	}
+	return patches
+}

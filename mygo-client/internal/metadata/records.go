@@ -1,9 +1,8 @@
 package metadata
 
 import (
-	"math/rand/v2"
 	"slices"
-	"sort"
+
 	"strconv"
 	"strings"
 	"time"
@@ -178,59 +177,9 @@ func records(m object) any {
 		}
 		return out
 	case "history":
-		rows := list(m, "items")
-		now := val(m, "at")
-		for i, x := range list(m, "append") {
-			row := obj(x)
-			row["id"] = "hist-" + now + "-" + strconv.Itoa(i) + "-" + strconv.FormatUint(uint64(rand.Uint32()>>1), 36)
-			row["at"] = now
-			rows = append(rows, row)
-		}
-		sort.SliceStable(rows, func(i, j int) bool { return val(rows[i], "at") > val(rows[j], "at") })
-		if limit := integer(m["limit"]); limit > 0 && limit < len(rows) {
-			rows = rows[:limit]
-		}
-		return rows
+		return historyRecords(m)
 	case "queue":
-		ids := list(m, "keys")
-		set := map[string]bool{}
-		for _, x := range ids {
-			set[val(x)] = true
-		}
-		rows := []object{}
-		positions := map[string]int{}
-		op := m["operation"]
-		count := 0
-		for _, v := range list(m, "items") {
-			key := val(v, "songId")
-			if op == "remove" && set[key] || op == "keep" && !set[key] || op == "clear" {
-				count++
-				continue
-			}
-			if i, ok := positions[key]; ok && op == "add" {
-				rows[i] = obj(v)
-				continue
-			}
-			positions[key] = len(rows)
-			rows = append(rows, obj(v))
-		}
-		if op == "add" {
-			for _, v := range ids {
-				id := val(v)
-				if id == "" {
-					continue
-				}
-				row := object{"songId": id, "addedAt": m["at"]}
-				if i, ok := positions[id]; ok {
-					rows[i] = row
-				} else {
-					count++
-					positions[id] = len(rows)
-					rows = append(rows, row)
-				}
-			}
-		}
-		return object{"items": rows, "count": count}
+		return queueRecords(m)
 	}
 	return nil
 }

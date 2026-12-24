@@ -1,6 +1,6 @@
 package dev.mygo
 
-import com.muses.player.core.scrape.workflowRaw
+import com.muses.player.core.scrape.HostApi
 import kotlinx.serialization.json.*
 
 import com.muses.player.download.HostCommand
@@ -386,14 +386,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 player.connect()
                 var sourceNotice = ""
                 if (method != "/player/state") {
-                    val plan = playerCommand<JsonObject>() {
-                        put("method", method)
-                        put("current", player.currentSongId)
-                        put("duration", player.duration)
-                        put("queue", Json.encodeToJsonElement(player.queueSongIds.value))
-                        put("modes", Json.encodeToJsonElement(RepeatMode.entries.map { it.wire }))
-                        put("args", Json.parseToJsonElement(args.toString()).jsonObject.let { JsonObject(it - "online") })
-                    }
+                    val plan = Json.decodeFromString<JsonObject>(HostApi.playerAction(
+                        method, player.currentSongId, player.duration,
+                        Json.encodeToJsonElement(player.queueSongIds.value),
+                        JsonObject(Json.parseToJsonElement(args.toString()).jsonObject - "online")
+                    ))
                     plan["error"]?.let { error(it.jsonPrimitive.content) }
                     when (plan.getValue("cmd").jsonPrimitive.content) {
                         "source-remove" -> withContext(NonCancellable) {
@@ -405,11 +402,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             player.removeFromQueue(removed)
                             val snapshot = runCatching { playbackState.removeSongs(removed) }.isSuccess
                             val history = runCatching { Listening.removeSongs(removed) }.isSuccess
-                            sourceNotice = playerCommand<String>() {
-                                put("method", "notice")
-                                put("snapshot", snapshot)
-                                put("history", history)
-                            }
+                            sourceNotice = Json.decodeFromString(HostApi.playerNotice("notice", snapshot, history))
                         }
                         "play" -> {
                             val id = args.getString("songId")
@@ -488,14 +481,8 @@ private suspend fun authorizeDownloadTarget(host: MyGoActivity, directory: Strin
     return directoryAllowed(target, roots) || withContext(Dispatchers.Main) { pickWritableDownloadDirectory(host, target) != null }
 }
 
-private inline fun <reified T> playerCommand(noinline body: JsonObjectBuilder.() -> Unit): T =
-    Json.decodeFromString(workflowRaw("playerCommand", body))
-
-private fun directoryAllowed(target: String, roots: List<String>) = playerCommand<Boolean>() {
-    put("method", "directory")
-    put("target", target)
-    put("roots", Json.encodeToJsonElement(roots))
-}
+private fun directoryAllowed(target: String, roots: List<String>) =
+    Json.decodeFromString<Boolean>(HostApi.playerDirectory("directory", target, Json.encodeToJsonElement(roots)))
 
 internal object MusesCatalog {
     init { System.loadLibrary("mygoapp") }

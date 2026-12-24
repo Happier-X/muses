@@ -1,6 +1,7 @@
 package com.muses.player.core.model.download
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.model.Song
@@ -65,8 +66,4 @@ data class DownloadTask(
     val localLyrics: String? = null,
 )
 
-fun downloadBaseName(track: DownloadTrack): String = workflow("destination") {
-    put("cmd", "name")
-    put("title", track.title)
-    put("artist", track.artist)
-}
+fun downloadBaseName(track: DownloadTrack): String = hostResult(HostApi.destinationName(title = track.title, artist = track.artist))

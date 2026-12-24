@@ -192,14 +192,11 @@ class ScrapeReviewViewModel constructor(
 
     fun startSourceDiagnostics() {
         val song = currentSong ?: return
-        val query = workflow<EditCloudMetaQuery?>("reviewLifecycle") {
-            put("cmd", "diagnose")
-            put("id", song.id)
-            put("duration", song.reviewDurationSec())
-            put("keyword", payload(_keyword.value))
-            put("busy", _state.value == ScrapeReviewState.Writing || _state.value == ScrapeReviewState.Searching ||
-                (_state.value as? ScrapeReviewState.Review)?.retryingFailures == true)
-        } ?: return
+        val query = hostResult<EditCloudMetaQuery?>(HostApi.reviewDiagnosis(
+            song.id, song.reviewDurationSec(), payload(_keyword.value),
+            _state.value == ScrapeReviewState.Writing || _state.value == ScrapeReviewState.Searching ||
+                (_state.value as? ScrapeReviewState.Review)?.retryingFailures == true
+        )) ?: return
         stopSourceDiagnostics()
         val seq = ++diagnosticSeq
         val sources = _searchSources.value
@@ -251,11 +248,7 @@ class ScrapeReviewViewModel constructor(
     private var searchAbortFlag: AtomicBoolean = AtomicBoolean(false)
 
     init {
-        val nav = workflow<JsonObject>("reviewLifecycle") {
-            put("cmd", "navigation")
-            put("queue", queueCsv)
-            put("id", songId)
-        }
+        val nav = hostResult<JsonObject>(HostApi.reviewLifecycleNavigation(queue = queueCsv, id = songId))
         reviewQueue = nav.getValue("queue").jsonArray.map { it.jsonPrimitive.content }
         nextSongId = nav["next"]?.jsonPrimitive?.content
         workflowScope.launch {
@@ -294,12 +287,7 @@ class ScrapeReviewViewModel constructor(
                     reportApplyError("审核草稿已不兼容，将重新搜索")
                 }
             }
-            // 搜索词预填本地值
-            _keyword.value = ReviewKeyword(
-                title = song.title,
-                artist = song.artist.orEmpty(),
-                album = song.album.orEmpty(),
-            )
+            _keyword.value = hostResult(HostApi.reviewSeed(song.title, song.artist, song.album))
             search()
         }
     }
@@ -317,54 +305,56 @@ class ScrapeReviewViewModel constructor(
 
     // ── 搜索词编辑 ─────────────────────────────────────────
 
-    fun updateKeywordTitle(v: String) { cancelAiMatching(); _keyword.value = _keyword.value.copy(title = v); saveDraft() }
-    fun updateKeywordArtist(v: String) { cancelAiMatching(); _keyword.value = _keyword.value.copy(artist = v); saveDraft() }
-    fun updateKeywordAlbum(v: String) { cancelAiMatching(); _keyword.value = _keyword.value.copy(album = v); saveDraft() }
+    @kotlinx.serialization.Serializable
+    private data class Input(val keyword: ReviewKeyword, val sources: ScrapeSearchSources)
 
-    internal fun updateKeywords(keyword: ReviewKeyword) {
+    private fun edit(field: String, value: String, keyword: ReviewKeyword = _keyword.value) {
+        val next = hostResult<Input>(HostApi.reviewInput(payload(keyword), payload(_searchSources.value), field, value))
         cancelAiMatching()
-        _keyword.value = keyword
+        _keyword.value = next.keyword
+        _searchSources.value = next.sources
         saveDraft()
     }
 
-    fun updateMetadataSource(source: CloudPlatformId) {
-        cancelAiMatching()
-        _searchSources.value = _searchSources.value.copy(metadata = source)
-        saveDraft()
-    }
-
-    fun updateLyricsSource(source: CloudLyricsPlatformId) {
-        cancelAiMatching()
-        _searchSources.value = _searchSources.value.copy(lyrics = source)
-        saveDraft()
-    }
+    fun updateKeywordTitle(v: String) = edit("title", v)
+    fun updateKeywordArtist(v: String) = edit("artist", v)
+    fun updateKeywordAlbum(v: String) = edit("album", v)
+    internal fun updateKeywords(keyword: ReviewKeyword) = edit("replace", "", keyword)
+    fun updateMetadataSource(source: CloudPlatformId) = edit("metadata", source.name)
+    fun updateLyricsSource(source: CloudLyricsPlatformId) = edit("lyrics", source.name)
 
     // 仅在同一审核快照内接收一次 MyGo 返回的选择，手动编辑或取消会使旧编号失效。
     private var aiReview: ScrapeReviewState.Review? = null
 
     internal fun beginAiMatching(): Int? {
         val review = _state.value as? ScrapeReviewState.Review ?: return null
-        if (review.retryingFailures || _aiState.value == ScrapeAiState.Matching) return null
-        if (review.text.items.isEmpty() && review.lyrics.items.isEmpty()) {
-            _aiState.value = ScrapeAiState.Failed("没有可供 AI 比较的歌曲信息或歌词候选")
+        val plan = hostResult<JsonObject?>(HostApi.reviewBegin(
+            _aiState.value == ScrapeAiState.Matching, review.retryingFailures,
+            review.text.items.size, review.lyrics.items.size, aiSeq
+        )) ?: return null
+        plan["error"]?.let {
+            _aiState.value = ScrapeAiState.Failed(it.jsonPrimitive.content)
             return null
         }
         aiReview = review
         _aiState.value = ScrapeAiState.Matching
-        return ++aiSeq
+        aiSeq = plan.getValue("sequence").jsonPrimitive.int
+        return aiSeq
     }
 
     internal fun finishAiMatching(seq: Int, decision: AiScrapeDecision?, error: String?) {
         val review = aiReview ?: return
-        if (seq != aiSeq) return
+        val plan = hostResult<JsonObject?>(HostApi.reviewComplete(
+            seq, aiSeq, _state.value === review, payload(decision), error
+        )) ?: return
         aiReview = null
-        if (_state.value !== review) {
-            _aiState.value = ScrapeAiState.Idle
-        } else if (decision == null) {
-            _aiState.value = ScrapeAiState.Failed(error ?: "AI 匹配失败，原选择已保留")
-        } else {
-            reviewState = review.withAiSelection(decision)
-            _aiState.value = ScrapeAiState.Ready(decision)
+        _aiState.value = when {
+            "idle" in plan -> ScrapeAiState.Idle
+            "error" in plan -> ScrapeAiState.Failed(plan.getValue("error").jsonPrimitive.content)
+            else -> {
+                reviewState = review.withAiSelection(requireNotNull(decision))
+                ScrapeAiState.Ready(decision)
+            }
         }
     }
 
@@ -389,7 +379,8 @@ class ScrapeReviewViewModel constructor(
     fun retryFailedSources() {
         stopSourceDiagnostics()
         val review = _state.value as? ScrapeReviewState.Review ?: return
-        if (review.retryingFailures || (review.text.failedSources + review.cover.failedSources + review.lyrics.failedSources).isEmpty()) return
+        if (!hostResult<Boolean>(HostApi.reviewRetry(review.retryingFailures,
+                payload(review.text.failedSources), payload(review.cover.failedSources), payload(review.lyrics.failedSources)))) return
         launchSearch(review.song, review)
     }
 
@@ -410,30 +401,22 @@ class ScrapeReviewViewModel constructor(
                 val fresh = previous?.song ?: songRepository.getSong(song.id) ?: error("歌曲已不在曲库中")
                 val revision = if (previous == null) readDraftFileRevision(fresh) else draftFileRevision
                 if (seq != searchSeq) return@launch
-                val query = EditCloudMetaQuery(fresh.id, kw.title, kw.artist, kw.album, fresh.reviewDurationSec())
-                if (previous != null) {
-                    val result = editCloudMetaSearch.retryFailed(query,
-                        EditCloudMetaResult(previous.text, previous.cover, previous.lyrics), signal)
-                    if (seq != searchSeq) return@launch
-                    val latest = _state.value as? ScrapeReviewState.Review ?: return@launch
-                    reviewState = latest.copy(text = result.text, cover = result.cover, lyrics = result.lyrics, retryingFailures = false)
-                    return@launch
-                }
-                val result = editCloudMetaSearch.search(query, sources.searchOptions(), signal)
+                val query = hostResult<EditCloudMetaQuery>(HostApi.reviewQuery(fresh.id, payload(kw), fresh.durationMs, fresh.durationSec))
+                val result = if (previous == null) editCloudMetaSearch.search(query, sources.searchOptions(), signal)
+                    else editCloudMetaSearch.retryFailed(query, EditCloudMetaResult(previous.text, previous.cover, previous.lyrics), signal)
                 if (seq != searchSeq) return@launch
-                currentSong = fresh
-                draftFileRevision = revision
-                draftSongBaseline = draftBaseline(fresh)
-                val decision = workflow<JsonObject>("reviewLifecycle") {
-                    put("cmd", "search")
-                    put("keyword", payload(kw))
-                    put("result", payload(result))
+                val latest = if (previous == null) null else (_state.value as? ScrapeReviewState.Review ?: return@launch)
+                val plan = hostResult<JsonObject>(HostApi.reviewResults(payload(result),
+                    latest?.let { JsonObject(payload(it).jsonObject - setOf("text", "cover", "lyrics")) } ?: JsonNull,
+                    if (latest == null) payload(fresh) else JsonNull, payload(sources), nextSongId, payload(kw)))
+                if (previous == null) {
+                    currentSong = fresh
+                    draftFileRevision = revision
+                    draftSongBaseline = draftBaseline(fresh)
                 }
-                reviewState = decision["error"]?.let {
-                    ScrapeReviewState.Empty(it.jsonPrimitive.content, result.takeIf { "failures" in decision })
-                } ?: ScrapeReviewState.Review(fresh, result.text, result.cover, result.lyrics,
-                    keyword = workflowJson.decodeFromJsonElement(decision.getValue("keyword")),
-                    nextSongId = nextSongId, sources = sources).select("init")
+                reviewState = plan["error"]?.let {
+                    ScrapeReviewState.Empty(it.jsonPrimitive.content, result.takeIf { "failures" in plan })
+                } ?: workflowJson.decodeFromJsonElement<ScrapeReviewState.Review>(plan.getValue("review"))
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (seq != searchSeq) return@launch
@@ -483,12 +466,11 @@ class ScrapeReviewViewModel constructor(
             reportApplyError(error.jsonPrimitive.content)
             return true
         }
-        val decision = workflow<JsonObject?>("reviewLifecycle") {
-            put("cmd", "apply")
-            put("state", payload(s))
-            put("matching", _aiState.value == ScrapeAiState.Matching)
-            put("revision", draftFileRevision)
-        } ?: return
+        val decision = hostResult<JsonObject?>(HostApi.reviewLifecycleApply(
+            state = payload(s),
+            matching = _aiState.value == ScrapeAiState.Matching,
+            revision = draftFileRevision,
+        )) ?: return
         _applyError.value = null
         if (failed(decision)) return
         cancelAiMatching()
@@ -503,10 +485,7 @@ class ScrapeReviewViewModel constructor(
                     changesMap = mapOf(song.id to changes),
                     reviewedCovers = if (reviewedCover != null) mapOf(song.id to reviewedCover) else emptyMap(),
                 )
-                val outcome = workflow<JsonObject>("reviewLifecycle") {
-                    put("cmd", "finish")
-                    put("row", payload(result.results.singleOrNull()))
-                }
+                val outcome = hostResult<JsonObject>(HostApi.reviewLifecycleFinish(row = payload(result.results.singleOrNull())))
                 if (failed(outcome)) return@launch
                 lastWrittenSongId = song.id
                 // 写回成功即出队（与批量 confirmWriteback 语义一致，避免队列残留已处理歌曲）

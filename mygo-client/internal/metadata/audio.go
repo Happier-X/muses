@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"fmt"
+	"muses/mygo-client/internal/contract"
 	"net/url"
 	"strconv"
 	"strings"
@@ -9,6 +10,35 @@ import (
 
 func audioFlow(m object) any {
 	switch m["cmd"] {
+	case "classify", "measure":
+		depth, rate, bitrate := integer(m["bitDepth"]), integer(m["sampleRate"]), longValue(m["bitrate"])
+		lossless := m["lossless"] == true
+		if m["cmd"] == "measure" {
+			if lossless && (depth <= 0 || rate <= 0) || !lossless && bitrate <= 0 {
+				return nil
+			}
+			return object{"lossless": lossless, "bitDepth": depth, "sampleRate": rate, "bitrate": bitrate, "codec": strings.ToLower(val(m, "codec"))}
+		}
+		switch {
+		case lossless && (depth > 16 || rate > 48000):
+			return "Hi-Res"
+		case lossless:
+			return "SQ"
+		case bitrate >= 256:
+			return "HQ"
+		case bitrate > 0:
+			return "标准"
+		}
+		return nil
+	case "label":
+		path, _, _ := strings.Cut(val(m, "path"), "?")
+		path, _, _ = strings.Cut(path, "#")
+		ext := strings.ToUpper(path[strings.LastIndex(path, ".")+1:])
+		switch ext {
+		case "FLAC", "APE", "WAV", "AIFF", "AIF", "MP3", "AAC", "M4A", "OGG", "OPUS", "WMA":
+			return ext
+		}
+		return nil
 	case "duration":
 		var info object
 		if !decode([]byte(val(m, "info")), &info) {
@@ -85,6 +115,13 @@ func audioFlow(m object) any {
 	case "higher":
 		return higherQuality(obj(m, "actual"), obj(m, "other"))
 	case "report":
+		for _, q := range contract.Qualities {
+			if q.Key == m["key"] {
+				m["label"] = q.Label
+				m["selected"] = q.Name
+				break
+			}
+		}
 		return qualityReport(m)
 	}
 	return nil

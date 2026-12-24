@@ -42,7 +42,7 @@ func reviewCommand(m object) any {
 			}
 		}
 		if op == "metadataSource" || op == "lyricsSource" {
-			idx := slices.Index(list(m, "keys"), body["value"])
+			idx := slices.Index(cloudKeys(op == "lyricsSource"), val(body, "value"))
 			if idx < 0 {
 				if op == "metadataSource" {
 					return fail("无效的歌曲信息来源")

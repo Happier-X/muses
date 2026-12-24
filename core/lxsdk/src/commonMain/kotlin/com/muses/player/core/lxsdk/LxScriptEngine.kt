@@ -87,28 +87,18 @@ class LxScriptEngine(
         js = instance
         try {
             installBindings(instance)
-            instance.evaluate<Any?>(workflow<String>("lx") {
-                put("cmd", "boot")
-                put("raw", scriptSource)
-            })
+            instance.evaluate<Any?>(hostResult<String>(HostApi.lxBoot(raw = scriptSource)))
             withTimeout(requestTimeoutMs) {
                 instance.evaluate<Any?>(scriptSource, filename = "lx-source.js")
                 initialized.await()
             }
-            return descriptor ?: throw LxException.ScriptInitFailed(workflow<String>("lxRuntime") {
-                put("cmd", "init")
-                put("missing", true)
-            })
+            return descriptor ?: throw LxException.ScriptInitFailed(hostResult<String>(HostApi.lxRuntimeInitMissing(missing = true)))
         } catch (e: Exception) {
             runCatching { instance.close() }
             js = null
             val timeout = e is kotlinx.coroutines.TimeoutCancellationException
             if (e is LxException || e is kotlinx.coroutines.CancellationException && !timeout) throw e
-            throw LxException.ScriptInitFailed(workflow<String>("lxRuntime") {
-                put("cmd", "init")
-                put("timeout", timeout)
-                put("reason", e.message)
-            }, e)
+            throw LxException.ScriptInitFailed(hostResult<String>(HostApi.lxRuntimeInit(timeout = timeout, reason = e.message)), e)
         }
     }
 
@@ -160,15 +150,14 @@ class LxScriptEngine(
         val desc = descriptor ?: throw LxException.ScriptInitFailed("脚本尚未加载，请先调用 load()")
 
         val slotKey = "$action-${nextSlotId()}"
-        val command = workflow<JsonObject>("lxRuntime") {
-            put("cmd", "invoke")
-            put("actions", payload(desc.sources[platform]?.actions))
-            put("method", action)
-            put("platform", platform)
-            put("raw", rawInfo)
-            put("quality", quality?.key)
-            put("slot", slotKey)
-        }
+        val command = hostResult<JsonObject>(HostApi.lxRuntimeInvoke(
+            actions = payload(desc.sources[platform]?.actions),
+            method = action,
+            platform = platform,
+            raw = rawInfo,
+            quality = quality?.key,
+            slot = slotKey,
+        ))
         val script = command["script"]?.jsonPrimitive?.content
             ?: throw LxException.UnsupportedRequest(command.getValue("error").jsonPrimitive.content)
         val deferred = CompletableDeferred<String?>()
@@ -188,11 +177,7 @@ class LxScriptEngine(
                 )
             }
             if (raw.isNullOrBlank()) return null
-            return workflow<T?>("lx") {
-                put("cmd", "response")
-                put("method", action)
-                put("raw", raw)
-            }
+            return hostResult<T?>(HostApi.lxResponse(method = action, raw = raw))
         } finally {
             pendingResultsLock.withLock { pendingResults.remove(slotKey) }
         }
@@ -252,10 +237,7 @@ class LxScriptEngine(
     }
 
     /** 解析 inited 事件负载为领域模型 */
-    private fun parseInited(payloadJson: String?) = LxScriptDescriptor(meta, workflow("lx") {
-        put("cmd", "descriptor")
-        put("raw", payloadJson)
-    })
+    private fun parseInited(payloadJson: String?) = LxScriptDescriptor(meta, hostResult(HostApi.lxDescriptor(raw = payloadJson)))
 
     private fun checkNotClosed() {
         if (closed) throw LxException.Closed()

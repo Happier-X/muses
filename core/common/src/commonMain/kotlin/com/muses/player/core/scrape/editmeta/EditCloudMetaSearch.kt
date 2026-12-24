@@ -27,36 +27,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [LyricsSearchPort] 注入；本类只负责编排（收集/去重/粗排/截断）。
  */
 
-// ── 类型（editMeta/types.ts 逐项对齐）────────────────────
-
-/** 云端元信息来源平台（MusicTag 式选择） */
-enum class CloudPlatformId(val wire: String) {
-    ALL("all"), WY("wy"), TX("tx"), KG("kg"), KW("kw"), MG("mg"), ITUNES("itunes"), GD("gdstudio"), MUSICBRAINZ("musicbrainz"), LRCAPI("lrcapi"),
-}
-
-/** 云端歌词来源平台（无 iTunes，有 LRCLIB） */
-enum class CloudLyricsPlatformId(val wire: String) {
-    ALL("all"), WY("wy"), TX("tx"), KG("kg"), KW("kw"), MG("mg"), LRCLIB("lrclib"), GD("gdstudio"), LRCAPI("lrcapi"),
-}
-
-/** 云端搜索维度 */
-enum class EditDimKey { TEXT, COVER, LYRICS }
-
-/** 编辑页云端查询：以当前表单/种子字段为关键词，强制搜索 */
-@kotlinx.serialization.Serializable
-data class EditCloudMetaQuery(
-    val songId: String,
-    val title: String,
-    val artist: String? = null,
-    val album: String? = null,
-    /** 秒；歌词源可用 */
-    val durationSec: Double? = null,
-)
-
-enum class EditDimStatus(val wire: String) {
-    OK("ok"), NO_MATCH("no-match"), NETWORK("network"), ABORTED("aborted"),
-}
-
 /** 单维候选结果 */
 @kotlinx.serialization.Serializable
 data class EditDimResult<T>(
@@ -74,21 +44,6 @@ data class EditSourceFailure(val source: String, val kind: ProviderFailureKind, 
 
 private fun sourceFailure(source: String, error: Exception) =
     EditSourceFailure(source, providerFailureKind(error), (error as? ProviderHttpException)?.status)
-
-@kotlinx.serialization.Serializable
-data class EditCoverCandidate(
-    val remoteUrl: String,
-    val source: com.muses.player.core.scrape.cover.OnlineCoverSource,
-)
-
-/** 歌词候选格式与来源 wire 值（features/lyrics/providers/types.ts 对齐） */
-@kotlinx.serialization.Serializable
-data class EditLyricsCandidate(
-    val text: String,
-    val format: String,
-    val source: String,
-    val translationText: String? = null,
-)
 
 @kotlinx.serialization.Serializable
 data class EditCloudMetaResult(
@@ -109,16 +64,6 @@ data class SearchOptions(
     val dimensions: Set<EditDimKey> = setOf(EditDimKey.TEXT, EditDimKey.COVER, EditDimKey.LYRICS),
 )
 
-// ── 歌词 provider 接口缝（具体实现属歌词域，本任务不接线）──
-
-/** 单条歌词命中 */
-@kotlinx.serialization.Serializable
-data class LyricsHit(
-    val text: String,
-    val format: String,
-    val translationText: String? = null,
-)
-
 /** 歌词搜索端口：id 形如 wy/tx/qrc/lrclib/amll */
 interface LyricsSearchPort {
     val id: String
@@ -133,8 +78,6 @@ fun interface AbortSignal {
 
 /** 中止异常（Web AbortError 对应物） */
 class EditSearchAbortedException : CancellationException("aborted")
-
-// ── 编排器 ────────────────────────────────────────────────
 
 class EditCloudMetaSearch(
     private val textProviders: List<com.muses.player.core.scrape.text.TextMetaProvider>,
@@ -158,21 +101,13 @@ class EditCloudMetaSearch(
         val text: List<Int>, val cover: List<Int>, val lyrics: List<Int>)
 
     private fun ports(options: SearchOptions, target: SourceDiagnosticTarget? = null, retry: EditCloudMetaResult? = null) =
-        workflow<Ports>("searchPlan") {
-            put("cmd", "ports")
-            put("options", payload(options))
-            put("target", payload(target))
-            if (retry != null) putJsonObject("retry") {
-                put("TEXT", payload(retry.text.failedSources))
-                put("COVER", payload(retry.cover.failedSources))
-                put("LYRICS", payload(retry.lyrics.failedSources))
-            }
-            putJsonObject("ports") {
-                put("TEXT", payload(textProviders.map { it.id.wire }))
-                put("COVER", payload(coverProviders.map { it.id.wire }))
-                put("LYRICS", payload(lyricsPorts.map { it.id }))
-            }
-        }
+        hostResult<Ports>(HostApi.searchPorts(
+            options = payload(options), target = payload(target),
+            retry = payload(retry?.let { mapOf("TEXT" to it.text.failedSources,
+                "COVER" to it.cover.failedSources, "LYRICS" to it.lyrics.failedSources) }),
+            ports = payload(mapOf("TEXT" to textProviders.map { it.id.wire },
+                "COVER" to coverProviders.map { it.id.wire }, "LYRICS" to lyricsPorts.map { it.id }))
+        ))
 
     fun diagnosticTargets(options: SearchOptions = SearchOptions()) = ports(options).targets
 
@@ -191,13 +126,12 @@ class EditCloudMetaSearch(
             val started = nowMs()
             var checkingImage = false
             fun report(result: EditCloudMetaResult? = null, error: EditSourceFailure? = null) =
-                workflow<SourceDiagnosticResult>("searchPlan") {
-                    put("cmd", "diagnostic")
-                    put("target", payload(target))
-                    put("result", payload(result))
-                    put("error", payload(error))
-                    put("checked", checkingImage)
-                }
+                hostResult<SourceDiagnosticResult>(HostApi.searchPlanDiagnostic(
+                    target = payload(target),
+                    result = payload(result),
+                    error = payload(error),
+                    checked = checkingImage,
+                ))
             val row = try {
                 requestSource {
                     val engine = subset(ports(options, target))
@@ -253,22 +187,16 @@ class EditCloudMetaSearch(
             }
         }
         val rows = finish(items.toList())
-        return workflow("discover") {
-            put("cmd", "dimension")
-            put("dimension", dimension.name)
-            put("items", payload(rows))
-            put("failures", payload(errors))
-            put("aborted", aborted)
-        }
+        return hostResult(HostApi.discoverDimension(
+            dimension = dimension.name,
+            items = payload(rows),
+            failures = payload(errors),
+            aborted = aborted,
+        ))
     }
 
     private inline fun <reified T> hits(dim: EditDimKey, rows: List<T>, source: String? = null): List<T> =
-        workflow("searchPlan") {
-            put("cmd", "hits")
-            put("dimension", dim.name)
-            put("hits", payload(rows))
-            put("provider", source)
-        }
+        hostResult(HostApi.searchPlanHits(dimension = dim.name, hits = payload(rows), provider = source))
 
     suspend fun retryFailed(
         query: EditCloudMetaQuery,
@@ -276,11 +204,7 @@ class EditCloudMetaSearch(
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
         val retry = subset(ports(SearchOptions(), retry = previous)).search(query, signal = signal)
-        return workflow("discover") {
-            put("cmd", "merge")
-            put("previous", payload(previous))
-            put("result", payload(retry))
-        }
+        return hostResult(HostApi.discoverMergePrevious(previous = payload(previous), result = payload(retry)))
     }
 
     suspend fun search(
@@ -288,10 +212,7 @@ class EditCloudMetaSearch(
         options: SearchOptions = SearchOptions(),
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
-        val q = workflow<EditCloudMetaQuery?>("discover") {
-            put("cmd", "query")
-            put("query", payload(query))
-        } ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
+        val q = hostResult<EditCloudMetaQuery?>(HostApi.discoverQuery(query = payload(query))) ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
         val plan = ports(options)
         val tq = OnlineTextQuery(q.songId, q.title, artist = q.artist, album = q.album, durationSec = q.durationSec)
         val cq = com.muses.player.core.scrape.cover.OnlineCoverQuery(q.songId, q.title, q.artist, q.album)
@@ -317,11 +238,7 @@ class EditCloudMetaSearch(
                 }
             }
             val result = EditCloudMetaResult(text.await(), cover.await(), lyrics.await())
-            if (signal?.isAborted() != true) result else workflow<EditCloudMetaResult>("discover") {
-                put("cmd", "merge")
-                put("result", payload(result))
-                put("aborted", true)
-            }
+            if (signal?.isAborted() != true) result else hostResult<EditCloudMetaResult>(HostApi.discoverMerge(result = payload(result), aborted = true))
         }
     }
 }

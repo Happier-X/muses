@@ -3,11 +3,7 @@ import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
 internal inline fun <reified T> List<PreviewCandidate>.batchPart(cmd: String, crossinline args: JsonObjectBuilder.() -> Unit = {}): T =
-    workflow("batch") {
-        put("items", payload(this@batchPart))
-        put("cmd", cmd)
-        args()
-    }
+    hostResult(HostApi.batch(payload(this@batchPart), cmd, { args() }))
 
 internal fun List<PreviewCandidate>.batch(cmd: String, args: JsonObjectBuilder.() -> Unit = {}): List<PreviewCandidate> =
     chunked(64).flatMap { part ->

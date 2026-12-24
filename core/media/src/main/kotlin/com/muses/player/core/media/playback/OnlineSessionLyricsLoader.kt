@@ -1,6 +1,6 @@
 package com.muses.player.core.media.playback
+import com.muses.player.core.scrape.HostApi
 
-import com.muses.player.core.scrape.workflowRaw
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.lyrics.DesktopLyricsState
@@ -33,38 +33,46 @@ internal class OnlineSessionLyricsLoader(
         selected?.let { publish(it) }
         if (selected?.hasPreciseDesktopLyrics() == true) return
         fun precision(doc: LyricsDocument?) = doc?.let { if (it.hasPreciseDesktopLyrics()) "precise" else "line" }
-        val delays = Json.decodeFromString<List<Long>>(workflowRaw("lyricPlan") { put("cmd", "delays") })
+        val delays = Json.decodeFromString<List<Long>>(HostApi.lyricPlanDelays())
         for ((attempt, wait) in delays.withIndex()) {
             if (wait > 0) delay(wait)
-            sharedLyrics(song.id)?.takeIf { it.lines.isNotEmpty() }?.let {
-                selected = it
-                publish(it)
-                if (it.hasPreciseDesktopLyrics()) return
+            val shared = sharedLyrics(song.id)?.takeIf { it.lines.isNotEmpty() }
+            fun step(phase: String, script: LyricsDocument? = null, match: LyricsDocument? = null) =
+                Step(Json.decodeFromString<JsonObject>(HostApi.lyricStep(attempt, precision(selected), precision(shared),
+                    precision(script), precision(match), phase)))
+            val first = step("shared")
+            if (first.publish == "shared") {
+                selected = requireNotNull(shared)
+                publish(shared)
             }
-            val raw = try {
-                withTimeoutOrNull(8000) { resolveLyrics(ref) }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
+            if (first.done) return
+            val raw = optional(first.timeout) { resolveLyrics(ref) }
             val script = withContext(Dispatchers.Default) {
                 raw?.let { LxLyricParser.parse(it.lyric, it.tlyric, it.rlyric, it.lxlyric) }
             }?.takeIf { it.lines.isNotEmpty() }
-            if (selected == null && script != null && !script.hasPreciseDesktopLyrics()) publish(script)
-            val matched = if (attempt == 0 && script?.hasPreciseDesktopLyrics() != true) try {
-                withTimeoutOrNull(8000) { matchLyrics(song) }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null } else null
-            selected = when (Json.decodeFromString<String>(workflowRaw("lyricPlan") {
-                put("cmd", "select")
-                put("selected", precision(selected))
-                put("matched", precision(matched))
-                put("script", precision(script))
-            })) {
+            val next = step("script", script)
+            if (next.publish == "script") publish(requireNotNull(script))
+            val match = if (next.match) optional(next.timeout) { matchLyrics(song) } else null
+            val result = step("finish", script, match)
+            selected = when (result.publish) {
                 "selected" -> selected
-                "matched" -> matched
+                "matched" -> match
                 else -> script
             }
             selected?.let { publish(it) }
-            if (selected?.hasPreciseDesktopLyrics() == true) return
+            if (result.done) return
         }
+    }
+
+    private suspend fun <T> optional(timeout: Long, fetch: suspend () -> T?) = try {
+        withTimeoutOrNull(timeout) { fetch() }
+    } catch (e: CancellationException) { throw e }
+    catch (_: Exception) { null }
+
+    private class Step(doc: JsonObject) {
+        val timeout = doc.getValue("timeout").jsonPrimitive.long
+        val publish = doc["publish"]?.jsonPrimitive?.content
+        val match = doc["match"]?.jsonPrimitive?.boolean == true
+        val done = doc["done"]?.jsonPrimitive?.boolean == true
     }
 }

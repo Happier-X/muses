@@ -18,8 +18,5 @@ import kotlinx.serialization.json.*
 object LxScriptMetaParser {
 
     /** 匹配首个块注释（非贪婪，跨行），捕获起始符之后的注释体 */
-    fun parse(source: String): LxScriptMeta = workflow("lx") {
-        put("cmd", "meta")
-        put("raw", source)
-    }
+    fun parse(source: String): LxScriptMeta = hostResult(HostApi.lxMeta(raw = source))
 }

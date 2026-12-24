@@ -7,14 +7,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.muses.player.core.model.scrape.ScrapeQueueItem
-import com.muses.player.core.model.scrape.ScrapeQueueSnapshot
 import com.muses.player.core.data.store.platformNowIso
-import com.muses.player.core.scrape.writeback.WritebackJson
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * 待刮削队列存储（规格书 = src/features/scrape/queue.ts）。
@@ -33,32 +29,22 @@ class ScrapeQueueStore(
     private val key = stringPreferencesKey("scrape_queue")
     private val _updated = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val updated: SharedFlow<Unit> = _updated
-    private val mutex = Mutex()
-
     @kotlinx.serialization.Serializable
-    private data class Change(val count: Int, val items: List<ScrapeQueueItem>)
+    private data class Change(val count: Int, val items: List<ScrapeQueueItem>, val save: JsonObject? = null)
 
-    private suspend fun read() = WritebackJson.decodeQueue(dataStore.data.first()[key])?.items.orEmpty()
-
-    private suspend fun change(op: String, ids: Collection<String>) = mutex.withLock {
-        val readItems = read()
-        val allowed = if (op == "keep") existingSongIds() else ids
-        val result = workflow<Change>("records") {
-            put("cmd", "queue")
-            put("operation", op)
-            put("items", payload(readItems))
-            put("keys", payload(allowed))
-            if (op == "add") put("at", nowIso())
+    private suspend fun change(op: String, ids: Collection<String>): Change {
+        val keys = payload(if (op == "keep") existingSongIds() else ids)
+        lateinit var result: Change
+        dataStore.edit { prefs ->
+            result = hostResult(HostApi.scrapeQueue(op, prefs[key], keys, if (op == "add") nowIso() else null, null))
+            result.save?.let { prefs[key] = it.toString() }
         }
-        if (result.count > 0 || op == "add") {
-            dataStore.edit { it[key] = WritebackJson.encodeQueue(ScrapeQueueSnapshot(1, result.items)) }
-            _updated.tryEmit(Unit)
-        }
-        result
+        if (result.save != null) _updated.tryEmit(Unit)
+        return result
     }
 
     suspend fun load() = change("keep", emptyList()).items
-    suspend fun contains(songId: String) = read().any { it.songId == songId }
+    suspend fun contains(songId: String) = hostResult<Boolean>(HostApi.scrapeQueue("contains", dataStore.data.first()[key], JsonNull, null, songId))
     suspend fun enqueue(songIds: List<String>) = EnqueueResult(change("add", songIds).count)
     suspend fun remove(songIds: List<String>) = RemoveResult(change("remove", songIds).count)
     suspend fun clear() { change("clear", emptyList()) }

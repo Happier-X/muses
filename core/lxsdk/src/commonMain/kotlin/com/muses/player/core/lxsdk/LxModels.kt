@@ -40,55 +40,6 @@ enum class LxAction(val key: String) {
 }
 
 /**
- * 音质档位。
- *
- * 官方规范只列了 `128k/320k/flac/flac24bit` 四档，但**实际音源脚本普遍声明更多档位**
- * （实测「星海音乐源」声明 wy/tx/kg/kw 均含 `hires/atmos/atmos_plus/master`，tx 另有 `192k`）。
- * 若枚举不覆盖这些 key，用户就无法选用（旧实现只认 4 档，最多只能拿到 320k）。
- *
- * 约定：
- * - [key] 必须与脚本 `qualitys` 数组中的字面量完全一致（脚本按此查表）；
- * - [rank] 仅用于「请求档位不可用时」的**就近回退**排序，不代表音质高低的价值判断
- *   （例如 `master` 是母带重制、`hires` 是 24bit，两者不同维度，此处仅给一个稳定的比较序）；
- * - [label] 供 UI 展示。
- *
- * 注意：脚本自身还有一层 `mapQuality` 映射回退，故应用侧只需**如实传递**用户所选档位。
- */
-enum class LxQuality(val key: String, val label: String, val rank: Int) {
-    Q_128K("128k", "128k", 1),
-    Q_192K("192k", "192k", 2),
-    Q_320K("320k", "320k", 3),
-    FLAC("flac", "无损", 4),
-    FLAC_24BIT("flac24bit", "24bit", 5),
-    HIRES("hires", "Hi-Res", 6),
-    ATMOS("atmos", "全景声", 7),
-    ATMOS_PLUS("atmos_plus", "全景声+", 8),
-    MASTER("master", "母带", 9),
-    ;
-
-    /**
-     * 是否为「高音质档」（无损及以上）。
-     * UI 用于提示：这些档位可能返回加密容器（如酷我 `.mflac`/`.mgg` 需代理解密）
-     * 或播放器不支持的编码，成功率低于 320k。
-     */
-    val isHighTier: Boolean get() = rank >= FLAC.rank
-
-    companion object {
-        fun fromKey(key: String): LxQuality? = entries.firstOrNull { it.key == key }
-
-        /**
-         * 默认偏好档位。
-         * 取 320k 而非最高档：320k 全平台可用、体积与兼容性最稳；
-         * 更高档位可能返回加密容器或播放器不支持的编码，应由用户显式选择。
-         */
-        val DEFAULT: LxQuality = Q_320K
-
-        /** 按 rank 升序（UI 展示顺序：从低到高） */
-        fun ordered(): List<LxQuality> = entries.sortedBy { it.rank }
-    }
-}
-
-/**
  * 脚本头部元信息（首个块注释里的 `@name` 等标签）。
  * 对应 `globalThis.lx.currentScriptInfo` 的可见字段。
  */

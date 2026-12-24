@@ -1,5 +1,9 @@
 package com.muses.player.feature.scrape
 
+import com.muses.player.core.scrape.*
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,32 +22,17 @@ class ReviewQueueTracker {
     /** 待审队列（当前剩余） */
     val queue: StateFlow<List<String>> = _queue.asStateFlow()
 
-    /**
-     * 开始逐首审核：置待审队列。
-     * @return 队列第一首 songId；队列为空返回 null
-     */
-    fun start(items: List<String>): String? {
-        _queue.value = items.toList()
-        return items.firstOrNull()
+    @kotlinx.serialization.Serializable
+    private data class Step(val items: List<String>, val next: String? = null)
+
+    private fun change(action: String, items: List<String> = _queue.value, id: String? = null): String? {
+        val step = hostResult<Step>(HostApi.reviewQueue(action, payload(items), id))
+        _queue.value = step.items
+        return step.next
     }
 
-    /**
-     * 写回成功后推进：剔除已写回者。
-     * @return 队列中下一首 songId；无则 null（宿主停止连续推进）
-     */
-    fun advance(writtenSongId: String): String? {
-        val rest = _queue.value.filter { it != writtenSongId }
-        _queue.value = rest
-        return rest.firstOrNull()
-    }
-
-    /** 用户手动返回（非应用路径）：清队列，不强推下一首 */
-    fun cancel() {
-        _queue.value = emptyList()
-    }
-
-    /** 外部写回同步：剔除指定歌曲（不推进指针语义，仅清理） */
-    fun remove(songId: String) {
-        _queue.value = _queue.value.filter { it != songId }
-    }
+    fun start(items: List<String>) = change("start", items)
+    fun advance(writtenSongId: String) = change("advance", id = writtenSongId)
+    fun cancel() { change("cancel", emptyList()) }
+    fun remove(songId: String) { change("remove", id = songId) }
 }

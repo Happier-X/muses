@@ -11,6 +11,15 @@ plugins {
     alias(libs.plugins.androidx.room)
 }
 
+val hostBindings = tasks.register<Exec>("generateHostBindings") {
+    val output = layout.buildDirectory.dir("generated/mygo/commonMain")
+    inputs.files(rootProject.fileTree("mygo-client/cmd/hostbindings"), rootProject.fileTree("mygo-client/internal/contract"), rootProject.file("mygo-client/go.mod"))
+    outputs.dir(output)
+    workingDir(rootProject.file("mygo-client"))
+    environment("CGO_ENABLED", "0")
+    commandLine("go", "run", "./cmd/hostbindings", output.get().file("HostApi.kt").asFile.absolutePath)
+}
+
 kotlin {
     jvm()
 
@@ -21,6 +30,7 @@ kotlin {
     }
 
     sourceSets {
+        commonMain.get().kotlin.srcDir(hostBindings)
         commonMain.dependencies {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)

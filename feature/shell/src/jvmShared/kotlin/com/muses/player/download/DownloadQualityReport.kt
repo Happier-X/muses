@@ -1,7 +1,8 @@
 package com.muses.player.download
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
 import com.muses.player.core.scrape.payload
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.put
 
 import com.muses.player.core.lxsdk.LxQuality
@@ -15,11 +16,4 @@ internal fun downloadQualityReport(
     selected: LxQuality,
     format: String,
     actual: DownloadAudioQuality?,
-): DownloadQualityReport = workflow("audio") {
-    put("cmd", "report")
-    put("selected", selected.name)
-    put("label", selected.label)
-    put("key", selected.key)
-    put("format", format)
-    put("actual", payload(actual))
-}
+): DownloadQualityReport = hostResult(HostApi.audioReport(selected.key, format, payload(actual)))

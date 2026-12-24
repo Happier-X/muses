@@ -83,20 +83,11 @@ class MyGoSingleReview(
             val vm = session.vm
             val state = current(session)
             val review = state as? ScrapeReviewState.Review
-            val output = workflow<JsonObject>("reviewCommand") {
-                put("body", body)
-                put("state", state.stage())
-                put("revision", session.revision)
-                put("matching", vm.aiState.value == ScrapeAiState.Matching)
-                put("retrying", review?.retryingFailures)
-                put("title", vm.keyword.value.title)
-                when (action) {
-                    "metadataSource" -> put("keys", payload(CloudPlatformId.entries.map { it.wire }))
-                    "lyricsSource" -> put("keys", payload(CloudLyricsPlatformId.entries.map { it.wire }))
-                    "text", "textField", "cover", "lyrics", "toggle", "edit", "editFields", "setChecked" ->
-                        put("review", payload(review))
-                }
-            }
+            val output = hostResult<JsonObject>(HostApi.reviewAction(
+                body = body, state = state.stage(), revision = session.revision,
+                matching = vm.aiState.value == ScrapeAiState.Matching, retrying = review?.retryingFailures,
+                title = vm.keyword.value.title, review = if (action in selectionActions) payload(review) else JsonNull
+            ))
             output.string("error")?.let { error(it) }
             output["keyword"]?.let { vm.updateKeywords(workflowJson.decodeFromJsonElement(it)) }
             output["next"]?.let { vm.acceptSelection(workflowJson.decodeFromJsonElement(it)) }
@@ -116,7 +107,7 @@ class MyGoSingleReview(
                 "clearSavedDraft" -> drafts.clear(id)
                 "search" -> vm.search()
                 "matchAi" -> {
-                    val input = workflow<JsonObject>("aiInput") { put("state", payload(requireNotNull(review))) }
+                    val input = hostResult<JsonObject>(HostApi.aiInput(state = payload(requireNotNull(review))))
                     val seq = vm.beginAiMatching() ?: return@withLock snapshot(session)
                     return@withLock JsonObject(snapshot(session) + ("matchInput" to JsonObject(input + ("seq" to JsonPrimitive(seq)))))
                 }
@@ -155,39 +146,29 @@ class MyGoSingleReview(
             session.lyricPreviews = state.lyrics.items.map(::lyricsCandidatePreview)
         }
         val ai = session.vm.aiState.value
+        val success = state as? ScrapeReviewState.Success
         val lrcApi = lrcApiSettings.readBaseUrl()
-        return workflow<JsonObject>("reviewSnapshot") {
-            put("revision", session.revision)
-            put("songTitle", session.vm.currentSong?.title)
-            put("keyword", payload(session.vm.keyword.value))
-            put("error", session.vm.applyError.value)
-            put("draftWriteFailed", draftWriteFailed)
-            put("lrcApi", lrcApi)
-            put("metadataPlatforms", payload(CloudPlatformId.entries.map { it.name }))
-            put("lyricsPlatforms", payload(CloudLyricsPlatformId.entries.map { it.name }))
-            put("matching", ai == ScrapeAiState.Matching)
-            put("aiError", (ai as? ScrapeAiState.Failed)?.message)
-            put("decision", payload((ai as? ScrapeAiState.Ready)?.decision))
-            put("page", state.stage())
-            if (state is ScrapeReviewState.Empty) put("reason", state.reason)
-            if (state is ScrapeReviewState.Success) {
-                put("writtenId", session.vm.lastWrittenSongId)
-                put("nextId", state.nextSongId)
-                put("coverSkipped", state.coverSkipped)
-            }
-            if (state is ScrapeReviewState.Review) put("previews", payload(
-                session.lyricPreviews.map { mapOf("kind" to it.kind, "snippet" to it.snippet) }
-            ))
-            put("diagnostics", payload(session.vm.diagnostics.value))
-            put("sources", payload(session.vm.searchSources.value))
-            put("state", when (state) {
+        return hostResult<JsonObject>(HostApi.reviewSnapshot(
+            revision = session.revision, songTitle = session.vm.currentSong?.title,
+            keyword = payload(session.vm.keyword.value), error = session.vm.applyError.value,
+            draftWriteFailed = draftWriteFailed, lrcApi = lrcApi, matching = ai == ScrapeAiState.Matching,
+            aiError = (ai as? ScrapeAiState.Failed)?.message, decision = payload((ai as? ScrapeAiState.Ready)?.decision),
+            page = state.stage(), reason = (state as? ScrapeReviewState.Empty)?.reason,
+            writtenId = session.vm.lastWrittenSongId, nextId = success?.nextSongId, coverSkipped = success?.coverSkipped,
+            previews = if (state is ScrapeReviewState.Review) payload(session.lyricPreviews.map {
+                mapOf("kind" to it.kind, "snippet" to it.snippet)
+            }) else JsonNull,
+            diagnostics = payload(session.vm.diagnostics.value), sources = payload(session.vm.searchSources.value),
+            state = when (state) {
                 is ScrapeReviewState.Review -> payload(state)
                 is ScrapeReviewState.Empty -> payload(state.failures)
                 else -> JsonNull
-            })
-        }
+            }
+        ))
     }
 }
+
+private val selectionActions = setOf("text", "textField", "cover", "lyrics", "toggle", "edit", "editFields", "setChecked")
 
 private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
 

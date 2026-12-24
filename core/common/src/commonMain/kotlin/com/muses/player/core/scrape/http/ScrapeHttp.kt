@@ -77,11 +77,10 @@ class ScrapeHttp(
                     ?: if (verify) throw com.muses.player.core.network.ProviderResponseException()
                     else throw java.io.IOException("封面数据超过大小上限")
                 val bytes = plan.read { buffer, count -> channel.readAvailable(buffer, 0, count) }
-                if (plan.probe && !workflow<Boolean>("transport") {
-                        put("cmd", "image")
-                        put("mime", mime)
-                        put("prefix", kotlin.io.encoding.Base64.encode(bytes))
-                    }) throw com.muses.player.core.network.ProviderResponseException()
+                if (plan.probe && !hostResult<Boolean>(HostApi.transportImage(
+                    mime = mime,
+                    prefix = kotlin.io.encoding.Base64.encode(bytes),
+                ))) throw com.muses.player.core.network.ProviderResponseException()
                 bytes
             } finally { channel.cancel(null) }
         }
@@ -104,15 +103,10 @@ class ScrapeHttp(
             val outcome = client.prepareGet(url) {
                 headers.forEach { (name, value) -> header(name, value) }
             }.execute { response ->
-                val plan = workflow<JsonObject>("httpPolicy") {
-                    put("cmd", "response")
-                    put("status", response.status.value)
-                    if (response.status.value == 429) {
-                        put("attempt", attempt++)
-                        put("header", response.headers["Retry-After"])
-                        put("now", nowMs())
-                    }
-                }
+                val plan = hostResult<JsonObject>(HostApi.httpResponse(
+                    status = response.status.value, attempt = if (response.status.value == 429) attempt++ else null,
+                    header = response.headers["Retry-After"], now = if (response.status.value == 429) nowMs() else null
+                ))
                 if (plan["success"]?.jsonPrimitive?.boolean == true) RequestAttempt.Success(response.onSuccess())
                 else {
                     response.bodyAsChannel().cancel(null)
@@ -156,24 +150,11 @@ class ScrapeHttp(
          * 日/月映射表 + GMT epoch 换算，不依赖平台时区库）。
          * public 可见性：下游 :core:scrape 单测直接断言（原同模块 internal 语义）。
          */
-        fun retryDelay(header: String?, attempt: Int, now: Long = platformNowMs()): Long? = workflow("transport") {
-            put("cmd", "retry")
-            put("status", 429)
-            put("header", header)
-            put("attempt", attempt)
-            put("now", now)
-        }
+        fun retryDelay(header: String?, attempt: Int, now: Long = platformNowMs()): Long? = hostResult(HostApi.transportRetry(status = 429, header = header, attempt = attempt, now = now))
 
-        fun parseRetryAfterMs(value: String?, nowMs: () -> Long = { platformNowMs() }): Long? = workflow("transport") {
-            put("cmd", "delay")
-            put("header", value)
-            put("now", nowMs())
-        }
+        fun parseRetryAfterMs(value: String?, nowMs: () -> Long = { platformNowMs() }): Long? = hostResult(HostApi.transportDelay(header = value, now = nowMs()))
 
-        fun parseHttpDateToEpochMs(value: String): Long? = workflow("playback") {
-            put("cmd", "date")
-            put("path", value)
-        }
+        fun parseHttpDateToEpochMs(value: String): Long? = hostResult(HostApi.playbackDate(path = value))
     }
 }
 
@@ -195,9 +176,4 @@ internal data class ReadPlan(val buffer: Int, val maximum: Int, val probe: Boole
     }
 }
 
-internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = workflow<ReadPlan?>("httpPolicy") {
-    put("cmd", "cover")
-    put("length", length)
-    put("limit", limit)
-    put("verify", verify)
-}
+internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = hostResult<ReadPlan?>(HostApi.httpPolicyCover(length = length, limit = limit, verify = verify))

@@ -25,11 +25,10 @@ data class WritebackFailureInput(
 )
 
 fun classifyWritebackFailure(code: String?): WritebackFailureCategory =
-    workflow("records") { put("cmd", "category"); put("code", code) }
+    hostResult(HostApi.recordsCategory(code = code))
 
-fun describeWritebackFailure(input: WritebackFailureInput): String = workflow("records") {
-    put("cmd", "failure")
-    put("code", input.fileResultCode)
-    put("message", input.fileResultMessage)
-    put("problem", input.error)
-}
+fun describeWritebackFailure(input: WritebackFailureInput): String = hostResult(HostApi.recordsFailure(
+    code = input.fileResultCode,
+    message = input.fileResultMessage,
+    problem = input.error,
+))

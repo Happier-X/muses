@@ -1,7 +1,8 @@
 package com.muses.player.core.media.scanner
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
 import com.muses.player.core.scrape.payload
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.put
 
 import com.muses.player.core.data.db.SongTags
@@ -49,20 +50,15 @@ object PlaybackLazyScan {
      * @return 需入库的 Song，或 null（无需回填）。调用方在 [merge] 返回 null
      *  （版本已齐/标签读取失败）时顺手调用一次即可，两者互斥不重复写库。
      */
-    fun coverBackfill(song: Song, coverUri: String?): Song? = workflow("audio") {
-        put("cmd", "cover")
-        put("song", payload(song))
-        put("uri", coverUri)
-    }
+    fun coverBackfill(song: Song, coverUri: String?): Song? = hostResult(HostApi.audioCover(song = payload(song), uri = coverUri))
 
     fun merge(song: Song, tags: FileTags?): Song? {
         if (tags == null) return null
-        return workflow<Song>("audio") {
-            put("cmd", "scan")
-            put("version", SongTags.TAGS_VERSION)
-            put("song", payload(song))
-            put("tags", payload(tags))
-        }.takeIf { it != song }
+        return hostResult<Song>(HostApi.audioScan(
+            version = SongTags.TAGS_VERSION,
+            song = payload(song),
+            tags = payload(tags),
+        )).takeIf { it != song }
     }
 }
 

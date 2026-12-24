@@ -1,6 +1,7 @@
 package com.muses.player.core.lyrics.http
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -63,13 +64,12 @@ class LyricsHttp(
     private suspend fun execText(
         url: String, headers: Map<String, String>, timeoutMs: Long, body: String? = null,
     ): String = requestGate.withSource(url) {
-        val plan = workflow<HttpPlan>("requestPlan") {
-            put("cmd", "lyrics")
-            put("headers", payload(headers))
-            put("body", body)
-            put("connect", connectTimeoutMs)
-            put("read", timeoutMs)
-        }
+        val plan = hostResult<HttpPlan>(HostApi.requestPlanLyrics(
+            headers = payload(headers),
+            body = body,
+            connect = connectTimeoutMs,
+            read = timeoutMs,
+        ))
         beforeRequest()
         val response = plan.execute(client, url)
         if (!response.status.isSuccess()) throw ProviderHttpException(response.status.value)

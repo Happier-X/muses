@@ -1,6 +1,7 @@
 package com.muses.player.core.network
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import kotlinx.serialization.json.*
 
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -19,7 +20,7 @@ enum class ProviderFailureKind {
     val message: String get() = messages.getValue(name)
 
     companion object {
-        private val messages by lazy { workflow<Map<String, String>>("providerPolicy") { put("cmd", "messages") } }
+        private val messages by lazy { hostResult<Map<String, String>>(HostApi.providerPolicyMessages()) }
     }
 }
 
@@ -27,13 +28,12 @@ class ProviderHttpException(val status: Int) : IOException("http $status")
 class ProviderResponseException : IOException("来源响应内容无效")
 class ProviderTimeoutException : IOException("来源请求超时")
 
-fun providerFailureKind(error: Exception): ProviderFailureKind = workflow("providerPolicy") {
-    put("cmd", "kind")
-    put("status", (error as? ProviderHttpException)?.status)
-    put("timeout", error is ProviderTimeoutException || error is HttpRequestTimeoutException)
-    put("invalid", error is ProviderResponseException || error is SerializationException)
-    put("network", error is IOException)
-}
+fun providerFailureKind(error: Exception): ProviderFailureKind = hostResult(HostApi.providerPolicyKind(
+    status = (error as? ProviderHttpException)?.status,
+    timeout = error is ProviderTimeoutException || error is HttpRequestTimeoutException,
+    invalid = error is ProviderResponseException || error is SerializationException,
+    network = error is IOException,
+))
 
 private class FailureCapture : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<FailureCapture>
@@ -64,13 +64,12 @@ suspend fun <T> observeProviderRequest(url: String, block: suspend () -> T): T =
     val capture = currentCoroutineContext()[FailureCapture]
     if (capture != null) {
         val location = (e as? ProviderHttpException)?.let { io.ktor.http.Url(url) }
-        val expected = location != null && workflow<Boolean>("providerPolicy") {
-            put("cmd", "expected")
-            put("status", (e as? ProviderHttpException)?.status)
-            put("optional", optional)
-            put("host", location.host)
-            put("path", location.encodedPath)
-        }
+        val expected = location != null && hostResult<Boolean>(HostApi.providerPolicyExpected(
+            status = (e as? ProviderHttpException)?.status,
+            optional = optional,
+            host = location.host,
+            path = location.encodedPath,
+        ))
         if (!expected) synchronized(capture) { if (capture.failure == null) capture.failure = e }
     }
     throw e

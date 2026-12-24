@@ -2,7 +2,6 @@ package com.muses.player.core.model.online
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
-
 /**
  * 在线曲目引用（[SourceType.ONLINE] 曲目的 [Song.path] 编码）。
  *
@@ -36,19 +35,13 @@ data class OnlineTrackRef(
 ) {
 
     /** 编码为 `Song.path` 可存的 URI 字符串 */
-    fun encode(): String = workflow("playback") {
-        put("cmd", "uri")
-        put("doc", payload(this@OnlineTrackRef))
-    }
+    fun encode(): String = hostResult(HostApi.playbackUri(doc = payload(this@OnlineTrackRef)))
 
     companion object {
         const val SCHEME = "muslx"
         fun isOnlineUri(path: String?): Boolean = path?.startsWith("$SCHEME://") == true
         fun parse(path: String?): OnlineTrackRef? =
-            if (!isOnlineUri(path)) null else workflow<OnlineTrackRef?>("playback") {
-                put("cmd", "parse")
-                put("path", path)
-            }
+            if (!isOnlineUri(path)) null else hostResult<OnlineTrackRef?>(HostApi.playbackParse(path = path))
     }
 }
 

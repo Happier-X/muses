@@ -1,6 +1,7 @@
 package com.muses.player.core.model.playback
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
@@ -10,76 +11,6 @@ import kotlinx.serialization.json.*
  * 规格书 = Web 层 src/features/player/{queue,session,recent}.ts 的类型段，逐字段翻译。
  */
 
-/** 循环模式（queue.ts RepeatMode）；wire 值与 Web 一致 */
-enum class RepeatMode(val wire: String) {
-    ONE("one"),
-    ALL("all"),
-}
+fun com.muses.player.core.model.Song.toRecentPlayEntry(playedAt: Long): RecentPlayEntry = hostResult(HostApi.listeningFlowRecent(song = payload(this@toRecentPlayEntry.copy(lyrics = null)), now = playedAt))
 
-/**
- * 播放器配置（queue.ts PlayerConfig）。
- * 默认值对齐 defaultConfig()：all / false。
- */
-@kotlinx.serialization.Serializable
-data class PlayerConfig(
-    val repeatMode: RepeatMode = RepeatMode.ALL,
-    val shuffleEnabled: Boolean = false,
-)
-
-/** 队列条目：仅存 songId，恢复时按曲库解析完整歌曲（queue.ts QueueItem） */
-@kotlinx.serialization.Serializable
-data class QueueItem(val songId: String)
-
-/**
- * 队列快照（queue.ts QueueData）：
- * items=当前生效序列；originalOrder=未洗牌原始序；shuffleOrder=洗牌序（未启用为 null）。
- */
-data class QueueSnapshotData(
-    val items: List<QueueItem> = emptyList(),
-    val originalOrder: List<QueueItem> = emptyList(),
-    val shuffleOrder: List<QueueItem>? = null,
-)
-
-/**
- * 冷启动播放会话（session.ts PlaybackSession）：当前曲 + 进度。
- */
-data class PlaybackSessionInfo(
-    val currentSongId: String,
-    /** 毫秒，>= 0 */
-    val positionMs: Long = 0L,
-)
-
-/**
- * 最近播放条目：同曲去重置顶，仅保留最近半年的记录；
- * 曲库歌曲按 songId 解析；在线歌曲额外保存引用，以便应用重启后再次播放。
- */
-@kotlinx.serialization.Serializable
-data class RecentPlayEntry(
-    val songId: String,
-    val title: String,
-    /** artist - album 形式的副标题 */
-    val subtitle: String,
-    val coverUri: String? = null,
-    val playedAt: Long,
-    val onlineTrack: RecentOnlineTrack? = null,
-)
-
-@kotlinx.serialization.Serializable
-data class RecentOnlineTrack(
-    val sourceId: String,
-    val path: String,
-    val artist: String? = null,
-    val album: String? = null,
-    val durationMs: Long = 0L,
-)
-
-fun com.muses.player.core.model.Song.toRecentPlayEntry(playedAt: Long): RecentPlayEntry = workflow("listeningFlow") {
-    put("cmd", "recent")
-    put("song", payload(this@toRecentPlayEntry.copy(lyrics = null)))
-    put("now", playedAt)
-}
-
-fun RecentPlayEntry.onlineSong(): com.muses.player.core.model.Song? = workflow("listeningFlow") {
-    put("cmd", "history")
-    put("song", payload(this@onlineSong))
-}
+fun RecentPlayEntry.onlineSong(): com.muses.player.core.model.Song? = hostResult(HostApi.listeningFlowHistory(song = payload(this@onlineSong)))

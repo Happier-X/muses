@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strings"
 )
@@ -8,6 +9,9 @@ import (
 func routing(m object) any {
 	platforms := []string{}
 	keys := as[[]string](m["keys"])
+	if len(keys) == 0 {
+		keys = contract.QualityKeys()
+	}
 	requested := slices.Index(keys, val(m, "requested"))
 	switch m["cmd"] {
 	case "failure":

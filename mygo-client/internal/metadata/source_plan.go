@@ -4,6 +4,36 @@ import "strings"
 
 func sourcePlan(m object) any {
 	switch m["cmd"] {
+	case "builtins":
+		return object{"enabled": m["enabled"], "status": m["status"]}
+	case "validate":
+		if m["blank"] == true {
+			return "脚本内容为空"
+		}
+		if integer(m["size"]) > 2<<20 {
+			return "脚本超过 2 MiB"
+		}
+		return nil
+	case "confirm":
+		if m["expected"] == nil || m["expected"] != m["token"] || m["expired"] == true {
+			return "脚本校验已失效，请重新校验"
+		}
+		return nil
+	case "remove":
+		online := get(m, "source", "type") == "ONLINE"
+		name := val(m, "name")
+		if online {
+			name = val(m, "source", "name")
+		}
+		return object{"remove": online, "clear": m["id"] == m["pending"], "message": "已删除「" + name + "」"}
+	case "toggle":
+		if m["saved"] != true || m["enabled"] != m["current"] {
+			return object{"error": "保存音源状态失败"}
+		}
+		if m["enabled"] == true {
+			return object{"message": "已启用在线音源"}
+		}
+		return object{"message": "已停用在线音源"}
 	case "runtime":
 		out := []object{}
 		for _, s := range list(m, "rows") {
@@ -24,7 +54,7 @@ func sourcePlan(m object) any {
 		if name == "" {
 			name = first(str(m, "name"), "自定义音源")
 		}
-		return object{"token": m["token"], "name": name, "platforms": m["platforms"]}
+		return object{"ttlSeconds": 600, "token": m["token"], "name": name, "platforms": m["platforms"]}
 	case "save", "rename":
 		name := str(m, "name")
 		if name == "" {
@@ -49,7 +79,19 @@ func sourcePlan(m object) any {
 		if m["new"] == true {
 			verb = "已导入"
 		}
-		return object{"source": old, "message": verb + "「" + name + "」"}
+		out := object{"source": old, "message": verb + "「" + name + "」", "clear": m["pending"] == m["id"]}
+		if m["cmd"] == "save" {
+			if m["new"] == true {
+				out["rollback"] = "delete"
+				out["write"] = true
+				out["enabled"] = true
+			} else if m["changed"] == true {
+				out["rollback"] = "restore"
+				out["write"] = true
+				out["enabled"] = m["enabled"]
+			}
+		}
+		return out
 	}
 	return nil
 }

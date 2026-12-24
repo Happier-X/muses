@@ -46,64 +46,43 @@ class PlaybackStateRepository constructor(private val dataStore: DataStore<Prefe
     ) {
         /** 新快照优先；旧版仅 ID 快照从播放历史补救已播放过的在线歌曲。 */
         fun restoreOnlineSongs(recent: List<RecentPlayEntry> = emptyList()): List<Song> {
-            return workflow("listeningFlow") {
-                put("cmd", "restore")
-                put("queued", payload(items.map { it.songId }))
-                put("saved", payload(onlineSongs))
-                put("recent", payload(recent))
-            }
+            return hostResult(HostApi.listeningFlowRestore(
+                queued = payload(items.map { it.songId }),
+                saved = payload(onlineSongs),
+                recent = payload(recent),
+            ))
         }
     }
-
-    // ── JSON 编解码 ───────────────────────────────────────
-
-    private inline fun <reified T> decode(cmd: String, raw: String?, removed: Set<String> = emptySet()): T? {
-        val doc = raw?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() as? JsonObject } ?: return null
-        return workflow<T>("playback") {
-            put("cmd", cmd)
-            put("doc", doc)
-            put("remove", payload(removed))
-        }
-    }
-
-    private inline fun <reified T> encode(cmd: String, value: T): String = workflow<JsonObject>("playback") {
-        put("cmd", cmd)
-        put("doc", payload(value))
-    }.toString()
 
     suspend fun readSnapshot(): PlaybackSnapshot? =
-        decode<PlaybackSnapshot>("read", dataStore.data.first()[SNAPSHOT_KEY])
-
-    suspend fun writeSnapshot(snapshot: PlaybackSnapshot) {
-        dataStore.edit { prefs ->
-            prefs[SNAPSHOT_KEY] = encode("write", snapshot)
-        }
-    }
-
-    suspend fun clearSnapshot() {
-        dataStore.edit { prefs -> prefs.remove(SNAPSHOT_KEY) }
-    }
-
-    /** 删除快照中指定歌曲（删源时清理，避免恢复/底部栏残留已删歌曲） */
-    suspend fun removeSongs(songIds: Set<String>) {
-        if (songIds.isEmpty()) return
-        dataStore.edit { prefs ->
-            val next = decode<PlaybackSnapshot>("read", prefs[SNAPSHOT_KEY], songIds) ?: return@edit
-            if (next.items.isEmpty()) prefs.remove(SNAPSHOT_KEY) else prefs[SNAPSHOT_KEY] = encode("write", next)
-        }
-    }
+        hostResult(HostApi.sessionRead(dataStore.data.first()[SNAPSHOT_KEY]))
 
     suspend fun readConfig(): PlayerConfig =
-        decode<PlayerConfig>("config", dataStore.data.first()[CONFIG_KEY]) ?: PlayerConfig()
+        hostResult<PlayerConfig?>(HostApi.sessionConfig(dataStore.data.first()[CONFIG_KEY])) ?: PlayerConfig()
 
-    suspend fun writeConfig(config: PlayerConfig) {
-        dataStore.edit { prefs -> prefs[CONFIG_KEY] = encode("writeConfig", config) }
+    suspend fun clearSnapshot() {
+        dataStore.edit { it.remove(SNAPSHOT_KEY) }
     }
 
-    suspend fun writeSession(snapshot: PlaybackSnapshot, config: PlayerConfig) {
+    private suspend fun commit(plan: (Preferences) -> String) {
         dataStore.edit { prefs ->
-            prefs[SNAPSHOT_KEY] = encode("write", snapshot)
-            prefs[CONFIG_KEY] = encode("writeConfig", config)
+            val patch = hostResult<JsonObject?>(plan(prefs)) ?: return@edit
+            if ("clear" in patch) prefs.remove(SNAPSHOT_KEY)
+            patch["snapshot"]?.let { prefs[SNAPSHOT_KEY] = it.toString() }
+            patch["config"]?.let { prefs[CONFIG_KEY] = it.toString() }
         }
     }
+
+    suspend fun removeSongs(songIds: Set<String>) {
+        if (songIds.isNotEmpty()) commit { HostApi.sessionRemove(it[SNAPSHOT_KEY], payload(songIds)) }
+    }
+
+    suspend fun writeSnapshot(snapshot: PlaybackSnapshot) =
+        commit { HostApi.sessionSave(payload(snapshot), JsonNull) }
+
+    suspend fun writeConfig(config: PlayerConfig) =
+        commit { HostApi.sessionSave(JsonNull, payload(config)) }
+
+    suspend fun writeSession(snapshot: PlaybackSnapshot, config: PlayerConfig) =
+        commit { HostApi.sessionSave(payload(snapshot), payload(config)) }
 }

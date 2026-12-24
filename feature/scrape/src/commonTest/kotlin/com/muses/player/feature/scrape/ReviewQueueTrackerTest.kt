@@ -8,7 +8,7 @@ import kotlin.test.Test
  * S3 待审队列状态机单测（纯 JVM，无 Android 依赖）：
  * start 置队列返回首项 / advance 剔除已写回并推进 / cancel 清队列不强推 / remove 仅清理。
  */
-class ReviewQueueTrackerTest {
+class ReviewQueueTrackerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     @Test
     fun `start 置队列并返回第一首`() {

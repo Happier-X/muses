@@ -1,6 +1,7 @@
 package com.muses.player.core.lxsdk.store
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.LxScriptRepository
@@ -59,11 +60,10 @@ class BuiltinLxSourceUpdater(
             if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
             if (store.list().none { it.isBuiltin }) return@withLock true
             val now = clock()
-            val begin = workflow<JsonObject>("sourceUpdate") {
-                put("cmd", "begin")
-                put("now", now)
-                put("previous", runCatching { Json.parseToJsonElement(stateFile().readText()) }.getOrNull() ?: JsonNull)
-            }
+            val begin = hostResult<JsonObject>(HostApi.sourceUpdateBegin(
+                now = now,
+                previous = runCatching { Json.parseToJsonElement(stateFile().readText()) }.getOrNull() ?: JsonNull,
+            ))
             begin["wait"]?.jsonPrimitive?.booleanOrNull?.let { return@withLock it }
             _status.value = begin.getValue("status").jsonPrimitive.content
             var version: String? = null
@@ -72,25 +72,15 @@ class BuiltinLxSourceUpdater(
             var failed = false
             val complete = try {
                 val root = get(API)
-                version = requireNotNull(workflow<String?>("sourceUpdate") {
-                    put("cmd", "directory")
-                    put("raw", root)
-                })
+                version = requireNotNull(hostResult<String?>(HostApi.sourceUpdateDirectory(raw = root)))
                 val listing = get("$API/$version")
-                val scripts = workflow<List<String>>("sourceUpdate") {
-                    put("cmd", "scripts")
-                    put("raw", listing)
-                }
+                val scripts = hostResult<List<String>>(HostApi.sourceUpdateScripts(raw = listing))
                 val bundles = com.muses.player.core.scrape.payload(BundledLxScripts.load())
                 for (url in scripts) {
                     if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
                     try {
                         val raw = get(url)
-                        val candidate = requireNotNull(workflow<JsonObject?>("sourceUpdate") {
-                            put("cmd", "candidate")
-                            put("raw", raw)
-                            put("bundled", bundles)
-                        })
+                        val candidate = requireNotNull(hostResult<JsonObject?>(HostApi.sourceUpdateCandidate(raw = raw, bundled = bundles)))
                         val id = candidate["id"]?.jsonPrimitive?.content ?: continue
                         val current = store.get(id) ?: continue
                         matched++
@@ -106,16 +96,15 @@ class BuiltinLxSourceUpdater(
                 true
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { false }
-            val result = workflow<JsonObject>("sourceUpdate") {
-                put("cmd", "finish")
-                put("version", version)
-                put("now", now)
-                put("success", begin.getValue("success"))
-                put("matched", matched)
-                put("updated", updated)
-                put("failed", failed)
-                put("complete", complete)
-            }
+            val result = hostResult<JsonObject>(HostApi.sourceUpdateFinish(
+                version = version,
+                now = now,
+                success = begin.getValue("success"),
+                matched = matched,
+                updated = updated,
+                failed = failed,
+                complete = complete,
+            ))
             val file = stateFile()
             file.parentFile?.mkdirs()
             file.writeText(result.getValue("state").toString())
@@ -131,9 +120,5 @@ class BuiltinLxSourceUpdater(
         response.getValue("body").jsonPrimitive.content
     }
 
-    internal fun sanitize(id: String, source: String): String = requireNotNull(workflow<String?>("builtin") {
-        put("cmd", "sanitize")
-        put("id", id)
-        put("source", source)
-    }) { if (id == "builtin-xigua") "卡密通道配置已变化，保留旧版" else "音源需要卡密，保留旧版" }
+    internal fun sanitize(id: String, source: String): String = requireNotNull(hostResult<String?>(HostApi.builtinSanitize(id = id, source = source))) { if (id == "builtin-xigua") "卡密通道配置已变化，保留旧版" else "音源需要卡密，保留旧版" }
 }

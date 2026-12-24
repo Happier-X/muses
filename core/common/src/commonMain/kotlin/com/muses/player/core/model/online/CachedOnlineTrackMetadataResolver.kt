@@ -1,9 +1,9 @@
 package com.muses.player.core.model.online
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
-
 
 /**
  * [OnlineTrackMetadataResolver] 的进程内缓存装饰器。
@@ -34,19 +34,14 @@ class CachedOnlineTrackMetadataResolver(
         ref: OnlineTrackRef, kind: String, fetch: suspend (OnlineTrackRef) -> T?,
     ): T? {
         val actual = OnlineTrackSession.resolvedReference(ref)
-        workflow<T?>("memo") {
-            put("scope", scope + kind)
-            put("cmd", "get")
-            put("ref", payload(actual))
-        }?.let { return it }
+        hostResult<T?>(HostApi.memoGet(scope = scope + kind, ref = payload(actual)))?.let { return it }
         val value = fetch(actual) ?: return null
-        workflow<Boolean>("memo") {
-            put("scope", scope + kind)
-            put("cmd", "put")
-            put("capacity", maxEntries)
-            put("ref", payload(actual))
-            put("value", payload(value))
-        }
+        hostResult<Boolean>(HostApi.memoPut(
+            scope = scope + kind,
+            capacity = maxEntries,
+            ref = payload(actual),
+            value = payload(value),
+        ))
         return value
     }
 
@@ -57,10 +52,7 @@ class CachedOnlineTrackMetadataResolver(
         resolve(ref, "lyrics") { actual -> delegate.resolveLyrics(actual)?.takeIf { !it.isEmpty } }
 
     suspend fun clear() {
-        for (kind in listOf("cover", "lyrics")) workflow<Boolean>("memo") {
-            put("scope", scope + kind)
-            put("cmd", "clear")
-        }
+        for (kind in listOf("cover", "lyrics")) hostResult<Boolean>(HostApi.memoClear(scope = scope + kind))
     }
 
     companion object {

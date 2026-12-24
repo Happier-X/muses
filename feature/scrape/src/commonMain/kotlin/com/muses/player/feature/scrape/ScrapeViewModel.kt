@@ -80,11 +80,10 @@ class ScrapeViewModel(
                 _queueTitles.value = songs.mapValues { it.value.title }
 
                 val journal = writebackOrchestrator.getCurrentRollbackJournal()
-            _pendingUndo.value = workflow<ScrapeUndoInfo?>("batchProgress") {
-                put("cmd", "pending")
-                put("journalId", journal?.journalId)
-                put("saved", payload(journal?.entries?.map { it.fileSaved }))
-            }
+            _pendingUndo.value = hostResult<ScrapeUndoInfo?>(HostApi.batchProgressPending(
+                journalId = journal?.journalId,
+                saved = payload(journal?.entries?.map { it.fileSaved }),
+            ))
         } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -155,12 +154,7 @@ class ScrapeViewModel(
     )
 
     private fun progress(cmd: String, missing: List<String>, input: JsonObjectBuilder.() -> Unit): Progress =
-        workflow<Progress>("batchProgress") {
-            put("cmd", cmd)
-            put("missing", payload(missing))
-            put("failed", payload(_throttledIds.value))
-            input()
-        }.also {
+        hostResult<Progress>(HostApi.batchProgress(cmd, payload(missing), payload(_throttledIds.value), input)).also {
             _throttledIds.value = it.failed
             _throttleMessage.value = it.message
         }
@@ -292,10 +286,7 @@ class ScrapeViewModel(
                     writebackOrchestrator.getCurrentRollbackJournal()?.entries?.count { it.fileSaved } ?: 0
                 }
                 _pageState.value = state
-                _errorMessage.value = workflow<String>("batchProgress") {
-                    put("cmd", "cancel")
-                    put("confirmed", confirmed)
-                }
+                _errorMessage.value = hostResult<String>(HostApi.batchProgressCancel(confirmed = confirmed))
                 reloadQueue()
                 throw e
             } catch (e: Exception) {
@@ -320,13 +311,12 @@ class ScrapeViewModel(
         workflowScope.launch {
             try {
                 val result = writebackOrchestrator.revertScrapeJournal(id)
-                val plan = workflow<JsonObject>("batchProgress") {
-                    put("cmd", "undo")
-                    put("pending", pending)
-                    put("reverted", result.reverted)
-                    put("failed", result.failed)
-                    put("unconfirmed", result.unconfirmed)
-                }
+                val plan = hostResult<JsonObject>(HostApi.batchProgressUndo(
+                    pending = pending,
+                    reverted = result.reverted,
+                    failed = result.failed,
+                    unconfirmed = result.unconfirmed,
+                ))
                 if ("error" in plan) _errorMessage.value = plan.getValue("error").jsonPrimitive.content
                 else lastJournalId = null
                 if (plan["queue"]?.jsonPrimitive?.boolean == true) _pageState.value = ScrapePageState.Queue
@@ -362,12 +352,11 @@ class ScrapeViewModel(
 
     fun startReviewQueue(): String? {
         val preview = _pageState.value as? ScrapePageState.Preview ?: return null
-        val ids = workflow<List<String>>("scrapePage") {
-            put("cmd", "reviewQueue")
-            put("items", payload(preview.items.map { it.songId }))
-            put("missing", payload(preview.noMatchIds))
-            put("failed", payload(_throttledIds.value))
-        }
+        val ids = hostResult<List<String>>(HostApi.scrapePageReviewQueue(
+            items = payload(preview.items.map { it.songId }),
+            missing = payload(preview.noMatchIds),
+            failed = payload(_throttledIds.value),
+        ))
         return if (ids.isEmpty()) null else reviewTracker.start(ids)
     }
 

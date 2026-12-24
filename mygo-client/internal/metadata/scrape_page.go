@@ -33,6 +33,22 @@ func scrapePage(m object) any {
 		return ids
 	}
 	stage := val(m, "page")
+	if stage == "" {
+		stage = "queue"
+		for _, key := range []string{"matching", "writing", "result"} {
+			if m[key] != nil {
+				stage = key
+				m["data"] = m[key]
+				break
+			}
+		}
+		if m["revision"] != nil {
+			stage = "preview"
+		}
+		if stage == "result" {
+			m["remaining"] = len(list(m, "queued"))
+		}
+	}
 	out := object{"stage": stage, "error": m["error"], "undoing": m["undo"] == true || m["restoring"] == true, "throttleMessage": m["throttle"], "remaining": m["remaining"], "reviewQueue": m["reviewQueue"], "reviewFirstId": m["first"]}
 	if pending := obj(m, "pending"); pending != nil {
 		pending["id"] = pending["journalId"]

@@ -1,10 +1,10 @@
 package com.muses.player.core.media.playback
+import com.muses.player.core.scrape.HostApi
 
 import android.os.Bundle
 import android.net.Uri
 import androidx.media3.common.MediaMetadata
 import com.muses.player.core.model.Song
-import com.muses.player.core.scrape.workflowRaw
 import kotlinx.serialization.json.*
 import androidx.media3.common.MediaItem
 import com.muses.player.core.model.SourceType
@@ -39,19 +39,9 @@ internal fun Song.mediaItem(uri: Uri = Uri.parse(path)): MediaItem {
 }
 
 internal fun queueStart(songs: List<Song>, id: String?, position: Long? = null): Pair<Int, Long> {
-    val result = Json.parseToJsonElement(workflowRaw("sessionPlan") {
-        put("cmd", "queue")
-        putJsonArray("items") { songs.forEach { add(it.id) } }
-        put("id", id)
-        put("restore", position != null)
-        put("position", position)
-    }).jsonObject
+    val result = Json.parseToJsonElement(HostApi.startQueue(JsonArray(songs.map { JsonPrimitive(it.id) }), id, position != null, position)).jsonObject
     return result.getValue("index").jsonPrimitive.int to result.getValue("position").jsonPrimitive.long
 }
 
 internal fun queueChanges(cmd: String, items: List<String>, known: Collection<String>): List<Int> =
-    Json.decodeFromString(workflowRaw("sessionPlan") {
-        put("cmd", cmd)
-        putJsonArray("items") { items.forEach { add(it) } }
-        putJsonArray("known") { known.forEach { add(it) } }
-    })
+    Json.decodeFromString(HostApi.queueChanges(cmd, JsonArray(items.map(::JsonPrimitive)), JsonArray(known.map(::JsonPrimitive))))

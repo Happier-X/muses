@@ -1,11 +1,11 @@
 package com.muses.player.download
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.workflow
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.lxsdk.LxQuality
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.download.DownloadTarget
 import java.io.File
@@ -28,13 +28,11 @@ class MyGoDownloads(
         value: String = "",
         authorizeTarget: suspend (DownloadTarget) -> Boolean = { true },
     ): JsonObject {
-        val problem = workflow<String>("queue") {
-            put("cmd", "downloadPreference")
-            put("setting", action)
-            put("value", value)
-            put("qualities", payload(LxQuality.entries.map { it.key }))
-            put("absolute", action == "directory" && File(value).isAbsolute)
-        }
+        val problem = hostResult<String>(HostApi.queueDownloadPreference(
+            setting = action,
+            value = value,
+            absolute = action == "directory" && File(value).isAbsolute,
+        ))
         require(problem.isEmpty()) { problem }
         when (action) {
             "quality" -> settings.setDownloadPreferredQuality(value)
@@ -50,22 +48,17 @@ class MyGoDownloads(
     // 授权前用当前音源校验完整路径，不能信任客户端传来的目录。
     private suspend fun resolveTarget(key: String): DownloadTarget {
         val sources = manager.currentSources()
-        return workflow<DownloadTarget?>("destination") {
-            put("cmd", "target")
-            put("key", key)
-            put("sources", payload(sources))
-        } ?: error("保存位置已变更，请重新选择")
+        return hostResult<DownloadTarget?>(HostApi.destinationTarget(key = key, sources = payload(sources))) ?: error("保存位置已变更，请重新选择")
     }
 
     fun pendingDuplicate(): JsonObject {
         val prompt = manager.libraryDuplicatePrompt.value ?: return buildJsonObject { }
-        return workflow("queue") {
-            put("cmd", "duplicate")
-            put("id", prompt.id)
-            put("title", prompt.song.title)
-            put("quality", prompt.quality)
-            put("existing", payload(prompt.existing.map { it.id }))
-        }
+        return hostResult(HostApi.queueDuplicate(
+            id = prompt.id,
+            title = prompt.song.title,
+            quality = prompt.quality,
+            existing = payload(prompt.existing.map { it.id }),
+        ))
     }
 
     @kotlinx.serialization.Serializable
@@ -89,36 +82,34 @@ class MyGoDownloads(
         value: String = "",
         authorizeTarget: suspend (DownloadTarget) -> Boolean = { true },
     ): JsonObject {
-        when (action) {
+        val plan = hostResult<JsonObject>(HostApi.downloadAction(action, id, value))
+        fun field(name: String) = plan.getValue(name).jsonPrimitive.content
+        plan["error"]?.let { error(it.jsonPrimitive.content) }
+        when (field("operation")) {
             "duplicate" -> return pendingDuplicate()
             "startBatch" -> {
-                val tasks = Json.decodeFromString<Map<String, String>>(value)
+                val tasks = Json.decodeFromString<Map<String, String>>(field("batch"))
                 manager.start(tasks.keys, manager.currentDefaultTarget(), tasks).join()
             }
-            "retryScrapeBatch" -> manager.retryScrapeUploads(Json.decodeFromString<List<String>>(value).toSet())
+            "retryScrapeBatch" -> manager.retryScrapeUploads(Json.decodeFromJsonElement<Set<String>>(plan.getValue("ids")))
             "pause" -> manager.pause(id).join()
-            "retryScrapeUpload" -> manager.retryScrapeUploads(setOf(requireNotNull(id)))
-            "exportScrapeUpload" -> manager.exportScrapeUploadFile(requireNotNull(id))
+            "exportScrapeUpload" -> manager.exportScrapeUploadFile(field("id"))
             "favoriteBatch" -> {
-                val started = manager.startFavorites(Json.decodeFromString(value))
+                val started = manager.startFavorites(Json.decodeFromString(field("batch")))
                 return buildJsonObject { put("started", started) }
             }
-            "confirm", "decline" -> manager.respondToLibraryDuplicate(requireNotNull(id), action == "confirm")
-            "remove" -> manager.remove(requireNotNull(id)).join()
-            "export" -> manager.exportDownloadFile(requireNotNull(id))
-            "quality" -> {
-                val quality = requireNotNull(LxQuality.fromKey(value)) { "无效的下载音质" }
-                check(manager.configureTask(requireNotNull(id), quality = quality.key)) { "任务状态已变更，无法调整音质" }
-            }
-            "target" -> {
-                val taskId = requireNotNull(id)
-                val target = resolveTarget(value)
-                if (authorizeTarget(target)) {
-                    check(manager.configureTask(taskId, target = target)) { "任务状态已变更，无法调整保存位置" }
+            "respond" -> manager.respondToLibraryDuplicate(field("id"), plan.getValue("proceed").jsonPrimitive.boolean)
+            "remove" -> manager.remove(field("id")).join()
+            "export" -> manager.exportDownloadFile(field("id"))
+            "configure" -> {
+                val target = plan["target"]?.let { resolveTarget(it.jsonPrimitive.content) }
+                if (target == null || authorizeTarget(target)) {
+                    check(manager.configureTask(field("id"), target, plan["quality"]?.jsonPrimitive?.content)) { field("failure") }
                 }
             }
             else -> error("未知的下载操作")
         }
         return buildJsonObject { }
     }
+
 }

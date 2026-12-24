@@ -9,8 +9,6 @@ package com.muses.player.core.model.lyrics
  *   OnlineLyricsSource / LyricsProvider 命中与编排结果）
  */
 
-// ── 在线歌词查询与命中（providers/types.ts）────────────────
-
 /** 在线歌词查询（编排层 / 各 provider 共用） */
 data class OnlineLyricsQuery(
     val songId: String,
@@ -23,33 +21,6 @@ data class OnlineLyricsQuery(
     val trackRef: com.muses.player.core.model.online.OnlineTrackRef? = null,
 )
 
-/** ttml=amll；lrc=行级；yrc/qrc=平台逐字（AMLL lyric 解析器可解析）；wire 与 Web 一致 */
-enum class OnlineLyricsFormat(val wire: String) {
-    TTML("ttml"),
-    LRC("lrc"),
-    YRC("yrc"),
-    QRC("qrc"),
-}
-
-/** 在线歌词来源 */
-enum class OnlineLyricsSource(val wire: String) {
-    AMLL("amll"),
-    KW("kw"),
-    TX("tx"),
-    WY("wy"),
-    KG("kg"),
-    MG("mg"),
-    LRCLIB("lrclib"),
-}
-
-/** 可插拔歌词源命中；translationText 为 timed LRC 译文（如网易 tlyric） */
-@kotlinx.serialization.Serializable
-data class OnlineLyricsProviderHit(
-    val text: String,
-    val format: OnlineLyricsFormat,
-    val translationText: String? = null,
-)
-
 /**
  * 可插拔回退源（平台 / LRCLIB）；amll 在编排层单独调用（providers/types.ts LyricsProvider）。
  * id 不应为 AMLL（Web 类型层面排除，此处运行时约束）。
@@ -58,13 +29,6 @@ interface LyricsProvider {
     val id: OnlineLyricsSource
 
     suspend fun searchLyrics(query: OnlineLyricsQuery): OnlineLyricsProviderHit?
-}
-
-/** 匹配失败原因 */
-enum class OnlineLyricsFailReason {
-    NO_MATCH,
-    NETWORK,
-    PARSE,
 }
 
 /** matchOnlineLyrics 编排结果（Ok | Fail 密封建模） */
@@ -82,27 +46,6 @@ sealed interface OnlineLyricsMatchResult {
     ) : OnlineLyricsMatchResult
 
     data class Fail(val reason: OnlineLyricsFailReason) : OnlineLyricsMatchResult
-}
-
-// ── AMLL TTML DB（types.ts）───────────────────────────────
-
-/** 匹配查询 */
-data class AmllMatchQuery(
-    val songId: String,
-    val title: String,
-    val artist: String? = null,
-    val album: String? = null,
-    /** 查询曲目时长（秒）；可选，参与匹配质量时长约束（child4） */
-    val durationSec: Double? = null,
-    /** 人工刮削查询跳过失败缓存的读写，允许立即重试；播放查询默认保留缓存策略。 */
-    val bypassNegativeCache: Boolean = false,
-)
-
-enum class AmllFailReason {
-    NO_MATCH,
-    NETWORK,
-    PARSE,
-    ABORTED,
 }
 
 /** AMLL TTML 查询结果（Ok | Fail 密封建模） */
