@@ -17,7 +17,6 @@ import com.muses.player.core.lxsdk.lyricLines
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
-import com.muses.player.core.model.playback.toSavedOnlineSong
 import com.muses.player.feature.shell.di.MyGoCatalog
 import java.io.File
 import com.muses.player.download.MyGoDownloads
@@ -27,12 +26,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import com.muses.player.core.model.playback.SavedOnlineSong
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -111,56 +106,17 @@ class MusicEngine(
         return Json.decodeFromString(CatalogClient.request(request.toString().encodeToByteArray()).decodeToString())
     }
 
-    private suspend fun historyQueue(ids: List<String>): List<String> {
-        val available = songDao.getPlayableInOrder(ids).mapTo(hashSetOf()) { it.id }
-        val online = OnlineTrackSession.findAll(ids)
-        val entries = listening<RecentPlayEntry>("listeningHistory", ids.filterNot { it in available || it in online }).associateBy { it.songId }
-        return ids.filter { it in available || it in online || entries[it]?.onlineSong() != null }
-    }
-
     suspend fun searchFavorites(pageIds: List<String>): JsonObject = search.favoriteCandidates(pageIds, favorites)
-
-    suspend fun playbackQueue(
-        songId: String, scope: String?, pageId: String?,
-        songIds: List<String>? = null,
-    ): JsonObject {
-        val queue = when (scope) {
-            "history" -> historyQueue(requireNotNull(songIds))
-            "search" -> search.queue(pageId.orEmpty(), songId).also(OnlineTrackSession::remember).map { it.id }
-            else -> error("缺少播放队列")
-        }
-        require(songId in queue) {
-            if (scope == "history") "歌曲已不在曲库中" else "歌曲已不在当前列表"
-        }
-        return buildJsonObject {
-            put("id", songId)
-            putJsonArray("queue") {
-                queue.forEach { add(JsonPrimitive(it)) }
-            }
-        }
-    }
 
     private suspend fun playbackSong(songId: String): Song = findPlaybackSong(songId) ?: error("曲目不存在")
 
-    suspend fun onlineTracks(body: JsonObject): JsonObject {
-        body["restore"]?.let { raw ->
-            val tracks = Json.decodeFromJsonElement<List<SavedOnlineSong>>(raw)
-            OnlineTrackSession.remember(tracks.mapNotNull { it.toSong() })
-        }
-        val ids = body["songIds"]?.let { Json.decodeFromJsonElement<List<String>>(it) }.orEmpty()
-        val session = OnlineTrackSession.findAll(ids)
-        return buildJsonObject {
-            put("songs", Json.encodeToJsonElement(ids.mapNotNull { session[it]?.toSavedOnlineSong() }))
-        }
-    }
+    suspend fun onlineTracks(body: JsonObject) = search.onlineTracks(body)
 
     suspend fun queueTrack(songId: String): JsonObject {
         val track = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
         OnlineTrackSession.remember(listOf(track))
         return track.toJson()
     }
-
-    suspend fun queueTracks(ids: List<String>): JsonObject = search.queueTracks(ids)
 
     suspend fun removeSourceSongs(id: String): Set<String> {
         val ids = songDao.getBySource(id).map { it.id }.toSet()

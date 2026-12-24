@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.muses.player.core.model.playback.SavedOnlineSong
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -181,17 +182,15 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         return JSONObject(result.toString())
     }
 
-    private suspend fun personalQueue(args: JSONObject): List<Song> {
+    private suspend fun playbackSongs(args: JSONObject): List<Song> {
         val ids = args.getJSONArray("songIds")
         val ordered = List(ids.length()) { ids.getString(it) }
-        val local = dao.getPlayableInOrder(ordered).associate { it.id to it.toDomain() }
-        if (args.optString("scope") == "favorites") {
-            val saved = favorites.snapshot()
-            return ordered.mapNotNull { local[it] ?: saved.savedOnlineSong(it) }
-        }
-        val entries = history.load().associateBy { it.songId }
-        val online = OnlineTrackSession.findAll(ordered)
-        return ordered.mapNotNull { local[it] ?: online[it] ?: entries[it]?.onlineSong() }
+        val online = args.optJSONArray("online")?.let { raw ->
+            Json.decodeFromString<List<SavedOnlineSong>>(raw.toString()).mapNotNull { it.toSong() }.associateBy { it.id }
+        }.orEmpty()
+        val local = dao.getPlayableInOrder(ordered.filterNot { it in online }).associate { it.id to it.toDomain() }
+        val saved = if (args.optString("scope") == "favorites") favorites.snapshot() else null
+        return ordered.mapNotNull { online[it] ?: local[it] ?: saved?.savedOnlineSong(it) }
     }
 
     private suspend fun cover(uri: String?): String {
@@ -456,9 +455,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
-                if (method == "/library/queue-tracks") {
-                    val ids = args.getJSONArray("songIds")
-                    val result = search.queueTracks(List(ids.length()) { ids.getString(it) })
+                if (method == "/player/online-tracks") {
+                    val result = search.onlineTracks(Json.parseToJsonElement(args.toString()).jsonObject)
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
@@ -511,16 +509,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     }
                     "/player/play" -> {
                         val id = args.getString("songId")
-                        val queue = when {
-                            args.optString("scope") in setOf("history", "favorites") ->
-                                withContext(Dispatchers.IO) { personalQueue(args) }
-                            args.optString("scope") == "search" -> search.queue(args.getString("pageId"), id)
-                            args.has("songIds") -> withContext(Dispatchers.IO) {
-                                val ids = args.getJSONArray("songIds")
-                                dao.getPlayableInOrder(List(ids.length()) { ids.getString(it) }).map { it.toDomain() }
-                            }
-                            else -> error("缺少曲库播放队列")
-                        }
+                        val queue = withContext(Dispatchers.IO) { playbackSongs(args) }
                         require(queue.any { it.id == id }) { "歌曲已不在曲库中" }
                         val preferred = playbackPreferences.applyQuality(queue)
                         player.play(id, preferred)

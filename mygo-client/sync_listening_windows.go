@@ -105,8 +105,16 @@ func listeningCallback(ctx context.Context, cmd catalogCommand) ([]byte, error) 
 		}
 		return json.Marshal([]string{uri})
 	}
-	wanted := make(map[string]bool, len(cmd.IDs))
-	for _, id := range cmd.IDs {
+	rows, err := onlineHistory(ctx, cmd.IDs)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(rows)
+}
+
+func onlineHistory(ctx context.Context, ids []string) ([]syncHistory, error) {
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
 		wanted[id] = true
 	}
 	data, err := readListening(ctx, "")
@@ -129,5 +137,5 @@ func listeningCallback(ctx context.Context, cmd catalogCommand) ([]byte, error) 
 			rows = append(rows, entry)
 		}
 	}
-	return json.Marshal(rows)
+	return rows, nil
 }

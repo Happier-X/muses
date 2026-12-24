@@ -266,19 +266,9 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 		p.historyRevision++
 		sourceNotice = result.Message
 	case "/player/play":
-		var scope struct {
-			ID    string
-			Queue []string
-		}
-		var err error
-		scope.ID, scope.Queue, err = desktopQueue(ctx, cmd.body)
+		scope, err := desktopPlaybackQueue(ctx, cmd.body)
 		if err != nil {
 			return err
-		}
-		if scope.Queue == nil {
-			if err := call(ctx, "/library/playback-queue", cmd.body, &scope); err != nil {
-				return err
-			}
 		}
 		id := scope.ID
 		if !slices.Contains(scope.Queue, id) {
@@ -550,28 +540,10 @@ func (p *windowsPlayback) seekNative(position time.Duration) {
 }
 
 // 历史页保存的是用户看到的顺序，开播前再次确认曲目仍可用。
-func desktopQueue(ctx context.Context, body any) (string, []string, error) {
-	args, ok := body.(map[string]any)
-	if !ok || args["scope"] != "history" {
-		return libraryQueue(ctx, body)
+func desktopPlaybackQueue(ctx context.Context, body any) (playbackQueue, error) {
+	q, err := resolvePlaybackQueue(ctx, body)
+	if err == nil && len(q.Online) > 0 {
+		err = call(ctx, "/player/online-tracks", map[string]any{"restore": q.Online}, &struct{}{})
 	}
-	ids, ok := args["songIds"].([]string)
-	if !ok || len(onlineQueueIDs(ids)) > 0 {
-		return "", nil, nil
-	}
-	id, _ := args["songId"].(string)
-	playable, err := loadPlayableSongs(ctx, ids)
-	if err != nil {
-		return "", nil, err
-	}
-	var queue []string
-	for _, key := range ids {
-		if _, found := playable[key]; found {
-			queue = append(queue, key)
-		}
-	}
-	if !slices.Contains(queue, id) {
-		return "", nil, errors.New("歌曲已不在曲库中")
-	}
-	return id, queue, nil
+	return q, err
 }

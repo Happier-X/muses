@@ -26,21 +26,23 @@ func (androidPlayback) request(ctx context.Context, cmd command, out *state) err
 		}
 	}
 	if cmd.path == "/player/play" {
-		id, ids, err := libraryQueue(ctx, cmd.body)
+		q, err := resolvePlaybackQueue(ctx, cmd.body)
 		if err != nil {
 			return err
 		}
-		if ids != nil {
-			body := map[string]any{"songId": id, "songIds": ids}
-			args := cmd.body.(map[string]string)
+		body := map[string]any{"songId": q.ID, "songIds": q.Queue}
+		if len(q.Online) > 0 {
+			body["online"] = q.Online
+		}
+		if args, ok := cmd.body.(map[string]string); ok {
 			if args["scope"] == "favorites" {
 				body["scope"] = "favorites"
 			}
 			if shuffle, ok := args["shuffle"]; ok {
 				body["shuffle"] = shuffle == "true"
 			}
-			cmd.body = body
 		}
+		cmd.body = body
 	}
 	return call(ctx, cmd.path, cmd.body, out)
 }

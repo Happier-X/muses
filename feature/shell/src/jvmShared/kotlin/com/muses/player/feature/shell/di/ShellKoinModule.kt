@@ -10,6 +10,7 @@ import com.muses.player.core.model.online.OnlineTrackCandidateProvider
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.SavedOnlineSong
+import com.muses.player.core.model.playback.toSavedOnlineSong
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.koin.dsl.module
@@ -77,32 +78,18 @@ class MyGoCatalog(private val request: suspend (ByteArray) -> ByteArray) :
     suspend fun find(id: String): Song? =
         if (id.startsWith("online:")) tracks("ids", listOf(id)).firstOrNull() else null
 
-    suspend fun queue(pageId: String, songId: String): List<Song> =
-        tracks("pages", listOf(pageId)).also { rows ->
-            require(rows.any { it.id == songId }) { "曲目列表已失效，请刷新页面" }
-        }
-
     suspend fun favoriteCandidates(pageIds: List<String>, favorites: FavoriteSongsStore) =
         favorites.selectionData(tracks("pages", pageIds))
 
-    suspend fun queueTracks(ids: List<String>): JsonObject {
-        val online = ids.distinct().filter { it.startsWith("online:") }
-        val active = OnlineTrackSession.findAll(online)
-        val pending = tracks("ids", online.filterNot { it in active }).associateBy { it.id }
+    suspend fun onlineTracks(body: JsonObject): JsonObject {
+        body["restore"]?.let { raw ->
+            val tracks = Json.decodeFromJsonElement<List<SavedOnlineSong>>(raw)
+            OnlineTrackSession.remember(tracks.mapNotNull { it.toSong() })
+        }
+        val ids = body["songIds"]?.let { Json.decodeFromJsonElement<List<String>>(it) }.orEmpty()
+        val session = OnlineTrackSession.findAll(ids)
         return buildJsonObject {
-            putJsonArray("songs") {
-                online.forEach { id ->
-                    val track = active[id] ?: pending[id] ?: return@forEach
-                    add(buildJsonObject {
-                        put("id", id)
-                        put("title", track.title)
-                        put("artist", track.artist)
-                        put("album", track.album)
-                        put("durationMs", track.durationMs)
-                        put("hasCover", !track.coverUri.isNullOrBlank())
-                    })
-                }
-            }
+            put("songs", Json.encodeToJsonElement(ids.mapNotNull { session[it]?.toSavedOnlineSong() }))
         }
     }
 }

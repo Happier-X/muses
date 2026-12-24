@@ -148,17 +148,6 @@ class RpcServer(
             require(ex.requestMethod == "POST") { "无效的在线队列请求" }
             engine.onlineTracks(body)
         }
-        route("/library/queue-tracks") { _, body ->
-            engine.queueTracks(body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
-        }
-        route("/library/playback-queue") { _, body ->
-            val songId = body.stringOrNull("songId") ?: error("缺少 songId")
-            engine.playbackQueue(
-                songId,
-                body.stringOrNull("scope"), body.stringOrNull("pageId"),
-                body["songIds"]?.jsonArray?.map { it.jsonPrimitive.content },
-            )
-        }
         route("/explore/recommendations-store") { ex, body ->
             require(ex.requestMethod == "POST")
             recommendations.store(requireNotNull(body.stringOrNull("previous")), requireNotNull(body.stringOrNull("snapshot")))

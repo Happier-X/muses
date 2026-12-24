@@ -144,3 +144,28 @@ func TestCatalogHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchPlaybackQueueKeepsPageReference(t *testing.T) {
+	row := catalogSong{Platform: "wy", SongID: "134157", Name: "首版", MusicInfoJSON: "{}"}
+	page, err := currentCatalog.register("wy", "", "flac", []catalogSong{row})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Name = "新版"
+	if _, err = currentCatalog.register("wy", "", "128k", []catalogSong{row}); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]string{"scope": "search", "pageId": page, "songId": "online:wy:134157"}
+	q, err := resolvePlaybackQueue(t.Context(), args)
+	if err != nil || len(q.Queue) != 1 || q.Queue[0] != args["songId"] || len(q.Online) != 1 || q.Online[0].Title != "首版" || !strings.Contains(q.Online[0].Path, "q=flac") {
+		t.Fatal(q, err)
+	}
+	args["songId"] = "online:wy:other"
+	if _, err = resolvePlaybackQueue(t.Context(), args); err == nil {
+		t.Fatal("允许播放页面以外的歌曲")
+	}
+	args["pageId"] = "expired"
+	if _, err = resolvePlaybackQueue(t.Context(), args); err == nil {
+		t.Fatal("允许播放过期页面")
+	}
+}

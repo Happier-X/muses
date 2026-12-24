@@ -84,7 +84,8 @@ func TestDesktopLocalWithoutJVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 夹具只允许健康检查，业务接口会立即使测试失败。
-	id, queue, err := desktopQueue(ctx, map[string]any{"scope": "history", "songId": "z", "songIds": []string{"a", "0", "z", "missing"}})
+	q, err := desktopPlaybackQueue(ctx, map[string]any{"scope": "history", "songId": "z", "songIds": []string{"a", "0", "z", "missing"}})
+	id, queue := q.ID, q.Queue
 	if err != nil || id != "z" || !slices.Equal(queue, []string{"a", "z"}) {
 		t.Fatal(id, queue, err)
 	}

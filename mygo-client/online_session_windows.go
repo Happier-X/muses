@@ -5,42 +5,11 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"muses/mygo-client/internal/preferences"
 )
-
-func onlineQueueIDs(queue []string) []string {
-	var ids []string
-	seen := make(map[string]bool)
-	for _, id := range queue {
-		if strings.HasPrefix(id, "online:") && !seen[id] {
-			ids = append(ids, id)
-			seen[id] = true
-		}
-	}
-	return ids
-}
-
-func queueReferences(ids []string, groups ...[]savedOnlineSong) []savedOnlineSong {
-	found := make(map[string]savedOnlineSong)
-	for _, group := range groups {
-		for _, v := range group {
-			if _, ok := found[v.ID]; !ok && validTrackReference(v.Path) {
-				found[v.ID] = v
-			}
-		}
-	}
-	result := make([]savedOnlineSong, 0, len(ids))
-	for _, id := range ids {
-		if v, ok := found[id]; ok {
-			result = append(result, v)
-		}
-	}
-	return result
-}
 
 // 旧版 Go 文件只记录编号。优先取旧队列保存的引用，再用半年内的播放历史补齐。
 func (s *playbackSession) importOnline() error {

@@ -121,14 +121,12 @@ func loadQueueTracks(ctx context.Context, ids []string) (library, error) {
 		}
 	}
 	if len(onlineIDs) > 0 {
-		var remote library
-		if err := call(ctx, "/library/queue-tracks", map[string][]string{"songIds": onlineIDs}, &remote); err != nil {
+		active, err := activeOnlineTracks(ctx, onlineIDs)
+		if err != nil {
 			return library{}, err
 		}
-		for _, track := range remote.Songs {
-			if track.ID != "" {
-				found[track.ID] = track
-			}
+		for _, t := range queueReferences(onlineIDs, active, currentCatalog.selectTracks(nil, onlineIDs)) {
+			found[t.ID] = t.track()
 		}
 	}
 	var result library

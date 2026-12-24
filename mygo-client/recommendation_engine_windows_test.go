@@ -101,8 +101,8 @@ func checkRecommendationEngine(t *testing.T, ctx context.Context) {
 	if err != nil || list.PageID == "" || len(list.Songs) != 2 || list.Songs[0].ID != "online:wy:902" || list.Songs[0].QualityLabel != "HQ" || list.Reasons["online:wy:903"] != "相近" {
 		t.Fatal(list, err)
 	}
-	var queue struct{ Queue []string }
-	if err := call(ctx, "/library/playback-queue", map[string]string{"scope": "search", "songId": list.Songs[1].ID, "pageId": list.PageID}, &queue); err != nil || len(queue.Queue) != 2 || queue.Queue[0] != list.Songs[0].ID {
+	queue, err := desktopPlaybackQueue(ctx, map[string]string{"scope": "search", "songId": list.Songs[1].ID, "pageId": list.PageID})
+	if err != nil || len(queue.Queue) != 2 || queue.Queue[0] != list.Songs[0].ID {
 		t.Fatal(queue, err)
 	}
 	pool, err := loadPool(ctx)

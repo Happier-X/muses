@@ -125,8 +125,8 @@ func TestExploreEngine(t *testing.T) {
 		t.Fatal(second, err)
 	}
 	for pageID, want := range map[string]int{first.PageID: 1, second.PageID: 2} {
-		var result struct{ Queue []string }
-		if err := call(ctx, "/library/playback-queue", map[string]string{"scope": "search", "pageId": pageID, "songId": "online:wy:23"}, &result); err != nil || len(result.Queue) != want {
+		result, err := desktopPlaybackQueue(ctx, map[string]string{"scope": "search", "pageId": pageID, "songId": "online:wy:23"})
+		if err != nil || len(result.Queue) != want {
 			t.Fatal(result, err)
 		}
 	}
@@ -140,8 +140,8 @@ func TestExploreEngine(t *testing.T) {
 
 	// 用宿主实际写出的 AndroidX 文件校验字段、默认值、在线引用及统计。
 	id := page.Songs[0].ID
-	var queue struct{ Queue []string }
-	if err := call(ctx, "/library/playback-queue", map[string]string{"scope": "search", "pageId": page.PageID, "songId": id}, &queue); err != nil || len(queue.Queue) != 2 || queue.Queue[0] != id || queue.Queue[1] != page.Songs[1].ID {
+	queue, err := desktopPlaybackQueue(ctx, map[string]string{"scope": "search", "pageId": page.PageID, "songId": id})
+	if err != nil || len(queue.Queue) != 2 || queue.Queue[0] != id || queue.Queue[1] != page.Songs[1].ID {
 		t.Fatal(queue, err)
 	}
 	post := func(path string, body any) {
@@ -181,7 +181,7 @@ func TestExploreEngine(t *testing.T) {
 	if err != nil || stats.TotalListenMS != 1777 || stats.TotalPlayCount != 1 || len(stats.TopSongs) != 1 || stats.TopSongs[0].SongID != id {
 		t.Fatal(stats, err)
 	}
-	// 放入一首不在引擎内存中的在线曲目，由 Go 回调清理过期记录，同时继续写入播放时长。
+	// 放入一首不在引擎内存中的在线曲目，由 Go 组装队列并清理过期记录，同时继续写入播放时长。
 	const freshID = "online:wy:908"
 	if err := updateListening(ctx, func(data preferences.Snapshot) error {
 		data["recent_plays"] = `{"version":"1","entries":[{"songId":"online:wy:908","title":"同步曲","subtitle":"","playedAt":"` + strconv.FormatInt(time.Now().UnixMilli(), 10) + `","onlineTrack":{"sourceId":"online","path":"muslx://wy/e30?src=online"}},{"songId":"expired","title":"旧记录","subtitle":"","playedAt":"1"}]}`
@@ -199,8 +199,8 @@ func TestExploreEngine(t *testing.T) {
 		}
 		done <- nil
 	}()
-	var restored struct{ Queue []string }
-	if err := call(ctx, "/library/playback-queue", map[string]any{"scope": "history", "songId": freshID, "songIds": []string{freshID}}, &restored); err != nil || len(restored.Queue) != 1 || restored.Queue[0] != freshID {
+	restored, err := desktopPlaybackQueue(ctx, map[string]any{"scope": "history", "songId": freshID, "songIds": []string{freshID}})
+	if err != nil || len(restored.Queue) != 1 || restored.Queue[0] != freshID {
 		t.Fatal(restored, err)
 	}
 	if err := <-done; err != nil {

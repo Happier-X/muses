@@ -15,7 +15,7 @@ func TestLoadQueueTracksReadsLocalAndOnline(t *testing.T) {
 	old := local
 	t.Cleanup(func() { local = old })
 	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path != "/library/queue-tracks" {
+		if r.URL.Path != "/player/online-tracks" {
 			t.Fatalf("意外请求 %s", r.URL.Path)
 		}
 		var body struct {
@@ -25,15 +25,15 @@ func TestLoadQueueTracksReadsLocalAndOnline(t *testing.T) {
 			t.Fatal(err)
 		}
 		onlineRequests = append(onlineRequests, body.SongIDs)
-		songs := make([]song, 0, len(body.SongIDs))
+		songs := make([]savedOnlineSong, 0, len(body.SongIDs))
 		for i := len(body.SongIDs) - 1; i >= 0; i-- {
 			id := body.SongIDs[i]
 			if id == "online:missing" {
 				continue
 			}
-			songs = append(songs, song{ID: id, Title: "在线" + id, DurationMs: 3000, HasCover: true})
+			songs = append(songs, savedOnlineSong{ID: id, Title: "在线" + id, DurationMS: 3000, Path: "muslx://wy/YQ", CoverURI: "cover"})
 		}
-		data, _ := json.Marshal(library{Songs: songs})
+		data, _ := json.Marshal(map[string]any{"songs": songs})
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
 	})}
 	ctx := t.Context()
@@ -109,5 +109,30 @@ func TestLoadQueueTrackFallsBackToOnlineService(t *testing.T) {
 	track, err := loadQueueTrack(t.Context(), "online:x")
 	if err != nil || track.ID != "online:x" || track.Title != "在线曲" || !track.HasCover {
 		t.Fatal(track, err)
+	}
+}
+
+func TestHistoryQueueCombinesLocalSessionAndSavedTracks(t *testing.T) {
+	testRoomLibrary(t)
+	writePersonal(t, map[string]any{"recent_plays": `{"entries":[
+ {"songId":"online:saved","title":"历史","playedAt":"4102444800000","onlineTrack":{"sourceId":"online","path":"muslx://wy/e30"}},
+ {"songId":"online:active","title":"旧版本","playedAt":"4102444800000","onlineTrack":{"sourceId":"online","path":"muslx://wy/e30"}},
+ {"songId":"online:expired","title":"过期","playedAt":"1","onlineTrack":{"sourceId":"online","path":"muslx://wy/e30"}}
+ ]}`})
+	previous := local
+	t.Cleanup(func() { local = previous })
+	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/player/online-tracks" {
+			t.Fatalf("意外请求 %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"songs":[{"id":"online:active","title":"会话","sourceId":"online","path":"muslx://wy/e30?q=flac"}]}`))}, nil
+	})}
+	ids := []string{"online:saved", "a", "0", "online:active", "online:expired", "z"}
+	q, err := historyPlaybackQueue(t.Context(), "online:saved", ids)
+	if err != nil || !slices.Equal(q.Queue, []string{"online:saved", "a", "online:active", "z"}) || len(q.Online) != 2 || q.Online[1].Title != "会话" {
+		t.Fatal(q, err)
+	}
+	if _, err = historyPlaybackQueue(t.Context(), "online:expired", ids); err == nil {
+		t.Fatal("允许播放过期历史")
 	}
 }
