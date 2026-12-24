@@ -3,7 +3,6 @@ package dev.mygo
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -44,7 +43,7 @@ import com.muses.player.core.playback.PlaybackPort
 import com.muses.player.core.playback.PlaybackStates
 import com.muses.player.feature.shell.di.MyGoCatalog
 import com.muses.player.core.webdav.WebDavAuthRegistry
-import com.muses.player.core.media.cover.decodeCoverPixels
+import com.muses.player.core.media.playback.OverlayNative
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
 import com.muses.player.feature.shell.platform.submitUpdateApk
@@ -52,7 +51,6 @@ import com.muses.player.core.media.scanner.LocalLibraryScanner
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.MyGoDownloads
 import com.muses.player.sync.SyncStorage
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
@@ -189,18 +187,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         val local = dao.getPlayableInOrder(ordered.filterNot { it in online }).associate { it.id to it.toDomain() }
         val saved = if (args.optString("scope") == "favorites") favorites.snapshot() else null
         return ordered.mapNotNull { online[it] ?: local[it] ?: saved?.savedOnlineSong(it) }
-    }
-
-    private suspend fun cover(uri: String?): String {
-        val image = uri?.let { decodeCoverPixels(it) } ?: return ""
-        val bitmap = Bitmap.createBitmap(image.pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
-        try {
-            val bytes = ByteArrayOutputStream()
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
-            return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
-        } finally {
-            bitmap.recycle()
-        }
     }
 
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
@@ -413,11 +399,18 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(result)
                     return@launch
                 }
-                if (method == "/cover/decode") {
+                if (method == "/cover/current") {
                     val id = args.getString("songId")
                     val artwork = player.artworkUri.value.takeIf { player.currentSongId.value == id }
-                    val uri = args.optString("uri").ifBlank { artwork ?: args.optString("fallback") }
-                    reply.success(withContext(Dispatchers.IO) { cover(uri.takeIf { it.isNotBlank() }) })
+                    reply.success(JSONObject().put("uri", artwork.orEmpty()))
+                    return@launch
+                }
+                if (method == "/cover/system") {
+                    reply.success(withContext(Dispatchers.IO) {
+                        val raw = Base64.decode(args.optString("data"), Base64.DEFAULT)
+                        val png = OverlayNative.decodeSystemThumbnail(args.getString("uri").encodeToByteArray(), raw)
+                        png?.let { Base64.encodeToString(it, Base64.NO_WRAP) }.orEmpty()
+                    })
                     return@launch
                 }
                 if (method == "/player/state" &&

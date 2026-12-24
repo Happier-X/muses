@@ -17,12 +17,39 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-internal object OverlayNative {
+object OverlayNative {
     init { System.loadLibrary("mygoapp") }
     external fun prepare(data: ByteArray): ByteArray
     external fun paint(frameId: Long, pixels: ByteBuffer, position: Long, elapsed: Long)
     external fun release(frameId: Long)
-    external fun accent(pixels: IntArray, width: Int, height: Int): Int
+    external fun accent(uri: ByteArray): Int
+
+    // 供 Go 调用。仅在需要系统内容权限、原生降采样或特殊格式解码时进入。
+    fun decodeSystemThumbnail(uri: ByteArray, raw: ByteArray): ByteArray? = runCatching {
+        fun decode(options: android.graphics.BitmapFactory.Options): Bitmap? {
+            if (raw.isNotEmpty()) return android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, options)
+            val context = org.koin.core.context.GlobalContext.get().get<Context>()
+            val source = android.net.Uri.parse(uri.decodeToString())
+            require(source.scheme == "content")
+            return context.contentResolver.openInputStream(source)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, options)
+            }
+        }
+        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        decode(opts)
+        require(opts.outWidth > 0 && opts.outHeight > 0)
+        opts.inJustDecodeBounds = false
+        opts.inSampleSize = 1
+        while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize >= 320) opts.inSampleSize *= 2
+        val image = decode(opts) ?: return@runCatching null
+        try {
+            val bytes = java.io.ByteArrayOutputStream()
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, bytes))
+            bytes.toByteArray()
+        } finally {
+            image.recycle()
+        }
+    }.getOrNull()
 }
 
 /** 由播放服务持有，不获取焦点；关闭或服务停止时立即移除窗口。 */

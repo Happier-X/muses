@@ -457,10 +457,12 @@ class PlaybackService : MediaSessionService() {
                         colorKey = nextColorKey
                         overlay.setAccentColor(null)
                         colorJob = artwork?.let { uri -> launch {
-                            val provider = getKoin().getOrNull<com.muses.player.core.model.lyrics.CoverAccentColorProvider>()
-                            val color = try { provider?.colorFor(uri) }
-                                catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { null }
+                            val color = try {
+                                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                    OverlayNative.accent(uri.encodeToByteArray()).takeUnless { it == 0 }
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { null }
                             if (enabled && coverAccentEnabled && player.currentMediaItem?.mediaId == id && colorKey == nextColorKey) {
                                 overlay.setAccentColor(color)
                                 if (color == null) {

@@ -13,12 +13,17 @@ static void *overlayBuffer(JNIEnv *env,jobject buf,jint size){
  if((*env)->GetDirectBufferCapacity(env,buf)<size)return NULL;
  return (*env)->GetDirectBufferAddress(env,buf);
 }
-static void overlayPixels(JNIEnv *env,jintArray src,jint* dst,jint size){
- (*env)->GetIntArrayRegion(env,src,0,size,dst);
+static jbyteArray systemThumbnail(JNIEnv *env,jobject receiver,jbyteArray uri,jbyteArray raw){
+ jclass cls=(*env)->GetObjectClass(env,receiver);
+ if(!cls)return NULL;
+ jmethodID method=(*env)->GetMethodID(env,cls,"decodeSystemThumbnail","([B[B)[B");
+ if(!method)return NULL;
+ return (jbyteArray)(*env)->CallObjectMethod(env,receiver,method,uri,raw);
 }
 */
 import "C"
 import (
+	"context"
 	"encoding/json"
 	"image"
 	"runtime"
@@ -80,21 +85,36 @@ func Java_com_muses_player_core_media_playback_OverlayNative_release(env *C.JNIE
 	overlayHandles.Delete(int64(id))
 }
 
+// 调用者固定在进入 JNI 时的线程，系统解码只处理内容 URI、超大图及特殊格式。
+func nativePreview(env *C.JNIEnv, receiver C.jobject, uri C.jbyteArray) coverPreview {
+	n := C.overlaySize(env, uri)
+	if n <= 0 || n > 1<<20 {
+		return coverPreview{}
+	}
+	buf := make([]byte, n)
+	C.overlayRead(env, uri, (*C.jbyte)(unsafe.Pointer(&buf[0])), n)
+	return mobilePreviews.load(context.Background(), string(buf), func(raw []byte) []byte {
+		input := C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(raw))), C.jint(len(raw)))
+		if input == 0 {
+			return nil
+		}
+		out := C.systemThumbnail(env, receiver, uri, input)
+		if out == 0 {
+			return nil
+		}
+		size := C.overlaySize(env, out)
+		if size <= 0 || size > coverInputLimit {
+			return nil
+		}
+		data := make([]byte, size)
+		C.overlayRead(env, out, (*C.jbyte)(unsafe.Pointer(&data[0])), size)
+		return data
+	})
+}
+
 //export Java_com_muses_player_core_media_playback_OverlayNative_accent
-func Java_com_muses_player_core_media_playback_OverlayNative_accent(env *C.JNIEnv, receiver C.jobject, src C.jintArray, w, h C.jint) C.jint {
+func Java_com_muses_player_core_media_playback_OverlayNative_accent(env *C.JNIEnv, receiver C.jobject, uri C.jbyteArray) C.jint {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if w <= 0 || h <= 0 || w > 4096 || h > 4096 || w*h > 1<<20 {
-		return 0
-	}
-	img := image.NewNRGBA(image.Rect(0, 0, int(w), int(h)))
-	C.overlayPixels(env, src, (*C.jint)(unsafe.Pointer(&img.Pix[0])), w*h)
-	for i := 0; i < len(img.Pix); i += 4 {
-		img.Pix[i], img.Pix[i+2] = img.Pix[i+2], img.Pix[i]
-	}
-	tint := sampleCoverColor(img).tint
-	if !tint.IsSet() {
-		return -1
-	}
-	return C.jint(0xff000000 | uint32(tint.R)<<16 | uint32(tint.G)<<8 | uint32(tint.B))
+	return C.jint(nativePreview(env, receiver, uri).accent)
 }
