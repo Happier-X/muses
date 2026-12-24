@@ -1,0 +1,14 @@
+{"name":"已知code映射原因分组","request":{"action":"workflow","stage":"records","code":"no_password","cmd":"category"},"want":"AUTH"}
+{"name":"已知code映射原因分组","request":{"action":"workflow","stage":"records","code":"missingCredentials","cmd":"category"},"want":"AUTH"}
+{"name":"已知code映射原因分组","request":{"action":"workflow","stage":"records","code":"download_failed","cmd":"category"},"want":"NETWORK"}
+{"name":"已知code映射原因分组","request":{"action":"workflow","stage":"records","code":"put_failed","cmd":"category"},"want":"UPLOAD"}
+{"name":"未知或空code归other","request":{"action":"workflow","stage":"records","code":null,"cmd":"category"},"want":"OTHER"}
+{"name":"未知或空code归other","request":{"action":"workflow","stage":"records","code":"write_failed","cmd":"category"},"want":"OTHER"}
+{"name":"未知或空code归other","request":{"action":"workflow","stage":"records","code":"empty_file","cmd":"category"},"want":"OTHER"}
+{"name":"未知或空code归other","request":{"action":"workflow","stage":"records","code":"unknown","cmd":"category"},"want":"OTHER"}
+{"name":"download_failed优先透传message","request":{"action":"workflow","stage":"records","code":"download_failed","message":"http 507","problem":"err","cmd":"failure"},"want":"http 507"}
+{"name":"download_failed无message用固定文案","request":{"action":"workflow","stage":"records","code":"download_failed","message":null,"problem":null,"cmd":"failure"},"want":"下载 WebDAV 音频失败，请检查网络后重试"}
+{"name":"其他已知code用固定文案","request":{"action":"workflow","stage":"records","code":"missingUrl","message":"ignored","problem":null,"cmd":"failure"},"want":"WebDAV 地址缺失，请到音源设置补全后重试"}
+{"name":"未知code兜底message再error再默认","request":{"action":"workflow","stage":"records","code":"AudioMeta-9","message":"native diag","problem":null,"cmd":"failure"},"want":"native diag"}
+{"name":"未知code兜底message再error再默认","request":{"action":"workflow","stage":"records","code":"AudioMeta-9","message":null,"problem":"fallback err","cmd":"failure"},"want":"fallback err"}
+{"name":"未知code兜底message再error再默认","request":{"action":"workflow","stage":"records","code":null,"message":null,"problem":null,"cmd":"failure"},"want":"写回失败"}

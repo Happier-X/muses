@@ -18,15 +18,15 @@ internal data class LyricStep(
     }
 }
 
-internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, source: String, id: String? = null): OnlineLyricsProviderHit? {
-    var value = id
+internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, source: String): OnlineLyricsProviderHit? {
+    var value = ""
     var stage = ""
     var raw = ""
     while (true) {
         val step = Json.decodeFromString<LyricStep>(GoMetadata.call("lyrics") {
             put("source", source)
             put("value", value)
-            if (source == "tx") put("songId", query.platformId("tx", "songid", "songId")?.toLongOrNull()?.toString())
+            if (stage.isEmpty()) put("ref", Json.encodeToJsonElement(query.trackRef))
             put("title", query.title)
             put("artist", query.artist)
             put("album", query.album)
@@ -34,15 +34,14 @@ internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, so
             put("stage", stage)
             put("raw", raw)
         })
+        if (step.value.isNotEmpty()) value = step.value
         when (step.stage) {
             "wyPrivate" -> {
-                value = step.value
                 raw = fetchWyEapiLyric(http, value.toLong())?.toString().orEmpty()
                 stage = "wyBody"
                 continue
             }
             "txPrivate" -> {
-                value = step.value
                 fetchTxQrc(http, step.songId.toLong())?.let {
                     return OnlineLyricsProviderHit(text = it, format = OnlineLyricsFormat.QRC)
                 }
@@ -63,12 +62,3 @@ internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, so
         }
     }
 }
-
-suspend fun searchKgLyrics(http: LyricsHttp, query: OnlineLyricsQuery) =
-    lookupLyrics(http, query, "kg", query.platformId("kg", "hash", "songmid", "id"))
-
-suspend fun searchKwLyrics(http: LyricsHttp, query: OnlineLyricsQuery) =
-    lookupLyrics(http, query, "kw", query.platformId("kw", "songmid", "songId", "id"))
-
-suspend fun searchMgLyrics(http: LyricsHttp, query: OnlineLyricsQuery) =
-    lookupLyrics(http, query, "mg", query.platformId("mg", "copyrightId", "songmid", "id"))

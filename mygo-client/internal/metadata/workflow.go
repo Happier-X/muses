@@ -130,6 +130,8 @@ func workflow(data []byte, stage string) any {
 		return requestPlan(m)
 	case "lyricPlan":
 		return lyricPlan(m)
+	case "negativeCache":
+		return negativeCache(m)
 	case "memo":
 		return memo(m)
 	case "canApply":
@@ -162,6 +164,15 @@ func workflow(data []byte, stage string) any {
 		return historyPreview(m)
 	case "duplicates":
 		return duplicates(m)
+	case "lrcUrl":
+		return lrcURL(m)
+	case "lrcHit":
+		if text := str(m, "text"); lrcTime.MatchString(text) {
+			return object{"text": text, "format": "lrc"}
+		}
+		return nil
+	case "catalogBudget":
+		return catalogBudget(m)
 	case "chains":
 		text := []string{"KW", "TX", "WY", "KG", "MG", "GD", "ITUNES", "MUSICBRAINZ"}
 		if m["desktop"] == true {

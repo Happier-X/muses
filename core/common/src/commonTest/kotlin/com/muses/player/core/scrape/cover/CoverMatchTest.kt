@@ -101,17 +101,25 @@ class CoverMatchTest {
     }
 
     @Test
-    fun `过期负缓存不短路`() = runTest {
+    fun `同名同专辑换歌手后重新搜索封面`() = runTest {
         val miss = FakeProvider(OnlineCoverSource.KW)
         val matcher = CoverMatcher(listOf(miss))
+        matcher.match(query(artist = "甲", album = "合辑"))
+        matcher.match(query(artist = "乙", album = "合辑"))
+        assertEquals(2, miss.calls)
+    }
+
+    @Test
+    fun `过期负缓存不短路`() = runTest {
+        val miss = FakeProvider(OnlineCoverSource.KW)
+        var now = 0L
+        val matcher = CoverMatcher(listOf(miss), NegativeCache { now })
         val q = query()
-        // 预写一条已过期的负缓存（expiresAt < now）
-        matcher.negativeCache.put(
-            q.songId,
-            NegativeCache.NegativeEntry(queryKey = CoverTypesTest.Dummy.key(q), expiresAt = 0L),
-        )
         matcher.match(q)
         assertEquals(1, miss.calls)
+        now = 45 * 60 * 1000L
+        matcher.match(q)
+        assertEquals(2, miss.calls)
     }
 
     @Test

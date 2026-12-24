@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
@@ -97,6 +98,7 @@ func prioritize(links []link, album string) {
 	}
 }
 func (r request) brainz(rows []any) any {
+	seenHits := map[string]bool{}
 	if rows == nil {
 		return nil
 	}
@@ -153,7 +155,11 @@ func (r request) brainz(rows []any) any {
 			if duration > 0 {
 				h["durationSec"] = duration
 			}
-			hits = append(hits, h)
+			raw, _ := json.Marshal(h)
+			if !seenHits[string(raw)] {
+				seenHits[string(raw)] = true
+				hits = append(hits, h)
+			}
 			item := textItem{Title: title, Artist: artist, Album: album, VersionInfo: version, DurationSec: duration}
 			if strings.TrimSpace(artist) != "" && compact(title) == compact(r.Title) && compact(artist) == compact(r.Artist) && !evaluate(query, item).Review {
 				links = append(links, link{album: album, picture: rid})
@@ -187,11 +193,8 @@ func (r request) catalog(data []byte) any {
 	}
 	root := input.Document
 	switch r.Stage {
-	case "search":
-		if r.Source == "gd" {
-			return r.gd(list(root))
-		}
-		return r.brainz(list(root, "recordings"))
+	case "lookup", "search":
+		return r.catalogSearch(root)
 	case "cover":
 		if r.Source == "gd" {
 			if s := str(root, "url"); picturePattern.MatchString(s) {
@@ -217,3 +220,80 @@ func (r request) catalog(data []byte) any {
 	}
 	return nil
 }
+
+var lrcTime = regexp.MustCompile(`\[\d{1,3}:\d{2}([.:]\d+)?]`)
+
+func lrcURL(m object) any {
+	title, artist, album := str(m, "title"), str(m, "artist"), str(m, "album")
+	cover := m["cover"] == true
+	if title == "" || cover && artist == "" {
+		return nil
+	}
+	path := "lyrics"
+	if cover {
+		path = "cover"
+	}
+	// 保留旧端对星号和波浪号的编码，避免已有服务按原始查询串匹配失败。
+	part := func(v string) string { return strings.NewReplacer("%2A", "*", "~", "%7E").Replace(escape(v)) }
+	return strings.TrimRight(val(m, "base"), "/") + "/" + path + "?title=" + part(title) + "&artist=" + part(artist) + "&album=" + part(album)
+}
+
+func catalogBudget(m object) any {
+	now := longValue(m["now"])
+	times := list(m, "times")
+	for len(times) > 0 && longValue(times[0]) <= now-300000 {
+		times = times[1:]
+	}
+	if len(times) >= 50 {
+		return nil
+	}
+	return append(times, now)
+}
+
+// 同一个搜索结果可用于多个专辑；缓存原始目录，命中时按本次专辑重新排序。
+func (r request) catalogSearch(root any) any {
+	if strings.TrimSpace(r.Title) == "" {
+		return object{}
+	}
+	url := r.catalogURL()
+	cache := r.Session != "" && !(r.Source == "mb" && r.Diagnosing)
+	key := object{"scope": "catalog:" + r.Source + ":" + r.Session, "id": url}
+	if r.Stage == "lookup" {
+		if cache {
+			key["cmd"] = "peek"
+			raw, _ := memo(key).(json.RawMessage)
+			var entry struct {
+				At       int64
+				Document any
+			}
+			if len(raw) > 0 && decode(raw, &entry) && r.Now-entry.At < 300000 {
+				root = entry.Document
+			}
+		}
+		if root == nil {
+			plan := object{"url": url}
+			if r.Source == "mb" {
+				plan["headers"] = brainzHeaders
+			}
+			return plan
+		}
+	}
+	var result any
+	if r.Source == "gd" {
+		result = r.gd(list(root))
+	} else {
+		result = r.brainz(list(root, "recordings"))
+	}
+	if result != nil && cache && r.Stage == "search" {
+		key["cmd"] = "put"
+		key["capacity"] = 32
+		key["value"] = object{"at": r.Now, "document": root}
+		memo(key)
+	}
+	if r.Source == "mb" && result != nil {
+		obj(result)["headers"] = brainzHeaders
+	}
+	return result
+}
+
+var brainzHeaders = map[string]string{"User-Agent": "Muses/0.9 (https://github.com/Happier-X/muses)", "Accept": "application/json"}

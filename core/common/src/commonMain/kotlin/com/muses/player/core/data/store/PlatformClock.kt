@@ -7,7 +7,7 @@ package com.muses.player.core.data.store
 expect fun platformNowIso(): String
 
 /**
- * P2c 毫秒时钟（ScrapeHttp/WebDavClient 的 parseRetryAfterMs HTTP-date 差值 + 限流器默认时钟）。
+ * 毫秒时钟，供请求退避、缓存过期和限流使用。
  * commonMain 无 System.currentTimeMillis；双端 actual 均为 JDK 真实时间。
  */
 expect fun platformNowMs(): Long

@@ -1,0 +1,36 @@
+{"name":"isWeakTitle 与去扩展名文件名 normalize 后相等","request":{"action":"text","stage":"weak","query":{"title":"Shape of You","path":"/music/Ed Sheeran/Shape of You.mp3"}},"want":true}
+{"name":"isWeakTitle 大小写与全半角差异仍算弱","request":{"action":"text","stage":"weak","query":{"title":"ＬＯＶＥ Story","path":"C:\\music\\love story.flac"}},"want":true}
+{"name":"isWeakTitle 非弱标题返回 false","request":{"action":"text","stage":"weak","query":{"title":"Real Title","path":"/music/shape_of_you.mp3"}},"want":false}
+{"name":"isWeakTitle title 或 path 为空白返回 false","request":{"action":"text","stage":"weak","query":{"title":"  ","path":"/music/a.mp3"}},"want":false}
+{"name":"isWeakTitle title 或 path 为空白返回 false","request":{"action":"text","stage":"weak","query":{"title":"a","path":"  "}},"want":false}
+{"name":"隐藏文件名不去扩展名但仍按原样比较","request":{"action":"text","stage":"weak","query":{"title":".mp3","path":"/music/.mp3"}},"want":true}
+{"name":"隐藏文件名不去扩展名但仍按原样比较","request":{"action":"text","stage":"weak","query":{"title":"abc","path":"/music/"}},"want":false}
+{"name":"titlesRelated 相等或互相包含","request":{"action":"text","stage":"related","query":{"title":"Love Story"},"hit":{"title":"love story","source":"WY"}},"want":true}
+{"name":"titlesRelated 相等或互相包含","request":{"action":"text","stage":"related","query":{"title":"Love Story (Live)"},"hit":{"title":"love story","source":"WY"}},"want":true}
+{"name":"titlesRelated 相等或互相包含","request":{"action":"text","stage":"related","query":{"title":"love"},"hit":{"title":"love story","source":"WY"}},"want":true}
+{"name":"titlesRelated 相等或互相包含","request":{"action":"text","stage":"related","query":{"title":"love"},"hit":{"title":"hate","source":"WY"}},"want":false}
+{"name":"titlesRelated 相等或互相包含","request":{"action":"text","stage":"related","query":{"title":null},"hit":{"title":"x","source":"WY"}},"want":false}
+{"name":"titlesRelated 相等或互相包含","request":{"action":"text","stage":"related","query":{"title":"x"},"hit":{"title":"","source":"WY"}},"want":false}
+{"name":"空 artist 或空 album 需要补缺","request":{"action":"text","stage":"need","query":{"title":"T"}},"want":true}
+{"name":"空 artist 或空 album 需要补缺","request":{"action":"text","stage":"need","query":{"title":"T","artist":"","album":""}},"want":true}
+{"name":"空 artist 或空 album 需要补缺","request":{"action":"text","stage":"need","query":{"title":"T","album":"   "}},"want":true}
+{"name":"三字段齐备且非弱title不需要补缺","request":{"action":"text","stage":"need","query":{"title":"T","artist":"A","album":"B"}},"want":false}
+{"name":"弱title需要补缺","request":{"action":"text","stage":"need","query":{"title":"Shape of You","artist":"Ed Sheeran","album":"÷","path":"/music/Shape of You.mp3"}},"want":true}
+{"name":"手改字段不参与缺口判定","request":{"action":"text","stage":"need","query":{"title":"T","artist":"","album":"B","userEditedFields":["artist"]}},"want":false}
+{"name":"手改字段不参与缺口判定","request":{"action":"text","stage":"need","query":{"title":"T","artist":"","album":"","userEditedFields":["title","artist","album"]}},"want":false}
+{"name":"cloud来源弱title需齐备duration与artist才再补_R4-2","request":{"action":"text","stage":"need","query":{"title":"Shape of You","artist":"Ed Sheeran","album":"B","path":"/music/Shape of You.mp3","metaSources":{"title":"CLOUD"}}},"want":false}
+{"name":"cloud来源弱title需齐备duration与artist才再补_R4-2","request":{"action":"text","stage":"need","query":{"title":"Shape of You","artist":"","album":"B","path":"/music/Shape of You.mp3","userEditedFields":["artist"],"metaSources":{"title":"CLOUD"},"durationSec":200.0}},"want":false}
+{"name":"cloud来源弱title需齐备duration与artist才再补_R4-2","request":{"action":"text","stage":"need","query":{"title":"Shape of You","artist":"Ed Sheeran","album":"B","path":"/music/Shape of You.mp3","metaSources":{"title":"CLOUD"},"durationSec":200.0}},"want":true}
+{"name":"cloud来源弱title需齐备duration与artist才再补_R4-2","request":{"action":"text","stage":"need","query":{"title":"Shape of You","path":"/music/Shape of You.mp3","metaSources":{"title":"EMBEDDED"}}},"want":true}
+{"name":"buildKeyword 过滤空白并以空格连接","request":{"action":"text","stage":"keyword","query":{"title":"T","artist":"A","album":"B"}},"want":"T A B"}
+{"name":"buildKeyword 过滤空白并以空格连接","request":{"action":"text","stage":"keyword","query":{"title":"T","artist":""}},"want":"T"}
+{"name":"hitFillsMissing 补空字段或相关弱title命中","request":{"action":"text","stage":"fills","query":{"title":"T","artist":""},"hit":{"artist":"A","source":"KW"}},"want":true}
+{"name":"hitFillsMissing 补空字段或相关弱title命中","request":{"action":"text","stage":"fills","query":{"title":"T","artist":"A","album":"B"},"hit":{"title":"Other","artist":"X","source":"KW"}},"want":false}
+{"name":"hitFillsMissing 补空字段或相关弱title命中","request":{"action":"text","stage":"fills","query":{"title":"Shape of You","path":"/music/Shape of You.mp3"},"hit":{"title":"Shape Of You (Live)","source":"KW"}},"want":true}
+{"name":"hitFillsMissing 补空字段或相关弱title命中","request":{"action":"text","stage":"fills","query":{"title":"Shape of You","path":"/music/Shape of You.mp3"},"hit":{"title":"Unrelated","source":"KW"}},"want":false}
+{"name":"merge 仅补空 artist 与 album","request":{"action":"text","stage":"merge","query":{"title":"T","artist":"","album":"Keep"},"hit":{"artist":"New A","album":"New B","source":"KW"}},"want":{"artist":"New A"}}
+{"name":"merge 弱title可被相关hit改写","request":{"action":"text","stage":"merge","query":{"title":"shape of you","path":"/music/shape of you.mp3"},"hit":{"title":"Shape of You","source":"KW"}},"want":{"title":"Shape of You"}}
+{"name":"merge 弱title可被相关hit改写","request":{"action":"text","stage":"merge","query":{"title":"shape of you","path":"/music/shape of you.mp3"},"hit":{"title":"Whatever","source":"KW"}},"want":{}}
+{"name":"merge 手改title保护","request":{"action":"text","stage":"merge","query":{"title":"shape of you","path":"/music/shape of you.mp3","userEditedFields":["title"]},"hit":{"title":"Shape of You","source":"KW"}},"want":{}}
+{"name":"pickBestHit 按 scoreTextHit 取最高分","request":{"action":"text","stage":"pick","query":{"songId":"s1","title":"Love Story","artist":"Taylor Swift","album":"Fearless"},"hits":[{"title":"Love Story","artist":"Someone Else","source":"KW"},{"title":"Love Story","artist":"Taylor Swift","album":"Fearless","source":"KW"}],"max":0},"want":1}
+{"name":"pickBestHit 空列表返回 null","request":{"action":"text","stage":"pick","query":{"title":"T"},"hits":[]},"want":-1}

@@ -80,7 +80,50 @@ func kwSearch(id string) object {
 	return next("rows", "https://www.kuwo.cn/openapi/v1/www/lyric/getlyric?musicId="+url.QueryEscape(id), kwHeaders)
 }
 
+// 平台字段只在原曲来源相同时使用，保留超出浮点精度的歌曲编号。
+func (r *request) resolveTrack() {
+	if r.Ref == nil || r.Ref.Platform != r.Source {
+		return
+	}
+	var info object
+	if !decode([]byte(r.Ref.MusicInfoJson), &info) {
+		return
+	}
+	field := func(keys ...string) string {
+		for _, key := range keys {
+			if v := val(info, key); strings.TrimSpace(v) != "" && v != "null" {
+				return v
+			}
+		}
+		return ""
+	}
+	numeric := func(v string) string {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return ""
+		}
+		return strconv.FormatInt(id, 10)
+	}
+	switch r.Source {
+	case "kw":
+		r.Value = field("songmid", "songId", "id")
+	case "wy":
+		r.Value = numeric(field("songmid", "songId", "id"))
+	case "tx":
+		r.Value = field("songmid", "mid", "id")
+		r.SongID = numeric(field("songid", "songId"))
+	case "kg":
+		r.Value = field("hash", "songmid", "id")
+	case "mg":
+		r.Value = field("copyrightId", "songmid", "id")
+	}
+}
+
 func (r request) lyrics() object {
+	if r.Stage == "" {
+		r.resolveTrack()
+	}
+
 	var raw any
 	if r.Raw != "" {
 		decode([]byte(r.Raw), &raw)
@@ -103,8 +146,14 @@ func (r request) lyrics() object {
 		if keyword == "" {
 			return object{}
 		}
-		p := r.plan().(object)
+		p, ok := r.plan().(object)
+		if !ok {
+			return object{}
+		}
 		p["stage"] = "tracks"
+		if r.Source == "mg" && r.Value != "" {
+			p["value"] = r.Value
+		}
 		if r.Source == "kw" {
 			p["headers"] = kwHeaders
 		}

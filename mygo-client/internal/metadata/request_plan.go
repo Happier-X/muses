@@ -3,6 +3,7 @@ package metadata
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"mime/multipart"
 	"net/url"
 	"strings"
@@ -38,12 +39,19 @@ func orderedForm(raw, key string, fields object) []string {
 }
 
 func requestPlan(m object) any {
+	if m["cmd"] == "scrape" {
+		return object{"method": "GET", "headers": m["headers"], "timeout": 15000, "connect": 10000, "read": 10000}
+	}
 	if m["cmd"] == "lyrics" {
 		method := "GET"
 		if m["body"] != nil {
 			method = "POST"
 		}
-		return object{"method": method, "headers": m["headers"], "body": m["body"], "connect": m["connect"], "read": m["read"]}
+		read := int64(20000)
+		if seconds := longValue(m["seconds"]); seconds > 0 && seconds <= math.MaxInt64/1000 {
+			read = seconds * 1000
+		}
+		return object{"method": method, "headers": m["headers"], "body": m["body"], "connect": 15000, "read": read}
 	}
 	m["cmd"] = "options"
 	result := obj(lx(m))
@@ -97,6 +105,10 @@ func requestPlan(m object) any {
 	}
 	delete(result, "form")
 	delete(result, "formData")
-	result["connect"], result["read"] = result["timeout"], result["timeout"]
+	if timeout := result["timeout"]; timeout != nil {
+		result["connect"], result["read"] = timeout, timeout
+	} else {
+		result["timeout"], result["connect"], result["read"] = 20000, 10000, 20000
+	}
 	return result
 }

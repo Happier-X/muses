@@ -21,7 +21,10 @@ object GoMetadata {
 }
 
 @Serializable
-private data class Plan(val url: String, val headers: Map<String, String>)
+private data class Plan(
+    val url: String, val headers: Map<String, String>,
+    val detailHeaders: Map<String, String> = emptyMap(), val skipDetailErrors: Boolean = false,
+)
 
 @Serializable
 private data class Result(
@@ -49,19 +52,19 @@ private suspend fun ScrapeHttp.searchSource(
     }
     for (url in result.details) {
         try {
-            val headers = if (source == "kw") plan.headers + ("Accept" to "text/plain,*/*") else plan.headers
+            val headers = plan.headers + plan.detailHeaders
             val pic = Json.decodeFromString<String>(run("detail", getText(url, headers)))
             if (pic.isNotEmpty()) return Result(cover = pic)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (source != "wy") throw e
+            if (!plan.skipDetailErrors) throw e
         }
     }
     return result
 }
 
-open class GoTextProvider(private val http: ScrapeHttp, override val id: OnlineTextSource) : TextMetaProvider {
+class GoTextProvider(private val http: ScrapeHttp, override val id: OnlineTextSource) : TextMetaProvider {
     private suspend fun hits(q: OnlineTextQuery, candidates: Boolean) =
         http.searchSource(id.wire, q.title, q.artist, q.album, false, candidates).hits
 
@@ -69,7 +72,7 @@ open class GoTextProvider(private val http: ScrapeHttp, override val id: OnlineT
     override suspend fun searchCandidates(query: OnlineTextQuery) = hits(query, true)
 }
 
-open class GoCoverProvider(private val http: ScrapeHttp, override val id: OnlineCoverSource) : CoverProvider {
+class GoCoverProvider(private val http: ScrapeHttp, override val id: OnlineCoverSource) : CoverProvider {
     override suspend fun searchCoverUrl(query: OnlineCoverQuery) =
         http.searchSource(id.wire, query.title, query.artist, query.album, true, false).cover
 }

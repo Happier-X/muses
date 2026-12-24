@@ -25,15 +25,12 @@ class GdScrapeClient(
     private val now: () -> Long = { platformNowMs() },
 ) {
     private val budgetMutex = Mutex()
-    private val requestTimes = ArrayDeque<Long>()
-    private val catalog = SearchCatalog("gd", now) { url ->
+    private var requestTimes = emptyList<Long>()
+    private val catalog = SearchCatalog("gd", now, http) {
         budgetMutex.withLock {
-            val time = now()
-            while (requestTimes.firstOrNull()?.let { it <= time - 300_000 } == true) requestTimes.removeFirst()
-            if (requestTimes.size >= 50) throw ProviderHttpException(429)
-            requestTimes.addLast(time)
+            requestTimes = hostResult<List<Long>?>(HostApi.catalogBudget(payload(requestTimes), now()))
+                ?: throw ProviderHttpException(429)
         }
-        http.getJson(url)
     }
 
     internal suspend fun search(title: String, artist: String?, album: String? = null) =

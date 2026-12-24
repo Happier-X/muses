@@ -1,8 +1,9 @@
 package com.muses.player.core.scrape.text
 
+import com.muses.player.core.scrape.GoTextProvider
+import com.muses.player.core.model.scrape.OnlineTextSource
 import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.scrape.http.ScrapeHttp
-import com.muses.player.core.scrape.text.provider.*
 import com.muses.player.core.webdav.WebDavRateLimiter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -31,10 +32,13 @@ class TextMetaCandidatesTest {
         try {
             val http = ScrapeHttp(client, WebDavRateLimiter.Unlimited)
             val query = OnlineTextQuery(songId = "歌曲", title = "曲名", artist = "歌手", album = "我的音乐")
-            for (provider in listOf(KwProvider(http), WyProvider(http), TxProvider(http), KgProvider(http), MgProvider(http))) {
+            val sources = listOf(OnlineTextSource.KW, OnlineTextSource.WY, OnlineTextSource.TX,
+                OnlineTextSource.KG, OnlineTextSource.MG)
+            for (source in sources) {
+                val provider = GoTextProvider(http, source)
                 val candidates = provider.searchCandidates(query)
                 assertEquals(listOf("曲名", "曲名 (Live)"), candidates.map { it.title })
-                if (provider !is MgProvider) {
+                if (provider.id != OnlineTextSource.MG) {
                     assertEquals(180.0, candidates.first().durationSec)
                     assertFalse(candidates.first().candidateId.isNullOrBlank())
                     assertEquals(null, candidates.first().recordingId)

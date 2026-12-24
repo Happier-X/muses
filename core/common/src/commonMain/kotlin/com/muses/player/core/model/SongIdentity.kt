@@ -13,5 +13,3 @@ fun Song.matchingTracks(items: List<Song>): List<Song> = items.chunked(512).flat
     val matches = hostResult<List<Int>>(HostApi.duplicates(song = identity(), items = JsonArray(rows.map { it.identity() })))
     matches.map(rows::get)
 }
-
-fun sameSong(left: Song, right: Song) = left.id == right.id || left.matchingTracks(listOf(right)).isNotEmpty()

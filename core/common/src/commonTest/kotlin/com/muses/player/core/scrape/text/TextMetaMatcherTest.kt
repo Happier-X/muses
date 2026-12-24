@@ -1,5 +1,6 @@
 package com.muses.player.core.scrape.text
 
+import com.muses.player.core.scrape.GoTextProvider
 import com.muses.player.core.model.scrape.MatchConfidence
 import com.muses.player.core.model.scrape.OnlineTextMatchFailReason
 import com.muses.player.core.model.scrape.OnlineTextMatchResult
@@ -7,7 +8,6 @@ import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.model.scrape.OnlineTextSource
 import com.muses.player.core.model.scrape.TextMetaHit
 import com.muses.player.core.scrape.http.ScrapeHttp
-import com.muses.player.core.scrape.text.provider.KwProvider
 import com.muses.player.core.webdav.WebDavRateLimiter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -17,7 +17,6 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -187,7 +186,7 @@ class TextMetaMatcherTest {
             ),
         )
 
-        val provider = KwProvider(h.http)
+        val provider = GoTextProvider(h.http, OnlineTextSource.KW)
         val hit = provider.search(query(title = "Love Story", artist = "Taylor"))
 
         assertTrue(hit != null)
@@ -201,17 +200,27 @@ class TextMetaMatcherTest {
     @Test
     fun `kw响应非JSON归网络失败且不写负缓存`() = runTest {
         val h = Harness(ok("<html>oops</html>"))
-        val provider = KwProvider(h.http)
+        val provider = GoTextProvider(h.http, OnlineTextSource.KW)
         val matcher = TextMetaMatcher(listOf(provider))
         assertEquals(OnlineTextMatchResult.Fail(OnlineTextMatchFailReason.NETWORK), matcher.match(query(title = "Love Story")))
-        assertNull(matcher.negativeCache.get(query(title = "Love Story").songId))
+        assertEquals(0, matcher.negativeCache.size())
     }
 
     @Test
     fun `kw非2xx向上抛错由matcher归network`() = runTest {
         val h = Harness(MockResp(500, "err"))
-        val matcher = TextMetaMatcher(listOf(KwProvider(h.http)))
+        val matcher = TextMetaMatcher(listOf(GoTextProvider(h.http, OnlineTextSource.KW)))
         val result = matcher.match(query())
         assertEquals(OnlineTextMatchResult.Fail(OnlineTextMatchFailReason.NETWORK), result)
+    }
+
+    @Test fun `空结果和非法时长不会触发序列化错误`() {
+        val q = query().copy(durationSec = Double.NaN)
+        assertEquals(null, pickBestHit(emptyList(), q))
+        for (duration in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            val hit = TextMetaHit(title = q.title, source = OnlineTextSource.KW, durationSec = duration)
+            val evidence = match<kotlinx.serialization.json.JsonObject>("evidence", q, hit)
+            assertEquals(false, evidence.getValue("reasons").toString().contains("时长"))
+        }
     }
 }

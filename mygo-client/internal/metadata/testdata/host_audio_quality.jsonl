@@ -1,0 +1,7 @@
+{"name":"无损高位深与高采样率和有损码率分开判断","request":{"action":"workflow","stage":"audio","lossless":true,"bitDepth":24,"sampleRate":96000,"bitrate":4608,"cmd":"classify"},"want":"Hi-Res"}
+{"name":"无损高位深与高采样率和有损码率分开判断","request":{"action":"workflow","stage":"audio","lossless":true,"bitDepth":16,"sampleRate":44100,"bitrate":900,"cmd":"classify"},"want":"SQ"}
+{"name":"无损高位深与高采样率和有损码率分开判断","request":{"action":"workflow","stage":"audio","lossless":false,"bitDepth":0,"sampleRate":48000,"bitrate":320,"cmd":"classify"},"want":"HQ"}
+{"name":"无损高位深与高采样率和有损码率分开判断","request":{"action":"workflow","stage":"audio","lossless":false,"bitDepth":0,"sampleRate":44100,"bitrate":128,"cmd":"classify"},"want":"标准"}
+{"name":"无损高位深与高采样率和有损码率分开判断","request":{"action":"workflow","stage":"audio","lossless":false,"bitDepth":0,"sampleRate":0,"bitrate":0,"cmd":"classify"},"want":null}
+{"name":"旧记录仅显示格式而非猜测音质","request":{"action":"workflow","stage":"audio","path":"/音乐/歌.flac","cmd":"label"},"want":"FLAC"}
+{"name":"旧记录仅显示格式而非猜测音质","request":{"action":"workflow","stage":"audio","path":"content://media/audio/1","cmd":"label"},"want":null}

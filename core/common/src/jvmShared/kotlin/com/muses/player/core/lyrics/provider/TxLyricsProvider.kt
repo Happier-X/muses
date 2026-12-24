@@ -1,7 +1,6 @@
 package com.muses.player.core.lyrics.provider
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.lyrics.provider.qrc.QrcDecoder
-import com.muses.player.core.model.lyrics.OnlineLyricsQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -35,6 +34,3 @@ internal suspend fun fetchTxQrc(http: LyricsHttp, songId: Long): String? {
         null
     }
 }
-
-suspend fun searchTxLyrics(http: LyricsHttp, query: OnlineLyricsQuery) =
-    lookupLyrics(http, query, "tx", query.platformId("tx", "songmid", "mid", "id"))

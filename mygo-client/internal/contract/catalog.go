@@ -47,7 +47,6 @@ var Models = []Model{
 	{"model.scrape", MetaSources{}, nil},
 	{"scrape.cover", OnlineCoverQuery{}, nil},
 	{"model.lyrics", OnlineLyricsProviderHit{}, nil},
-	{"scrape.text", OnlineTextNeedQuery{}, nil},
 	{"model.scrape", OnlineTextQuery{}, nil},
 	{"model.playback", PlaybackSessionInfo{}, nil},
 	{"model.playback", PlayerConfig{}, nil},
@@ -68,8 +67,6 @@ var Models = []Model{
 	{"model", Source{}, nil},
 	{"scrape.editmeta", SourceDiagnosticTarget{}, nil},
 	{"model.scrape", TextMetaHit{}, nil},
-	{"scrape.text", TextMetaMergeInput{}, nil},
-	{"scrape.text", TextMetaMergeOutcome{}, nil},
 	{"model.scrape", WritebackResult{}, nil},
 }
 

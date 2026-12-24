@@ -1,24 +1,9 @@
 package metadata
 
-import "strings"
-
 func lyricPlan(m object) any {
 	switch m["cmd"] {
 	case "order":
 		return []string{"KW", "TX", "WY", "KG", "MG"}
-	case "id":
-		if val(m, "ref", "platform") != val(m, "platform") {
-			return nil
-		}
-		var data object
-		if decode([]byte(val(m, "ref", "musicInfoJson")), &data) {
-			for _, key := range list(m, "fields") {
-				v := val(data, val(key))
-				if strings.TrimSpace(v) != "" && v != "null" {
-					return v
-				}
-			}
-		}
 	case "plan":
 		if str(m, "title") == "" || str(m, "songId") == "" {
 			return []int{}

@@ -1,5 +1,7 @@
 package com.muses.player.core.scrape.international
 
+import kotlinx.serialization.json.*
+import com.muses.player.core.scrape.GoTextProvider
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import com.muses.player.core.model.scrape.*
@@ -62,7 +64,7 @@ class InternationalProvidersTest {
         client({ """{"results":[{"kind":"song","trackName":"童年","artistName":"罗大佑","collectionName":"专辑甲","trackTimeMillis":180123,"trackId":111,"collectionId":222},
             {"kind":"song","trackName":"童年","artistName":"罗大佑","collectionName":"专辑乙"},
             {"kind":"music-video","trackName":"不要采纳"}]}""" to HttpStatusCode.OK }) { http, requests ->
-            val result = EditCloudMetaSearch(listOf(ItunesTextProvider(http)), emptyList()).search(
+            val result = EditCloudMetaSearch(listOf(GoTextProvider(http, OnlineTextSource.ITUNES)), emptyList()).search(
                 query, SearchOptions(platform = CloudPlatformId.ITUNES))
             assertEquals(2, result.text.items.size)
             assertTrue(result.text.items.all { it.source == OnlineTextSource.ITUNES })
@@ -101,8 +103,11 @@ class InternationalProvidersTest {
                 .search(query, SearchOptions(platform = CloudPlatformId.MUSICBRAINZ))
             assertEquals(2, result.text.items.size)
             assertTrue(result.text.items.all { it.versionInfo == "Live at Wembley" && it.title == "童年" })
-            assertTrue(result.text.items.all { com.muses.player.core.scrape.text.evaluateTextMatch(it,
-                OnlineTextQuery("曲", "童年", artist = "罗大佑")).requiresReview })
+            assertTrue(result.text.items.all {
+                val evidence = com.muses.player.core.scrape.text.match<JsonObject>(
+                    "evidence", OnlineTextQuery("曲", "童年", artist = "罗大佑"), it)
+                evidence.getValue("requiresReview").jsonPrimitive.boolean
+            })
         }
     }
 
@@ -154,7 +159,7 @@ class InternationalProvidersTest {
 
     @Test fun `明确选择其他来源不会请求新增来源`() = runTest {
         client({ error("不应请求") }) { http, requests ->
-            val result = EditCloudMetaSearch(listOf(ItunesTextProvider(http), MusicBrainzTextProvider(MusicBrainzClient(http))),
+            val result = EditCloudMetaSearch(listOf(GoTextProvider(http, OnlineTextSource.ITUNES), MusicBrainzTextProvider(MusicBrainzClient(http))),
                 listOf(LrcApiCoverProvider(http)), listOf(LrcApiLyricsPort(http)))
                 .search(query, SearchOptions(platform = CloudPlatformId.WY, lyricsPlatform = CloudLyricsPlatformId.WY))
             assertTrue(result.text.items.isEmpty()); assertTrue(result.cover.items.isEmpty()); assertTrue(result.lyrics.items.isEmpty())

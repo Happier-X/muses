@@ -1,0 +1,7 @@
+{"name":"解析标准双星注释块","request":{"action":"workflow","stage":"lx","raw":"/**\n * @name 测试音乐源\n * @description 我只是一个测试音乐源哦\n * @version 1.0.0\n * @author xxx\n * @homepage http://xxx\n */\nconst a = 1;","cmd":"meta"},"want":{"author":"xxx","description":"我只是一个测试音乐源哦","homepage":"http://xxx","name":"测试音乐源","version":"1.0.0"}}
+{"name":"解析尖叹号注释块","request":{"action":"workflow","stage":"lx","raw":"/*!\n * @name 六音音源\n * @description v1.2.1\n * @version v1.2.1\n * @author 六音\n * @homepage www.sixyin.com\n * @preserve\n */\nconst x = 1;","cmd":"meta"},"want":{"author":"六音","description":"v1.2.1","homepage":"www.sixyin.com","name":"六音音源","version":"v1.2.1"}}
+{"name":"可选字段缺失时返回 null","request":{"action":"workflow","stage":"lx","raw":"/**\n * @name 最小源\n */\nconst x = 1;","cmd":"meta"},"want":{"name":"最小源"}}
+{"name":"无注释块时返回全空","request":{"action":"workflow","stage":"lx","raw":"const a = 1;","cmd":"meta"},"want":{}}
+{"name":"只解析首个注释块不误抓后续内容","request":{"action":"workflow","stage":"lx","raw":"/**\n * @name 真源\n */\nconst fake = \"@name 假源\";\n/* @name 另一个假源 */","cmd":"meta"},"want":{"name":"真源"}}
+{"name":"单行块注释也可解析","request":{"action":"workflow","stage":"lx","raw":"/* @name 单行源 */\nconst a=1;","cmd":"meta"},"want":{"name":"单行源"}}
+{"name":"逐行解析不会把正文里的标签误当元信息","request":{"action":"workflow","stage":"lx","raw":"/**\n * @name 正牌源\n * @author 真作者\n */\nconst s = 'path/@author 假作者';","cmd":"meta"},"want":{"author":"真作者","name":"正牌源"}}

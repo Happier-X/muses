@@ -78,7 +78,7 @@ func memo(m object) any {
 	switch cmd {
 	case "size":
 		return len(b.entries)
-	case "get", "remove", "blocked":
+	case "get", "peek", "remove", "blocked":
 		if e == nil {
 			if cmd == "blocked" {
 				return false
@@ -88,7 +88,7 @@ func memo(m object) any {
 		row := e.Value.(memoEntry)
 		if cmd == "remove" {
 			b.remove(e)
-		} else {
+		} else if cmd != "peek" {
 			b.order.MoveToBack(e)
 		}
 		if cmd == "blocked" {
@@ -125,3 +125,16 @@ func memo(m object) any {
 }
 
 func longValue(v any) int64 { n, _ := strconv.ParseInt(val(v), 10, 64); return n }
+
+// 未命中记录与在线曲目缓存共用淘汰机制，容量由 Go 统一限制。
+func negativeCache(m object) any {
+	m["capacity"] = 256
+	switch m["cmd"] {
+	case "remove":
+		memo(m)
+		return true
+	case "blocked", "size", "miss":
+		return memo(m)
+	}
+	return nil
+}

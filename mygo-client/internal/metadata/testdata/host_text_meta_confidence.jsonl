@@ -1,0 +1,13 @@
+{"name":"title或query为空归low","request":{"action":"text","stage":"confidence","query":{"title":"T","artist":"A"},"hit":{"artist":"A","source":"WY"}},"want":false}
+{"name":"title或query为空归low","request":{"action":"text","stage":"confidence","query":{"title":null,"artist":"A"},"hit":{"title":"T","artist":"A","source":"WY"}},"want":false}
+{"name":"title或query为空归low","request":{"action":"text","stage":"confidence","query":{"title":"T","artist":"A"},"hit":{"title":"","artist":"A","source":"WY"}},"want":false}
+{"name":"title或query为空归low","request":{"action":"text","stage":"confidence","query":{"title":""},"hit":{"title":"T","artist":"A","source":"WY"}},"want":false}
+{"name":"title不相关归low","request":{"action":"text","stage":"confidence","query":{"title":"XYZ","artist":"A"},"hit":{"title":"ABC","artist":"A","source":"WY"}},"want":false}
+{"name":"title exact 且无查询歌手信息归high","request":{"action":"text","stage":"confidence","query":{"title":"Love Story"},"hit":{"title":"Love Story","source":"WY"}},"want":true}
+{"name":"title exact 且无查询歌手信息归high","request":{"action":"text","stage":"confidence","query":{"title":"love story ","artist":""},"hit":{"title":"Love Story","source":"WY"}},"want":true}
+{"name":"title exact 且 artist 命中归high","request":{"action":"text","stage":"confidence","query":{"title":"love story","artist":"Taylor Swift"},"hit":{"title":"Love Story","artist":"Taylor Swift","source":"WY"}},"want":true}
+{"name":"title exact 且 artist 命中归high","request":{"action":"text","stage":"confidence","query":{"title":"love story","artist":"Taylor Swift"},"hit":{"title":"Love Story","artist":"Swift","source":"WY"}},"want":true}
+{"name":"title exact 但 artist 不命中归low","request":{"action":"text","stage":"confidence","query":{"title":"Love Story","artist":"Taylor Swift"},"hit":{"title":"Love Story","artist":"Someone Else","source":"WY"}},"want":false}
+{"name":"title contains 无 artist 信息归low","request":{"action":"text","stage":"confidence","query":{"title":"Love Story","artist":""},"hit":{"title":"Love Story Deluxe","source":"WY"}},"want":false}
+{"name":"title contains 且 artist 命中归high","request":{"action":"text","stage":"confidence","query":{"title":"Love Story","artist":"taylor swift"},"hit":{"title":"Love Story (Live)","artist":"Taylor Swift","source":"WY"}},"want":true}
+{"name":"title contains 但 artist 不命中归low","request":{"action":"text","stage":"confidence","query":{"title":"Love Story","artist":"Taylor Swift"},"hit":{"title":"Love Story (Live)","artist":"Cover Man","source":"WY"}},"want":false}

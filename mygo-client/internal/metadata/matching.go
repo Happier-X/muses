@@ -234,6 +234,9 @@ func (q textItem) fill(h textItem, stage string) any {
 func textMatch(data []byte, r request) any {
 	var input struct {
 		Query, Hit textItem
+		Scope      string
+		Now        json.Number
+		ID         string
 		Hits       []textItem
 		Max        int
 	}
@@ -243,11 +246,27 @@ func textMatch(data []byte, r request) any {
 	q, h := input.Query, input.Hit
 	switch r.Stage {
 	case "cacheKey":
-		var buf strings.Builder
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode([]string{strings.TrimSpace(q.Title), strings.TrimSpace(q.Artist), strings.TrimSpace(q.Album)})
-		return strings.TrimSpace(buf.String())
+		return q.cacheKey()
+	case "prepare":
+		if strings.TrimSpace(q.Title) == "" {
+			return object{"failure": "NO_MATCH"}
+		}
+		if !r.Cover && q.fill(textItem{}, "need") != true {
+			return object{"failure": "NOT_NEEDED"}
+		}
+		key := q.cacheKey()
+		if input.Scope != "" && negativeCache(object{"cmd": "blocked", "scope": input.Scope, "id": input.ID, "now": input.Now, "query": key}) == true {
+			return object{"failure": "NO_MATCH"}
+		}
+		return object{"key": key}
+	case "accept":
+		if q.fill(h, "fills") != true {
+			return nil
+		}
+		if q.confident(h) {
+			return "HIGH"
+		}
+		return "LOW"
 	case "keyword":
 		var parts []string
 		for _, part := range []string{q.Title, q.Artist, q.Album} {
@@ -261,9 +280,7 @@ func textMatch(data []byte, r request) any {
 	case "related":
 		return related(normalize(q.Title), normalize(h.Title))
 	case "confidence":
-		a, b := normalize(q.Title), normalize(h.Title)
-		x, y := normalize(q.Artist), normalize(h.Artist)
-		return related(a, b) && (related(x, y) || a == b && x == "")
+		return q.confident(h)
 	case "need", "fills", "merge":
 		return q.fill(h, r.Stage)
 	case "evidence":
@@ -322,4 +339,17 @@ func textMatch(data []byte, r request) any {
 		return ids[:min(max(0, input.Max), len(ids))]
 	}
 	return nil
+}
+
+func (q textItem) confident(h textItem) bool {
+	a, b := normalize(q.Title), normalize(h.Title)
+	x, y := normalize(q.Artist), normalize(h.Artist)
+	return related(a, b) && (related(x, y) || a == b && x == "")
+}
+func (q textItem) cacheKey() string {
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode([]string{strings.TrimSpace(q.Title), strings.TrimSpace(q.Artist), strings.TrimSpace(q.Album)})
+	return strings.TrimSpace(buf.String())
 }

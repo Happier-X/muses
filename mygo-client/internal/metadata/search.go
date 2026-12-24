@@ -16,6 +16,7 @@ import (
 
 type object = map[string]any
 type request struct {
+	Ref                                              *struct{ Platform, MusicInfoJson string }
 	Session, SongID, Stage                           string
 	Duration                                         float64
 	Now                                              int64
@@ -128,7 +129,16 @@ func (r request) plan() any {
 	if ref != "" {
 		h["Referer"] = ref
 	}
-	return object{"url": path, "headers": h}
+	plan := object{"url": path, "headers": h}
+	if r.Cover {
+		if r.Source == "kw" {
+			plan["detailHeaders"] = object{"Accept": "text/plain,*/*"}
+		}
+		if r.Source == "wy" {
+			plan["skipDetailErrors"] = true
+		}
+	}
+	return plan
 }
 
 type track struct {

@@ -1,0 +1,2 @@
+{"name":"默认标识与探测一致且保留其他请求头","request":{"action":"workflow","stage":"sessionPlan","headers":{"Range":"bytes=0-"},"cmd":"headers"},"want":{"Range":"bytes=0-","User-Agent":"LX-Music-Mobile"}}
+{"name":"尊重已有请求标识且忽略大小写","request":{"action":"workflow","stage":"sessionPlan","headers":{"user-agent":"custom","Referer":"https://example.com/"},"cmd":"headers"},"want":{"Referer":"https://example.com/","user-agent":"custom"}}

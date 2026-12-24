@@ -8,7 +8,6 @@ import com.muses.player.core.scrape.editmeta.EditDimStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class ScrapeTextSelectionTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private fun review() = ScrapeReviewState.Review(
@@ -23,25 +22,6 @@ class ScrapeTextSelectionTest : com.muses.player.core.lyrics.fixture.GoLyricFixt
         checkedFields = setOf("title", "artist", "album", "cover", "lyrics"),
     )
 
-    @Test fun `毫秒时长参与默认选择且明显不符时不预勾选`() {
-        val song = review().song.copy(durationMs = 180000, durationSec = 0)
-        val keyword = ReviewKeyword(song.title, song.artist.orEmpty(), song.album.orEmpty())
-        val hit = TextMetaHit(song.title, song.artist, "新专辑", OnlineTextSource.WY, durationSec = 210.0)
-        assertTrue(defaultTextCheckedFields(song, hit, keyword).isEmpty())
-        assertEquals(setOf("album"), defaultTextCheckedFields(song, hit.copy(durationSec = 181.0), keyword))
-    }
-
-    @Test fun `全选跳过空白候选并支持手改补全`() {
-        val state = review().copy(text = EditDimResult(EditDimStatus.OK, listOf(
-            TextMetaHit(null, "", "  ", OnlineTextSource.KW),
-        )))
-        assertTrue(selectableFields(state).isEmpty())
-        assertEquals(listOf("title", "artist"), selectableFields(state.copy(
-            editTitle = "手改标题", editArtist = "手改歌手",
-        )))
-        assertEquals(listOf("album"), selectableFields(state.copy(editAlbum = "手改专辑")))
-    }
-
     @Test fun `三个字段可组合不同来源且各自保留来源记录`() {
         val result = review().withTextFieldCandidate(ReviewTextField.TITLE, 1)
             .withTextFieldCandidate(ReviewTextField.ARTIST, 2)
@@ -52,18 +32,6 @@ class ScrapeTextSelectionTest : com.muses.player.core.lyrics.fixture.GoLyricFixt
         assertEquals(OnlineTextSource.KG, result.fieldHit(ReviewTextField.ARTIST)?.source)
         assertEquals(OnlineTextSource.KW, result.fieldHit(ReviewTextField.ALBUM)?.source)
         assertEquals(review().checkedFields, result.checkedFields)
-    }
-
-    @Test fun `有身份或版本疑点的候选不预勾选且专辑差异可以预选`() {
-        val song = review().song
-        val keyword = ReviewKeyword("本地标题", "本地歌手", "本地专辑")
-        for (hit in listOf(
-            TextMetaHit("无关曲目", "本地歌手", "新专辑", OnlineTextSource.KW),
-            TextMetaHit("本地标题", "另一人", "新专辑", OnlineTextSource.KW),
-            TextMetaHit("本地标题 (Live)", "本地歌手", "新专辑", OnlineTextSource.KW),
-        )) assertTrue(defaultTextCheckedFields(song, hit, keyword).isEmpty())
-        assertEquals(setOf("album"), defaultTextCheckedFields(song,
-            TextMetaHit("本地标题", "本地歌手", "新专辑", OnlineTextSource.KW), keyword))
     }
 
     @Test fun `AI不能预勾选冲突候选但保留手选字段及其勾选`() {
@@ -94,16 +62,6 @@ class ScrapeTextSelectionTest : com.muses.player.core.lyrics.fixture.GoLyricFixt
         assertEquals(original, original.withTextFieldCandidate(ReviewTextField.ALBUM, 2))
         assertEquals(original, original.withTextFieldCandidate(ReviewTextField.TITLE, -1))
         assertEquals(original, original.withTextFieldCandidate(ReviewTextField.TITLE, 99))
-    }
-
-    @Test fun `选择与本地相同的值只取消该字段勾选`() {
-        val original = review()
-        val same = original.copy(text = original.text.copy(items = original.text.items +
-            TextMetaHit("本地标题", source = OnlineTextSource.TX)))
-        val result = same.withTextFieldCandidate(ReviewTextField.TITLE, 3)
-        assertFalse("title" in result.checkedFields)
-        assertTrue("artist" in result.checkedFields)
-        assertTrue("cover" in result.checkedFields)
     }
 
     @Test fun `再次使用AI仍保留手选来源和手动取消的勾选`() {

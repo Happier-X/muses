@@ -2,8 +2,6 @@ package com.muses.player.core.lyrics.provider
 import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.hostResult
 
-import kotlinx.serialization.json.*
-
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.LyricsProvider
 import com.muses.player.core.model.lyrics.OnlineLyricsProviderHit
@@ -21,14 +19,8 @@ class PlatformLyricsProvider(
     private val http: LyricsHttp,
 ) : LyricsProvider {
 
-    override suspend fun searchLyrics(query: OnlineLyricsQuery): OnlineLyricsProviderHit? = when (id) {
-        OnlineLyricsSource.KW -> searchKwLyrics(http, query)
-        OnlineLyricsSource.TX -> searchTxLyrics(http, query)
-        OnlineLyricsSource.WY -> searchWyLyrics(http, query)
-        OnlineLyricsSource.KG -> searchKgLyrics(http, query)
-        OnlineLyricsSource.MG -> searchMgLyrics(http, query)
-        else -> throw IllegalArgumentException("platform 链不含 $id")
-    }
+    override suspend fun searchLyrics(query: OnlineLyricsQuery): OnlineLyricsProviderHit? =
+        lookupLyrics(http, query, id.wire)
 
     companion object {
         /** platform.ts platformLyricsProviders 默认顺序 */

@@ -3,8 +3,7 @@ package com.muses.player.core.lyrics
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.scrape.GoMetadata
 import kotlinx.serialization.json.*
-import com.muses.player.core.lyrics.provider.platformId
-import com.muses.player.core.lyrics.provider.searchWyLyrics
+import com.muses.player.core.lyrics.provider.lookupLyrics
 import com.muses.player.core.model.lyrics.OnlineLyricsQuery
 import com.muses.player.core.model.online.OnlineTrackRef
 import io.ktor.client.HttpClient
@@ -55,9 +54,13 @@ class PlatformLyricsIdentityTest : com.muses.player.core.lyrics.fixture.GoLyricF
     }
 
     @Test fun `不同平台不能复用网易歌曲 ID`() {
-        val query = OnlineLyricsQuery("track", "嗜好", trackRef = OnlineTrackRef("wy", """{"songmid":123}""", "source"))
-        assertEquals("123", query.platformId("wy", "songmid"))
-        assertNull(query.platformId("tx", "songmid"))
+        fun plan(source: String) = Json.parseToJsonElement(GoMetadata.call("lyrics") {
+            put("source", source)
+            put("title", "嗜好")
+            put("ref", Json.encodeToJsonElement(OnlineTrackRef("wy", """{"songmid":123}""", "source")))
+        }).jsonObject
+        assertEquals("123", plan("wy")["value"]?.jsonPrimitive?.content)
+        assertEquals("platformSearch", plan("tx")["stage"]?.jsonPrimitive?.content)
     }
 
     @Test fun `歌名歌手相同但时长不符也拒绝`() {
@@ -73,8 +76,8 @@ class PlatformLyricsIdentityTest : com.muses.player.core.lyrics.fixture.GoLyricF
                 else """{"lrc":{"lyric":"[00:01.00]原平台歌词"}}""", HttpStatusCode.OK)
         })
         try {
-            val hit = searchWyLyrics(LyricsHttp(client), OnlineLyricsQuery("track", "嗜好", "颜人中",
-                trackRef = OnlineTrackRef("wy", """{"songmid":123}""", "source")))
+            val hit = lookupLyrics(LyricsHttp(client), OnlineLyricsQuery("track", "嗜好", "颜人中",
+                trackRef = OnlineTrackRef("wy", """{"songmid":123}""", "source")), "wy")
             assertEquals("[00:01.00]原平台歌词", hit?.text)
             assertTrue(requests.none { it.contains("search") })
             assertTrue(requests.first().contains("/song/lyric"))

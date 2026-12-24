@@ -1,14 +1,9 @@
 package com.muses.player.core.lyrics
 
+import com.muses.player.core.lyrics.provider.lookupLyrics
 import com.muses.player.core.lyrics.amll.AmllIndexRepository
 import com.muses.player.core.lyrics.amll.AmllTtmlDbClient
 import com.muses.player.core.lyrics.http.LyricsHttp
-import com.muses.player.core.lyrics.lrclib.searchLrclibLyrics
-import com.muses.player.core.lyrics.provider.searchKgLyrics
-import com.muses.player.core.lyrics.provider.searchKwLyrics
-import com.muses.player.core.lyrics.provider.searchMgLyrics
-import com.muses.player.core.lyrics.provider.searchTxLyrics
-import com.muses.player.core.lyrics.provider.searchWyLyrics
 import com.muses.player.core.model.lyrics.AmllMatchQuery
 import com.muses.player.core.model.lyrics.AmllMatchResult
 import com.muses.player.core.model.lyrics.OnlineLyricsProviderHit
@@ -29,6 +24,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 
 class LyricsProviderCancellationTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
+    private fun lookup(source: String): suspend (LyricsHttp, OnlineLyricsQuery) -> OnlineLyricsProviderHit? =
+        { http, query -> lookupLyrics(http, query, source) }
+
     private fun query(source: String? = null, identity: String = "{}") = OnlineLyricsQuery(
         "歌曲", "曲名", "歌手", trackRef = source?.let { OnlineTrackRef(it, identity, "来源") },
     )
@@ -42,24 +40,24 @@ class LyricsProviderCancellationTest : com.muses.player.core.lyrics.fixture.GoLy
 
     @Test fun `各平台搜索与歌词下载中的取消均向上传播且不继续请求`() = runTest {
         val cases = listOf(
-            CancelCase("网易搜索", query(), search = ::searchWyLyrics),
-            CancelCase("网易逐字", query("wy", """{"songmid":123}"""), search = ::searchWyLyrics),
-            CancelCase("网易行级", query("wy", """{"songmid":123}"""), listOf("{}"), ::searchWyLyrics),
-            CancelCase("QQ 搜索", query(), search = ::searchTxLyrics),
-            CancelCase("QQ 逐字", query("tx", """{"songmid":"mid","songid":123}"""), search = ::searchTxLyrics),
-            CancelCase("QQ 行级", query("tx", """{"songmid":"mid"}"""), search = ::searchTxLyrics),
-            CancelCase("酷狗搜索", query(), search = ::searchKgLyrics),
-            CancelCase("酷狗歌词搜索", query("kg", """{"hash":"hash"}"""), search = ::searchKgLyrics),
+            CancelCase("网易搜索", query(), search = lookup("wy")),
+            CancelCase("网易逐字", query("wy", """{"songmid":123}"""), search = lookup("wy")),
+            CancelCase("网易行级", query("wy", """{"songmid":123}"""), listOf("{}"), lookup("wy")),
+            CancelCase("QQ 搜索", query(), search = lookup("tx")),
+            CancelCase("QQ 逐字", query("tx", """{"songmid":"mid","songid":123}"""), search = lookup("tx")),
+            CancelCase("QQ 行级", query("tx", """{"songmid":"mid"}"""), search = lookup("tx")),
+            CancelCase("酷狗搜索", query(), search = lookup("kg")),
+            CancelCase("酷狗歌词搜索", query("kg", """{"hash":"hash"}"""), search = lookup("kg")),
             CancelCase("酷狗下载", query("kg", """{"hash":"hash"}"""),
-                listOf("""{"candidates":[{"id":"歌词","accesskey":"测试"}]}"""), ::searchKgLyrics),
-            CancelCase("酷我搜索", query(), search = ::searchKwLyrics),
-            CancelCase("酷我歌词", query("kw", """{"songmid":"123"}"""), search = ::searchKwLyrics),
-            CancelCase("咪咕搜索", query(), search = ::searchMgLyrics),
+                listOf("""{"candidates":[{"id":"歌词","accesskey":"测试"}]}"""), lookup("kg")),
+            CancelCase("酷我搜索", query(), search = lookup("kw")),
+            CancelCase("酷我歌词", query("kw", """{"songmid":"123"}"""), search = lookup("kw")),
+            CancelCase("咪咕搜索", query(), search = lookup("mg")),
             CancelCase("咪咕下载", query(), listOf(
                 """{"musics":[{"songName":"曲名","singerName":"歌手","lrcUrl":"https://example.com/歌词.lrc"}]}""",
-            ), ::searchMgLyrics),
-            CancelCase("LRCLIB 精确", query(), search = ::searchLrclibLyrics),
-            CancelCase("LRCLIB 检索", query(), listOf("{}"), ::searchLrclibLyrics),
+            ), lookup("mg")),
+            CancelCase("LRCLIB 精确", query(), search = lookup("lrclib")),
+            CancelCase("LRCLIB 检索", query(), listOf("{}"), lookup("lrclib")),
         )
         for (case in cases) {
             var calls = 0
@@ -81,9 +79,9 @@ class LyricsProviderCancellationTest : com.muses.player.core.lyrics.fixture.GoLy
 
     @Test fun `网易QQ与LRCLIB普通接口错误仍允许备用接口成功`() = runTest {
         for ((search, request) in listOf(
-            ::searchWyLyrics to query("wy", """{"songmid":123}"""),
-            ::searchTxLyrics to query("tx", """{"songmid":"mid","songid":123}"""),
-            ::searchLrclibLyrics to query(),
+            lookup("wy") to query("wy", """{"songmid":123}"""),
+            lookup("tx") to query("tx", """{"songmid":"mid","songid":123}"""),
+            lookup("lrclib") to query(),
         )) {
             var calls = 0
             val client = HttpClient(MockEngine(MockEngineConfig().apply {

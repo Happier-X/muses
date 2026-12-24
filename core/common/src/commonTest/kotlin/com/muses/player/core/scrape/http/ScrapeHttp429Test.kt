@@ -9,7 +9,6 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
@@ -113,23 +112,6 @@ class ScrapeHttp429Test {
         val bytes = client.getBytes("https://example.com/e")
         assertEquals("bytes-body", String(bytes))
         assertEquals(2, requests)
-    }
-
-    @Test
-    fun `parseRetryAfter秒数正确`() {
-        assertEquals(2000L, ScrapeHttp.parseRetryAfterMs("2"))
-        assertEquals(0L, ScrapeHttp.parseRetryAfterMs("0"))
-        assertEquals(null, ScrapeHttp.parseRetryAfterMs(null))
-        assertEquals(null, ScrapeHttp.parseRetryAfterMs(""))
-    }
-
-    @Test
-    fun `parseRetryAfterHttpDate正确`() {
-        // 手动构造 RFC1123（commonTest 无 java.time）：固定锚点 1_700_000_000_000L = 2023-11-14T22:13:20Z（星期二）
-        // header = 锚点 + 5s → 期望解析差值 ≈ 5000ms
-        val header = "Tue, 14 Nov 2023 22:13:25 GMT"
-        val parsed = ScrapeHttp.parseRetryAfterMs(header) { 1_700_000_000_000L }
-        assertTrue(parsed != null && parsed in 4000..6000)
     }
 
     @Test

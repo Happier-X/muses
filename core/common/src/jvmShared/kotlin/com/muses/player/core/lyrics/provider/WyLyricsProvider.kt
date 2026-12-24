@@ -1,7 +1,6 @@
 package com.muses.player.core.lyrics.provider
 import com.muses.player.core.lyrics.crypto.WyCrypto
 import com.muses.player.core.lyrics.http.LyricsHttp
-import com.muses.player.core.model.lyrics.OnlineLyricsQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 
@@ -30,6 +29,3 @@ internal suspend fun fetchWyEapiLyric(http: LyricsHttp, id: Long): JsonObject? {
         null
     }
 }
-
-suspend fun searchWyLyrics(http: LyricsHttp, query: OnlineLyricsQuery) =
-    lookupLyrics(http, query, "wy", query.platformId("wy", "songmid", "songId", "id")?.toLongOrNull()?.toString())

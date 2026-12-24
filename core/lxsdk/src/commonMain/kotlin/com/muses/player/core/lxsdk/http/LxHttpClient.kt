@@ -3,8 +3,7 @@ import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.HttpTimeout
+import com.muses.player.core.lyrics.http.providerHttpClient
 import io.ktor.client.request.request
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -22,7 +21,7 @@ import kotlinx.serialization.json.put
  * 「保留失败语义」交脚本自行 catch（脚本里大量 `request(...).catch(...)` 逻辑）。
  */
 class LxHttpClient(
-    private val client: HttpClient = defaultLxHttpClient(),
+    private val client: HttpClient = providerHttpClient(),
     private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true },
 ) {
 
@@ -52,16 +51,5 @@ class LxHttpClient(
         val raw = optionsJson?.let { runCatching { json.parseToJsonElement(it).toString() }.getOrNull() }
         val plan = hostResult<com.muses.player.core.lyrics.http.HttpPlan>(HostApi.requestPlanScript(raw = raw ?: "{}"))
         return plan.execute(client, url)
-    }
-
-    companion object {
-        fun defaultLxHttpClient(): HttpClient = HttpClient(CIO) {
-            expectSuccess = false
-            install(HttpTimeout) {
-                requestTimeoutMillis = 20_000
-                connectTimeoutMillis = 10_000
-                socketTimeoutMillis = 20_000
-            }
-        }
     }
 }

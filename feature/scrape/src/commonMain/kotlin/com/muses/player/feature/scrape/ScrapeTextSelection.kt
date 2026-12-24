@@ -12,11 +12,6 @@ internal fun Song.reviewDurationSec(): Double? =
 internal fun selectableFields(state: ScrapeReviewState.Review): List<String> =
     hostResult(HostApi.available(state = payload(state)))
 
-internal fun defaultTextCheckedFields(song: Song, hit: TextMetaHit?, keyword: ReviewKeyword): Set<String> =
-    hostResult(HostApi.defaultFields(
-        buildJsonObject { put("song", payload(song)); put("keyword", payload(keyword)) }, payload(hit)
-    ))
-
 enum class ReviewTextField(val key: String, val label: String) {
     TITLE("title", "标题"), ARTIST("artist", "歌手"), ALBUM("album", "专辑");
 

@@ -1,7 +1,7 @@
 package com.muses.player.core.scrape.cover
 
-import com.muses.player.core.scrape.cover.provider.ItunesCoverProvider
-import com.muses.player.core.scrape.cover.provider.WyCoverProvider
+import com.muses.player.core.scrape.GoCoverProvider
+import com.muses.player.core.scrape.cover.OnlineCoverSource
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.webdav.WebDavRateLimiter
 import io.ktor.client.HttpClient
@@ -63,7 +63,7 @@ class CoverProviderParseTest {
             ),
         )
 
-        val provider = ItunesCoverProvider(h.http)
+        val provider = GoCoverProvider(h.http, OnlineCoverSource.ITUNES)
         val url = provider.searchCoverUrl(OnlineCoverQuery(songId = "s1", title = "Love Story", artist = "Taylor"))
 
         // 最佳命中为第一条（title 精确 + artist 命中），100x100 放大为 600x600
@@ -77,19 +77,8 @@ class CoverProviderParseTest {
     fun `itunes无artwork的结果被过滤后返回null`() = runTest {
         val h = Harness(ok("""{"resultCount":1,"results":[{"trackName":"Love Story"}]}"""))
 
-        val provider = ItunesCoverProvider(h.http)
+        val provider = GoCoverProvider(h.http, OnlineCoverSource.ITUNES)
         assertNull(provider.searchCoverUrl(OnlineCoverQuery(songId = "s1", title = "Love Story")))
-    }
-
-    @Test
-    fun `enlargeItunesArtworkUrl仅替换第一处尺寸段`() {
-        // \d+x\d+([a-z]*)\. 非全局：只替换第一处
-        assertEquals(
-            "https://a.com/600x600bb.jpg?fallback=200x200bb.jpg",
-            com.muses.player.core.scrape.cover.provider.enlargeItunesArtworkUrl(
-                "https://a.com/100x100bb.jpg?fallback=200x200bb.jpg",
-            ),
-        )
     }
 
     // ── wy ─────────────────────────────────────────────────
@@ -115,7 +104,7 @@ class CoverProviderParseTest {
             ),
         )
 
-        val provider = WyCoverProvider(h.http)
+        val provider = GoCoverProvider(h.http, OnlineCoverSource.WY)
         val url = provider.searchCoverUrl(OnlineCoverQuery(songId = "s1", title = "Love Story", artist = "Taylor"))
 
         assertEquals("https://p1.music.126.net/abc.jpg", url)
@@ -142,7 +131,7 @@ class CoverProviderParseTest {
             ok("""{"songs":[{"album":{"picUrl":"https://p2.music.126.net/def.jpg"}}]}"""),
         )
 
-        val provider = WyCoverProvider(h.http)
+        val provider = GoCoverProvider(h.http, OnlineCoverSource.WY)
         val url = provider.searchCoverUrl(OnlineCoverQuery(songId = "s1", title = "Love Story"))
 
         assertEquals("https://p2.music.126.net/def.jpg", url)

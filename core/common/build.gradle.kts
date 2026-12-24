@@ -15,6 +15,12 @@ val hostBindings = tasks.register<Exec>("generateHostBindings") {
     val output = layout.buildDirectory.dir("generated/mygo/commonMain")
     inputs.files(rootProject.fileTree("mygo-client/cmd/hostbindings"), rootProject.fileTree("mygo-client/internal/contract"), rootProject.file("mygo-client/go.mod"))
     outputs.dir(output)
+    // 整个模型包迁出时，生成器不会再写对应文件，需移除上轮遗留的绑定。
+    doFirst {
+        output.get().asFile.listFiles()?.filter { it.isFile && it.extension == "kt" }?.forEach {
+            check(it.delete()) { "无法移除旧绑定 ${it.name}" }
+        }
+    }
     workingDir(rootProject.file("mygo-client"))
     environment("CGO_ENABLED", "0")
     commandLine("go", "run", "./cmd/hostbindings", output.get().file("HostApi.kt").asFile.absolutePath)
