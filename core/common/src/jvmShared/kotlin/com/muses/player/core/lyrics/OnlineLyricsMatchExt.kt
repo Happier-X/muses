@@ -1,5 +1,7 @@
 package com.muses.player.core.lyrics
 
+import com.muses.player.core.model.online.parseOnlineTrack
+
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.parser.GoLyrics
 import com.muses.player.core.model.lyrics.OnlineLyricsMatchResult
@@ -37,7 +39,7 @@ suspend fun LyricsMatcher.matchDocument(
             title = title,
             artist = artist,
             album = album,
-            trackRef = com.muses.player.core.model.online.OnlineTrackRef.parse(songPath)?.let {
+            trackRef = com.muses.player.core.model.online.parseOnlineTrack(songPath)?.let {
                 com.muses.player.core.model.online.OnlineTrackSession.resolvedReference(it)
             },
             durationSec = durationSec.takeIf { it > 0 }?.toDouble()

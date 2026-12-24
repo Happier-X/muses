@@ -35,21 +35,9 @@ interface OnlineTrackMetadataResolver {
  * 字段语义与洛雪 `lyric` 动作一致；**解析与对齐**（转成 [com.muses.player.core.lyrics.model.LyricsDocument]）
  * 归 `:core:common` 的 `LxLyricParser`，本模型只负责过桥，避免 lxsdk 反向依赖歌词模型。
  */
-@kotlinx.serialization.Serializable
-data class OnlineTrackLyrics(
-    /** 原始歌词（行级 LRC） */
-    val lyric: String? = null,
-    /** 翻译歌词（行级 LRC） */
-    val tlyric: String? = null,
-    /** 罗马音歌词（行级 LRC） */
-    val rlyric: String? = null,
-    /** 逐字歌词（`[mm:ss.xxx]<startMs,durationMs>字`） */
-    val lxlyric: String? = null,
-) {
-    val isEmpty: Boolean
-        get() = lyric.isNullOrBlank() && tlyric.isNullOrBlank() &&
-            rlyric.isNullOrBlank() && lxlyric.isNullOrBlank()
-}
+val OnlineTrackLyrics.isEmpty: Boolean
+    get() = lyric.isNullOrBlank() && tlyric.isNullOrBlank() &&
+        rlyric.isNullOrBlank() && lxlyric.isNullOrBlank()
 
 /**
  * 空实现：宿主未装配在线音源（或未接 `:core:lxsdk`）时使用。

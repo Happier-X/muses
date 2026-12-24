@@ -1,4 +1,9 @@
 package com.muses.player.download
+
+import com.muses.player.core.media.scanner.*
+
+import com.muses.player.core.model.online.encode
+import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.hostResult
 
@@ -204,10 +209,9 @@ class DownloadManager(
     }
 
     private suspend fun confirmLibraryDuplicate(song: Song, quality: String): Boolean = duplicatePromptLock.withLock {
-        val library = try { songs.observeSongs().first() }
+        val matches = try { songs.duplicates(song) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { throw IllegalStateException("曲库查重失败，下载未开始，请重试", e) }
-        val matches = matchingLibrarySongs(song, library)
         if (matches.isEmpty()) return@withLock true
         val prompt = DownloadLibraryDuplicate(UUID.randomUUID().toString(), song, quality, matches)
         val response = CompletableDeferred<Boolean>()
@@ -222,7 +226,7 @@ class DownloadManager(
 
     suspend fun enqueueSong(song: Song): String {
         ready.await()
-        if (OnlineTrackRef.parse(song.path) == null) return "仅支持下载 LX 音源歌曲"
+        if (parseOnlineTrack(song.path) == null) return "仅支持下载 LX 音源歌曲"
         // 已经下过、且文件还在的曲子不再重复入队；文件已被删掉则替换旧记录重新下
         val existing = store.load().firstOrNull { it.track.id == song.id }
         val quality = settings.downloadPreferredQuality.first()
@@ -233,7 +237,7 @@ class DownloadManager(
             rank = LxQuality.fromKey(quality)?.rank ?: 0,
             previous = existing?.let { LxQuality.fromKey(it.quality)?.rank } ?: 0,
         ))?.let { return it }
-        val replacement = DownloadTask(UUID.randomUUID().toString(), DownloadTrack.from(song), quality)
+        val replacement = DownloadTask(UUID.randomUUID().toString(), song.downloadTrack(), quality)
         return store.enqueueOrReplace(replacement, existing?.id)
     }
 
@@ -353,13 +357,13 @@ class DownloadManager(
                 // 旧版本留下的待补传音频也要核验，不能继续只显示所选档位。
                 if (task.actualQualityLabel == null) {
                     val report = downloadQualityReport(LxQuality.fromKey(task.quality) ?: LxQuality.DEFAULT,
-                        audio.extension, DownloadAudioQuality.read(audio))
+                        audio.extension, readAudioQuality(audio))
                     report.warning?.let { warnings += it }
                     change(task.id) { it.copy(actualQualityLabel = report.label,
                         qualityWarning = report.warning, warnings = warnings.toList()) }
                 }
             } else {
-                val ref = OnlineTrackRef.parse(task.track.reference) ?: error("在线歌曲信息无效，请重新加入队列")
+                val ref = parseOnlineTrack(task.track.reference) ?: error("在线歌曲信息无效，请重新加入队列")
                 val requested = LxQuality.fromKey(task.quality) ?: LxQuality.DEFAULT
                 val (audioRef, extension) = downloadAudio(task.id, ref, requested, scratch)
                 val base = downloadBaseName(task.track)
@@ -367,7 +371,7 @@ class DownloadManager(
                 scratch.copyTo(audio, overwrite = true)
                 change(task.id) { it.copy(status = DownloadStatus.METADATA) }
                 warnings.clear()
-                val qualityReport = downloadQualityReport(requested, extension, DownloadAudioQuality.read(audio))
+                val qualityReport = downloadQualityReport(requested, extension, readAudioQuality(audio))
                 qualityReport.warning?.let { warnings += it }
                 change(task.id) { it.copy(actualQualityLabel = qualityReport.label,
                     qualityWarning = qualityReport.warning, warnings = warnings.toList()) }
@@ -558,7 +562,7 @@ class DownloadManager(
                         val probe = File(scratch.parentFile, "quality-probe.$ext")
                         try {
                             scratch.copyTo(probe, overwrite = true)
-                            DownloadAudioQuality.read(probe)
+                            readAudioQuality(probe)
                         } finally { probe.delete() }
                     }
                     next = advance(HostApi.attemptAudio(state = state, selected = quality.name, actual = payload(actual)))
@@ -615,9 +619,9 @@ class DownloadManager(
 
     private fun validateAudioDuration(audio: File, track: DownloadTrack) {
         val expected = track.durationMs.takeIf { it > 0 }
-            ?: OnlineTrackRef.parse(track.reference)?.expectedDurationMs()
+            ?: parseOnlineTrack(track.reference)?.expectedDurationMs()
         if (expected == null || expected < 90_000) return
-        val actual = DownloadAudioQuality.durationMs(audio)
+        val actual = audioDurationMs(audio)
         if (isTruncatedOnlineAudio(actual, expected)) {
             throw DownloadQualityUnavailable("音源返回试听或截短片段（${actual!! / 1000} 秒，原曲 ${expected / 1000} 秒），未保存，请更换音源后重试", truncated = true)
         }
@@ -722,8 +726,8 @@ class DownloadManager(
                 if (action == "quality") {
                     val name = requireNotNull(state?.Probe)
                     require(File(name).name == name && name.startsWith("quality-"))
-                    val incoming = DownloadAudioQuality.read(requireNotNull(audio))
-                    val old = DownloadAudioQuality.read(File(audio.parentFile, name))
+                    val incoming = readAudioQuality(requireNotNull(audio))
+                    val old = readAudioQuality(File(audio.parentFile, name))
                     put("validator", name)
                     put("higher", incoming != null && old != null && incoming.higherThan(old))
                 }
@@ -785,15 +789,6 @@ class DownloadManager(
         finally { watcher.cancel() }
     }
 }
-
-@kotlinx.serialization.Serializable
-private data class TransferState(
-    val Next: String = "poll",
-    val Location: String = "", val Message: String = "", val Probe: String? = null,
-    val Expired: Boolean = false, val Skipped: Boolean = false, val Warnings: List<String> = emptyList(),
-    val Ready: Boolean, val Done: Boolean, val Unavailable: Boolean, val Bytes: Long,
-    val Total: Long?, val Validator: String, val Error: String, val Extension: String,
-)
 
 private class UploadCommitTimeoutException : IllegalStateException(
     "等待服务器保存超时，尚未确认远端文件完整。下载缓存已保留，请稍后重试；重试会先核验已上传文件",

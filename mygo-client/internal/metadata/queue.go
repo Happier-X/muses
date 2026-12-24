@@ -55,7 +55,7 @@ func queueFlow(m object) any {
 	case "commitFavorite":
 		body := obj(m, "request")
 		if m["revision"] != body["revision"] {
-			return object{"committed": false}
+			return contract.FavoriteCommit{}
 		}
 		liked, ok := body["liked"].(bool)
 		if !ok || list(body, "replace") == nil {
@@ -65,7 +65,7 @@ func queueFlow(m object) any {
 		if keep == nil {
 			return nil
 		}
-		return object{"committed": true, "keep": keep, "liked": liked}
+		return contract.FavoriteCommit{Committed: true, Keep: as[[]int32](keep), Liked: liked}
 	case "favorites":
 		return favoritePlan(m, rows)
 	case "replace":

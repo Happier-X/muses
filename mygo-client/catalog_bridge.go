@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+var sourceManager metasearch.SourceManager
+
 var audioTransfers transfer.Manager
 
 type catalogCommand struct {
@@ -24,7 +26,7 @@ type catalogCommand struct {
 
 func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []byte {
 	var command catalogCommand
-	if json.Unmarshal(data, &command) != nil || len(data) > 1<<20 && command.Op != "parseLyrics" && command.Op != "metadata" && command.Op != "scriptStore" {
+	if json.Unmarshal(data, &command) != nil || len(data) > 1<<20 && command.Op != "parseLyrics" && command.Op != "metadata" && command.Op != "scriptStore" && command.Op != "libraryRepository" && command.Op != "sourceManager" {
 		return []byte("[]")
 	}
 	return dispatchCatalogCommand(ctx, command, data, lookup)
@@ -32,6 +34,13 @@ func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []
 
 func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []byte, lookup providerLookup) []byte {
 	switch command.Op {
+	case "sourceManager":
+		if appDataDirectory() == "" {
+			return []byte(`{"error":"未初始化音源目录"}`)
+		}
+		return sourceManager.Handle(data, filepath.Join(appDataDirectory(), "lxscripts"), hostSourceStore{ctx, hostDatabasePath()})
+	case "libraryRepository":
+		return repositoryReply(ctx, hostDatabasePath(), data)
 	case "listening":
 		return listeningRequest(ctx, data)
 	case "transferAudio":

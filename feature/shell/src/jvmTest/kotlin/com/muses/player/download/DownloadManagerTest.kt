@@ -1,5 +1,7 @@
 package com.muses.player.download
 
+import com.muses.player.core.media.scanner.*
+
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.muses.player.core.data.repository.*
 import com.muses.player.core.download.DownloadQueueStore
@@ -64,7 +66,7 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertEquals(2, h.server.requestCount)
-            assertEquals(120_000L, com.muses.player.core.media.scanner.DownloadAudioQuality.durationMs(File(done.savedLocation!!)))
+            assertEquals(120_000L, com.muses.player.core.media.scanner.audioDurationMs(File(done.savedLocation!!)))
             assertEquals("320k", done.requestedQuality)
         }
     }
@@ -87,7 +89,7 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             h.manager.start(setOf(h.store.load().single().id), h.target).join()
             val done = h.await(DownloadStatus.COMPLETED)
             assertEquals(listOf("kw" to LxQuality.Q_320K, "tx" to LxQuality.Q_320K), requested)
-            assertEquals(120_000L, com.muses.player.core.media.scanner.DownloadAudioQuality.durationMs(File(done.savedLocation!!)))
+            assertEquals(120_000L, com.muses.player.core.media.scanner.audioDurationMs(File(done.savedLocation!!)))
             assertEquals(1, h.added.size)
             assertTrue(h.root.walkTopDown().none { it.name == "audio.part" || it.name.startsWith("duration-probe.") })
         }
@@ -345,7 +347,7 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             override suspend fun deleteById(id: String) = Unit
         }
         val songs = object : SongRepository {
-            override fun observeSongs() = flowOf(librarySongs.toList())
+            override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = matchingLibrarySongs(song, librarySongs.toList())
             override suspend fun deleteSourceSongs(sourceId: String) = error("不能删除曲库")
             override suspend fun getSong(id: String): Song? = null
             override suspend fun upsert(song: Song) { added += song }

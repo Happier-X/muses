@@ -56,7 +56,7 @@ class ScrapeWorkflowTest : com.muses.player.core.lyrics.fixture.GoLyricFixture()
             Song(id = it, sourceId = "source", path = "/$it.mp3", title = "歌曲 $it", artist = "歌手", album = "专辑")
         }.toMutableMap()
         var readError: String? = null
-        override fun observeSongs() = MutableStateFlow(songs.values.toList())
+        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
         override suspend fun getSong(id: String): Song? {
             check(id != readError) { "模拟读取失败" }
             return songs[id]

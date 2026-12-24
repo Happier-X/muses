@@ -1,5 +1,8 @@
 package com.muses.player.core.data.repository
 
+import com.muses.player.core.model.online.encode
+import com.muses.player.core.model.online.parseOnlineTrack
+
 import com.muses.player.core.model.playback.RecentPlayEntry
 import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.core.model.playback.onlineSong
@@ -30,7 +33,7 @@ class RecentPlayEntryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         val restored = Json.decodeFromString<RecentPlayEntry>(data).onlineSong()!!
         assertEquals(song, restored.copy(durationSec = song.durationSec))
         assertEquals(223L, restored.durationSec)
-        assertEquals("320k", com.muses.player.core.model.online.OnlineTrackRef.parse(restored.path)!!.quality)
+        assertEquals("320k", com.muses.player.core.model.online.parseOnlineTrack(restored.path)!!.quality)
     }
 
     @Test

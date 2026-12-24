@@ -23,7 +23,7 @@ class OnlineTrackSessionTest {
             OnlineTrackSession.rememberResolution(original, actual)
             val song = OnlineTrackSession.observe("online:wy:123").first()!!
             assertEquals("online:wy:123", song.id)
-            assertEquals(actual, OnlineTrackRef.parse(song.path))
+            assertEquals(actual, parseOnlineTrack(song.path))
             assertNull(song.lyrics)
             assertEquals(actual, OnlineTrackSession.resolvedReference(original))
             OnlineTrackSession.remember(listOf(song.copy(path = original.encode())))

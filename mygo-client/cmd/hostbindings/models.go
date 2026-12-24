@@ -6,14 +6,30 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 
 	"muses/mygo-client/internal/contract"
 )
+
+func modelPackage(owner string) string {
+	if strings.HasPrefix(owner, "feature.") {
+		return "com.muses.player." + owner
+	}
+	if name, ok := strings.CutPrefix(owner, "client."); ok {
+		return "com.muses.player." + name
+	}
+	return "com.muses.player.core." + owner
+}
 
 func fieldType(t reflect.Type, set bool, pkg string, names map[reflect.Type]string) string {
 	switch t.Kind() {
 	case reflect.Pointer:
 		return fieldType(t.Elem(), set, pkg, names) + "?"
+	case reflect.Map:
+		if t.Key().Kind() != reflect.String {
+			panic("映射的键须为字符串")
+		}
+		return "Map<String, " + fieldType(t.Elem(), false, pkg, names) + ">"
 	case reflect.Slice:
 		container := "List"
 		if set {
@@ -25,7 +41,7 @@ func fieldType(t reflect.Type, set bool, pkg string, names map[reflect.Type]stri
 		if owner == pkg {
 			return t.Name()
 		}
-		return "com.muses.player.core." + owner + "." + t.Name()
+		return modelPackage(owner) + "." + t.Name()
 	}
 	switch t.Kind() {
 	case reflect.Bool:
@@ -59,7 +75,7 @@ func renderModels() map[string]*bytes.Buffer {
 		if w == nil {
 			w = &bytes.Buffer{}
 			files[pkg] = w
-			fmt.Fprintf(w, "package com.muses.player.core.%s\n\n", pkg)
+			fmt.Fprintf(w, "package %s\n\n", modelPackage(pkg))
 		}
 		fmt.Fprintln(w, "@kotlinx.serialization.Serializable")
 		if t.Kind() == reflect.String {
@@ -76,6 +92,15 @@ func renderModels() map[string]*bytes.Buffer {
 				}
 				fmt.Fprintln(w, ",")
 			}
+			if _, ok := spec.Value.(contract.DownloadStatus); ok {
+				fmt.Fprintln(w, "    ;\n    val active: Boolean get() = when (this) {")
+				for _, opt := range spec.Options {
+					if contract.DownloadStatus(opt.Name).Active() {
+						fmt.Fprintf(w, "        %s -> true\n", opt.Name)
+					}
+				}
+				fmt.Fprintln(w, "        else -> false\n    }")
+			}
 			fmt.Fprint(w, "}\n\n")
 			continue
 		}
@@ -83,7 +108,7 @@ func renderModels() map[string]*bytes.Buffer {
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
 			unique := f.Tag.Get("unique") == "true"
-			fmt.Fprintf(w, "    val %s: %s", f.Tag.Get("json"), fieldType(f.Type, unique, pkg, names))
+			fmt.Fprintf(w, "    val %s: %s", strings.Split(f.Tag.Get("json"), ",")[0], fieldType(f.Type, unique, pkg, names))
 			if v := f.Tag.Get("fallback"); v != "" {
 				if v == "empty" {
 					v = "emptyList()"

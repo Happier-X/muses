@@ -1,4 +1,6 @@
 package com.muses.player.core.media.playback
+
+import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -26,7 +28,7 @@ internal class OnlineSessionLyricsLoader(
     },
 ) {
     suspend fun load(song: Song, publish: suspend (LyricsDocument) -> Unit) {
-        val ref = OnlineTrackRef.parse(song.path) ?: return
+        val ref = parseOnlineTrack(song.path) ?: return
         var selected = withContext(Dispatchers.Default) {
             storedLyricDocument(song.lyrics, song.lyricsFormat?.wire)
         }

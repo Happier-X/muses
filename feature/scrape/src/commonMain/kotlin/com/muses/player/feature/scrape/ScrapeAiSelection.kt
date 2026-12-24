@@ -2,11 +2,6 @@ package com.muses.player.feature.scrape
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
-@kotlinx.serialization.Serializable
-data class AiScrapeChoice(val index: Int? = null, val reason: String)
-@kotlinx.serialization.Serializable
-data class AiScrapeDecision(val text: AiScrapeChoice, val lyrics: AiScrapeChoice)
-
 sealed interface ScrapeAiState {
     data object Idle : ScrapeAiState
     data object Matching : ScrapeAiState

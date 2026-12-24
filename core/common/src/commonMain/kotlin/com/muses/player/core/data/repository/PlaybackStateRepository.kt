@@ -1,17 +1,15 @@
 package com.muses.player.core.data.repository
-import com.muses.player.core.scrape.*
-import kotlinx.serialization.json.*
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.muses.player.core.model.playback.PlayerConfig
-import com.muses.player.core.model.playback.QueueItem
-import com.muses.player.core.model.playback.SavedOnlineSong
-import com.muses.player.core.model.playback.RecentPlayEntry
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.playback.PlayerConfig
+import com.muses.player.core.model.playback.RecentPlayEntry
+import com.muses.player.core.scrape.*
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
@@ -34,26 +32,6 @@ class PlaybackStateRepository constructor(private val dataStore: DataStore<Prefe
     // ── 数据结构 ──────────────────────────────────────────
 
     /** 队列+会话合并快照（恢复时一次性读取） */
-    @kotlinx.serialization.Serializable
-    data class PlaybackSnapshot(
-        val items: List<QueueItem> = emptyList(),
-        val originalOrder: List<QueueItem> = emptyList(),
-        val shuffleOrder: List<QueueItem>? = null,
-        val currentIndex: Int = -1,
-        val positionMs: Long = 0L,
-        val currentSongId: String? = null,
-        val onlineSongs: List<SavedOnlineSong> = emptyList(),
-    ) {
-        /** 新快照优先；旧版仅 ID 快照从播放历史补救已播放过的在线歌曲。 */
-        fun restoreOnlineSongs(recent: List<RecentPlayEntry> = emptyList()): List<Song> {
-            return hostResult(HostApi.listeningFlowRestore(
-                queued = payload(items.map { it.songId }),
-                saved = payload(onlineSongs),
-                recent = payload(recent),
-            ))
-        }
-    }
-
     suspend fun readSnapshot(): PlaybackSnapshot? =
         hostResult(HostApi.sessionRead(dataStore.data.first()[SNAPSHOT_KEY]))
 
@@ -85,4 +63,13 @@ class PlaybackStateRepository constructor(private val dataStore: DataStore<Prefe
 
     suspend fun writeSession(snapshot: PlaybackSnapshot, config: PlayerConfig) =
         commit { HostApi.sessionSave(payload(snapshot), payload(config)) }
+}
+
+/** 新快照优先；旧版仅 ID 快照从播放历史补救已播放过的在线歌曲。 */
+fun PlaybackSnapshot.restoreOnlineSongs(recent: List<RecentPlayEntry> = emptyList()): List<Song> {
+    return hostResult(HostApi.listeningFlowRestore(
+        queued = payload(items.map { it.songId }),
+        saved = payload(onlineSongs),
+        recent = payload(recent),
+    ))
 }

@@ -1,5 +1,7 @@
 package com.muses.player.core.scrape.writeback
 
+import com.muses.player.core.scrape.http.read
+
 import com.muses.player.core.scrape.http.ScrapeHttp
 import java.io.File
 import java.net.URI

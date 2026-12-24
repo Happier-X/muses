@@ -1,8 +1,8 @@
 package com.muses.player.feature.scrape
+import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
-import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.SourceType
@@ -49,9 +49,9 @@ class MyGoScrape(
     private var historyVersion = 0
     private var historyMessage: String? = null
 
-    suspend fun enqueueUntaggedAfterScan(settings: SettingsRepository, dao: SongDao) {
+    suspend fun enqueueUntaggedAfterScan(settings: SettingsRepository) {
         if (!settings.autoScrapeEnabled.first()) return
-        val ids = dao.getUntaggedSongIds()
+        val ids = GoLibrary.untaggedIds()
         if (ids.isNotEmpty()) store.enqueue(ids)
     }
 

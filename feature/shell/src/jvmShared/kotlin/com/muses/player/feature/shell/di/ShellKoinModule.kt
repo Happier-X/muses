@@ -1,16 +1,14 @@
 package com.muses.player.feature.shell.di
 
-import com.muses.player.core.lyrics.LyricsMatcher
-import com.muses.player.core.model.online.NoOpOnlineTrackMetadataResolver
-import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.data.repository.FavoriteSongsStore
+import com.muses.player.core.lyrics.LyricsMatcher
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.online.NoOpOnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlinePlayableUrlProbe
 import com.muses.player.core.model.online.OnlineTrackCandidateProvider
+import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackSession
-import com.muses.player.core.model.playback.SavedOnlineSong
-import com.muses.player.core.model.playback.toSavedOnlineSong
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.koin.dsl.module
@@ -71,7 +69,7 @@ class MyGoCatalog(val request: suspend (ByteArray) -> ByteArray) :
     private suspend fun tracks(key: String, values: List<String>): List<Song> {
         if (values.isEmpty()) return emptyList()
         val data = call("tracks") { putJsonArray(key) { values.forEach { add(it) } } }
-        return Json.decodeFromString<List<SavedOnlineSong>>(data.decodeToString()).mapNotNull { it.toSong() }
+        return OnlineTrackSession.decodeSaved(Json.parseToJsonElement(data.decodeToString()))
     }
 
     suspend fun find(id: String): Song? =
@@ -80,15 +78,5 @@ class MyGoCatalog(val request: suspend (ByteArray) -> ByteArray) :
     suspend fun favoriteCandidates(pageIds: List<String>, favorites: FavoriteSongsStore) =
         favorites.selectionData(tracks("pages", pageIds))
 
-    suspend fun onlineTracks(body: JsonObject): JsonObject {
-        body["restore"]?.let { raw ->
-            val tracks = Json.decodeFromJsonElement<List<SavedOnlineSong>>(raw)
-            OnlineTrackSession.remember(tracks.mapNotNull { it.toSong() })
-        }
-        val ids = body["songIds"]?.let { Json.decodeFromJsonElement<List<String>>(it) }.orEmpty()
-        val session = OnlineTrackSession.findAll(ids)
-        return buildJsonObject {
-            put("songs", Json.encodeToJsonElement(ids.mapNotNull { session[it]?.toSavedOnlineSong() }))
-        }
-    }
+    suspend fun onlineTracks(body: JsonObject) = OnlineTrackSession.exchange(body)
 }

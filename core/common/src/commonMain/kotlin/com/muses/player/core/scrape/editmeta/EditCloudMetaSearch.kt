@@ -39,9 +39,6 @@ data class EditDimResult<T>(
     val sourceFailures: List<EditSourceFailure> = emptyList(),
 )
 
-@kotlinx.serialization.Serializable
-data class EditSourceFailure(val source: String, val kind: ProviderFailureKind, val httpStatus: Int? = null)
-
 private fun sourceFailure(source: String, error: Exception) =
     EditSourceFailure(source, providerFailureKind(error), (error as? ProviderHttpException)?.status)
 
@@ -50,18 +47,6 @@ data class EditCloudMetaResult(
     val text: EditDimResult<TextMetaHit>,
     val cover: EditDimResult<EditCoverCandidate>,
     val lyrics: EditDimResult<EditLyricsCandidate>,
-)
-
-@kotlinx.serialization.Serializable
-data class SearchOptions(
-    /** 每维最多保留候选数，默认 50，覆盖五个文本平台各自返回的前 10 条。 */
-    val maxCandidates: Int? = null,
-    /** 限定元信息来源平台（文本+封面）；默认全部平台混合 */
-    val platform: CloudPlatformId = CloudPlatformId.ALL,
-    /** 限定歌词来源平台；默认全部歌词平台 */
-    val lyricsPlatform: CloudLyricsPlatformId = CloudLyricsPlatformId.ALL,
-    /** 仅搜索指定维度；默认全部 */
-    val dimensions: Set<EditDimKey> = setOf(EditDimKey.TEXT, EditDimKey.COVER, EditDimKey.LYRICS),
 )
 
 /** 歌词搜索端口：id 形如 wy/tx/qrc/lrclib/amll */

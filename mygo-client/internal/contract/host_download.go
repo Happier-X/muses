@@ -1,0 +1,119 @@
+package contract
+
+type DownloadTargetKind string
+type DownloadStatus string
+
+func (s DownloadStatus) Active() bool {
+	switch s {
+	case "PREPARING", "DOWNLOADING", "METADATA", "SAVING", "UPLOADING":
+		return true
+	}
+	return false
+}
+
+type DownloadTrack struct {
+	Id         string  `json:"id"`
+	SourceId   string  `json:"sourceId"`
+	Reference  string  `json:"reference"`
+	Title      string  `json:"title"`
+	Artist     *string `json:"artist" fallback:"null"`
+	Album      *string `json:"album" fallback:"null"`
+	DurationMs int64   `json:"durationMs" fallback:"0"`
+	CoverUri   *string `json:"coverUri" fallback:"null"`
+	Lyrics     *string `json:"lyrics" fallback:"null"`
+}
+
+type DownloadTarget struct {
+	Kind      DownloadTargetKind `json:"kind" fallback:"DownloadTargetKind.DEVICE"`
+	SourceId  *string            `json:"sourceId" fallback:"null"`
+	Directory string             `json:"directory" fallback:"\"\""`
+	Label     string             `json:"label" fallback:"\"设备下载目录\""`
+}
+
+type DownloadTask struct {
+	Id                 string          `json:"id"`
+	Track              DownloadTrack   `json:"track"`
+	Quality            string          `json:"quality" fallback:"\"320k\""`
+	Target             *DownloadTarget `json:"target" fallback:"null"`
+	Status             DownloadStatus  `json:"status" fallback:"DownloadStatus.WAITING"`
+	DownloadedBytes    int64           `json:"downloadedBytes" fallback:"0"`
+	TotalBytes         *int64          `json:"totalBytes" fallback:"null"`
+	TransferredBytes   int64           `json:"transferredBytes" fallback:"0"`
+	TransferTotalBytes *int64          `json:"transferTotalBytes" fallback:"null"`
+	RequestedQuality   *string         `json:"requestedQuality" fallback:"null"`
+	ActualQualityLabel *string         `json:"actualQualityLabel" fallback:"null"`
+	QualityWarning     *string         `json:"qualityWarning" fallback:"null"`
+	Error              *string         `json:"error" fallback:"null"`
+	Warnings           []string        `json:"warnings" fallback:"emptyList()"`
+	SavedLocation      *string         `json:"savedLocation" fallback:"null"`
+	ResumeValidator    *string         `json:"resumeValidator" fallback:"null"`
+	FailureStage       *DownloadStatus `json:"failureStage" fallback:"null"`
+	SkippedExisting    bool            `json:"skippedExisting" fallback:"false"`
+	TransferMessage    *string         `json:"transferMessage" fallback:"null"`
+	LocalAudioPath     *string         `json:"localAudioPath" fallback:"null"`
+	LocalAudioHash     *string         `json:"localAudioHash" fallback:"null"`
+	LocalLyrics        *string         `json:"localLyrics" fallback:"null"`
+}
+
+type FavoriteBatch struct {
+	Queue    []string          `json:"queue"`
+	Selected []string          `json:"selected" unique:"true"`
+	Add      []string          `json:"add"`
+	Remove   []string          `json:"remove" unique:"true"`
+	Resume   map[string]string `json:"resume"`
+}
+
+type QueuePatch struct {
+	Status     *DownloadStatus `json:"status" fallback:"null"`
+	Error      *string         `json:"error" fallback:"null"`
+	Target     *DownloadTarget `json:"target" fallback:"null"`
+	Quality    *string         `json:"quality" fallback:"null"`
+	ClearError bool            `json:"clearError" fallback:"false"`
+}
+
+type QueueBookmark struct {
+	Track TrackKey `json:"track"`
+	Liked bool     `json:"liked"`
+}
+
+type QueueAddition struct {
+	Id      string `json:"id"`
+	Source  int32  `json:"source"`
+	Quality string `json:"quality"`
+}
+
+type FavoriteEdit struct {
+	Keep     []int32           `json:"keep"`
+	Add      []QueueAddition   `json:"add"`
+	Accepted map[string]string `json:"accepted"`
+}
+
+type TrackKey struct {
+	Id     string  `json:"id"`
+	Title  string  `json:"title"`
+	Artist *string `json:"artist"`
+}
+
+type QueueRow struct {
+	Id     string         `json:"id"`
+	Status DownloadStatus `json:"status"`
+	Local  bool           `json:"local"`
+	Kind   *string        `json:"kind"`
+	Track  TrackKey       `json:"track"`
+}
+
+type FavoriteSelection struct {
+	Track DownloadTrack `json:"track"`
+	Liked bool          `json:"liked"`
+}
+
+type FavoriteCommit struct {
+	Committed bool    `json:"committed"`
+	Keep      []int32 `json:"keep,omitempty" fallback:"emptyList()"`
+	Liked     bool    `json:"liked,omitempty" fallback:"false"`
+}
+
+type DownloadCommit struct {
+	Message string `json:"message"`
+	Index   *int32 `json:"index,omitempty" fallback:"null"`
+}

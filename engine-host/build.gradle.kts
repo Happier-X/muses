@@ -30,8 +30,6 @@ dependencies {
 
     implementation(platform(libs.ktor.bom))
     implementation(libs.ktor.client.cio)
-    implementation(libs.room.runtime)
-    implementation(libs.sqlite.bundled)
     implementation(libs.datastore.preferences)
     implementation(libs.jna)
     implementation(libs.jna.platform)

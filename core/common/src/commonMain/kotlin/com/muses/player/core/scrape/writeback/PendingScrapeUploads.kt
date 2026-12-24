@@ -24,31 +24,6 @@ import kotlinx.serialization.json.Json
 
 fun audioFileHash(file: File): String = hostResult<JsonObject>(HostApi.pendingAudioDigest(file = file.absolutePath))["hash"]?.jsonPrimitive?.content ?: error("本地音频完整性核验失败")
 
-@Serializable
-data class PendingScrapeUpload(
-    val id: String,
-    val songId: String,
-    val sourceId: String,
-    val sourceUrl: String,
-    val url: String,
-    val title: String,
-    val fileName: String,
-    val originalHash: String,
-    val preparedHash: String,
-    val error: String? = null,
-    val metadata: PendingScrapeMetadata = PendingScrapeMetadata(),
-)
-
-@Serializable
-data class PendingScrapeMetadata(
-    val title: String? = null,
-    val artist: String? = null,
-    val album: String? = null,
-    val coverUri: String? = null,
-    val lyrics: String? = null,
-    val lyricsFormat: String? = null,
-)
-
 fun interface UploadedAudioInvalidator { fun invalidate(path: String) }
 
 /** 音频和任务记录均持久保存；只清理已经核验上传成功的应用私有副本。 */

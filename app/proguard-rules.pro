@@ -1,16 +1,6 @@
 # Muses release 混淆规则（minify + shrinkResources 已启用）
 # AGP 默认规则已覆盖 Activity/Service/Compose，此处只补第三方反射项
 
-# Room：Entity/Dao 经注解处理生成实现，保持构造器与字段
--keep class * extends androidx.room.RoomDatabase
--keep @androidx.room.Entity class *
--keep @androidx.room.Dao class *
--dontwarn androidx.room.**
--keepclassmembers class * {
-    @androidx.room.* <fields>;
-    @androidx.room.* <methods>;
-}
-
 # Koin：模块经反射创建 ViewModel，保持 public 构造器
 -keep class * extends androidx.lifecycle.ViewModel { public <init>(...); }
 -dontwarn org.koin.**

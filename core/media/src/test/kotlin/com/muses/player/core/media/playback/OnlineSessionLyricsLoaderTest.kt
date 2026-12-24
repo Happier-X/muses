@@ -1,5 +1,6 @@
 package com.muses.player.core.media.playback
 
+import com.muses.player.core.model.online.encode
 import com.muses.player.core.lyrics.model.LyricLine
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.parser.LxLyricParser

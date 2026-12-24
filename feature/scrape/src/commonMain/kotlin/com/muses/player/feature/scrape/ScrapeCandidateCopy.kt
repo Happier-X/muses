@@ -6,12 +6,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-@kotlinx.serialization.Serializable
-internal data class LyricsCandidatePreview(val kind: String, val text: String? = null) {
-    val snippet: String get() = text?.lineSequence()?.filter(String::isNotBlank)?.take(3)
-        ?.joinToString("\n") { if (it.length > 100) it.take(100) + "…" else it }
-        ?: "暂无法生成歌词预览"
-}
+val LyricsCandidatePreview.snippet: String get() = text?.lineSequence()?.filter(String::isNotBlank)?.take(3)
+    ?.joinToString("\n") { if (it.length > 100) it.take(100) + "…" else it }
+    ?: "暂无法生成歌词预览"
 
 /** 仅生成展示文本，不修改候选及其译文；由界面在后台调用。 */
 internal fun lyricsCandidatePreview(candidate: EditLyricsCandidate): LyricsCandidatePreview {

@@ -7,7 +7,7 @@ import com.muses.player.core.scrape.payload
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import com.muses.player.core.data.repository.*
-import com.muses.player.core.lxsdk.store.LxScriptStore
+import com.muses.player.core.lxsdk.store.FileLxScriptStore
 import com.muses.player.core.lxsdk.LxScriptRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
@@ -17,7 +17,7 @@ import java.util.UUID
 class SyncStorage(
     private val dataStore: DataStore<Preferences>,
     private val credentials: CredentialsRepository,
-    private val scripts: LxScriptStore,
+    private val scripts: FileLxScriptStore,
     private val repository: LxScriptRepository,
 ) {
     private companion object {
@@ -31,13 +31,6 @@ class SyncStorage(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
     private fun JsonObject.enabled(key: String) = get(key)?.jsonPrimitive?.booleanOrNull == true
-
-    private fun scriptData(script: com.muses.player.core.lxsdk.store.LxStoredScript) = buildJsonObject {
-        put("id", script.id)
-        put("source", script.source)
-        put("enabled", script.enabled)
-        put("sourceUrl", script.sourceUrl)
-    }
 
     suspend fun request(body: JsonObject): JsonObject {
         when (body.text("action")) {
@@ -60,23 +53,8 @@ class SyncStorage(
                 }
             }
             "apply" -> {
-                val entries = body["scripts"]?.jsonObject
-                val builtins = if (body.getValue("selection").jsonObject.enabled("sources")) scripts.builtinIds().toList() else emptyList()
-                val plan = requireNotNull(hostResult<JsonObject?>(HostApi.syncPlanApply(
-                    baseline = body.getValue("baseline"),
-                    selection = body.getValue("selection"),
-                    scripts = payload(entries?.keys.orEmpty().toList()),
-                    builtins = payload(builtins.toList()),
-                ))) { "同步数据无效" }
-                plan["scripts"]?.jsonArray?.let { ids ->
-                    val before = body.getValue("originalScripts").jsonObject
-                    for (id in ids.map { it.jsonPrimitive.content }) {
-                        if (scripts.get(id)?.let(::scriptData) != before[id]) continue
-                        val value = requireNotNull(entries).getValue(id).jsonObject
-                        scripts.save(id, value.text("source"), value.enabled("enabled"), value["sourceUrl"]?.jsonPrimitive?.contentOrNull)
-                    }
-                    repository.refreshFromStore()
-                }
+                val plan = scripts.applySync(body)
+                if ("scripts" in plan) repository.refreshFromStore()
                 dataStore.edit { prefs ->
                     plan["keys"]?.jsonArray?.let { keys ->
                         val current = buildJsonObject {

@@ -19,26 +19,26 @@ class OnlineTrackRefTest {
             quality = "320k",
         )
         val encoded = ref.encode()
-        assertTrue(OnlineTrackRef.isOnlineUri(encoded))
+        assertTrue(isOnlineUri(encoded))
 
-        val decoded = OnlineTrackRef.parse(encoded)
+        val decoded = parseOnlineTrack(encoded)
         assertEquals(ref, decoded)
     }
 
     @Test
     fun `非在线 URI 返回 null`() {
-        assertNull(OnlineTrackRef.parse("/storage/emulated/0/Music/a.mp3"))
-        assertNull(OnlineTrackRef.parse("https://dav.example.com/a.flac"))
-        assertNull(OnlineTrackRef.parse(null))
-        assertNull(OnlineTrackRef.parse(""))
-        assertFalse(OnlineTrackRef.isOnlineUri("file:///x.mp3"))
+        assertNull(parseOnlineTrack("/storage/emulated/0/Music/a.mp3"))
+        assertNull(parseOnlineTrack("https://dav.example.com/a.flac"))
+        assertNull(parseOnlineTrack(null))
+        assertNull(parseOnlineTrack(""))
+        assertFalse(isOnlineUri("file:///x.mp3"))
     }
 
     @Test
     fun `超长 payload 往返正确`() {
         val bigJson = """{"data":"""" + "x".repeat(4000) + """"}"""
         val ref = OnlineTrackRef(platform = "kw", musicInfoJson = bigJson, sourceId = "s1")
-        assertEquals(bigJson, OnlineTrackRef.parse(ref.encode())?.musicInfoJson)
+        assertEquals(bigJson, parseOnlineTrack(ref.encode())?.musicInfoJson)
     }
 
     @Test

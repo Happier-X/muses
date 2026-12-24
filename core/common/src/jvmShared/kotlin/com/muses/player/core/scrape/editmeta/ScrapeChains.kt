@@ -11,21 +11,19 @@ import com.muses.player.core.scrape.gdstudio.*
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.international.*
 import com.muses.player.core.scrape.text.TextMetaMatcher
-import kotlinx.serialization.json.put
 
 class ScrapeChains(
     http: ScrapeHttp, lyrics: LyricsHttp, amll: AmllTtmlDbClient, lrc: LrclibProvider,
-    gd: GdScrapeClient, mb: MusicBrainzClient, settings: LrcApiSettingsStore, desktop: Boolean,
+    gd: GdScrapeClient, mb: MusicBrainzClient, settings: LrcApiSettingsStore, profile: ScrapeProfile,
 ) {
-    private val order = hostResult<Map<String, List<String>>>(HostApi.chains(desktop = desktop))
-    private val text = order.getValue("text").map {
+    private val text = profile.text.map {
         when (it) {
             "GD" -> GdTextProvider(gd)
             "MUSICBRAINZ" -> MusicBrainzTextProvider(mb)
             else -> GoTextProvider(http, OnlineTextSource.valueOf(it))
         }
     }
-    private val covers = order.getValue("cover").map {
+    private val covers = profile.cover.map {
         when (it) {
             "GD" -> GdCoverProvider(gd)
             "MUSICBRAINZ" -> MusicBrainzCoverProvider(mb)
@@ -36,10 +34,13 @@ class ScrapeChains(
     val textMatcher = TextMetaMatcher(text)
     val coverMatcher = CoverMatcher(covers)
     val search = EditCloudMetaSearch(text, covers, buildList {
-        add(AmllLyricsPort(amll))
-        PlatformLyricsProvider.defaultChain(lyrics).forEach { add(ProviderLyricsPort(it)) }
-        add(ProviderLyricsPort(lrc))
-        add(GdLyricsPort(gd))
-        add(LrcApiLyricsPort(http, settings::readBaseUrl))
+        for (source in profile.lyrics) when (source) {
+            "AMLL" -> add(AmllLyricsPort(amll))
+            "PLATFORMS" -> PlatformLyricsProvider.defaultChain(lyrics).forEach { add(ProviderLyricsPort(it)) }
+            "LRCLIB" -> add(ProviderLyricsPort(lrc))
+            "GD" -> add(GdLyricsPort(gd))
+            "LRCAPI" -> add(LrcApiLyricsPort(http, settings::readBaseUrl))
+            else -> error("不支持的歌词源 $source")
+        }
     }, http::verifyImage)
 }

@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"muses/mygo-client/internal/contract"
 	"regexp"
 	"strings"
 )
@@ -51,12 +52,13 @@ func downloadControl(m object) any {
 		if m["previous"] != nil {
 			queue := list(m, "queue")
 			if index < 0 || get(queue[index], "id") != m["previous"] || get(queue[index], "status") != "COMPLETED" {
-				return object{"message": "下载队列已变更，请重试"}
+				return contract.DownloadCommit{Message: "下载队列已变更，请重试"}
 			}
 		} else if index >= 0 {
-			return object{"message": "歌曲已在下载队列中"}
+			return contract.DownloadCommit{Message: "歌曲已在下载队列中"}
 		}
-		return object{"message": "已添加到下载队列", "index": index}
+		position := int32(index)
+		return contract.DownloadCommit{Message: "已添加到下载队列", Index: &position}
 	case "export":
 		switch {
 		case m["found"] != true:

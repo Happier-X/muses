@@ -3,6 +3,7 @@ package metadata
 import (
 	"crypto/rand"
 	"fmt"
+	"muses/mygo-client/internal/contract"
 )
 
 // 主机只传任务摘要，音频、歌词和登录信息始终留在原事务内。
@@ -10,10 +11,8 @@ func planQueueEdit(m object) any {
 	rows := list(m, "queue")
 	for _, raw := range rows {
 		r := obj(raw)
-		switch r["status"] {
-		case "PREPARING", "DOWNLOADING", "METADATA", "SAVING", "UPLOADING":
-			r["active"] = true
-		}
+		status, _ := r["status"].(string)
+		r["active"] = contract.DownloadStatus(status).Active()
 		r["webdav"] = r["kind"] == "WEBDAV"
 	}
 	switch m["cmd"] {

@@ -63,7 +63,7 @@ class ScrapeAiViewModelTest : com.muses.player.core.lyrics.fixture.GoLyricFixtur
         var song = Song("song", "source", "/fake/song.mp3", "曲名", "歌手", "旧专辑")
         var updates = 0
         var failUpdates = false
-        override fun observeSongs() = MutableStateFlow(listOf(song))
+        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
         override suspend fun getSong(id: String) = song.takeIf { it.id == id }
         override suspend fun upsert(song: Song) {
             check(!failUpdates) { "模拟曲库更新失败" }

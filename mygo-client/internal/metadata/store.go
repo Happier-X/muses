@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -22,8 +23,11 @@ type scriptFile struct {
 }
 type storeRequest struct {
 	scriptFile
-	Directory, Cmd, Expected string
-	Bundles                  []scriptFile
+	Directory, Cmd, Expected     string
+	Bundles                      []scriptFile
+	IncludeBuiltins              bool
+	Baseline                     string
+	Selection, Original, Entries object
 }
 
 // 客户端只允许操作固定的脚本目录，测试宿主单独提供临时目录。
@@ -120,6 +124,23 @@ func storedScript(root *os.Root, id string) object {
 func fingerprint(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 func (r storeRequest) apply(root *os.Root) (any, error) {
 	invalid := errors.New("无效的音源脚本操作")
+	switch r.Cmd {
+	case "active":
+		r.Cmd = "list"
+		all, err := r.apply(root)
+		if err != nil {
+			return nil, err
+		}
+		active := []object{}
+		for _, row := range all.([]object) {
+			if row["enabled"] == true && (r.IncludeBuiltins || row["isBuiltin"] != true) {
+				active = append(active, object{"id": row["id"], "source": row["source"]})
+			}
+		}
+		return active, nil
+	case "sync":
+		return r.sync(root)
+	}
 	if r.Cmd == "list" || r.Cmd == "ids" {
 		entries, err := os.ReadDir(root.Name())
 		if err != nil {
@@ -222,4 +243,48 @@ func (r storeRequest) apply(root *os.Root) (any, error) {
 		return true, atomicText(root, marker, fingerprint(r.Source))
 	}
 	return nil, invalid
+}
+
+// 读旧值、检查内置标记和写入必须在同一个脚本锁内，避免同步覆盖用户刚刚替换的脚本。
+func (r storeRequest) sync(root *os.Root) (any, error) {
+	ids := []any{}
+	for id := range r.Entries {
+		ids = append(ids, id)
+	}
+	var builtin any
+	if r.Selection["sources"] == true {
+		r.Cmd = "ids"
+		var err error
+		builtin, err = r.apply(root)
+		if err != nil {
+			return nil, err
+		}
+	}
+	plan, ok := syncPlan(object{"cmd": "apply", "baseline": r.Baseline, "selection": r.Selection, "scripts": ids, "builtins": builtin}).(object)
+	if !ok {
+		return nil, errors.New("同步数据无效")
+	}
+	selected, _ := plan["scripts"].([]string)
+	for _, id := range selected {
+		if !scriptID(id) {
+			return nil, errors.New("脚本编号无效")
+		}
+		var current any
+		if row := storedScript(root, id); row != nil {
+			current = object{"id": id, "enabled": row["enabled"], "source": row["source"], "sourceUrl": row["sourceUrl"]}
+		}
+		if !reflect.DeepEqual(current, r.Original[id]) {
+			continue
+		}
+		item := obj(r.Entries, id)
+		if item == nil {
+			return nil, errors.New("脚本缺失")
+		}
+		f := as[scriptFile](item)
+		f.ID = id
+		if err := withScriptBackup(root, id, func() error { return f.save(root) }); err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
 }

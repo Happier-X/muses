@@ -122,6 +122,8 @@ func workflow(data []byte, stage string) any {
 		return listeningFlow(m)
 	case "taskFlow":
 		return taskFlow(m)
+	case "onlineSession":
+		return playingOnline.call(m)
 	case "sessionPlan":
 		return sessionPlan(m)
 	case "sourcePlan":
@@ -174,11 +176,7 @@ func workflow(data []byte, stage string) any {
 	case "catalogBudget":
 		return catalogBudget(m)
 	case "chains":
-		text := []string{"KW", "TX", "WY", "KG", "MG", "GD", "ITUNES", "MUSICBRAINZ"}
-		if m["desktop"] == true {
-			text[5], text[6] = text[6], text[5]
-		}
-		return object{"text": text, "cover": []string{"ITUNES", "KW", "TX", "WY", "KG", "MG", "GD", "MUSICBRAINZ", "LRCAPI"}}
+		return hostChains(m["desktop"] == true)
 	case "lx":
 		return lx(m)
 	case "records":
@@ -197,4 +195,19 @@ func workflow(data []byte, stage string) any {
 		return reviewFlow(m, stage)
 	}
 	return nil
+}
+
+// 搜索顺序和原有数据目录属于宿主协议，两端共享同一套写回和恢复逻辑。
+func hostChains(desktop bool) object {
+	text := []string{"KW", "TX", "WY", "KG", "MG", "GD", "ITUNES", "MUSICBRAINZ"}
+	config := object{
+		"text": text, "cover": []string{"ITUNES", "KW", "TX", "WY", "KG", "MG", "GD", "MUSICBRAINZ", "LRCAPI"},
+		"lyrics":    []string{"AMLL", "PLATFORMS", "LRCLIB", "GD", "LRCAPI"},
+		"temporary": "scrape-writeback", "snapshots": "scrape-cover-snapshots",
+	}
+	if desktop {
+		text[5], text[6] = text[6], text[5]
+		config["preferences"] = "muses_scrape.preferences_pb"
+	}
+	return config
 }

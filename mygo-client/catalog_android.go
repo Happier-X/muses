@@ -17,6 +17,7 @@ static jbyteArray writePayload(JNIEnv *env,jbyte *src,jint size){
 import "C"
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"runtime"
 
@@ -38,9 +39,10 @@ func Java_dev_mygo_MusesCatalog_initialize(env *C.JNIEnv, receiver C.jobject, pa
 	}
 	data := make([]byte, size)
 	C.readPayload(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), size)
-	path := string(data)
-	if filepath.IsAbs(path) {
-		androidFiles.CompareAndSwap(nil, &path)
+	var dirs struct{ Files, Database string }
+	if json.Unmarshal(data, &dirs) == nil && filepath.IsAbs(dirs.Files) && filepath.IsAbs(dirs.Database) {
+		androidDatabase.CompareAndSwap(nil, &dirs.Database)
+		androidFiles.CompareAndSwap(nil, &dirs.Files)
 	}
 }
 

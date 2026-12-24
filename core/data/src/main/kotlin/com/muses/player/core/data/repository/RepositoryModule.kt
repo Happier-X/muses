@@ -7,11 +7,8 @@ import org.koin.dsl.module
 
 val repositoryModule = module {
 
-    singleOf(::RoomSongRepository)
-    single<SongRepository> { get<RoomSongRepository>() }
-
-    singleOf(::RoomSourceRepository)
-    single<SourceRepository> { get<RoomSourceRepository>() }
+    single<SongRepository> { GoLibrary }
+    single<SourceRepository> { GoLibrary }
 
     singleOf(::SettingsRepository)
 

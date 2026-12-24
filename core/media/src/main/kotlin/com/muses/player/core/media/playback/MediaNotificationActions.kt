@@ -1,4 +1,5 @@
 package com.muses.player.core.media.playback
+import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -46,7 +47,6 @@ internal class MediaNotificationActions(
     private val favorites: FavoriteSongsStore,
     private val songs: SongRepository,
     private val settings: SettingsRepository,
-    private val database: com.muses.player.core.data.db.MusesDatabase,
 ) : MediaSession.Callback {
     private val toggleMutex = Mutex()
     private val currentSong = MutableStateFlow<Song?>(null)
@@ -76,7 +76,7 @@ internal class MediaNotificationActions(
             }
         })
         scope.launch {
-            combine(ids, OnlineTrackSession.snapshot) { id, online -> id to online[id] }
+            combine(ids, OnlineTrackSession.changes) { id, _ -> id to id?.let { OnlineTrackSession.find(it) } }
                 .distinctUntilChanged()
                 .collectLatest { (id, online) ->
                     currentSong.value = null
@@ -84,7 +84,7 @@ internal class MediaNotificationActions(
                 }
         }
         scope.launch {
-            val library = database.invalidationTracker.createFlow("songs")
+            val library = GoLibrary.changes
             combine(currentSong, favorites.changes, library, settings.desktopLyricsEnabled) { song, _, _, lyrics ->
                 val state = song?.let { favoriteDecision(it) }
                 val buttons = Json.decodeFromString<JsonArray>(HostApi.mediaButtons(state = state ?: JsonNull, enabled = lyrics))

@@ -1,38 +1,31 @@
 package com.muses.player.engine
 
 import com.muses.player.core.data.log.ErrorLogStore
-import com.muses.player.core.data.db.createJvmDatabase
-import com.muses.player.core.data.repository.PlatformCredentials
-import com.muses.player.core.data.store.createDataStore
+import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.data.repository.CredentialsRepository
+import com.muses.player.core.data.repository.GoLibrary
+import com.muses.player.core.data.repository.PlatformCredentials
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.data.repository.RoomSongRepository
-import com.muses.player.core.data.repository.RoomSourceRepository
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.repository.SourceRepository
-import com.muses.player.core.download.DownloadQueueStore
+import com.muses.player.core.data.store.createDataStore
 import com.muses.player.core.lxsdk.di.lxSdkModule
-import com.muses.player.feature.shell.di.catalogModule
-import com.muses.player.core.scrape.writeback.PendingScrapeUploads
+import com.muses.player.core.lyrics.di.lyricsModule
+import com.muses.player.core.scrape.editmeta.scrapeServices
+import com.muses.player.core.scrape.writeback.LocalAudioTagFileWriter
 import com.muses.player.core.scrape.writeback.UploadedAudioInvalidator
 import com.muses.player.core.webdav.webdavCoreModule
-import com.muses.player.desktop.DesktopScrapeGraph
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
 import com.muses.player.feature.scrape.ScrapeReviewDraftStore
-import com.muses.player.download.DownloadManager
-import com.muses.player.download.createDownloadStorage
-import com.muses.player.sync.SyncStorage
-import com.muses.player.core.model.online.NoOpOnlineTrackMetadataResolver
-import com.muses.player.core.model.online.OnlineTrackMetadataResolver
+import com.muses.player.feature.shell.di.catalogModule
+import com.muses.player.feature.shell.di.shellModule
+import java.io.File
 import org.koin.core.module.Module
 import org.koin.dsl.module
-import com.muses.player.core.data.platform.PlatformDirs
-import java.io.File
 
 // 同一个偏好文件只能有一个活动实例。凭据和设置共用引擎的数据目录。
 internal val engineSettings by lazy { createDataStore() }
-internal val engineDatabase by lazy { createJvmDatabase() }
 internal val engineCredentials by lazy { PlatformCredentials(engineSettings) }
 
 internal fun invalidateAudioCache(url: String) {
@@ -61,41 +54,22 @@ val engineModule: Module = module {
     single { engineSettings }
     single<SettingsRepository> { SettingsRepository(engineSettings) }
     single<CredentialsRepository> { engineCredentials }
-    single { engineDatabase.songDao() }
-    single<SongRepository> {
-        val db = engineDatabase
-        RoomSongRepository(db.songDao())
-    }
-    single<SourceRepository> { RoomSourceRepository(engineDatabase.sourceDao()) }
+    single<SongRepository> { GoLibrary }
+    single<SourceRepository> { GoLibrary }
     single<ErrorLogStore> { EngineLog() }
-    single { DownloadQueueStore(get()) }
-    single { SyncStorage(get(), get(), get(), get()) }
+    single { UploadedAudioInvalidator(::invalidateAudioCache) }
     single { ScrapeReviewDraftStore(get()) }
-    single {
-        MyGoScrape(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.textMetaMatcher,
-            DesktopScrapeGraph.coverMatcher, DesktopScrapeGraph.orchestrator, get())
-    }
+    single { MyGoScrape(get(), get(), get(), get(), get()) }
     single {
         val batch = get<MyGoScrape>()
-        MyGoSingleReview(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.editSearch,
-            DesktopScrapeGraph.orchestrator, get(), get(),
-            DesktopScrapeGraph.lrcApiSettings, batch::refreshAfterSingleWriteback)
-    }
-    single {
-        DownloadManager(
-            get(), get(), get(), get(), get(), get(),
-            getOrNull<OnlineTrackMetadataResolver>() ?: NoOpOnlineTrackMetadataResolver,
-            getOrNull(), createDownloadStorage(get()), transfer = CatalogClient::request, urlProbe = getOrNull(),
-            errorLog = getOrNull(), candidateProvider = getOrNull(),
-            scrapeUploads = PendingScrapeUploads.shared,
-            scrapeUploadClient = DesktopScrapeGraph.webDavClient,
-            uploadedAudioInvalidator = UploadedAudioInvalidator { invalidateAudioCache(it) },
-            scrapeQueueStore = DesktopScrapeGraph.queueStore,
-        )
+        MyGoSingleReview(get(), get(), get(), get(), get(), get(), batch::refreshAfterSingleWriteback)
     }
 }
 
-val engineModules: List<Module> = listOf(engineModule, lxSdkModule(), catalogModule(CatalogClient::request), webdavCoreModule)
+val engineModules: List<Module> = listOf(
+    engineModule, lxSdkModule(), catalogModule(CatalogClient::request), webdavCoreModule,
+    lyricsModule, scrapeServices(desktop = true) { LocalAudioTagFileWriter(it) }, shellModule,
+)
 
 internal object CatalogClient {
     val connected = kotlinx.coroutines.CompletableDeferred<Unit>()

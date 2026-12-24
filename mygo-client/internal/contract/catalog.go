@@ -8,7 +8,79 @@ type Model struct {
 	Options []Option
 }
 
+type ScrapeProfile struct {
+	Text        []string `json:"text"`
+	Cover       []string `json:"cover"`
+	Lyrics      []string `json:"lyrics"`
+	Temporary   string   `json:"temporary"`
+	Snapshots   string   `json:"snapshots"`
+	Preferences *string  `json:"preferences" fallback:"null"`
+}
+
+type ScriptChanges struct {
+	Keep []int32 `json:"keep"`
+	Drop []int32 `json:"drop"`
+	Add  []int32 `json:"add"`
+}
+
 var Models = []Model{
+	{"download", DownloadCommit{}, nil},
+	{"download", FavoriteCommit{}, nil},
+	{"lxsdk", ScriptChanges{}, nil},
+	{"network", ProviderFailureKind(""), []Option{{"RATE_LIMITED", ""}, {"AUTH", ""}, {"TIMEOUT", ""}, {"SERVER", ""}, {"RESPONSE", ""}, {"NETWORK", ""}, {"UNKNOWN", ""}}},
+	{"feature.scrape", ScrapeUndoInfo{}, nil},
+	{"feature.scrape", PreviewCandidate{}, nil},
+	{"feature.scrape", ScrapeSearchSources{}, nil},
+	{"feature.scrape", AiScrapeChoice{}, nil},
+	{"feature.scrape", AiScrapeDecision{}, nil},
+	{"feature.scrape", ReviewKeyword{}, nil},
+	{"feature.scrape", SourceDiagnosticsState{}, nil},
+	{"feature.scrape", LyricsCandidatePreview{}, nil},
+	{"scrape.editmeta", EditSourceFailure{}, nil},
+	{"scrape.editmeta", SearchOptions{}, nil},
+	{"scrape.editmeta", SourceDiagnosticResult{}, nil},
+	{"data.repository", PlaybackSnapshot{}, nil},
+	{"client.download", DownloadQualityReport{}, nil},
+	{"client.download", DownloadLibraryDuplicate{}, nil},
+	{"client.download", TransferState{}, nil},
+	{"client.download", StoragePlan{}, nil},
+	{"client.download", SavedDownload{}, nil},
+	{"media.scanner", DownloadAudioQuality{}, nil},
+	{"scrape.editmeta", ScrapeProfile{}, nil},
+	{"model.download", DownloadTargetKind(""), []Option{{"DEVICE", ""}, {"LOCAL", ""}, {"WEBDAV", ""}}},
+	{"model.download", DownloadStatus(""), []Option{{"WAITING", ""}, {"PREPARING", ""}, {"DOWNLOADING", ""}, {"METADATA", ""}, {"SAVING", ""}, {"UPLOADING", ""}, {"PENDING_UPLOAD", ""}, {"PAUSED", ""}, {"FAILED", ""}, {"COMPLETED", ""}}},
+	{"model.download", DownloadTrack{}, nil},
+	{"model.download", DownloadTarget{}, nil},
+	{"model.download", DownloadTask{}, nil},
+	{"download", FavoriteBatch{}, nil},
+	{"download", QueuePatch{}, nil},
+	{"download", QueueBookmark{}, nil},
+	{"download", QueueAddition{}, nil},
+	{"download", FavoriteEdit{}, nil},
+	{"download", TrackKey{}, nil},
+	{"download", QueueRow{}, nil},
+	{"data.repository", FavoriteSelection{}, nil},
+	{"lxsdk", LxScriptMeta{}, nil},
+	{"lxsdk", LxSourceDeclaration{}, nil},
+	{"lxsdk", LxScriptDescriptor{}, nil},
+	{"lxsdk.store", LxStoredScript{}, nil},
+	{"lxsdk.store", BundledLxScript{}, nil},
+	{"model.online", OnlineTrackLyrics{}, nil},
+	{"model.online", OnlineTrackRef{}, nil},
+	{"model.online", OnlinePlayableUrl{}, nil},
+	{"model.lyrics", OnlineLyricsQuery{}, nil},
+	{"model.playback", SavedOnlineSong{}, nil},
+	{"scrape.writeback", PendingScrapeUpload{}, nil},
+	{"scrape.writeback", PendingScrapeMetadata{}, nil},
+	{"scrape.writeback", StorageGrant{}, nil},
+	{"lyrics.http", HttpPlan{}, nil},
+	{"scrape", ScrapeRequestPlan{}, nil},
+	{"scrape", ScrapeResponse{}, nil},
+	{"scrape", CatalogRows{}, nil},
+	{"scrape.http", ReadPlan{}, nil},
+	{"lyrics.amll", AmllReply{}, nil},
+	{"lyrics.provider", LyricStep{}, nil},
+	{"lxsdk", LxPic{}, nil},
 	{"model.lyrics", AmllFailReason(""), []Option{{string(AmllFailReasonNoMatch), ""}, {string(AmllFailReasonNetwork), ""}, {string(AmllFailReasonParse), ""}, {string(AmllFailReasonAborted), ""}}},
 	{"scrape.editmeta", CloudLyricsPlatformId(""), []Option{{string(CloudLyricsPlatformIdAll), "all"}, {string(CloudLyricsPlatformIdWy), "wy"}, {string(CloudLyricsPlatformIdTx), "tx"}, {string(CloudLyricsPlatformIdKg), "kg"}, {string(CloudLyricsPlatformIdKw), "kw"}, {string(CloudLyricsPlatformIdMg), "mg"}, {string(CloudLyricsPlatformIdLrclib), "lrclib"}, {string(CloudLyricsPlatformIdGd), "gdstudio"}, {string(CloudLyricsPlatformIdLrcapi), "lrcapi"}}},
 	{"scrape.editmeta", CloudPlatformId(""), []Option{{string(CloudPlatformIdAll), "all"}, {string(CloudPlatformIdWy), "wy"}, {string(CloudPlatformIdTx), "tx"}, {string(CloudPlatformIdKg), "kg"}, {string(CloudPlatformIdKw), "kw"}, {string(CloudPlatformIdMg), "mg"}, {string(CloudPlatformIdItunes), "itunes"}, {string(CloudPlatformIdGd), "gdstudio"}, {string(CloudPlatformIdMusicbrainz), "musicbrainz"}, {string(CloudPlatformIdLrcapi), "lrcapi"}}},

@@ -4,18 +4,10 @@ import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.*
 import com.muses.player.core.scrape.GoMetadata
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
-@Serializable
-internal data class LyricStep(
-    val url: String = "", val headers: Map<String, String> = emptyMap(), val stage: String = "",
-    val value: String = "", val songId: String = "", val format: OnlineLyricsFormat = OnlineLyricsFormat.LRC,
-    val text: String = "", val translation: String? = null,
-) {
-    fun hit() = text.takeIf { it.isNotBlank() }?.let {
-        OnlineLyricsProviderHit(text = it, format = format, translationText = translation)
-    }
+internal fun LyricStep.hit() = text.takeIf { it.isNotBlank() }?.let {
+    OnlineLyricsProviderHit(text = it, format = format, translationText = translation)
 }
 
 internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, source: String): OnlineLyricsProviderHit? {

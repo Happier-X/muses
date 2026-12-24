@@ -1,14 +1,16 @@
 package com.muses.player.engine
+
+import com.muses.player.core.model.online.encode
+import com.muses.player.core.model.online.parseOnlineTrack
+import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.hostResult
 
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
-import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.model.playback.RecentPlayEntry
 import com.muses.player.core.data.repository.FavoriteSongsStore
-import com.muses.player.core.data.repository.RoomSongRepository
 import com.muses.player.core.lyrics.model.timedLyricsJson
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.Song
@@ -48,11 +50,9 @@ class MusicEngine(
         return downloadQueue.enqueue(song)
     }
 
-    private val songDao get() = engineDatabase.songDao()
-
     suspend fun lyrics(songId: String): JsonObject {
         val track = OnlineTrackSession.find(songId) ?: findPlaybackSong(songId)
-        val reference = track?.path?.let { OnlineTrackRef.parse(it) }
+        val reference = track?.path?.let { parseOnlineTrack(it) }
         val lines = reference?.let { metadata.lyricLines(it) }.orEmpty()
         return buildJsonObject {
             put("lines", timedLyricsJson(lines))
@@ -80,14 +80,10 @@ class MusicEngine(
         return track.playerData("track")
     }
 
-    suspend fun removeSourceSongs(id: String): Set<String> {
-        val ids = songDao.getBySource(id).map { it.id }.toSet()
-        RoomSongRepository(songDao).deleteSourceSongs(id)
-        return ids
-    }
+    suspend fun removeSourceSongs(id: String) = GoLibrary.removeSourceSongs(id)
 
     private suspend fun findPlaybackSong(songId: String): Song? =
-        songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
+        GoLibrary.playable(songId)
             ?: OnlineTrackSession.find(songId)
             ?: favorites.savedOnlineSongs().get(songId)
             ?: listening<RecentPlayEntry>("listeningHistory", listOf(songId)).firstOrNull()?.onlineSong()
@@ -101,7 +97,7 @@ class MusicEngine(
         val song = playbackSong(songId)
         val resolved = if (song.sourceType == SourceType.ONLINE) {
                 try {
-                    val reference = requireNotNull(OnlineTrackRef.parse(song.path)) { "在线曲目地址无效" }
+                    val reference = requireNotNull(parseOnlineTrack(song.path)) { "在线曲目地址无效" }
                     val preferred = reference.copy(quality = playbackPreferences.preferredQuality())
                     OnlineTrackSession.remember(listOf(song.copy(path = preferred.encode())))
                     online.resolve(preferred).url

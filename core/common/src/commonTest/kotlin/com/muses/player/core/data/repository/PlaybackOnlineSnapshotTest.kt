@@ -1,5 +1,6 @@
 package com.muses.player.core.data.repository
 
+import com.muses.player.core.model.online.encode
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -36,7 +37,7 @@ class PlaybackOnlineSnapshotTest {
     @Test fun `在线快照在内存会话清空后仍恢复全部队列与进度`() = runTest {
         val store = MemoryStore()
         val songs = listOf(song(), song("未播放曲", "kw"))
-        val snapshot = PlaybackStateRepository.PlaybackSnapshot(
+        val snapshot = PlaybackSnapshot(
             items = listOf(QueueItem("本地曲"), QueueItem(songs[0].id), QueueItem(songs[1].id), QueueItem(songs[0].id)),
             originalOrder = listOf(QueueItem(songs[1].id), QueueItem("本地曲"), QueueItem(songs[0].id)),
             shuffleOrder = listOf(QueueItem(songs[0].id), QueueItem("本地曲"), QueueItem(songs[1].id)),
@@ -58,7 +59,7 @@ class PlaybackOnlineSnapshotTest {
     @Test fun `旧快照从历史补救而新快照优先使用实际平台引用`() = runTest {
         val old = song()
         val resolved = song(platform = "kw")
-        val snapshot = PlaybackStateRepository.PlaybackSnapshot(items = listOf(QueueItem(old.id)))
+        val snapshot = PlaybackSnapshot(items = listOf(QueueItem(old.id)))
         assertEquals(old.path, snapshot.restoreOnlineSongs(listOf(old.toRecentPlayEntry(1))).single().path)
         assertEquals(resolved.path, snapshot.copy(onlineSongs = listOf(resolved.toSavedOnlineSong()!!))
             .restoreOnlineSongs(listOf(old.toRecentPlayEntry(1), song("无关曲").toRecentPlayEntry(1))).single().path)
@@ -68,7 +69,7 @@ class PlaybackOnlineSnapshotTest {
         val store = MemoryStore()
         val repo = PlaybackStateRepository(store)
         val songs = listOf(song(), song("保留曲"))
-        repo.writeSnapshot(PlaybackStateRepository.PlaybackSnapshot(
+        repo.writeSnapshot(PlaybackSnapshot(
             items = songs.map { QueueItem(it.id) }, onlineSongs = songs.mapNotNull { it.toSavedOnlineSong() },
         ))
         repo.removeSongs(setOf(songs[0].id))

@@ -54,7 +54,7 @@ class ScrapeBatchWritebackTest : com.muses.player.core.lyrics.fixture.GoLyricFix
         val songs = listOf("甲", "乙").associateWith { Song(it, "来源", "/$it.mp3", "歌曲$it") }.toMutableMap()
         val updates = mutableListOf<String>()
         var readBehavior: suspend (String) -> Song? = { songs[it] }
-        override fun observeSongs() = MutableStateFlow(songs.values.toList())
+        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
         override suspend fun getSong(id: String) = readBehavior(id)
         override suspend fun upsert(song: Song) { songs[song.id] = song; updates.add(song.id) }
         override suspend fun deleteSourceSongs(sourceId: String): Unit = error("本测试不删除歌曲")

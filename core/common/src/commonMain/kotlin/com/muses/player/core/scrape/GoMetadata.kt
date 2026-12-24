@@ -6,7 +6,6 @@ import com.muses.player.core.scrape.cover.*
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.text.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 object GoMetadata {
@@ -20,22 +19,9 @@ object GoMetadata {
     }
 }
 
-@Serializable
-private data class Plan(
-    val url: String, val headers: Map<String, String>,
-    val detailHeaders: Map<String, String> = emptyMap(), val skipDetailErrors: Boolean = false,
-)
-
-@Serializable
-private data class Result(
-    val hits: List<TextMetaHit> = emptyList(),
-    val cover: String? = null,
-    val details: List<String> = emptyList(),
-)
-
 private suspend fun ScrapeHttp.searchSource(
     source: String, title: String?, artist: String?, album: String?, cover: Boolean, candidates: Boolean,
-): Result {
+): ScrapeResponse {
     fun run(action: String, raw: String? = null) = GoMetadata.call(action) {
         put("source", source)
         put("title", title)
@@ -45,16 +31,16 @@ private suspend fun ScrapeHttp.searchSource(
         put("candidates", candidates)
         raw?.let { put("raw", it) }
     }
-    val plan = Json.decodeFromString<Plan?>(run("plan")) ?: return Result()
+    val plan = Json.decodeFromString<ScrapeRequestPlan?>(run("plan")) ?: return ScrapeResponse()
     val raw = getText(plan.url, plan.headers)
     val result = observeProviderRequest(plan.url) {
-        Json.decodeFromString<Result?>(run("parse", raw)) ?: error("搜索返回结构无效")
+        Json.decodeFromString<ScrapeResponse?>(run("parse", raw)) ?: error("搜索返回结构无效")
     }
     for (url in result.details) {
         try {
             val headers = plan.headers + plan.detailHeaders
             val pic = Json.decodeFromString<String>(run("detail", getText(url, headers)))
-            if (pic.isNotEmpty()) return Result(cover = pic)
+            if (pic.isNotEmpty()) return ScrapeResponse(cover = pic)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -41,27 +41,6 @@ func sessionPlan(m object) any {
 			return -1
 		}
 		return order[(i+integer(m["delta"])+len(order))%len(order)]
-	case "remap":
-		from, to := obj(m, "original"), obj(m, "resolved")
-		if from["platform"] == to["platform"] && from["musicInfoJson"] == to["musicInfoJson"] {
-			return []string{}
-		}
-		out := []string{}
-		for id, path := range obj(m, "paths") {
-			current := parseURI(val(path))
-			if current != nil && current["platform"] == from["platform"] && current["musicInfoJson"] == from["musicInfoJson"] && current["sourceId"] == from["sourceId"] && current["quality"] == from["quality"] {
-				out = append(out, id)
-			}
-		}
-		return out
-	case "keys":
-		out := []string{}
-		for _, path := range list(m, "paths") {
-			if ref := parseURI(val(path)); ref != nil {
-				out = append(out, TrackURI(val(ref, "platform"), val(ref, "musicInfoJson"), val(ref, "sourceId"), val(ref, "quality")))
-			}
-		}
-		return out
 	case "duration":
 		actual, _ := strconv.ParseInt(val(m, "actual"), 10, 64)
 		expected, _ := strconv.ParseInt(val(m, "expected"), 10, 64)

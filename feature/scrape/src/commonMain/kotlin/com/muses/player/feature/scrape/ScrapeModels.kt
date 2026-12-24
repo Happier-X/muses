@@ -6,12 +6,6 @@ import com.muses.player.core.scrape.*
 /** 页面四态（对照 ScrapePage.vue pageState: queue/matching/preview/result） */
 
 /** 队列页的写回恢复入口信息（撤销记录已持久化，重启后仍可恢复）。 */
-@kotlinx.serialization.Serializable
-data class ScrapeUndoInfo(
-    val journalId: String,
-    val songCount: Int,
-    val unconfirmedCount: Int,
-)
 
 sealed interface ScrapePageState {
     /** 待刮削队列 */
@@ -45,36 +39,11 @@ sealed interface ScrapePageState {
 }
 
 /** 预览行：歌曲 + 匹配到的变更 + 封面候选 + 勾选态（09-03 可编辑：保留原值供对比，edit* 为用户覆写副本） */
-@kotlinx.serialization.Serializable
-data class PreviewCandidate(
-    val songId: String,
-    val songTitle: String,
-    val currentTitle: String = songTitle,
-    val currentArtist: String?,
-    val currentAlbum: String? = null,
-    val currentLyrics: String? = null,
-    val matchedTitle: String?,
-    val matchedArtist: String?,
-    val matchedAlbum: String?,
-    val matchedLyrics: String? = null,
-    /** 匹配置信度展示（HIGH/MEDIUM/LOW），null = 文本链未命中 */
-    val confidence: String?,
-    val coverUrl: String?,
-    val checked: Boolean = false,
-    val checkedFields: Set<String> = emptySet(),
-    val editTitle: String? = null,
-    val editArtist: String? = null,
-    val editAlbum: String? = null,
-    val editLyrics: String? = null,
-    val currentCoverUri: String? = null,
-    val failedRequests: Set<String> = emptySet(),
-) {
-    fun resolvedTitle(): String? = editTitle ?: matchedTitle
-    fun resolvedArtist(): String? = editArtist ?: matchedArtist
-    fun resolvedAlbum(): String? = editAlbum ?: matchedAlbum
-    fun resolvedLyrics(): String? = editLyrics ?: matchedLyrics
-    fun hasLyricsChange(): Boolean = !resolvedLyrics().isNullOrBlank()
+fun PreviewCandidate.resolvedTitle(): String? = editTitle ?: matchedTitle
+fun PreviewCandidate.resolvedArtist(): String? = editArtist ?: matchedArtist
+fun PreviewCandidate.resolvedAlbum(): String? = editAlbum ?: matchedAlbum
+fun PreviewCandidate.resolvedLyrics(): String? = editLyrics ?: matchedLyrics
+fun PreviewCandidate.hasLyricsChange(): Boolean = !resolvedLyrics().isNullOrBlank()
 
-    /** 只允许选择确实存在的新值，空候选不能产生无效写回。 */
-    fun availableFields(): Set<String> = hostResult(HostApi.reviewAvailable(payload(this)))
-}
+/** 只允许选择确实存在的新值，空候选不能产生无效写回。 */
+fun PreviewCandidate.availableFields(): Set<String> = hostResult(HostApi.reviewAvailable(payload(this)))

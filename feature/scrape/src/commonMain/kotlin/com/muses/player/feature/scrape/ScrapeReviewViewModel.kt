@@ -123,14 +123,7 @@ sealed interface ScrapeReviewState {
 }
 
 /** 搜索词（title/artist/album 三输入，默认预填本地值） */
-@kotlinx.serialization.Serializable
-data class ReviewKeyword(
-    val title: String = "",
-    val artist: String = "",
-    val album: String = "",
-) {
-    val titleBlank: Boolean get() = title.isBlank()
-}
+val ReviewKeyword.titleBlank: Boolean get() = title.isBlank()
 
 /**
  * 单曲刮削审核编排：EditCloudMetaSearch 三维多候选查询 → 审核切换/勾选 → WritebackOrchestrator 写回。

@@ -9,14 +9,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
-
-@Serializable
-private data class Reply(
-    val index: Boolean = false, val reason: String? = null,
-    val file: String = "", val score: Int = 0, val url: String = "", val ttml: String = "",
-)
 
 open class AmllTtmlDbClient(
     private val http: LyricsHttp,
@@ -29,7 +22,7 @@ open class AmllTtmlDbClient(
     open suspend fun match(query: AmllMatchQuery): AmllMatchResult {
         val diagnosing = kotlin.coroutines.coroutineContext[ProviderDiagnosticContext.Key] != null
         fun invoke(stage: String, block: JsonObjectBuilder.() -> Unit = {}) =
-            Json.decodeFromString<Reply>(GoMetadata.call("amll") {
+            Json.decodeFromString<AmllReply>(GoMetadata.call("amll") {
                 put("session", session)
                 put("stage", stage)
                 put("songId", query.songId)

@@ -12,8 +12,6 @@ import java.io.File
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 
-data class SavedDownload(val location: String, val physicalPath: String? = null, val warnings: List<String> = emptyList(), val skippedExisting: Boolean = false)
-
 /** 下载先在私有目录完整写入标签，再提交到目标；目标端禁止覆盖已有文件。 */
 interface DownloadStorage {
     val cacheDirectory: File
@@ -31,10 +29,6 @@ interface DownloadStorage {
 expect fun createDownloadStorage(settings: SettingsRepository): DownloadStorage
 
 expect fun keepDownloadsRunning(running: Boolean)
-
-@kotlinx.serialization.Serializable
-internal data class StoragePlan(val root: String, val grant: Boolean, val types: List<String>,
-    val warnings: List<String>, val interval: Long, val buffer: Int)
 
 internal class DownloadCopy(files: List<File>, target: DownloadTarget, configured: String, default: File,
     private val progress: suspend (Long, Long) -> Unit) {

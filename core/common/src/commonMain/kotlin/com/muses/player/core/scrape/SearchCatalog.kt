@@ -6,17 +6,7 @@ import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.editmeta.LyricsHit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
-
-@Serializable
-internal data class CatalogRows(
-    val url: String? = null,
-    val headers: Map<String, String> = emptyMap(),
-    val hits: List<TextMetaHit> = emptyList(),
-    val covers: List<String> = emptyList(),
-    val lyrics: List<String> = emptyList(),
-)
 
 internal class SearchCatalog(
     private val source: String,

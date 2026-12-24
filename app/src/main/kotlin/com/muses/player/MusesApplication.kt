@@ -20,7 +20,10 @@ open class MusesApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        dev.mygo.MusesCatalog.initialize(filesDir.absolutePath.encodeToByteArray())
+        dev.mygo.MusesCatalog.initialize(org.json.JSONObject()
+            .put("files", filesDir.absolutePath)
+            .put("database", getDatabasePath("muses.db").absolutePath)
+            .toString().encodeToByteArray())
         com.muses.player.core.media.playback.Listening.request = { dev.mygo.MusesCatalog.request(it) }
         com.muses.player.core.lyrics.parser.GoLyrics.request = { dev.mygo.MusesCatalog.request(it) }
         com.muses.player.core.scrape.GoMetadata.request = { dev.mygo.MusesCatalog.request(it) }

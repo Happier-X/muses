@@ -32,23 +32,7 @@ func lxRuntime(m object) any {
 		}
 		return "脚本执行失败：" + val(m, "reason")
 	case "sync":
-		// 同一编号且内容未修改的实例保留原位，以免中断正在解析的请求。
-		keep := []int{}
-		add := []int{}
-		seen := map[string]bool{}
-		for i, row := range list(m, "running") {
-			if get(row, "same") == true {
-				keep = append(keep, i)
-				seen[val(row, "id")] = true
-			}
-		}
-		for i, id := range list(m, "stored") {
-			if !seen[val(id)] {
-				seen[val(id)] = true
-				add = append(add, i)
-			}
-		}
-		return object{"keep": keep, "add": add}
+		return reconcileScripts(val(m, "mode"), as[[]string](m["stored"]), as[[]string](m["running"]), as[[]bool](m["same"]))
 	case "load":
 		indices := []int{}
 		for i, id := range list(m, "stored") {
@@ -122,4 +106,33 @@ func lxRuntime(m object) any {
 		return buf.String()
 	}
 	return nil
+}
+
+// 初次登记和手工替换把新版本排到末尾，刷新保留未变的实例。只传编号与比较结果，脚本正文不来回传输。
+func reconcileScripts(mode string, stored, running []string, same []bool) object {
+	keep, drop, add := []int{}, []int{}, []int{}
+	latest := map[string]int{}
+	for i, id := range stored {
+		latest[id] = i
+	}
+	retained := map[string]bool{}
+	for i, id := range running {
+		_, incoming := latest[id]
+		preserve := !incoming
+		if mode == "refresh" {
+			preserve = incoming && i < len(same) && same[i]
+		}
+		if preserve {
+			keep = append(keep, i)
+			retained[id] = true
+		} else {
+			drop = append(drop, i)
+		}
+	}
+	for i, id := range stored {
+		if mode != "remove" && !retained[id] && latest[id] == i {
+			add = append(add, i)
+		}
+	}
+	return object{"keep": keep, "drop": drop, "add": add}
 }

@@ -1,21 +1,19 @@
 package com.muses.player.core.download
-import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
-
-import com.muses.player.core.scrape.payload
-import kotlinx.serialization.json.*
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.muses.player.core.data.repository.FavoriteSelection
-import com.muses.player.core.model.download.DownloadTask
-import com.muses.player.core.model.download.DownloadStatus
 import com.muses.player.core.model.download.DownloadTarget
-import kotlinx.coroutines.flow.map
+import com.muses.player.core.model.download.DownloadTask
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
+import com.muses.player.core.scrape.payload
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
 import kotlinx.serialization.json.Json
 
 /** 与曲库独立的持久队列；在线歌曲快照不会因进程退出而丢失。 */
@@ -44,7 +42,7 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
             val edit = hostResult<FavoriteEdit?>(HostApi.queueFavorites(
                 queue = payload(queue.map { it.brief() }),
                 plan = payload(plan),
-                favorites = payload(saved.map { Bookmark(it.track.brief(), it.liked) }),
+                favorites = payload(saved.map { QueueBookmark(it.track.brief(), it.liked) }),
                 quality = prefs[stringPreferencesKey("download_quality")],
             )) ?: return@edit
             prefs[key] = json.encodeToString(edit.keep.map(queue::get) + edit.add.map {
@@ -55,12 +53,9 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
         return accepted
     }
 
-    @kotlinx.serialization.Serializable
-    private data class Commit(val message: String, val index: Int? = null)
-
     // 检查与替换在同一笔事务内完成，旧任务已被移除时不能再次加入。
-    private suspend fun commit(task: DownloadTask, previous: String?): Commit {
-        lateinit var plan: Commit
+    private suspend fun commit(task: DownloadTask, previous: String?): DownloadCommit {
+        lateinit var plan: DownloadCommit
         update { tasks ->
             plan = hostResult(HostApi.downloadCommit(task.track.id, previous, payload(tasks.map { it.brief() })))
             when (val index = plan.index) {
@@ -85,7 +80,7 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
     ): Set<String> {
         var accepted = emptySet<String>()
         update { tasks ->
-            val patches = hostResult<Map<String, Patch>>(HostApi.queue(
+            val patches = hostResult<Map<String, QueuePatch>>(HostApi.queue(
                 cmd = cmd,
                 id = id,
                 ids = payload(ids()),
@@ -107,33 +102,5 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
 
 }
 
-@kotlinx.serialization.Serializable
-data class FavoriteBatch(
-    val queue: List<String>,
-    val selected: Set<String>,
-    val add: List<String>,
-    val remove: Set<String>,
-    val resume: Map<String, String>,
-)
-
-@kotlinx.serialization.Serializable
-private data class Patch(val status: DownloadStatus? = null, val error: String? = null,
-    val target: DownloadTarget? = null, val quality: String? = null, val clearError: Boolean = false)
-
-@kotlinx.serialization.Serializable
-private data class Bookmark(val track: TrackKey, val liked: Boolean)
-@kotlinx.serialization.Serializable
-private data class Addition(val id: String, val source: Int, val quality: String)
-@kotlinx.serialization.Serializable
-private data class FavoriteEdit(val keep: List<Int>, val add: List<Addition>, val accepted: Map<String, String>)
-
-@kotlinx.serialization.Serializable
-private data class TrackKey(val id: String, val title: String, val artist: String?)
-
-@kotlinx.serialization.Serializable
-private data class QueueRow(
-    val id: String, val status: DownloadStatus, val local: Boolean, val kind: String?, val track: TrackKey,
-)
-
-private fun com.muses.player.core.model.download.DownloadTrack.brief() = TrackKey(id, title, artist)
+internal fun com.muses.player.core.model.download.DownloadTrack.brief() = TrackKey(id, title, artist)
 private fun DownloadTask.brief() = QueueRow(id, status, localAudioPath != null, target?.kind?.name, track.brief())

@@ -13,7 +13,7 @@ class FileLxScriptStore(
      */
     private val rootDirProvider: () -> File = { File(PlatformDirs.appDataDir(), "lxscripts") },
     private val bundledScriptsProvider: () -> List<BundledLxScript> = { BundledLxScripts.load() },
-) : LxScriptStore {
+) {
 
     /** 便捷构造：直接指定目录（测试/显式路径场景） */
     constructor(rootDir: File) : this(rootDirProvider = { rootDir }, bundledScriptsProvider = { emptyList() })
@@ -28,7 +28,7 @@ class FileLxScriptStore(
             put("directory", rootDir.absolutePath)
             put("cmd", cmd)
             put("id", id)
-            if (cmd == "ids" || cmd == "update" || cmd == "list" && !installed) put("bundles", payload(bundles))
+            if (cmd in listOf("ids", "update", "sync") || !installed && cmd in listOf("list", "active")) put("bundles", payload(bundles))
             args()
         }
         val response = GoMetadata.request(request.toString().encodeToByteArray()).decodeToString()
@@ -36,20 +36,31 @@ class FileLxScriptStore(
         return workflowJson.decodeFromJsonElement(data["value"] ?: error("音源脚本读写失败"))
     }
 
-    override fun builtinIds(): Set<String> = call("ids")
-    @Synchronized override fun list(): List<LxStoredScript> =
+    @Synchronized fun active(includeBuiltins: Boolean): List<Pair<String, String>> =
+        call<List<Map<String, String>>>("active") { put("includeBuiltins", includeBuiltins) }
+            .also { installed = true }.map { it.getValue("id") to it.getValue("source") }
+
+    fun applySync(body: JsonObject): JsonObject = call("sync") {
+        put("baseline", body.getValue("baseline"))
+        put("selection", body.getValue("selection"))
+        body["scripts"]?.let { put("entries", it) }
+        body["originalScripts"]?.let { put("original", it) }
+    }
+
+    fun builtinIds(): Set<String> = call("ids")
+    @Synchronized fun list(): List<LxStoredScript> =
         call<List<LxStoredScript>>("list").also { installed = true }
 
-    override fun get(id: String) = list().firstOrNull { it.id == id }
-    override fun save(id: String, source: String, enabled: Boolean, sourceUrl: String?): LxStoredScript =
+    fun get(id: String) = list().firstOrNull { it.id == id }
+    fun save(id: String, source: String, enabled: Boolean = true, sourceUrl: String? = null): LxStoredScript =
         call("save", id) {
             put("source", source)
             put("enabled", enabled)
             put("sourceUrl", sourceUrl)
         }
 
-    override fun setEnabled(id: String, enabled: Boolean): Boolean = call("toggle", id) { put("enabled", enabled) }
-    override fun delete(id: String): Boolean = call("delete", id)
+    fun setEnabled(id: String, enabled: Boolean): Boolean = call("toggle", id) { put("enabled", enabled) }
+    fun delete(id: String): Boolean = call("delete", id)
 
     fun updateBuiltin(id: String, expectedSource: String, source: String, sourceUrl: String): Boolean =
         call("update", id) {

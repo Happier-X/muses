@@ -1,5 +1,6 @@
 package com.muses.player.core.media.playback
 
+import com.muses.player.core.model.online.encode
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.muses.player.core.model.SourceType

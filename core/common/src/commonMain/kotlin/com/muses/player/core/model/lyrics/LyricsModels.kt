@@ -9,18 +9,6 @@ package com.muses.player.core.model.lyrics
  *   OnlineLyricsSource / LyricsProvider 命中与编排结果）
  */
 
-/** 在线歌词查询（编排层 / 各 provider 共用） */
-data class OnlineLyricsQuery(
-    val songId: String,
-    val title: String,
-    val artist: String? = null,
-    val album: String? = null,
-    /** 秒；LRCLIB 等可用 */
-    val durationSec: Double? = null,
-    /** 正在播放的实际平台曲目；平台 ID 不得用于其他平台。 */
-    val trackRef: com.muses.player.core.model.online.OnlineTrackRef? = null,
-)
-
 /**
  * 可插拔回退源（平台 / LRCLIB）；amll 在编排层单独调用（providers/types.ts LyricsProvider）。
  * id 不应为 AMLL（Web 类型层面排除，此处运行时约束）。

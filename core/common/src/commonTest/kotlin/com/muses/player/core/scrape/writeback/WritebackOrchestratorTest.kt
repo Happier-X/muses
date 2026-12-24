@@ -59,7 +59,7 @@ class WritebackOrchestratorTest {
         val failedReads = mutableSetOf<String>()
         val failedWrites = mutableSetOf<String>()
 
-        override fun observeSongs() = throw UnsupportedOperationException()
+        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
 
         override suspend fun deleteSourceSongs(sourceId: String) {
             songs.entries.removeIf { it.value.sourceId == sourceId }

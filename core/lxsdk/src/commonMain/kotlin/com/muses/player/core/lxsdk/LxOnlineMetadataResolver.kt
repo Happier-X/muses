@@ -3,6 +3,7 @@ package com.muses.player.core.lxsdk
 import com.muses.player.core.model.online.OnlineTrackLyrics
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackRef
+import com.muses.player.core.model.online.isEmpty
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -29,17 +30,7 @@ class LxOnlineMetadataResolver(
     }
 
     override suspend fun resolveLyrics(ref: OnlineTrackRef): OnlineTrackLyrics? = try {
-        val lyric = repository.resolveLyric(ref.platform, ref.musicInfoJson)
-        if (lyric.isEmpty) {
-            null
-        } else {
-            OnlineTrackLyrics(
-                lyric = lyric.lyric,
-                tlyric = lyric.tlyric,
-                rlyric = lyric.rlyric,
-                lxlyric = lyric.lxlyric,
-            )
-        }
+        repository.resolveLyric(ref.platform, ref.musicInfoJson)?.takeUnless { it.isEmpty }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {

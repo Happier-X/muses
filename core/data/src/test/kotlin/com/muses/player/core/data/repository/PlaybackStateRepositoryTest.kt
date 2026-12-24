@@ -38,7 +38,7 @@ class PlaybackStateRepositoryTest : com.muses.player.core.lyrics.fixture.GoLyric
     @Test
     fun `快照roundtrip含三序列与进度`() = runTest {
         val repo = newRepo()
-        val snapshot = PlaybackStateRepository.PlaybackSnapshot(
+        val snapshot = PlaybackSnapshot(
             items = listOf(QueueItem("a"), QueueItem("b")),
             originalOrder = listOf(QueueItem("b"), QueueItem("a")),
             shuffleOrder = listOf(QueueItem("b")),
@@ -86,7 +86,7 @@ class PlaybackStateRepositoryTest : com.muses.player.core.lyrics.fixture.GoLyric
     }
 
     // 反射规避 private decode 的桥接：直接走 write+read 验证容错语义
-    private suspend fun decodeForTest(raw: String): PlaybackStateRepository.PlaybackSnapshot? {
+    private suspend fun decodeForTest(raw: String): PlaybackSnapshot? {
         val repo = newRepo()
         // 写入原始坏/好数据再走标准读取路径（DataStore 值即 JSON 字符串）
         val file = File(tmp.root, "raw_${System.nanoTime()}.preferences_pb")

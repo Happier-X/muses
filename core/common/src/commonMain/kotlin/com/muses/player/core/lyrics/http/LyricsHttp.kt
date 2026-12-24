@@ -1,24 +1,23 @@
 package com.muses.player.core.lyrics.http
+
+import com.muses.player.core.network.ProviderHttpException
+import com.muses.player.core.network.ProviderRequestGate
+import com.muses.player.core.network.observeProviderRequest
 import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.hostResult
-
 import com.muses.player.core.scrape.payload
-
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.request
 import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.http.HttpMethod
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.request.header
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpMethod
 import io.ktor.http.isSuccess
-import com.muses.player.core.network.ProviderHttpException
-import com.muses.player.core.network.ProviderRequestGate
-import com.muses.player.core.network.observeProviderRequest
 import kotlinx.serialization.json.Json
 
 /** 超时和请求内容由 Go 逐次指定，保留 Ktor 的取消与流式读取。 */
@@ -53,27 +52,17 @@ class LyricsHttp(
         }
 }
 
-@kotlinx.serialization.Serializable
-data class HttpPlan(
-    val method: String,
-    val headers: Map<String, String> = emptyMap(),
-    val body: String? = null,
-    val timeout: Long? = null,
-    val connect: Long? = null,
-    val read: Long? = null,
-) {
-    suspend fun execute(client: HttpClient, url: String): HttpResponse = client.request(url) { configure(this) }
+suspend fun HttpPlan.execute(client: HttpClient, url: String): HttpResponse = client.request(url) { configure(this) }
 
-    fun configure(builder: HttpRequestBuilder) {
-        with(builder) {
-            method = HttpMethod.parse(this@HttpPlan.method)
-            this@HttpPlan.headers.forEach { (key, value) -> header(key, value) }
-            timeout {
-                connect?.let { connectTimeoutMillis = it }
-                read?.let { socketTimeoutMillis = it }
-                this@HttpPlan.timeout?.let { requestTimeoutMillis = it }
-            }
-            this@HttpPlan.body?.let { setBody(it) }
+fun HttpPlan.configure(builder: HttpRequestBuilder) {
+    with(builder) {
+        method = HttpMethod.parse(this@configure.method)
+        this@configure.headers.forEach { (key, value) -> header(key, value) }
+        timeout {
+            connect?.let { connectTimeoutMillis = it }
+            read?.let { socketTimeoutMillis = it }
+            this@configure.timeout?.let { requestTimeoutMillis = it }
         }
+        this@configure.body?.let { setBody(it) }
     }
 }

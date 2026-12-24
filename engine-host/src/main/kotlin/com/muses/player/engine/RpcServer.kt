@@ -74,7 +74,7 @@ class RpcServer(
             with(request) {
                 when (name) {
                     "untagged" -> {
-                        scrape().enqueueUntaggedAfterScan(settings, engineDatabase.songDao())
+                        scrape().enqueueUntaggedAfterScan(settings)
                         emptyJson()
                     }
                     "playbackSource" -> engine.playbackSource(required("songId"))

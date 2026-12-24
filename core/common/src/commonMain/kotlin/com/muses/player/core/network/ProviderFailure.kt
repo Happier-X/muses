@@ -14,15 +14,8 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /** 不携带响应正文、请求参数或鉴权信息的失败类型。 */
-enum class ProviderFailureKind {
-    RATE_LIMITED, AUTH, TIMEOUT, SERVER, RESPONSE, NETWORK, UNKNOWN;
-
-    val message: String get() = messages.getValue(name)
-
-    companion object {
-        private val messages by lazy { hostResult<Map<String, String>>(HostApi.providerPolicyMessages()) }
-    }
-}
+private val messages by lazy { hostResult<Map<String, String>>(HostApi.providerPolicyMessages()) }
+val ProviderFailureKind.message: String get() = messages.getValue(name)
 
 class ProviderHttpException(val status: Int) : IOException("http $status")
 class ProviderResponseException : IOException("来源响应内容无效")

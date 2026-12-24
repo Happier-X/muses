@@ -1,4 +1,9 @@
 package com.muses.player.core.media.playback
+
+import com.muses.player.core.data.repository.PlaybackSnapshot
+import com.muses.player.core.data.repository.restoreOnlineSongs
+
+import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -23,12 +28,10 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.datasource.cache.SimpleCache
-import com.muses.player.core.data.dao.SongDao
-import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.model.playback.toRecentPlayEntry
-import com.muses.player.core.model.playback.toSavedOnlineSong
+import com.muses.player.core.model.playback.SavedOnlineSong
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.tag.AudioTagReader
 import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
@@ -67,7 +70,6 @@ class PlaybackService : MediaSessionService() {
     /** Media3 流播磁盘缓存：探测性重复 Range 请求命中本地不再发网络（防网关限流） */
     private val playbackCache: SimpleCache by inject()
 
-    private val songDao: SongDao by inject()
     private val playbackStateRepository: PlaybackStateRepository by inject()
     private val errorLogStore: ErrorLogStore by inject()
     private val audioTagReader: AudioTagReader by inject()
@@ -98,7 +100,7 @@ class PlaybackService : MediaSessionService() {
     private var transitionSongId: String? = null
 
     // ExoPlayer 强制主线程访问（player-accessed-on-wrong-thread 崩溃防护），
-    // 服务生命周期本就在主线程；Room/DataStore 挂起调用内部自行切 IO
+    // 服务生命周期本就在主线程；曲库/DataStore 挂起调用内部自行切 IO
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
@@ -178,7 +180,7 @@ class PlaybackService : MediaSessionService() {
         // 通知卡片点击回应用：Media3 通知的 contentIntent 取自 sessionActivity，
         // 缺省 null 即点击无反应（小米等：别家点卡片回应用，我方无反应即此缺口）。
         // 本版 setSessionActivity 不接受 null，取不到启动意图时保持缺省（行为不变，不崩溃）。
-        val notificationActions = MediaNotificationActions(this, serviceScope, getKoin().get(), songRepository, settingsRepository, getKoin().get())
+        val notificationActions = MediaNotificationActions(this, serviceScope, getKoin().get(), songRepository, settingsRepository)
         val sessionBuilder = MediaSession.Builder(this, player).setCallback(notificationActions)
         buildSessionActivity()?.let { sessionBuilder.setSessionActivity(it) }
         mediaSession = sessionBuilder.build()
@@ -361,7 +363,7 @@ class PlaybackService : MediaSessionService() {
                         if (song != null) {
                             if (!enabled || player.currentMediaItem?.mediaId != id) continue
                             coverUri = song.coverUri
-                            val ref = com.muses.player.core.model.online.OnlineTrackRef.parse(song.path)
+                            val ref = com.muses.player.core.model.online.parseOnlineTrack(song.path)
                             if (ref == null || fallback.document == null) {
                                 fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(
                                     id, song.title, song.artist, raw = song.lyrics, format = song.lyricsFormat?.wire,
@@ -530,11 +532,11 @@ class PlaybackService : MediaSessionService() {
     private suspend fun snapshotOriginalMetadata(player: Player) {
         if (metadataModified) return
         val item = player.currentMediaItem ?: return
-        // 快照优先走 Room：媒体元数据的 title 可能是「标题-艺术家」等解析拼接值，
+        // 快照优先走 曲库：媒体元数据的 title 可能是「标题-艺术家」等解析拼接值，
         // 而 artist 字段才是库里的原始艺术家；车机展示的 ucar.* 直接依赖该快照。
         // 查库失败（如在线曲目）回退媒体元数据，行为不变。
         val dbSong = withTimeoutOrNull(500) {
-            kotlinx.coroutines.withContext(Dispatchers.IO) { songDao.getById(item.mediaId) }
+            songRepository.getSong(item.mediaId)
         }
         if (player.currentMediaItem?.mediaId != item.mediaId) return
         val online = com.muses.player.core.model.online.OnlineTrackSession.find(item.mediaId)
@@ -651,7 +653,7 @@ class PlaybackService : MediaSessionService() {
         val online = snapshot.restoreOnlineSongs(Listening.online(snapshot.items.map { it.songId }))
         val onlineById = online.associateBy { it.id }
         val ids = snapshot.items.map { it.songId }
-        val local = ids.distinct().chunked(900).flatMap { songDao.getByIds(it) }.associate { it.id to it.toDomain() }
+        val local = songRepository.getSongs(ids)
         val order = Json.decodeFromString<List<String>>(HostApi.mediaRestore(
             queue = Json.encodeToJsonElement(ids),
             local = Json.encodeToJsonElement(local.keys.toList()),
@@ -680,13 +682,16 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun saveSnapshotNow(player: Player) {
         val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        val snapshot = Json.decodeFromString<PlaybackStateRepository.PlaybackSnapshot>(HostApi.mediaSnapshot(
+        val snapshot = Json.decodeFromString<PlaybackSnapshot>(HostApi.mediaSnapshot(
             queue = Json.encodeToJsonElement(ids),
             current = player.currentMediaItem?.mediaId,
             index = player.currentMediaItemIndex,
             position = player.currentPosition,
         ))
-        val online = com.muses.player.core.model.online.OnlineTrackSession.findAll(ids).values.mapNotNull { it.toSavedOnlineSong() }
+        val saved = com.muses.player.core.model.online.OnlineTrackSession.exchange(
+            buildJsonObject { put("songIds", Json.encodeToJsonElement(ids.distinct())) },
+        )
+        val online = Json.decodeFromJsonElement<List<SavedOnlineSong>>(saved.getValue("songs"))
         playbackStateRepository.writeSnapshot(snapshot.copy(onlineSongs = online))
     }
 
@@ -713,7 +718,7 @@ class PlaybackService : MediaSessionService() {
                 .put("Queue", org.json.JSONArray(mediaIndices.map { player.getMediaItemAt(it).mediaId }))
             val decision = org.json.JSONObject(PlaybackNative.recoverQueue(payload.toString().encodeToByteArray()).decodeToString())
             val errorCopy = decision.getString("Message")
-            val onlineRef = com.muses.player.core.model.online.OnlineTrackRef.parse(
+            val onlineRef = com.muses.player.core.model.online.parseOnlineTrack(
                 player.currentMediaItem?.localConfiguration?.uri?.toString(),
             )
 
@@ -757,18 +762,18 @@ class PlaybackService : MediaSessionService() {
                     val playRequested = player.playWhenReady
                     val playingNow = player.isPlaying
                     if (currentId != null) serviceScope.launch {
-                        val entity = songDao.getById(currentId)
-                        (entity?.toDomain() ?: com.muses.player.core.model.online.OnlineTrackSession.find(currentId))?.let { song ->
+                        val entity = songRepository.getSong(currentId)
+                        (entity ?: com.muses.player.core.model.online.OnlineTrackSession.find(currentId))?.let { song ->
                             Listening.event("transition", playingNow, playRequested, song.toRecentPlayEntry(System.currentTimeMillis()))
                         }
                         // 播放时核对文件版本并读取有效缓存，文件变化后刷新曲库。
                         // 编排收口 U26 共用 [PlaybackLazyScan]；本处只负责读标签（AudioTagReader Range 探测）+ 入库
                         // 封面缺失同样进入（版本已齐也不跳过）：后补内嵌/首次漏读可经 coverBackfill 回填
-                        if (entity != null && entity.sourceType != com.muses.player.core.model.SourceType.ONLINE.name) {
+                        if (entity != null && entity.sourceType != com.muses.player.core.model.SourceType.ONLINE) {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 try {
                                     val fileTags = audioTagReader.readTagForUpdate(entity.path, entity.id)
-                                    val song = entity.toDomain()
+                                    val song = entity
                                     val merged = com.muses.player.core.media.scanner.PlaybackLazyScan.merge(
                                         song,
                                         fileTags,

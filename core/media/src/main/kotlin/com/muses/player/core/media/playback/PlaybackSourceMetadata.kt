@@ -1,4 +1,6 @@
 package com.muses.player.core.media.playback
+
+import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.scrape.HostApi
 
 import android.os.Bundle
@@ -24,7 +26,7 @@ internal object PlaybackSourceMetadata {
         SourceType.entries.firstOrNull { it.name == name }?.let { return it }
         // 兼容没有音源元数据的旧队列；普通 HTTP 地址不能据此认定为 WebDAV。
         val uri = item?.localConfiguration?.uri?.toString() ?: return null
-        return if (OnlineTrackRef.parse(uri) != null) SourceType.ONLINE else null
+        return if (parseOnlineTrack(uri) != null) SourceType.ONLINE else null
     }
 }
 

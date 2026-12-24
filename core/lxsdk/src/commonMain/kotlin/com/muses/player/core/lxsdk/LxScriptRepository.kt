@@ -1,22 +1,21 @@
 package com.muses.player.core.lxsdk
+
+import com.muses.player.core.lxsdk.crypto.LxCrypto
+import com.muses.player.core.lxsdk.http.LxHttpClient
 import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.hostResult
-
 import com.muses.player.core.scrape.payload
-import kotlinx.serialization.json.*
-
-import com.muses.player.core.lxsdk.http.LxHttpClient
-import com.muses.player.core.lxsdk.crypto.LxCrypto
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.*
 
 /**
  * 已加载的音源脚本条目：脚本源码 + 元信息 + 运行中的引擎。
@@ -100,75 +99,48 @@ class LxScriptRepository(
 ) {
 
     private val mutex = Mutex()
-
-    /** 懒同步互斥（与 [mutex] 分开，避免重入死锁：同步过程内部会调 register） */
-    private val syncMutex = Mutex()
     private var synced = false
+    private var scripts = listOf<LoadedLxScript>()
 
-    private val scripts = mutableListOf<LoadedLxScript>()
-
-    /**
-     * 首次调用时把存储中的脚本登记进仓库（幂等）。
-     * 注意：必须在**获取 [mutex] 之前**调用，否则与 [register] 重入死锁。
-     */
-    private suspend fun ensureSynced() {
-        if (synced) return
-        syncMutex.withLock {
-            if (synced) return
-            val provider = storedScriptsProvider
-            if (provider != null) {
-                runCatching { provider() }.getOrDefault(emptyList()).forEach { (id, source) ->
-                    register(id, source)
-                }
-            }
-            synced = true
+    // 只在锁内切换实例，加载和实际请求均在锁外执行。
+    private fun reconcile(mode: String, entries: List<Pair<String, String>>) {
+        val incoming = entries.toMap()
+        val plan = hostResult<ScriptChanges>(HostApi.syncScripts(
+            mode, payload(entries.map { it.first }), payload(scripts.map { it.scriptId }),
+            payload(scripts.map { incoming[it.scriptId] == it.source }),
+        ))
+        val next = plan.keep.map(scripts::get) + plan.add.map { index ->
+            val (id, source) = entries[index]
+            LoadedLxScript(id, source)
         }
+        plan.drop.forEach { scripts[it].close() }
+        scripts = next
     }
 
-    /** 开关或内置更新变化后，按持久化状态替换运行态，不影响已解析出的播放地址。 */
-    suspend fun refreshFromStore() = syncMutex.withLock {
+    suspend fun refreshFromStore() = mutex.withLock {
         val provider = storedScriptsProvider ?: return@withLock
-        val stored = provider()
-        mutex.withLock {
-            val sources = stored.toMap()
-            val plan = hostResult<JsonObject>(HostApi.syncScripts(
-                payload(stored.map { it.first }), buildJsonArray {
-                    scripts.forEach { script -> addJsonObject {
-                        put("id", script.scriptId)
-                        put("same", sources[script.scriptId] == script.source)
-                    } }
-                }
-            ))
-            val keep = plan.getValue("keep").jsonArray.map { it.jsonPrimitive.int }.toSet()
-            val retained = scripts.filterIndexed { index, script ->
-                (index in keep).also { if (!it) script.close() }
-            }
-            scripts.clear()
-            scripts.addAll(retained)
-            for (index in plan.getValue("add").jsonArray) {
-                val (id, source) = stored[index.jsonPrimitive.int]
-                scripts.add(LoadedLxScript(id, source))
-            }
-        }
+        reconcile("refresh", provider())
         synced = true
     }
 
-    /** 当前已注册脚本快照（供 UI 展示） */
-    suspend fun scripts(): List<LoadedLxScript> {
-        ensureSynced()
-        return mutex.withLock { scripts.toList() }
+    suspend fun scripts(): List<LoadedLxScript> = mutex.withLock {
+        if (!synced) {
+            try {
+                storedScriptsProvider?.let { reconcile("register", it()) }
+                synced = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 目录暂时不可读时继续使用已登记的脚本，下一次查询重试。
+            }
+        }
+        scripts.toList()
     }
 
-    /**
-     * 触发全部脚本加载（供 UI 展示源列表与加载错误）。
-     * 加载失败的脚本不抛错，错误记录在各自的 [LoadedLxScript.loadError] 上。
-     */
     suspend fun loadAll(exclude: Set<String> = emptySet()): List<LoadedLxScript> {
-        ensureSynced()
         val all = scripts()
         val snapshot = hostResult<List<Int>>(HostApi.lxRuntimeLoad(
-            stored = payload(all.map { it.scriptId }),
-            exclude = payload(exclude),
+            stored = payload(all.map { it.scriptId }), exclude = payload(exclude),
         )).map(all::get)
         coroutineScope {
             snapshot.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()
@@ -176,25 +148,10 @@ class LxScriptRepository(
         return snapshot
     }
 
-    /**
-     * 校验脚本源码（导入前预检）：试加载并返回源声明。
-     * 临时引擎用完即关，不影响已注册脚本。
-     *
-     * 用于 UI 在用户粘贴脚本时立即反馈「能否初始化」「能提供哪些源」，
-     * 避免导入一个跑不起来的脚本。
-     */
+    /** 导入预检使用独立的临时引擎。 */
     suspend fun validate(source: String): LxScriptDescriptor {
-        val engine = LxScriptEngine(
-            scriptSource = source,
-            crypto = crypto,
-            httpClient = httpClient,
-            requestTimeoutMs = requestTimeoutMs,
-        )
-        return try {
-            engine.load()
-        } finally {
-            engine.close()
-        }
+        val engine = LxScriptEngine(source, crypto, httpClient, requestTimeoutMs = requestTimeoutMs)
+        return try { engine.load() } finally { engine.close() }
     }
 
     /**
@@ -203,30 +160,21 @@ class LxScriptRepository(
      */
     suspend fun declarationsFor(platform: String): List<Pair<String, LxSourceDeclaration>> {
         val all = scripts()
-        return hostResult<List<Int>>(HostApi.lxRuntimeProviders(declarations = payload(all.map { it.sources[platform] }))).map { index ->
+        return hostResult<List<Int>>(HostApi.lxRuntimeProviders(payload(all.map { it.sources[platform] }), null)).map { index ->
             val script = all[index]
             (script.meta.name ?: script.scriptId) to script.sources.getValue(platform)
         }
     }
 
-    /** 注册（或替换）脚本。不立即加载——首次请求该脚本的源时才加载。 */
     suspend fun register(scriptId: String, source: String) = mutex.withLock {
-        scripts.filter { it.scriptId == scriptId }.forEach { it.close() }
-        scripts.removeAll { it.scriptId == scriptId }
-        scripts.add(LoadedLxScript(scriptId = scriptId, source = source))
+        reconcile("register", listOf(scriptId to source))
     }
 
-    /** 注销脚本并释放其引擎 */
     suspend fun unregister(scriptId: String) = mutex.withLock {
-        scripts.filter { it.scriptId == scriptId }.forEach { it.close() }
-        scripts.removeAll { it.scriptId == scriptId }
-        Unit
+        reconcile("remove", listOf(scriptId to ""))
     }
 
-    suspend fun clear() = mutex.withLock {
-        scripts.forEach { it.close() }
-        scripts.clear()
-    }
+    suspend fun clear() = mutex.withLock { close() }
 
     /**
      * 解析直链。
@@ -249,8 +197,7 @@ class LxScriptRepository(
         acceptUrl: suspend (String) -> Boolean = { true },
         exactQuality: Boolean = false,
     ): LxMusicUrl {
-        ensureSynced()
-        val candidates = mutex.withLock { scripts.toList() }
+        val candidates = scripts()
         if (candidates.isEmpty()) {
             throw LxResolveException("未导入任何音源脚本。")
         }
@@ -351,8 +298,7 @@ class LxScriptRepository(
         what: String,
         call: suspend (LxScriptEngine) -> T,
     ): T {
-        ensureSynced()
-        val candidates = mutex.withLock { scripts.toList() }
+        val candidates = scripts()
         if (candidates.isEmpty()) {
             throw LxResolveException("未导入任何音源脚本。")
         }
@@ -366,7 +312,7 @@ class LxScriptRepository(
             }
             val engine = script.engine ?: continue
             val declared = engine.sources?.get(platform) ?: continue
-            if (!declared.supports(action)) continue
+            if (hostResult<List<Int>>(HostApi.lxRuntimeProviders(payload(listOf(declared)), action.key)).isEmpty()) continue
             try {
                 return call(engine)
             } catch (e: CancellationException) { throw e }
@@ -380,7 +326,7 @@ class LxScriptRepository(
 
     fun close() {
         scripts.forEach { it.close() }
-        scripts.clear()
+        scripts = emptyList()
     }
 }
 

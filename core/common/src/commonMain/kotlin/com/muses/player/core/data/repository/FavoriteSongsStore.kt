@@ -1,29 +1,30 @@
 package com.muses.player.core.data.repository
-import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
-
-import com.muses.player.core.scrape.payload
-import kotlinx.serialization.json.*
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.muses.player.core.download.FavoriteCommit
+import com.muses.player.core.download.QueueBookmark
+import com.muses.player.core.download.TrackKey
+import com.muses.player.core.download.brief
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.download.DownloadTrack
-import kotlinx.coroutines.flow.first
+import com.muses.player.core.model.download.downloadTrack
+import com.muses.player.core.model.download.toSong
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.hostResult
+import com.muses.player.core.scrape.payload
+import java.security.MessageDigest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.security.MessageDigest
-
-@Serializable
-data class FavoriteSelection(val track: DownloadTrack, val liked: Boolean)
 
 class FavoriteSongsStore(private val dataStore: DataStore<Preferences>) {
     private val key = stringPreferencesKey("favorite_songs_v1")
@@ -47,30 +48,21 @@ class FavoriteSongsStore(private val dataStore: DataStore<Preferences>) {
     }
 
     /** 只传匹配所需字段，在线引用和歌词留在原仓库。 */
-    @Serializable
-    private data class Candidate(val id: String, val title: String, val artist: String?)
-
-    @Serializable
-    private data class Saved(val track: Candidate, val liked: Boolean)
-
     suspend fun selectionData(targets: List<Song>): JsonObject {
         val prefs = dataStore.data.first()
         return hostResult(HostApi.favoriteSelection(
-            revision = targets.singleOrNull()?.let { revision(prefs, DownloadTrack.from(it)) },
-            targets = payload(targets.map { Candidate(it.id, it.title, it.artist) }),
-            saved = payload(decode(prefs).map { (t, liked) -> Saved(Candidate(t.id, t.title, t.artist), liked) })
+            revision = targets.singleOrNull()?.let { revision(prefs, it.downloadTrack()) },
+            targets = payload(targets.map { TrackKey(it.id, it.title, it.artist) }),
+            saved = payload(decode(prefs).map { (t, liked) -> QueueBookmark(t.brief(), liked) })
         ))
     }
 
-    @Serializable
-    private data class Commit(val committed: Boolean, val keep: List<Int> = emptyList(), val liked: Boolean = false)
-
     suspend fun commitSelection(song: Song, body: JsonObject): JsonObject {
-        val track = DownloadTrack.from(song)
+        val track = song.downloadTrack()
         var committed = false
         dataStore.edit { prefs ->
             val saved = decode(prefs)
-            val plan = requireNotNull(hostResult<Commit?>(HostApi.queueCommitFavorite(
+            val plan = requireNotNull(hostResult<FavoriteCommit?>(HostApi.queueCommitFavorite(
                 revision = revision(prefs, track),
                 request = body,
                 count = saved.size,

@@ -5,9 +5,6 @@ import com.muses.player.core.scrape.hostResult
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.put
 
-@kotlinx.serialization.Serializable
-data class StorageGrant(val index: Int, val document: String, val parts: List<String>)
-
 fun storageGrant(path: String, trees: List<String>, primaryRoot: String, file: Boolean): StorageGrant? =
     hostResult(HostApi.storagePlanGrant(path = path, trees = payload(trees), primary = primaryRoot, file = file))
 

@@ -166,7 +166,7 @@ class RollbackJournalStoreTest {
         store.write(RollbackJournal(1, "旧记录", listOf(entry("s1"))))
         val orchestrator = WritebackOrchestrator(
             songRepository = object : SongRepository {
-                override fun observeSongs() = error("本测试不读取曲库")
+                override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
                 override suspend fun getSong(id: String) = error("本测试不读取曲库")
                 override suspend fun upsert(song: Song) = error("本测试不写曲库")
                 override suspend fun deleteSourceSongs(sourceId: String) = error("本测试不删除歌曲")

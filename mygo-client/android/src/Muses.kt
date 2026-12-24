@@ -1,9 +1,5 @@
 package dev.mygo
 
-import com.muses.player.core.scrape.HostApi
-import kotlinx.serialization.json.*
-
-import com.muses.player.download.HostCommand
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -17,39 +13,39 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.muses.player.BuildConfig
 import com.muses.player.OPEN_SETTINGS_ACTION
-import com.muses.player.core.data.repository.RecommendationStorage
-import com.muses.player.core.data.dao.SongDao
-import com.muses.player.core.data.mapper.toDomain
-import com.muses.player.core.data.repository.PlaybackStateRepository
-import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.media.playback.Listening
 import com.muses.player.core.data.repository.FavoriteSongsStore
-import com.muses.player.core.data.repository.SongRepository
+import com.muses.player.core.data.repository.GoLibrary
+import com.muses.player.core.data.repository.PlaybackStateRepository
+import com.muses.player.core.data.repository.RecommendationStorage
+import com.muses.player.core.data.repository.SettingsRepository
+import com.muses.player.core.lxsdk.PlaybackPreferences
+import com.muses.player.core.lxsdk.lyricLines
+import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater
+import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.lyrics.DesktopLyricsSnapshot
 import com.muses.player.core.lyrics.DesktopLyricsState
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.model.timedLyricsJson
-import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater
-import com.muses.player.core.lxsdk.store.LxSourceManager
-import com.muses.player.core.lxsdk.PlaybackPreferences
-import com.muses.player.core.lxsdk.lyricLines
+import com.muses.player.core.media.playback.Listening
+import com.muses.player.core.media.playback.OverlayNative
+import com.muses.player.core.media.playback.PlayerConnection
+import com.muses.player.core.media.scanner.LocalLibraryScanner
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.download.DownloadTargetKind
-import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
-import com.muses.player.core.model.online.OnlineTrackRef
+import com.muses.player.core.model.online.OnlineTrackSession
+import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.onlineSong
-import com.muses.player.core.media.playback.PlayerConnection
-import com.muses.player.feature.shell.di.MyGoCatalog
+import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.webdav.WebDavAuthRegistry
-import com.muses.player.core.media.playback.OverlayNative
+import com.muses.player.download.DownloadManager
+import com.muses.player.download.HostCommand
+import com.muses.player.download.MyGoDownloads
 import com.muses.player.feature.scrape.MyGoScrape
 import com.muses.player.feature.scrape.MyGoSingleReview
+import com.muses.player.feature.shell.di.MyGoCatalog
 import com.muses.player.feature.shell.platform.submitUpdateApk
-import com.muses.player.core.media.scanner.LocalLibraryScanner
-import com.muses.player.download.DownloadManager
-import com.muses.player.download.MyGoDownloads
 import com.muses.player.sync.SyncStorage
 import java.io.File
 import java.lang.ref.WeakReference
@@ -65,9 +61,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import com.muses.player.core.model.playback.SavedOnlineSong
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.*
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.json.JSONArray
@@ -102,7 +98,6 @@ internal fun registerPlugins() {
 
 private class MusesPlugin : MyGoPlugin, KoinComponent {
     private var startupPermissionsHost: WeakReference<MyGoActivity>? = null
-    private val dao: SongDao by inject()
     private val playbackState: PlaybackStateRepository by inject()
     private val player: PlayerConnection by inject()
     private val playbackPreferences: PlaybackPreferences by inject()
@@ -124,7 +119,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         MyGoSingleReview(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(),
             scrape::refreshAfterSingleWriteback)
     }
-    private val songRepository: SongRepository by inject()
     private val libraryScanner: LocalLibraryScanner by inject()
     private val webDav: WebDavAuthRegistry by inject()
     private val onlineSources: LxSourceManager by inject()
@@ -162,7 +156,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         check(Settings.canDrawOverlays(host)) { "请允许显示在其他应用上层后开启桌面歌词" }
     }
 
-    private suspend fun findTrack(id: String): Song = dao.getById(id)?.takeUnless { it.missing }?.toDomain()
+    private suspend fun findTrack(id: String): Song = GoLibrary.playable(id)
         ?: OnlineTrackSession.find(id) ?: search.find(id) ?: favorites.savedOnlineSongs()[id]
         ?: Listening.online(listOf(id)).firstOrNull()?.onlineSong() ?: error("曲目已失效，请刷新列表")
 
@@ -177,9 +171,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         val ids = args.getJSONArray("songIds")
         val ordered = List(ids.length()) { ids.getString(it) }
         val online = args.optJSONArray("online")?.let { raw ->
-            Json.decodeFromString<List<SavedOnlineSong>>(raw.toString()).mapNotNull { it.toSong() }.associateBy { it.id }
+            OnlineTrackSession.decodeSaved(Json.parseToJsonElement(raw.toString())).associateBy { it.id }
         }.orEmpty()
-        val local = dao.getPlayableInOrder(ordered.filterNot { it in online }).associate { it.id to it.toDomain() }
+        val local = GoLibrary.queue(ordered.filterNot { it in online }).associateBy { it.id }
         val saved = if (useSaved) favorites.savedOnlineSongs() else null
         return ordered.mapNotNull { online[it] ?: local[it] ?: saved?.get(it) }
     }
@@ -312,7 +306,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     return@launch
                 }
                 if (method == "/library/enqueue-untagged") {
-                    scrape.enqueueUntaggedAfterScan(settings, dao)
+                    scrape.enqueueUntaggedAfterScan(settings)
                     reply.success(JSONObject())
                     return@launch
                 }
@@ -334,8 +328,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/lyrics") {
                     val id = args.getString("songId")
                     val (result, lines) = withContext(Dispatchers.IO) {
-                        val path = OnlineTrackSession.find(id)?.path ?: dao.getById(id)?.path
-                        val parsed = path?.let { OnlineTrackRef.parse(it) }?.let { onlineMetadata.lyricLines(it) }.orEmpty()
+                        val path = OnlineTrackSession.find(id)?.path ?: GoLibrary.getSong(id)?.path
+                        val parsed = path?.let { parseOnlineTrack(it) }?.let { onlineMetadata.lyricLines(it) }.orEmpty()
                         JSONObject().put("lines", JSONArray(timedLyricsJson(parsed).toString())) to parsed
                     }
                     if (lines.isNotEmpty() && player.currentSongId == id) {
@@ -397,7 +391,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                             val id = args.getString("id")
                             val removed = if ("online" in plan) {
                                 onlineSources.delete(id)
-                                dao.getBySource(id).map { it.id }.toSet().also { songRepository.deleteSourceSongs(id) }
+                                GoLibrary.removeSourceSongs(id)
                             } else plan.getValue("removed").jsonArray.map { it.jsonPrimitive.content }.toSet()
                             player.removeFromQueue(removed)
                             val snapshot = runCatching { playbackState.removeSongs(removed) }.isSuccess

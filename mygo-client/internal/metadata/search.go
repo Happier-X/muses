@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"muses/mygo-client/internal/contract"
 	"net/url"
 	"regexp"
 	"sort"
@@ -16,7 +17,7 @@ import (
 
 type object = map[string]any
 type request struct {
-	Ref                                              *struct{ Platform, MusicInfoJson string }
+	Ref                                              *contract.OnlineTrackRef
 	Session, SongID, Stage                           string
 	Duration                                         float64
 	Now                                              int64

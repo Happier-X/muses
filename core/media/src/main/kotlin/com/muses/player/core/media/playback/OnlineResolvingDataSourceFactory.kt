@@ -1,5 +1,7 @@
 package com.muses.player.core.media.playback
 
+import com.muses.player.core.model.online.parseOnlineTrack
+
 import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -42,7 +44,7 @@ class OnlineResolvingDataSourceFactory(
     override fun createDataSource(): DataSource =
         ResolvingDataSource(upstreamFactory.createDataSource()) { dataSpec ->
             val trackUri = dataSpec.uri.toString()
-            val ref = OnlineTrackRef.parse(trackUri) ?: return@ResolvingDataSource dataSpec
+            val ref = parseOnlineTrack(trackUri) ?: return@ResolvingDataSource dataSpec
             val resolved = try {
                 runBlocking { withTimeoutOrNull(resolveTimeoutMs) { resolver.resolve(ref) } }
             } catch (e: InterruptedException) {

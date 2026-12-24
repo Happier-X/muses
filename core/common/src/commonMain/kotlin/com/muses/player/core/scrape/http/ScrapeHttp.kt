@@ -1,26 +1,27 @@
 package com.muses.player.core.scrape.http
-import com.muses.player.core.scrape.*
-import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.store.platformNowMs
-import com.muses.player.core.webdav.WebDavRateLimiter
-import com.muses.player.core.network.ProviderRequestGate
-import com.muses.player.core.network.ProviderHttpException
-import com.muses.player.core.network.observeProviderRequest
-import io.ktor.client.HttpClient
 import com.muses.player.core.lyrics.http.HttpPlan
+import com.muses.player.core.lyrics.http.configure
 import com.muses.player.core.lyrics.http.providerHttpClient
+import com.muses.player.core.network.ProviderHttpException
+import com.muses.player.core.network.ProviderRequestGate
+import com.muses.player.core.network.observeProviderRequest
+import com.muses.player.core.scrape.*
+import com.muses.player.core.webdav.WebDavRateLimiter
+import io.ktor.client.HttpClient
 import io.ktor.client.request.prepareRequest
-import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
 import io.ktor.utils.io.readAvailable
 import java.io.ByteArrayOutputStream
+import kotlin.math.min
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlin.math.min
 
 /** 每次重试重新获取限流许可。Go 决定等待时间、重试上限及读取策略。 */
 class ScrapeHttp(
@@ -110,22 +111,19 @@ class ScrapeHttp(
     }
 }
 
-@kotlinx.serialization.Serializable
-internal data class ReadPlan(val buffer: Int, val maximum: Int, val probe: Boolean) {
-    suspend fun read(receive: suspend (ByteArray, Int) -> Int): ByteArray {
-        val out = ByteArrayOutputStream(buffer)
-        val bytes = ByteArray(buffer)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val left = maximum - out.size()
-            if (probe && left == 0) break
-            val n = receive(bytes, min(bytes.size.toLong(), left.toLong() + 1).toInt())
-            if (n < 0) break
-            if (n > left) throw java.io.IOException("封面数据超过大小上限")
-            out.write(bytes, 0, n)
-        }
-        return out.toByteArray()
+internal suspend fun ReadPlan.read(receive: suspend (ByteArray, Int) -> Int): ByteArray {
+    val out = ByteArrayOutputStream(buffer)
+    val bytes = ByteArray(buffer)
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val left = maximum - out.size()
+        if (probe && left == 0) break
+        val n = receive(bytes, min(bytes.size.toLong(), left.toLong() + 1).toInt())
+        if (n < 0) break
+        if (n > left) throw java.io.IOException("封面数据超过大小上限")
+        out.write(bytes, 0, n)
     }
+    return out.toByteArray()
 }
 
 internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = hostResult<ReadPlan?>(HostApi.httpPolicyCover(length = length, limit = limit, verify = verify))

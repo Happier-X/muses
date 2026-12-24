@@ -36,7 +36,6 @@ class BuiltinLxSourceUpdater(
 
     companion object {
         const val WEEK_MS = 7L * 24 * 60 * 60 * 1_000
-        private const val API = "https://api.github.com/repos/guoyue2010/lxmusic-/contents"
     }
 
     suspend fun setEnabled(enabled: Boolean) {
@@ -59,58 +58,41 @@ class BuiltinLxSourceUpdater(
         mutex.withLock {
             if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
             if (store.list().none { it.isBuiltin }) return@withLock true
-            val now = clock()
-            val begin = hostResult<JsonObject>(HostApi.sourceUpdateBegin(
-                now = now,
-                previous = runCatching { Json.parseToJsonElement(stateFile().readText()) }.getOrNull() ?: JsonNull,
-            ))
-            begin["wait"]?.jsonPrimitive?.booleanOrNull?.let { return@withLock it }
-            _status.value = begin.getValue("status").jsonPrimitive.content
-            var version: String? = null
-            var updated = 0
-            var matched = 0
-            var failed = false
-            val complete = try {
-                val root = get(API)
-                version = requireNotNull(hostResult<String?>(HostApi.sourceUpdateDirectory(raw = root)))
-                val listing = get("$API/$version")
-                val scripts = hostResult<List<String>>(HostApi.sourceUpdateScripts(raw = listing))
-                val bundles = com.muses.player.core.scrape.payload(BundledLxScripts.load())
-                for (url in scripts) {
-                    if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
-                    try {
-                        val raw = get(url)
-                        val candidate = requireNotNull(hostResult<JsonObject?>(HostApi.sourceUpdateCandidate(raw = raw, bundled = bundles)))
-                        val id = candidate["id"]?.jsonPrimitive?.content ?: continue
-                        val current = store.get(id) ?: continue
-                        matched++
-                        val script = requireNotNull(candidate["script"]?.jsonPrimitive?.contentOrNull)
-                        if (script == current.source) continue
-                        require(repository.validate(script).sources.isNotEmpty()) { "脚本未声明可用音源" }
-                        if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
-                        if (store.updateBuiltin(id, current.source, script, url)) updated++
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { failed = true }
-                }
-                if (matched > 0) repository.refreshFromStore()
-                true
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { false }
-            val result = hostResult<JsonObject>(HostApi.sourceUpdateFinish(
-                version = version,
-                now = now,
-                success = begin.getValue("success"),
-                matched = matched,
-                updated = updated,
-                failed = failed,
-                complete = complete,
-            ))
             val file = stateFile()
+            val previous = runCatching { Json.parseToJsonElement(file.readText()) }.getOrNull() ?: JsonNull
+            val bundles by lazy { com.muses.player.core.scrape.payload(BundledLxScripts.load()) }
+            var step = hostResult<JsonObject>(HostApi.sourceUpdateStep(JsonNull, clock(), previous, null, JsonNull, null))
+            step["wait"]?.jsonPrimitive?.booleanOrNull?.let { return@withLock it }
+            _status.value = step.getValue("status").jsonPrimitive.content
+            while ("next" in step) {
+                if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
+                val next = step.getValue("next").jsonPrimitive.content
+                val url = step.getValue("url").jsonPrimitive.content
+                var raw: String? = null
+                val outcome = try {
+                    if (next == "install") install(step.getValue("item").jsonObject, url)
+                    else { raw = get(url); "received" }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { "failed" }
+                step = hostResult(HostApi.sourceUpdateStep(step, null, JsonNull, raw,
+                    if (next == "candidate") bundles else JsonNull, outcome))
+            }
+            if (step.getValue("refresh").jsonPrimitive.boolean) repository.refreshFromStore()
             file.parentFile?.mkdirs()
-            file.writeText(result.getValue("state").toString())
-            _status.value = result.getValue("status").jsonPrimitive.content
-            result.getValue("ok").jsonPrimitive.boolean
+            file.writeText(step.getValue("state").toString())
+            _status.value = step.getValue("status").jsonPrimitive.content
+            step.getValue("ok").jsonPrimitive.boolean
         }
+    }
+
+    private suspend fun install(item: JsonObject, url: String): String {
+        val id = item.getValue("id").jsonPrimitive.content
+        val current = store.get(id) ?: return "missing"
+        val script = requireNotNull(item["script"]?.jsonPrimitive?.contentOrNull)
+        if (script == current.source) return "unchanged"
+        require(repository.validate(script).sources.isNotEmpty()) { "脚本未声明可用音源" }
+        if (!settings.builtinLxSourcesEnabled.first()) return "missing"
+        return if (store.updateBuiltin(id, current.source, script, url)) "updated" else "unchanged"
     }
 
     private suspend fun get(url: String): String = fetch?.invoke(url) ?: run {

@@ -1,8 +1,6 @@
 package com.muses.player.core.lxsdk.store
 
 /** 随应用发布的免费音源；保持稳定 ID，文件库只做首次安装。 */
-@kotlinx.serialization.Serializable
-data class BundledLxScript(val id: String, val source: String, val sourceUrl: String)
 
 object BundledLxScripts {
     private const val RESOURCE_ROOT = "/lxscripts/"

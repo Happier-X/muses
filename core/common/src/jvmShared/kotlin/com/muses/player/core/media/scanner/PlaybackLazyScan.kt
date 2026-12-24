@@ -6,7 +6,6 @@ import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.put
 
 import com.muses.player.core.data.db.SongTags
-import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.model.Song
 
 /**
@@ -61,7 +60,3 @@ object PlaybackLazyScan {
         )).takeIf { it != song }
     }
 }
-
-/** SongEntity 便捷入口（安卓 PlaybackService 侧用；桌面直接用 domain 版） */
-fun com.muses.player.core.data.db.SongEntity.mergeLazyTags(tags: PlaybackLazyScan.FileTags?): Song? =
-    PlaybackLazyScan.merge(toDomain(), tags)

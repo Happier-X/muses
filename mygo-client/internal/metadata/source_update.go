@@ -8,6 +8,8 @@ import (
 
 func sourceUpdate(m object) any {
 	switch m["cmd"] {
+	case "step":
+		return updateStep(m)
 	case "begin":
 		previous := obj(m, "previous")
 		success := previous["success"]
@@ -94,4 +96,86 @@ func credentialPlan(m object) any {
 		}
 	}
 	return nil
+}
+
+// 更新过程只在客户端保存短期进度。宿主负责可取消的请求和 QuickJS 校验，不把脚本与更新记录一同保存。
+func updateStep(m object) object {
+	const base = "https://api.github.com/repos/guoyue2010/lxmusic-/contents"
+	step := obj(m, "step")
+	if step == nil {
+		step = sourceUpdate(object{"cmd": "begin", "now": m["now"], "previous": m["previous"]}).(object)
+		if step["wait"] != nil {
+			return step
+		}
+		step["now"] = m["now"]
+		step["next"] = "directory"
+		step["url"] = base
+		return step
+	}
+	finish := func(complete bool) object {
+		step["cmd"] = "finish"
+		step["complete"] = complete
+		result := sourceUpdate(step).(object)
+		result["refresh"] = integer(step["matched"]) > 0
+		return result
+	}
+	failed := m["outcome"] == "failed"
+	switch step["next"] {
+	case "directory":
+		if failed {
+			return finish(false)
+		}
+		version := sourceUpdate(object{"cmd": "directory", "raw": m["raw"]})
+		if version == nil {
+			return finish(false)
+		}
+		step["version"] = version
+		step["next"] = "scripts"
+		step["url"] = base + "/" + val(step, "version")
+		return step
+	case "scripts":
+		if failed {
+			return finish(false)
+		}
+		urls, ok := sourceUpdate(object{"cmd": "scripts", "raw": m["raw"]}).([]string)
+		if !ok {
+			return finish(false)
+		}
+		step["urls"] = as[[]any](urls)
+	case "candidate":
+		if failed {
+			step["failed"] = true
+			break
+		}
+		item, ok := sourceUpdate(object{"cmd": "candidate", "raw": m["raw"], "bundled": m["bundled"]}).(object)
+		if !ok {
+			step["failed"] = true
+			break
+		}
+		if item["id"] != nil {
+			step["next"] = "install"
+			step["item"] = item
+			return step
+		}
+	case "install":
+		delete(step, "item")
+		if m["outcome"] != "missing" {
+			step["matched"] = integer(step["matched"]) + 1
+		}
+		if m["outcome"] == "updated" {
+			step["updated"] = integer(step["updated"]) + 1
+		}
+		if failed {
+			step["failed"] = true
+		}
+	default:
+		return finish(false)
+	}
+	urls := list(step, "urls")
+	if len(urls) == 0 {
+		return finish(true)
+	}
+	step["next"] = "candidate"
+	step["url"], step["urls"] = urls[0], urls[1:]
+	return step
 }

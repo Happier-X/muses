@@ -27,7 +27,7 @@ class WebDavAuthRegistry constructor(
     private val credentialsRepository: CredentialsRepository,
 ) {
 
-    // 只有凭据保管和播放认证缓存留在宿主。Go 持有曲库写锁时不能再从 Room 读取。
+    // 只有凭据保管和播放认证缓存留在宿主。Go 持有曲库写锁时不能再次查询曲库。
     private val changes = Mutex()
     private class Pending(val id: String, val token: String, val old: String?, val existing: Boolean) {
         var applied = false

@@ -5,7 +5,6 @@ plugins {
     alias(libs.plugins.android.kmp.library) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.multiplatform) apply false
-    alias(libs.plugins.ksp) apply false
 }
 
 // JVM 测试直接运行与客户端共用的 Go 实现。
