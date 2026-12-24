@@ -1,6 +1,5 @@
 package com.muses.player.download
 
-import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.LxQuality
 import com.muses.player.core.model.Song
@@ -18,7 +17,6 @@ import kotlinx.serialization.json.putJsonArray
 
 class MyGoDownloads(
     private val manager: DownloadManager,
-    private val favorites: FavoriteSongsStore,
     private val settings: SettingsRepository,
 ) {
     suspend fun enqueue(song: Song): JsonObject {
@@ -89,7 +87,6 @@ class MyGoDownloads(
         val uploadingScrape = manager.uploadingScrapeId.value
         return buildJsonObject {
             putJsonArray("scheduledTaskIds") { scheduled.forEach { add(it) } }
-            put("preparingFavorites", manager.preparingFavoriteDownloads.value)
             putJsonArray("scheduledScrapeIds") { manager.scheduledScrapeUploadIds().forEach { add(it) } }
             put("scrapeUploading", uploadingScrape)
             putJsonArray("scrapeUploads") {
@@ -109,7 +106,6 @@ class MyGoDownloads(
         value: String = "",
         authorizeTarget: suspend (DownloadTarget) -> Boolean = { true },
     ): JsonObject {
-        var message: String? = null
         when (action) {
             "duplicate" -> return pendingDuplicate()
             "startBatch" -> {
@@ -120,7 +116,10 @@ class MyGoDownloads(
             "pause" -> manager.pause(id).join()
             "retryScrapeUpload" -> manager.retryScrapeUploads(setOf(requireNotNull(id)))
             "exportScrapeUpload" -> manager.exportScrapeUploadFile(requireNotNull(id))
-            "favorites" -> manager.downloadFavorites(favorites) { message = it }.join()
+            "favoriteBatch" -> {
+                val started = manager.startFavorites(Json.decodeFromString(value))
+                return buildJsonObject { put("started", started) }
+            }
             "confirm", "decline" -> manager.respondToLibraryDuplicate(requireNotNull(id), action == "confirm")
             "remove" -> manager.remove(requireNotNull(id)).join()
             "export" -> manager.exportDownloadFile(requireNotNull(id))
@@ -137,6 +136,6 @@ class MyGoDownloads(
             }
             else -> error("未知的下载操作")
         }
-        return buildJsonObject { put("message", message) }
+        return buildJsonObject { }
     }
 }

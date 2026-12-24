@@ -42,13 +42,13 @@ class MusicEngine(
     val search: MyGoCatalog,
     val playbackPreferences: PlaybackPreferences,
     private val metadata: OnlineTrackMetadataResolver,
-    downloads: (FavoriteSongsStore) -> MyGoDownloads,
+    downloads: () -> MyGoDownloads,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val favorites by lazy {
         FavoriteSongsStore(engineSettings, RoomSongRepository(songDao), scope)
     }
-    val downloadQueue by lazy { downloads(favorites) }
+    val downloadQueue by lazy { downloads() }
 
     suspend fun enqueueDownload(songId: String): JsonObject {
         val song = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目不存在，请刷新后重试")

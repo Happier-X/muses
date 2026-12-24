@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.muses.player.core.data.repository.FavoriteSelection
 import com.muses.player.core.model.download.DownloadTask
 import com.muses.player.core.model.download.DownloadStatus
 import com.muses.player.core.model.download.DownloadTarget
@@ -27,6 +28,36 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[key] = json.encodeToString(transform(decode(it[key]))) }
     }
 
+    // 在同一笔事务内校验收藏及队列。只从本地收藏取歌曲快照，拒绝过期批次。
+    suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? {
+        var accepted: Map<String, String>? = null
+        dataStore.edit { prefs ->
+            val queue = decode(prefs[key])
+            if (queue.map { it.id } != plan.queue) return@edit
+            val saved = json.decodeFromString<List<FavoriteSelection>>(prefs[stringPreferencesKey("favorite_songs_v1")] ?: "[]")
+                .filter { it.liked }.associateBy { it.track.id }
+            if (!saved.keys.containsAll(plan.selected) || !plan.selected.containsAll(plan.add)) return@edit
+            val tasks = queue.associateBy { it.id }
+            if (plan.remove.any { tasks[it]?.status != DownloadStatus.COMPLETED } ||
+                plan.resume.any { (id, status) -> tasks[id]?.status?.name != status }) return@edit
+            val selected = plan.selected.map { saved.getValue(it).track.toSong() }
+            if ((plan.remove + plan.resume.keys).any { id ->
+                    val song = tasks.getValue(id).track.toSong()
+                    selected.none { com.muses.player.core.model.sameSong(it, song) }
+                }) return@edit
+            val quality = prefs[stringPreferencesKey("download_quality")] ?: "320k"
+            val additions = plan.add.distinct().map {
+                DownloadTask(java.util.UUID.randomUUID().toString(), saved.getValue(it).track, quality)
+            }
+            val keep = queue.filterNot { it.id in plan.remove }
+            val addedIds = plan.add.toSet()
+            if (keep.any { it.track.id in addedIds }) return@edit
+            prefs[key] = json.encodeToString(keep + additions)
+            accepted = plan.resume + additions.associate { it.id to it.status.name }
+        }
+        return accepted
+    }
+
     suspend fun enqueue(task: DownloadTask): Boolean {
         var added = false
         update { existing ->
@@ -45,3 +76,12 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
         ) else it
     } }
 }
+
+@kotlinx.serialization.Serializable
+data class FavoriteBatch(
+    val queue: List<String>,
+    val selected: Set<String>,
+    val add: List<String>,
+    val remove: Set<String>,
+    val resume: Map<String, String>,
+)

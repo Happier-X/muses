@@ -134,7 +134,7 @@ func combineFavorites(local, online []song) []song {
 }
 
 // 下载页只读取收藏的歌曲身份，复用曲库索引去除已入库和跨平台重复的版本。
-// 启动下载时，宿主会按最新的收藏和曲库再次核对。
+// 启动下载时重新读收藏和曲库，沿用同一套去重规则。
 func loadDownloadQueue(ctx context.Context) (downloadQueue, error) {
 	response, err := readLiveDownloads(ctx)
 	if err != nil {
@@ -163,13 +163,19 @@ func loadDownloadQueue(ctx context.Context) (downloadQueue, error) {
 		queue.MissingFavorites = -1
 		return queue, nil
 	}
-	for _, candidate := range response.FavoriteCandidates {
+	queue.MissingFavorites = len(missingFavorites(index, response.FavoriteCandidates))
+	return queue, nil
+}
+
+func missingFavorites(index favoriteIndex, candidates []song) []song {
+	var missing []song
+	for _, candidate := range candidates {
 		if !index.contains(candidate) {
 			index.add(candidate)
-			queue.MissingFavorites++
+			missing = append(missing, candidate)
 		}
 	}
-	return queue, nil
+	return missing
 }
 
 func onlineFavorites(ctx context.Context) ([]song, error) {

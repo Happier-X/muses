@@ -112,7 +112,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val settings: SettingsRepository by inject()
     private val dataSync: SyncStorage by inject()
     private val syncCredentials: com.muses.player.core.data.repository.CredentialsRepository by inject()
-    private val downloadQueue by lazy { MyGoDownloads(downloads, favorites, settings) }
+    private val downloadQueue by lazy { MyGoDownloads(downloads, settings) }
     private val scrape by lazy {
         val koin = getKoin()
         MyGoScrape(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())

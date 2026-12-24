@@ -74,6 +74,9 @@ func (q downloadQueue) batch(id string, retry bool) (map[string]string, []string
 
 func changeDownload(ctx context.Context, action, id, value string) (downloadQueue, error) {
 	var result downloadQueue
+	if action == "favorites" {
+		return startFavoriteDownloads(ctx)
+	}
 	if action == "start" || action == "retryUploads" {
 		live, err := readLiveDownloads(ctx)
 		if err != nil {

@@ -31,13 +31,12 @@ type pendingScrapeUpload struct {
 }
 
 type downloadQueue struct {
-	Tasks              []downloadTask
-	MissingFavorites   int
-	PreparingFavorites bool
-	Message            string
-	ScrapeScheduled    bool
-	ScrapeUploading    string
-	ScrapeUploads      []pendingScrapeUpload
+	Tasks            []downloadTask
+	MissingFavorites int
+	Message          string
+	ScrapeScheduled  bool
+	ScrapeUploading  string
+	ScrapeUploads    []pendingScrapeUpload
 }
 
 func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
@@ -76,7 +75,7 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 		})
 		queue := ui.NewSignalFunc(downloadQueue{}, func(a, b downloadQueue) bool {
 			return a.MissingFavorites == b.MissingFavorites &&
-				a.PreparingFavorites == b.PreparingFavorites && slices.Equal(a.Tasks, b.Tasks) &&
+				slices.Equal(a.Tasks, b.Tasks) &&
 				a.ScrapeScheduled == b.ScrapeScheduled && a.ScrapeUploading == b.ScrapeUploading && slices.Equal(a.ScrapeUploads, b.ScrapeUploads)
 		})
 		ui.WatchFunc(result.Get, func(data, _ queueResult) {
@@ -321,7 +320,7 @@ func downloadQueueContent(queue downloadQueue, playingID func() string, cover fu
 		s.Background(s.Palette.Surface)).Children(func() {
 		summary := func() string {
 			switch {
-			case preparingFavorites() || queue.PreparingFavorites:
+			case preparingFavorites():
 				return "正在准备…"
 			case queue.MissingFavorites < 0:
 				return "暂时无法读取曲库"
@@ -337,7 +336,7 @@ func downloadQueueContent(queue downloadQueue, playingID func() string, cover fu
 			ui.Text(summary).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
 		mediaButton(func() string { return "下载未入库的喜欢歌曲" }, func() *ui.SVG { return downloadIcon }, 40, 20,
-			func() bool { return busy() || queue.PreparingFavorites || queue.MissingFavorites <= 0 }, func() { act("favorites", "") })
+			func() bool { return busy() || queue.MissingFavorites <= 0 }, func() { act("favorites", "") })
 	})
 	pendingUploads := len(queue.ScrapeUploads)
 	for _, task := range queue.Tasks {

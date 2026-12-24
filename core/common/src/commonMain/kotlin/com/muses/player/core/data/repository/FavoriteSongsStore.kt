@@ -43,14 +43,6 @@ data class FavoriteSongsState(
     fun isLiked(song: Song): Boolean = isInLibrary(song) ||
         selections.lastOrNull { sameSong(it.track.toSong(), song) }?.liked == true
 
-    /** 仅手动收藏的在线歌曲需要下载；同曲跨平台只保留一份。 */
-    val missingOnlineSongs: List<Song> get() = buildList {
-        selections.filter { it.liked }.forEach { selection ->
-            val song = selection.track.toSong()
-            if (OnlineTrackRef.parse(song.path) != null && library.none { sameSong(it, song) } && none { sameSong(it, song) }) add(song)
-        }
-    }
-
     fun savedOnlineSong(id: String): Song? =
         selections.lastOrNull { it.track.id == id && OnlineTrackRef.parse(it.track.reference) != null }
             ?.track?.toSong()

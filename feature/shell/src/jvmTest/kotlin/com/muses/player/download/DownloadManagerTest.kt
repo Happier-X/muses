@@ -263,21 +263,21 @@ class DownloadManagerTest {
             library.value = listOf(online.copy(
                 id = "local:1", path = "/music/test.mp3", sourceType = SourceType.LOCAL))
             assertTrue(favorites.snapshot().isLiked(online))
-            assertTrue(favorites.snapshot().missingOnlineSongs.isEmpty())
+            assertTrue(favorites.snapshot().isInLibrary(online))
             assertFalse(favorites.setLiked(online, false))
             val restored = com.muses.player.core.data.repository.FavoriteSongsStore(h.dataStore, repository, h.scope)
             assertTrue(restored.snapshot().isLiked(online))
             favorites.setLiked(online, true)
             assertTrue(restored.snapshot().isLiked(online.copy(id = "online:wy:2")))
             library.value = emptyList()
-            assertEquals(online.path, restored.snapshot().missingOnlineSongs.single().path)
+            assertEquals(online.path, restored.snapshot().savedOnlineSong(online.id)?.path)
             favorites.setLiked(online.copy(id = "online:wy:2"), true)
-            assertEquals(1, restored.snapshot().missingOnlineSongs.size)
+            assertEquals(1, restored.snapshot().selections.count { it.liked })
             assertFalse(restored.snapshot().isLiked(online.copy(id = "online:wy:3", title = "测试歌曲 (Live)")))
             assertFalse(restored.snapshot().isLiked(online.copy(id = "online:wy:4", artist = "其他歌手")))
             assertTrue(favorites.setLiked(online, false))
             assertFalse(restored.snapshot().isLiked(online))
-            assertTrue(restored.snapshot().missingOnlineSongs.isEmpty())
+            assertTrue(restored.snapshot().selections.none { it.liked })
         }
     }
 
@@ -290,17 +290,19 @@ class DownloadManagerTest {
             favorites.setLiked(h.song().copy(id = "online:wy:liked"), true)
             h.manager.enqueueSong(h.song())
             val queuedId = h.store.load().single().id
-            assertFalse(MyGoDownloads(h.manager, favorites, h.settings).snapshot().containsKey("favoriteCandidates"))
+            assertFalse(MyGoDownloads(h.manager, h.settings).snapshot().containsKey("favoriteCandidates"))
             h.store.setDefaultTarget(h.target)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
-            h.manager.downloadFavorites(favorites).join()
+            val plan = com.muses.player.core.download.FavoriteBatch(
+                listOf(queuedId), setOf("online:wy:liked"), emptyList(), emptySet(), mapOf(queuedId to "WAITING")
+            )
+            assertEquals(1, h.manager.startFavorites(plan))
             val done = h.await(DownloadStatus.COMPLETED)
             assertEquals(queuedId, done.id)
             assertEquals(1, h.store.load().size)
             assertEquals(1, h.resolves)
             assertEquals(1, h.server.requestCount)
             assertNull(h.manager.libraryDuplicatePrompt.value)
-            assertFalse(h.manager.preparingFavoriteDownloads.value)
         }
     }
 
@@ -311,14 +313,27 @@ class DownloadManagerTest {
             favorites.setLiked(h.song().copy(id = "online:wy:2"), true)
             h.store.setDefaultTarget(h.target)
             h.server.enqueue(MockResponse().setBody(Buffer().write(wav())).setBodyDelay(250, TimeUnit.MILLISECONDS))
-            h.manager.downloadFavorites(favorites).join()
+            val plan = com.muses.player.core.download.FavoriteBatch(
+                emptyList(), setOf("online:wy:2"), listOf("online:wy:2"), emptySet(), emptyMap()
+            )
+            assertEquals(1, h.manager.startFavorites(plan))
             withTimeout(5_000) { h.manager.tasks.first { it.any { task -> task.status == DownloadStatus.DOWNLOADING } } }
-            h.manager.downloadFavorites(favorites).join()
+            assertEquals(-1, h.manager.startFavorites(plan))
             val completed = h.await(DownloadStatus.COMPLETED)
             assertEquals(h.target, completed.target)
             assertEquals(1, h.store.load().size)
             assertEquals(1, h.resolves)
             assertEquals(1, h.server.requestCount)
+        }
+    }
+
+    @Test fun staleFavoriteBatchDoesNotInsertRemovedSong() = runBlocking {
+        Harness().use { h ->
+            val bridge = MyGoDownloads(h.manager, h.settings)
+            val result = bridge.act("favoriteBatch", null,
+                """{"queue":[],"selected":["removed"],"add":["removed"],"remove":[],"resume":{}}""")
+            assertEquals("-1", result.getValue("started").toString())
+            assertTrue(h.store.load().isEmpty())
         }
     }
 
@@ -410,8 +425,7 @@ class DownloadManagerTest {
             val prompt = withTimeout(5_000) { h.manager.libraryDuplicatePrompt.first { it != null }!! }
             assertEquals(0, h.resolves)
             assertEquals(0, h.server.requestCount)
-            val favorites = FavoriteSongsStore(h.dataStore, h.songs, h.scope)
-            val duplicate = MyGoDownloads(h.manager, favorites, h.settings).pendingDuplicate()
+            val duplicate = MyGoDownloads(h.manager, h.settings).pendingDuplicate()
             assertEquals("flac", duplicate.getValue("quality").jsonPrimitive.content)
             assertEquals("local:mp3", duplicate.getValue("songIds").jsonArray.single().jsonPrimitive.content)
             h.manager.respondToLibraryDuplicate(prompt.id, false)
@@ -541,7 +555,7 @@ class DownloadManagerTest {
         Harness().use { h ->
             h.manager.enqueueSong(h.song())
             val task = h.store.load().single()
-            val bridge = MyGoDownloads(h.manager, FavoriteSongsStore(h.dataStore, h.songs, h.scope), h.settings)
+            val bridge = MyGoDownloads(h.manager, h.settings)
             bridge.act("startBatch", null, """{"${task.id}":"PENDING_UPLOAD"}""")
             assertTrue(h.manager.scheduledTaskIds().isEmpty())
             assertEquals(task, h.store.load().single())
@@ -552,8 +566,7 @@ class DownloadManagerTest {
     @Test fun snapshotOnlyReportsLiveDownloadState() = runBlocking {
         Harness().use { h ->
             h.manager.enqueueSong(h.song())
-            val favorites = FavoriteSongsStore(h.dataStore, h.songs, h.scope)
-            val snapshot = MyGoDownloads(h.manager, favorites, h.settings).snapshot()
+            val snapshot = MyGoDownloads(h.manager, h.settings).snapshot()
             assertTrue(snapshot.getValue("scheduledTaskIds").jsonArray.isEmpty())
             assertFalse("tasks" in snapshot)
             assertEquals(1, h.store.load().size)
@@ -576,7 +589,7 @@ class DownloadManagerTest {
 
     @Test fun downloadSettingsValidateQualityAndRespectAuthorization() = runBlocking {
         Harness().use { h ->
-            val bridge = MyGoDownloads(h.manager, FavoriteSongsStore(h.dataStore, h.songs, h.scope), h.settings)
+            val bridge = MyGoDownloads(h.manager, h.settings)
             h.manager.saveDefaultTarget(h.target)
             bridge.preferences("quality", "flac")
             assertEquals("flac", h.settings.downloadPreferredQuality.first())
@@ -591,7 +604,7 @@ class DownloadManagerTest {
 
     @Test fun staleTargetCannotReplaceCurrentDirectory() = runBlocking {
         Harness().use { h ->
-            val bridge = MyGoDownloads(h.manager, FavoriteSongsStore(h.dataStore, h.songs, h.scope), h.settings)
+            val bridge = MyGoDownloads(h.manager, h.settings)
             h.manager.saveDefaultTarget(h.target)
             val key = "LOCAL:${h.target.sourceId}:${h.target.directory}"
             h.sourceList.clear()
