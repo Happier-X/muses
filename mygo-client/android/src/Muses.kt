@@ -37,8 +37,7 @@ import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.onlineSong
-import com.muses.player.core.playback.PlaybackPort
-import com.muses.player.core.playback.PlaybackStates
+import com.muses.player.core.media.playback.PlayerConnection
 import com.muses.player.feature.shell.di.MyGoCatalog
 import com.muses.player.core.webdav.WebDavAuthRegistry
 import com.muses.player.core.media.playback.OverlayNative
@@ -102,7 +101,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private var startupPermissionsHost: WeakReference<MyGoActivity>? = null
     private val dao: SongDao by inject()
     private val playbackState: PlaybackStateRepository by inject()
-    private val player: PlaybackPort by inject()
+    private val player: PlayerConnection by inject()
     private val playbackPreferences: PlaybackPreferences by inject()
     private val onlineMetadata: OnlineTrackMetadataResolver by inject()
     private val recommendations by lazy { RecommendationStorage(settings, syncCredentials) }
@@ -383,8 +382,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         JSONObject().put("text", raw).put("format", format)
                             .put("lines", JSONArray(timedLyricsJsonText(parsed))) to parsed
                     }
-                    if (lines.isNotEmpty() && player.currentSongId.value == id) {
-                        val meta = player.currentMeta.value
+                    if (lines.isNotEmpty() && player.currentSongId == id) {
+                        val meta = player.currentMeta
                         DesktopLyricsState.publish(DesktopLyricsSnapshot(id, meta?.title.orEmpty(), meta?.artist,
                             LyricsDocument(lines)))
                     }
@@ -393,7 +392,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 if (method == "/cover/current") {
                     val id = args.getString("songId")
-                    val artwork = player.artworkUri.value.takeIf { player.currentSongId.value == id }
+                    val artwork = player.currentMeta?.coverUri.takeIf { player.currentSongId == id }
                     reply.success(JSONObject().put("uri", artwork.orEmpty()))
                     return@launch
                 }
@@ -488,18 +487,17 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         require(queue.any { it.id == id }) { "歌曲已不在曲库中" }
                         val preferred = playbackPreferences.applyQuality(queue)
                         player.play(id, preferred)
-                        check(player.currentSongId.value == id) { "正在连接播放服务，请重试" }
+                        check(player.currentSongId == id) { "正在连接播放服务，请重试" }
                         if (args.has("shuffle")) player.setShuffleEnabled(args.getBoolean("shuffle"))
                     }
                     "/player/toggle" -> player.playPause()
                     "/player/retry", "/player/clear-error" -> {
-                        val id = player.currentSongId.value
+                        val id = player.currentSongId
                         if (id.orEmpty() == args.getString("songId")) {
                             player.clearPlaybackError()
                             if (method == "/player/retry" && id != null) {
                                 val queue = player.queueSongIds.value
                                 if (queue.isNotEmpty()) {
-                                    player.resetRecovery()
                                     player.playAtIndex(queue.indexOf(id).coerceAtLeast(0))
                                 }
                             }
@@ -542,8 +540,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         player.setRepeatMode(mode)
                     }
                     "/player/seek" -> {
-                        require(player.currentSongId.value == args.getString("songId")) { "歌曲已切换，请重新调整进度" }
-                        val duration = player.duration.value
+                        require(player.currentSongId == args.getString("songId")) { "歌曲已切换，请重新调整进度" }
+                        val duration = player.duration
                         require(duration > 0) { "当前歌曲尚未就绪" }
                         player.seekTo(args.getLong("positionMs").coerceIn(0, duration))
                     }
@@ -552,9 +550,8 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     "/player/state" -> Unit
                     else -> error("未知操作")
                 }
-                val id = player.currentSongId.value
-                val config = player.playerConfig.value
-                val meta = player.currentMeta.value
+                val id = player.currentSongId
+                val meta = player.currentMeta
                 val track = id?.let {
                     JSONObject().put("id", it).put("title", meta?.title).put("artist", meta?.artist)
                         .put("album", meta?.album)
@@ -563,12 +560,12 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     .put("sourceNotice", sourceNotice)
                     .put("historyRevision", history.updated.value)
                     .put("queue", JSONArray(player.queueSongIds.value))
-                    .put("shuffleEnabled", config.shuffleEnabled)
-                    .put("repeatMode", config.repeatMode.wire)
-                    .put("isPlaying", player.isPlaying.value)
-                    .put("isBuffering", player.playbackState.value == PlaybackStates.STATE_BUFFERING)
-                    .put("positionMs", player.currentPosition()).put("durationMs", player.duration.value)
-                    .put("playbackError", player.playbackError.value))
+                    .put("shuffleEnabled", player.shuffleEnabled)
+                    .put("repeatMode", player.repeatMode.wire)
+                    .put("isPlaying", player.isPlaying)
+                    .put("isBuffering", player.isBuffering)
+                    .put("positionMs", player.currentPosition()).put("durationMs", player.duration)
+                    .put("playbackError", player.playbackError))
             } catch (e: CancellationException) {
                 if (method == "/sources/scan-local") {
                     reply.failure(PluginFailure("Inactive", "音乐扫描已中断，请重试"))

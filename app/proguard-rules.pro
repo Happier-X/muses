@@ -52,3 +52,4 @@
 -dontwarn javax.imageio.stream.ImageInputStream
 
 -keep class com.muses.player.core.data.log.NativeErrorLog { *; }
+-keep class com.muses.player.core.media.playback.PlaybackNative { *; }

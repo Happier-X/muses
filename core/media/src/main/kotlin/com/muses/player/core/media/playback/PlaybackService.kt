@@ -79,7 +79,6 @@ class PlaybackService : MediaSessionService() {
     /** 听歌统计埋点内核（服务生命周期内常驻；见 [PlayStatsSessionTracker]） */
     private val playStatsTracker by lazy { PlayStatsSessionTracker(playStatsRepository) }
 
-    private val recoveryController: PlaybackRecoveryController by inject()
     private val errorLogStore: ErrorLogStore by inject()
     private val audioTagReader: AudioTagReader by inject()
     private val songRepository: SongRepository by inject()
@@ -767,8 +766,19 @@ class PlaybackService : MediaSessionService() {
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             val player = mediaSession?.player ?: return
             val sourceType = PlaybackSourceMetadata.sourceType(player.currentMediaItem)
-            val httpCode = PlaybackErrorCopy.httpResponseCode(error)
-            val errorCopy = PlaybackErrorCopy.copyFor(error.errorCode, sourceType, httpCode)
+            val response = generateSequence(error.cause) { it.cause }.take(64)
+                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+            val httpCode = response?.responseCode
+            val mediaIndices = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
+            val payload = org.json.JSONObject()
+                .put("Code", error.errorCodeName)
+                .put("Source", sourceType?.name)
+                .put("HTTP", httpCode)
+                .put("Current", player.currentMediaItem?.mediaId)
+                .put("Index", mediaIndices.indexOf(player.currentMediaItemIndex))
+                .put("Queue", org.json.JSONArray(mediaIndices.map { player.getMediaItemAt(it).mediaId }))
+            val decision = org.json.JSONObject(PlaybackNative.recoverQueue(payload.toString().encodeToByteArray()).decodeToString())
+            val errorCopy = decision.getString("Message")
             val onlineRef = com.muses.player.core.model.online.OnlineTrackRef.parse(
                 player.currentMediaItem?.localConfiguration?.uri?.toString(),
             )
@@ -781,12 +791,10 @@ class PlaybackService : MediaSessionService() {
                     " 歌曲=${player.currentMediaItem?.mediaMetadata?.title ?: "未知"}" +
                     " 请求平台=${onlineRef?.platform ?: "无"}" +
                     " 脚本音源=${onlineRef?.sourceId ?: "无"}" +
-                    " 服务器=${PlaybackErrorCopy.httpRequestHost(error) ?: "未知"}",
+                    " 服务器=${response?.dataSpec?.uri?.host ?: "未知"}",
                 error,
             )
 
-            // 服务级拒绝（限流 429 / 网关故障 5xx）：服务器整体不可用，跳歌只会继续撞墙
-            // 并持续触发请求加重限流（实测 465 首队列轮询切歌）——直接停止，等用户手动重试。
             if (httpCode == 429) {
                 errorLogStore.log(
                     ErrorLogStore.Level.WARN,
@@ -794,32 +802,16 @@ class PlaybackService : MediaSessionService() {
                     "触发限流 429（source=${sourceType?.name ?: "UNKNOWN"}）",
                     error,
                 )
+            }
+            val candidateIndex = decision.getInt("Next")
+            PlaybackNative.error = if (candidateIndex < 0) errorCopy else null
+            if (decision.getBoolean("Stop")) {
                 player.stop()
-                recoveryController.setError(PlaybackErrorCopy.RATE_LIMITED_RETRY)
-                return
-            }
-            if (httpCode in 500..599) {
-                player.stop()
-                recoveryController.setError(errorCopy)
-                return
-            }
-
-            val failedId = player.currentMediaItem?.mediaId
-            if (failedId != null) {
-                recoveryController.markAttempted(failedId)
-            }
-            val mediaIndices = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
-            val order = mediaIndices.map { player.getMediaItemAt(it).mediaId }
-            val candidateIndex = recoveryController.selectNextCandidate(order, mediaIndices.indexOf(player.currentMediaItemIndex))
-            if (candidateIndex != null) {
-                recoveryController.recordAttempt(order[candidateIndex])
-                recoveryController.clearError()
+            } else if (candidateIndex in mediaIndices.indices) {
                 // 继续恢复时不清媒体会话，避免异步 clear 覆盖下一首刚写入的 metadata
                 player.seekTo(mediaIndices[candidateIndex], 0)
                 player.prepare()
                 player.playWhenReady = true
-            } else {
-                recoveryController.setError(errorCopy)
             }
         }
 
@@ -987,4 +979,12 @@ class PlaybackService : MediaSessionService() {
         mediaSession = null
         super.onDestroy()
     }
+}
+
+/** 仅在播放器主线程传递 Media3 事件与结果。 */
+internal object PlaybackNative {
+    init { System.loadLibrary("mygoapp") }
+    var error: String? = null
+    external fun reset()
+    external fun recoverQueue(payload: ByteArray): ByteArray
 }

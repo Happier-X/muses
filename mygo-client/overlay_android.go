@@ -186,3 +186,24 @@ func Java_com_muses_player_core_media_playback_OverlayNative_sessionLrc(env *C.J
 	raw := []byte(value.(*overlayTimeline).doc.sessionLRC())
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(raw))), C.jint(len(raw)))
 }
+
+var androidRecovery mediaRecovery
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_reset
+func Java_com_muses_player_core_media_playback_PlaybackNative_reset(env *C.JNIEnv, receiver C.jobject) {
+	androidRecovery.reset()
+}
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_recoverQueue
+func Java_com_muses_player_core_media_playback_PlaybackNative_recoverQueue(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) C.jbyteArray {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	n := C.overlaySize(env, payload)
+	var data []byte
+	if n > 0 && n <= 32<<20 {
+		data = make([]byte, n)
+		C.overlayRead(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), n)
+	}
+	out := androidRecovery.reply(data)
+	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(&out[0])), C.jint(len(out)))
+}

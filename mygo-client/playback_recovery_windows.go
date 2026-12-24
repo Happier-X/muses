@@ -6,13 +6,10 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"slices"
 	"time"
 )
 
 const (
-	playbackFileMissing         = "音频文件不存在或已失效，请重新扫描音源。"
-	playbackWebDAVAuth          = "WebDAV 认证失败，请检查账号或重新添加音源。"
 	playbackOnlineResolveFailed = "在线音源解析失败，请检查音源脚本是否可用。"
 )
 
@@ -42,17 +39,6 @@ func localPlaybackFileError(path string) string {
 	return ""
 }
 
-func nextPlayableAfterFailure(queue []string, current string, failed map[string]bool) string {
-	index := slices.Index(queue, current)
-	for offset := 1; offset <= len(queue); offset++ {
-		id := queue[(index+offset)%len(queue)]
-		if id != current && !failed[id] {
-			return id
-		}
-	}
-	return ""
-}
-
 func (p *windowsPlayback) recordPlaybackAttempt(id string) {
 	if p.attemptedSongs == nil {
 		p.attemptedSongs = make(map[string]bool)
@@ -76,7 +62,7 @@ func classifyPlaybackFailure(status int) (string, bool) {
 	case 429:
 		return "服务器请求过于频繁，请稍后再试。", false
 	}
-	return "播放失败，请检查音频文件或网络连接。", true
+	return playbackNetworkFailure, true
 }
 
 func (p *windowsPlayback) scanPlaybackTags(track *nativeTrack) {
