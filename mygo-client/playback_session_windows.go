@@ -44,38 +44,6 @@ func writePlaybackSessionFile(saved playbackSession) error {
 	return writePlayerFile(playbackSessionPath(), saved)
 }
 
-func writePlayerFile(path string, saved any) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	data, err := json.Marshal(saved)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".player-*.tmp")
-	if err != nil {
-		return err
-	}
-	_, writeErr := tmp.Write(data)
-	if writeErr == nil {
-		writeErr = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if writeErr != nil || closeErr != nil {
-		os.Remove(tmp.Name())
-		if writeErr != nil {
-			return writeErr
-		}
-		return closeErr
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
-}
-
 func localSessionSnapshot(ctx context.Context, saved playbackSession) (playbackSession, song, bool) {
 	originalSource := saved.Original
 	if len(originalSource) == 0 {

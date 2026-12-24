@@ -27,9 +27,6 @@ import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.repository.PlaybackStateRepository
-import com.muses.player.core.data.repository.PlayStatsRepository
-import com.muses.player.core.data.repository.PlayStatsSessionTracker
-import com.muses.player.core.data.repository.RecentPlaysRepository
 import com.muses.player.core.model.playback.toRecentPlayEntry
 import com.muses.player.core.model.playback.toSavedOnlineSong
 import com.muses.player.core.data.repository.SongRepository
@@ -72,12 +69,6 @@ class PlaybackService : MediaSessionService() {
 
     private val songDao: SongDao by inject()
     private val playbackStateRepository: PlaybackStateRepository by inject()
-    private val recentPlaysRepository: RecentPlaysRepository by inject()
-    private val playStatsRepository: PlayStatsRepository by inject()
-
-    /** 听歌统计埋点内核（服务生命周期内常驻；见 [PlayStatsSessionTracker]） */
-    private val playStatsTracker by lazy { PlayStatsSessionTracker(playStatsRepository) }
-
     private val errorLogStore: ErrorLogStore by inject()
     private val audioTagReader: AudioTagReader by inject()
     private val songRepository: SongRepository by inject()
@@ -262,8 +253,8 @@ class PlaybackService : MediaSessionService() {
         // 一个节拍内的未落盘量在服务销毁时由 flush 兜底
         serviceScope.launch {
             while (true) {
-                kotlinx.coroutines.delay(PlayStatsSessionTracker.TICK_MS)
-                playStatsTracker.checkpoint()
+                kotlinx.coroutines.delay(20_000L)
+                Listening.event("checkpoint")
             }
         }
     }
@@ -669,7 +660,7 @@ class PlaybackService : MediaSessionService() {
         val snapshot = playbackStateRepository.readSnapshot() ?: return
         if (snapshot.items.isEmpty()) return
 
-        val online = snapshot.restoreOnlineSongs(recentPlaysRepository.load())
+        val online = snapshot.restoreOnlineSongs(Listening.online(snapshot.items.map { it.songId }))
         val onlineById = online.associateBy { it.id }
         val resolved = snapshot.items.mapNotNull { songDao.getById(it.songId)?.toDomain() ?: onlineById[it.songId] }
         if (resolved.isEmpty()) return
@@ -805,22 +796,7 @@ class PlaybackService : MediaSessionService() {
                     if (currentId != null) serviceScope.launch {
                         val entity = songDao.getById(currentId)
                         (entity?.toDomain() ?: com.muses.player.core.model.online.OnlineTrackSession.find(currentId))?.let { song ->
-                            recentPlaysRepository.record(
-                                song.toRecentPlayEntry(System.currentTimeMillis()),
-                            )
-                            if (playRequested) {
-                                playStatsTracker.onSongStarted(
-                                    songId = song.id,
-                                    title = song.title,
-                                    subtitle = listOfNotNull(song.artist, song.album)
-                                        .filter { it.isNotBlank() }.joinToString(" - "),
-                                    coverUri = song.coverUri,
-                                    isPlaying = playingNow,
-                                )
-                            } else {
-                                // 无播放意图（如冷启动恢复队列）：只结算上一段，不记次数
-                                playStatsTracker.onPlaybackState(currentId, playingNow)
-                            }
+                            Listening.event("transition", playingNow, playRequested, song.toRecentPlayEntry(System.currentTimeMillis()))
                         }
                         // 播放时核对文件版本并读取有效缓存，文件变化后刷新曲库。
                         // 编排收口 U26 共用 [PlaybackLazyScan]；本处只负责读标签（AudioTagReader Range 探测）+ 入库
@@ -865,7 +841,7 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val player = mediaSession?.player ?: return
             serviceScope.launch {
-                playStatsTracker.onPlaybackState(player.currentMediaItem?.mediaId, isPlaying)
+                Listening.event("state", isPlaying && player.currentMediaItem != null)
             }
         }
     }
@@ -936,7 +912,7 @@ class PlaybackService : MediaSessionService() {
         mediaSession?.player?.let { player ->
             runBlocking {
                 withTimeoutOrNull(2_000) { saveSnapshotNow(player) }
-                withTimeoutOrNull(2_000) { playStatsTracker.flush() }
+                withTimeoutOrNull(2_000) { Listening.event("flush") }
             }
         }
         desktopLyricsOverlay?.hide()

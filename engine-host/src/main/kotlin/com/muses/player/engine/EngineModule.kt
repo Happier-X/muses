@@ -70,7 +70,7 @@ val engineModule: Module = module {
     single<SourceRepository> { RoomSourceRepository(engineDatabase.sourceDao()) }
     single<ErrorLogStore> { EngineLog() }
     single { DownloadQueueStore(get()) }
-    single { SyncStorage(get(), get(), null, null, get(), get()) }
+    single { SyncStorage(get(), get(), get(), get()) }
     single { ScrapeReviewDraftStore(get()) }
     single {
         MyGoScrape(DesktopScrapeGraph.queueStore, DesktopScrapeGraph.textMetaMatcher,

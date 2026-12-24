@@ -5,7 +5,6 @@ import androidx.datastore.preferences.core.*
 import com.muses.player.core.data.repository.*
 import com.muses.player.core.lxsdk.store.LxScriptStore
 import com.muses.player.core.lxsdk.LxScriptRepository
-import com.muses.player.core.model.playback.RecentPlayEntry
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import java.util.UUID
@@ -14,8 +13,6 @@ import java.util.UUID
 class SyncStorage(
     private val dataStore: DataStore<Preferences>,
     private val credentials: CredentialsRepository,
-    private val history: RecentPlaysRepository?,
-    private val stats: PlayStatsRepository?,
     private val scripts: LxScriptStore,
     private val repository: LxScriptRepository,
 ) {
@@ -78,12 +75,6 @@ class SyncStorage(
                         scripts.save(id, value.text("source"), value.enabled("enabled"), value["sourceUrl"]?.jsonPrimitive?.contentOrNull)
                     }
                     repository.refreshFromStore()
-                }
-                if (selection.enabled("history")) requireNotNull(history).merge(json.decodeFromJsonElement<List<RecentPlayEntry>>(body.getValue("history")))
-                if (selection.enabled("stats")) {
-                    val stats = requireNotNull(stats)
-                    body["restore"]?.let { stats.restoreLocalContributionIfEmpty(json.decodeFromJsonElement<PlayStats>(it)) }
-                    stats.replaceRemoteContributions(json.decodeFromJsonElement<Map<String, PlayStats>>(body.getValue("remote")))
                 }
                 dataStore.edit { prefs ->
                     if (selection.enabled("preferences")) {

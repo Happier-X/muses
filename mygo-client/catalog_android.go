@@ -17,9 +17,32 @@ static jbyteArray writePayload(JNIEnv *env,jbyte *src,jint size){
 import "C"
 import (
 	"context"
+	"path/filepath"
 	"runtime"
+
 	"unsafe"
 )
+
+//export Java_dev_mygo_MusesCatalog_historyRevision
+func Java_dev_mygo_MusesCatalog_historyRevision(env *C.JNIEnv, receiver C.jobject) C.jlong {
+	return C.jlong(historyRevision.Load())
+}
+
+//export Java_dev_mygo_MusesCatalog_initialize
+func Java_dev_mygo_MusesCatalog_initialize(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	size := C.payloadSize(env, payload)
+	if size <= 0 || size > 4096 {
+		return
+	}
+	data := make([]byte, size)
+	C.readPayload(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), size)
+	path := string(data)
+	if filepath.IsAbs(path) {
+		androidFiles.CompareAndSwap(nil, &path)
+	}
+}
 
 //export Java_dev_mygo_MusesCatalog_request
 func Java_dev_mygo_MusesCatalog_request(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) C.jbyteArray {
@@ -39,4 +62,4 @@ func Java_dev_mygo_MusesCatalog_request(env *C.JNIEnv, receiver C.jobject, paylo
 }
 
 // 安卓进程内调用由平台传入应用私有暂存目录。
-func transferDirectory() string { return "" }
+func transferDirectory() string { return filepath.Join(appDataDirectory(), "pending-downloads") }

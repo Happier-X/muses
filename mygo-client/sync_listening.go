@@ -41,11 +41,8 @@ func applySyncListening(ctx context.Context, patch map[string]any) error {
 					continue
 				}
 				seen[row.SongID] = true
-				item := listeningEntry{SongID: row.SongID, Title: row.Title, Subtitle: row.Subtitle, CoverURI: strValue(row.CoverURI), PlayedAt: row.PlayedAt}
-				if track := row.OnlineTrack; track != nil {
-					item.OnlineTrack = &historyTrack{SourceID: track.SourceID, Path: track.Path, Artist: strValue(track.Artist), Album: strValue(track.Album), DurationMS: track.DurationMs}
-				}
-				entries = append(entries, item)
+				entries = append(entries, storedHistoryEntry(row))
+
 			}
 			raw, err := json.Marshal(map[string]any{"version": "1", "entries": entries})
 			if err != nil {

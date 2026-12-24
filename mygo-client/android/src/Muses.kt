@@ -18,7 +18,7 @@ import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.data.repository.RecentPlaysRepository
+import com.muses.player.core.media.playback.Listening
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.lyrics.DesktopLyricsSnapshot
@@ -105,7 +105,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val onlineMetadata: OnlineTrackMetadataResolver by inject()
     private val recommendations by lazy { RecommendationStorage(settings, syncCredentials) }
     private val search: MyGoCatalog by inject()
-    private val history: RecentPlaysRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
     private val downloads: DownloadManager by inject()
     private val settings: SettingsRepository by inject()
@@ -165,7 +164,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
             ?: OnlineTrackSession.find(id)
             ?: search.find(id)
             ?: favorites.savedOnlineSongs().get(id)
-            ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
+            ?: Listening.online(listOf(id)).firstOrNull()?.onlineSong()
             ?: error("曲目不存在")
         val result = if (args.has("liked")) {
             favorites.commitSelection(song, Json.parseToJsonElement(args.toString()).jsonObject)
@@ -239,7 +238,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val result = withContext(Dispatchers.IO) {
                         val song = OnlineTrackSession.find(id) ?: search.find(id)
                             ?: favorites.savedOnlineSongs().get(id)
-                            ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
+                            ?: Listening.online(listOf(id)).firstOrNull()?.onlineSong()
                             ?: error("曲目不存在，请刷新后重试")
                         downloadQueue.enqueue(song)
                     }
@@ -470,7 +469,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                         }
                         player.removeFromQueue(removed)
                         val snapshotCleaned = runCatching { playbackState.removeSongs(removed) }.isSuccess
-                        val historyCleaned = runCatching { history.removeSongs(removed) }.isSuccess
+                        val historyCleaned = runCatching { Listening.removeSongs(removed) }.isSuccess
                         sourceNotice = if (snapshotCleaned && historyCleaned) "删除成功" else "删除成功，部分播放记录未能清理"
                     }
                     "/player/play" -> {
@@ -503,7 +502,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                                     ?: OnlineTrackSession.find(id)
                                     ?: search.find(id)
                                     ?: favorites.savedOnlineSongs().get(id)
-                                    ?: history.load().firstOrNull { it.songId == id }?.onlineSong()
+                                    ?: Listening.online(listOf(id)).firstOrNull()?.onlineSong()
                             } ?: error("曲目已失效，请刷新列表")
                             player.addToQueue(playbackPreferences.applyQuality(listOf(track)))
                             val queued = withTimeoutOrNull(2_000) { player.queueSongIds.first { id in it } }
@@ -550,7 +549,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 }
                 reply.success(JSONObject().put("songId", id).put("song", track)
                     .put("sourceNotice", sourceNotice)
-                    .put("historyRevision", history.updated.value)
+                    .put("historyRevision", MusesCatalog.historyRevision())
                     .put("queue", JSONArray(player.queueSongIds.value))
                     .put("shuffleEnabled", player.shuffleEnabled)
                     .put("repeatMode", player.repeatMode.wire)
@@ -597,5 +596,7 @@ private suspend fun authorizeDownloadTarget(host: MyGoActivity, directory: Strin
 
 internal object MusesCatalog {
     init { System.loadLibrary("mygoapp") }
+    external fun initialize(directory: ByteArray)
+    external fun historyRevision(): Long
     external fun request(data: ByteArray): ByteArray
 }

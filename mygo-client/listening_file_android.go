@@ -2,10 +2,30 @@ package main
 
 import (
 	"context"
-	"muses/mygo-client/internal/preferences"
+	"errors"
+	"sync/atomic"
 )
 
-func listeningWatchPath(legacy string) string { return legacy }
-func readListening(_ context.Context, path string, keys ...string) (preferences.Snapshot, error) {
-	return preferences.Load(path, keys...)
+var androidFiles atomic.Pointer[string]
+
+func appDataDirectory() string {
+	if path := androidFiles.Load(); path != nil {
+		return *path
+	}
+	return ""
+}
+
+// 播放服务、同步和界面位于同一应用进程。后台写入不依赖界面是否已启动。
+var listeningGate = make(chan struct{}, 1)
+
+func lockListening(ctx context.Context) (func(), error) {
+	if appDataDirectory() == "" {
+		return nil, errors.New("播放记录目录尚未初始化")
+	}
+	select {
+	case listeningGate <- struct{}{}:
+		return func() { <-listeningGate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }

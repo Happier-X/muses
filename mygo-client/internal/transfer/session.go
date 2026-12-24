@@ -96,9 +96,6 @@ func (m *Manager) Dispatch(data []byte, base string) []byte {
 	if json.Unmarshal(data, &r) != nil || !identifier.MatchString(r.ID) {
 		return failure()
 	}
-	if base == "" && filepath.Base(r.Directory) == "pending-downloads" {
-		base = r.Directory
-	}
 	j := m.open(r, base)
 	if j == nil {
 		return failure()

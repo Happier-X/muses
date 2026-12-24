@@ -20,6 +20,8 @@ open class MusesApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        dev.mygo.MusesCatalog.initialize(filesDir.absolutePath.encodeToByteArray())
+        com.muses.player.core.media.playback.Listening.request = { dev.mygo.MusesCatalog.request(it) }
         com.muses.player.core.lyrics.parser.GoLyrics.request = { dev.mygo.MusesCatalog.request(it) }
         // 平台目录初始化：必须在任何可能访问平台目录的功能之前。
         // 修正既有缺陷——PlatformDirs.android.kt 的文档声称「DatabaseModule 装配处调用」，

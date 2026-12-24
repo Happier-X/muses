@@ -29,6 +29,8 @@ func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []
 
 func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []byte, lookup providerLookup) []byte {
 	switch command.Op {
+	case "listening":
+		return listeningRequest(ctx, data)
 	case "transferAudio":
 		return audioTransfers.Dispatch(data, transferDirectory())
 	case "parseLyrics":
