@@ -221,8 +221,7 @@ class ScrapeAiViewModelTest {
         f.textBehavior = { source, query -> TextMetaHit(query.title, "歌手", "专辑-${source.wire}", source,
             durationSec = 180.0, recordingId = "musicbrainz:录音", releaseId = "${source.wire}:发行", candidateId = "${source.wire}:候选", versionInfo = "Live at Wembley") }
         f.create(store); runCurrent(); advanceUntilIdle()
-        val group = com.muses.player.core.scrape.text.groupTextCandidates(f.review().text.items).single()
-        val index = group.releases.last().candidateIndices.single()
+        val index = f.review().text.items.lastIndex
         f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, index)
         val expected = f.review().fieldHit(ReviewTextField.ALBUM)
         store.load("song")

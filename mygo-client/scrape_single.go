@@ -25,11 +25,8 @@ type singleReviewState struct {
 	HasCurrentCover, WholeTextSelected, RequiresReview               bool
 	RestoredDraft, DraftBaselineChanged, DraftWriteFailed            bool
 	Text                                                             []singleReviewText
-	TextGroups                                                       []struct {
-		Indices  []int
-		Releases []struct{ Indices []int }
-	}
-	FieldSources []struct {
+	TextGroups                                                       []recordingGroup
+	FieldSources                                                     []struct {
 		Index  int
 		Source string
 	}
@@ -47,6 +44,8 @@ type singleReviewState struct {
 }
 
 type singleReviewText struct {
+	RecordingID, ReleaseID                                   string
+	DurationSec                                              float64
 	Title, Artist, Album, VersionInfo, DurationLabel, Source string
 	Warnings                                                 []string
 }
@@ -633,10 +632,7 @@ func singleReviewCandidates(data *singleReviewState, group *ui.Signal[int], busy
 		if anchor < 0 {
 			anchor = data.SelectedText
 		}
-		active := slices.IndexFunc(data.TextGroups, func(recording struct {
-			Indices  []int
-			Releases []struct{ Indices []int }
-		}) bool {
+		active := slices.IndexFunc(data.TextGroups, func(recording recordingGroup) bool {
 			return slices.Contains(recording.Indices, anchor)
 		})
 		if active < 0 {

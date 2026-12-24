@@ -44,8 +44,6 @@ class ScrapeViewModel(
     val queueSongIds: StateFlow<List<String>> = _queueSongIds.asStateFlow()
     private val _queueTitles = MutableStateFlow<Map<String, String>>(emptyMap())
     val queueTitles: StateFlow<Map<String, String>> = _queueTitles.asStateFlow()
-    private val _queueSongs = MutableStateFlow<Map<String, Song>>(emptyMap())
-    val queueSongs: StateFlow<Map<String, Song>> = _queueSongs.asStateFlow()
     private val _pageState = MutableStateFlow<ScrapePageState>(ScrapePageState.Queue)
     val pageState: StateFlow<ScrapePageState> = _pageState.asStateFlow()
     private val _throttleMessage = MutableStateFlow<String?>(null)
@@ -54,11 +52,6 @@ class ScrapeViewModel(
     val throttledIds: StateFlow<List<String>> = _throttledIds.asStateFlow()
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
-    private val _rollbackHistory = MutableStateFlow<List<com.muses.player.core.model.scrape.RollbackJournal>>(emptyList())
-    val rollbackHistory = _rollbackHistory.asStateFlow()
-    private val _historyPreview = MutableStateFlow<WritebackOrchestrator.HistoryPreview?>(null)
-    val historyPreview = _historyPreview.asStateFlow()
-    private var historyPreviewSeq = 0
     private val _undoing = MutableStateFlow(false)
     private val _pendingUndo = MutableStateFlow<ScrapeUndoInfo?>(null)
     val pendingUndo: StateFlow<ScrapeUndoInfo?> = _pendingUndo.asStateFlow()
@@ -83,10 +76,8 @@ class ScrapeViewModel(
                 val ids = queueStore.load().map { it.songId }
                 _queueSongIds.value = ids
                 val songs = songRepository.getSongs(ids)
-                _queueSongs.value = songs
                 _queueTitles.value = songs.mapValues { it.value.title }
 
-                _rollbackHistory.value = writebackOrchestrator.getRollbackHistory()
                 _pendingUndo.value = writebackOrchestrator.getCurrentRollbackJournal()
                     ?.takeIf { it.entries.isNotEmpty() }
                     ?.let { journal ->
@@ -95,7 +86,8 @@ class ScrapeViewModel(
                             songCount = journal.entries.size,
                             unconfirmedCount = journal.entries.count { !it.fileSaved },
                         )
-                    }            } catch (e: CancellationException) {
+                    }
+            } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 _errorMessage.value = "读取待刮削歌曲失败，请返回页面重试"
@@ -391,36 +383,6 @@ class ScrapeViewModel(
             } finally {
                 _undoing.value = false
             }
-        }
-    }
-
-    fun previewHistory(journalId: String, songId: String) {
-        if (_undoing.value) return
-        val seq = ++historyPreviewSeq
-        workflowScope.launch {
-            try {
-                val preview = writebackOrchestrator.previewHistoricalEntry(journalId, songId)
-                if (seq == historyPreviewSeq) _historyPreview.value = preview
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (seq == historyPreviewSeq) _errorMessage.value = e.message ?: "历史预览失败，请重试" }
-        }
-    }
-
-    fun closeHistoryPreview() { if (!_undoing.value) { historyPreviewSeq++; _historyPreview.value = null } }
-
-    fun restoreHistory() {
-        val preview = _historyPreview.value ?: return
-        if (_undoing.value || _pageState.value !is ScrapePageState.Queue) return
-        _undoing.value = true
-        workflowScope.launch {
-            try {
-                val result = writebackOrchestrator.restoreHistoricalEntry(preview)
-                _errorMessage.value = if (result.failed > 0) "历史恢复未完成，记录已保留；请核对文件后重试" else "已恢复标签，恢复前状态已保存为新版本"
-                _historyPreview.value = null
-                reloadQueue()
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _errorMessage.value = e.message ?: "历史恢复失败，原记录已保留" }
-            finally { _undoing.value = false }
         }
     }
 

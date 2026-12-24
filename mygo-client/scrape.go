@@ -31,9 +31,17 @@ type scrapeCandidate struct {
 
 type scrapeMissingSong struct{ ID, Title string }
 
-type scrapeUndo struct{ ID, Summary string }
+type scrapeUndo struct {
+	ID, Summary                 string
+	SongCount, UnconfirmedCount int
+}
+type scrapeWriteResult struct {
+	ID, Title, Status, FileCode, Detail string
+	CoverSkipped                        bool
+}
 
 type scrapeSnapshot struct {
+	QueueIDs                                                       []string
 	Stage, Error, CurrentItem, ThrottleMessage, JournalID, Summary string
 	Current, Total, RollbackCount, Remaining                       int
 	Revision                                                       int64
@@ -44,7 +52,7 @@ type scrapeSnapshot struct {
 	Unmatched, NetworkFailed                                       []scrapeMissingSong
 	ReviewFirstID                                                  string
 	ReviewQueue                                                    []string
-	Results                                                        []struct{ ID, Title, Status, FileCode, Detail string }
+	Results                                                        []scrapeWriteResult
 }
 
 var scrapeFields = []struct{ key, label string }{
@@ -85,6 +93,17 @@ func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openRev
 					args = body
 				}
 				err := call(request, scrapePath, args, &data)
+				if err == nil && data.Stage == "queue" {
+					if data.QueueIDs != nil {
+						data.Tracks, err = readScrapeTracks(request, data.QueueIDs)
+					}
+					batches, loadErr := readScrapeBatches(request)
+					if loadErr == nil {
+						data.RollbackCount = len(batches)
+					} else if data.Error == "" {
+						data.Error = "标签历史读取失败，队列仍可使用"
+					}
+				}
 				view.Post(func() {
 					if ctx.Err() != nil {
 						return
@@ -508,4 +527,20 @@ func decodeScrapeCover(data []byte) (*ui.Bitmap, error) {
 		return nil, fmt.Errorf("候选封面格式不受支持或尺寸过大")
 	}
 	return ui.DecodeBitmapScaled(data, 512)
+}
+
+func readScrapeTracks(ctx context.Context, ids []string) ([]song, error) {
+	found, err := librarySongsByID(ctx, ids, true)
+	if err != nil {
+		return nil, err
+	}
+	tracks := make([]song, 0, len(ids))
+	for _, id := range ids {
+		track, ok := found[id]
+		if !ok {
+			track = song{ID: id, Title: "待刮削歌曲"}
+		}
+		tracks = append(tracks, track)
+	}
+	return tracks, nil
 }

@@ -8,12 +8,6 @@ import com.muses.player.core.lyrics.parser.LrcLyricsParser
 import com.muses.player.core.lyrics.parser.QQMusicQrcLyricsParser
 import com.muses.player.core.lyrics.parser.TtmlLyricsParser
 
-internal fun candidateDurationLabel(seconds: Double?): String? {
-    if (seconds == null || !seconds.isFinite() || seconds <= 0 || seconds > 86_400) return null
-    val total = kotlin.math.round(seconds).toInt()
-    return "时长 ${total / 60}:${(total % 60).toString().padStart(2, '0')}"
-}
-
 internal data class LyricsCandidatePreview(val kind: String, val text: String?) {
     val snippet: String get() = text?.lineSequence()?.filter(String::isNotBlank)?.take(3)
         ?.joinToString("\n") { if (it.length > 100) it.take(100) + "…" else it }

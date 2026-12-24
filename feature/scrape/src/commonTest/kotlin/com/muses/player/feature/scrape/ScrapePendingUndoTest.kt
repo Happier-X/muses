@@ -67,13 +67,14 @@ class ScrapePendingUndoTest {
         val repo = MemorySongs()
         val journals = RollbackJournalStore(MemoryStore())
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val orchestrator = WritebackOrchestrator(
+            repo, journals, AudioTagFileWriter { _, _, _ -> FileWriteResult(true) }, readReviewFileRevision = { "文件版本" },
+        )
         val vm = ScrapeViewModel(
             queueStore = ScrapeQueueStore(MemoryStore(), existingSongIds = { repo.songs.keys.toSet() }),
             textMetaMatcher = TextMetaMatcher(emptyList()),
             coverMatcher = CoverMatcher(emptyList()),
-            writebackOrchestrator = WritebackOrchestrator(
-                repo, journals, AudioTagFileWriter { _, _, _ -> FileWriteResult(true) }, readReviewFileRevision = { "文件版本" },
-            ),
+            writebackOrchestrator = orchestrator,
             songRepository = repo,
         )
         try {
@@ -84,14 +85,9 @@ class ScrapePendingUndoTest {
             vm.reloadQueue()
             advanceUntilIdle()
             assertEquals(ScrapeUndoInfo("j-1", 2, 1), vm.pendingUndo.value)
-            assertEquals(listOf("甲"), vm.rollbackHistory.value.single().entries.map { it.songId })
-            vm.previewHistory("j-1", "甲")
-            advanceUntilIdle()
-            assertEquals("旧甲", vm.historyPreview.value?.entry?.songBefore?.title)
+            assertEquals(listOf("甲"), journals.readHistory().single().entries.map { it.songId })
+            assertEquals("旧甲", orchestrator.previewHistoricalEntry("j-1", "甲").entry.songBefore.title)
             assertTrue(repo.updates.isEmpty())
-            vm.closeHistoryPreview()
-            assertNull(vm.historyPreview.value)
-
             vm.undoPendingJournal()
             advanceUntilIdle()
             assertEquals(listOf("甲"), repo.updates)

@@ -4,9 +4,7 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.scrape.text.evaluateTextMatch
-import com.muses.player.core.scrape.text.groupTextCandidates
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
-import com.muses.player.core.scrape.editmeta.EditCloudMetaResult
 import com.muses.player.core.scrape.editmeta.EditLyricsCandidate
 import com.muses.player.core.scrape.editmeta.CloudPlatformId
 import com.muses.player.core.scrape.editmeta.CloudLyricsPlatformId
@@ -24,6 +22,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import com.muses.player.core.scrape.editmeta.EditCloudMetaResult
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
@@ -229,20 +229,12 @@ class MyGoSingleReview(
             put("draftWriteFailed", draftWriteFailed)
             put("lrcApi", lrcApi)
             put("metadataSource", sources.metadata.wire)
-            put("metadataLabel", metadataSourceLabel(sources.metadata))
             put("lyricsSource", sources.lyrics.wire)
-            put("lyricsLabel", lyricsSourceLabel(sources.lyrics))
-            putJsonArray("metadataOptions") {
-                for (source in CloudPlatformId.entries) add(buildJsonObject {
-                    put("key", source.wire)
-                    put("label", metadataSourceLabel(source))
-                })
-            }
-            putJsonArray("lyricsOptions") {
-                for (source in CloudLyricsPlatformId.entries) add(buildJsonObject {
-                    put("key", source.wire)
-                    put("label", lyricsSourceLabel(source))
-                })
+            putJsonArray("metadataKeys") { CloudPlatformId.entries.forEach { add(it.wire) } }
+            putJsonArray("lyricsKeys") { CloudLyricsPlatformId.entries.forEach { add(it.wire) } }
+            diagnostics.query?.let {
+                put("diagnosticMetadata", diagnostics.sources.metadata.wire)
+                put("diagnosticLyrics", diagnostics.sources.lyrics.wire)
             }
             putJsonObject("ai") {
                 when (val ai = session.vm.aiState.value) {
@@ -264,13 +256,12 @@ class MyGoSingleReview(
                 val query = diagnostics.query
                 if (query != null) {
                     put("query", listOf(query.title, query.artist.orEmpty(), query.album.orEmpty()).joinToString(" · "))
-                    put("sources", "${metadataSourceLabel(diagnostics.sources.metadata)} / ${lyricsSourceLabel(diagnostics.sources.lyrics)}")
                 }
                 put("completed", diagnostics.rows.size)
                 val byTarget = diagnostics.rows.associateBy { it.target }
                 putJsonArray("rows") {
                     for (target in diagnostics.targets) add(buildJsonObject {
-                        put("source", scrapeSourceLabel(target.source))
+                        put("source", target.source)
                         put("dimension", target.dimension.name)
                         byTarget[target]?.let { result ->
                             put("status", result.status.name)
@@ -288,13 +279,14 @@ class MyGoSingleReview(
                 ScrapeReviewState.Writing -> put("stage", "writing")
                 is ScrapeReviewState.Empty -> {
                     put("stage", "empty")
+                    state.failures?.let { putFailures(it) }
                     if (state.reason == "暂无匹配") put("emptyReason", "未找到候选") else put("error", state.reason)
                 }
                 is ScrapeReviewState.Success -> {
                     put("stage", "success")
                     put("writtenId", session.vm.lastWrittenSongId)
                     put("nextId", state.nextSongId)
-                    put("message", state.message)
+                    put("coverSkipped", state.coverSkipped)
                 }
                 is ScrapeReviewState.Review -> {
                     put("stage", "review")
@@ -308,14 +300,10 @@ class MyGoSingleReview(
                     put("restoredDraft", state.restoredDraft)
                     put("draftBaselineChanged", state.draftBaselineChanged)
                     put("sourcesChanged", state.sources != sources)
-                    put("candidateSources", "歌曲信息与封面 · " + metadataSourceLabel(state.sources.metadata) +
-                        "；歌词 · " + lyricsSourceLabel(state.sources.lyrics) + " + AMLL")
+                    put("candidateMetadata", state.sources.metadata.wire)
+                    put("candidateLyrics", state.sources.lyrics.wire)
                     put("retryingSources", state.retryingFailures)
-                    val failedSources = (state.text.failedSources + state.cover.failedSources + state.lyrics.failedSources).distinct()
-                    put("failedSourceCount", failedSources.size)
-                    putJsonArray("sourceFailures") {
-                        for (message in describeScrapeFailures(EditCloudMetaResult(state.text, state.cover, state.lyrics))) add(message)
-                    }
+                    putFailures(EditCloudMetaResult(state.text, state.cover, state.lyrics))
                     put("selectedText", state.selectedTextIndex)
                     put("selectedCover", state.selectedCoverIndex ?: -1)
                     put("selectedLyrics", state.selectedLyricsIndex ?: -1)
@@ -342,7 +330,7 @@ class MyGoSingleReview(
                             val edited = state.editedValue(field) != null
                             put("index", if (edited) -1 else state.textFieldIndices[field] ?: state.selectedTextIndex)
                             put("source", if (edited) "手动编辑" else state.fieldHit(field)
-                                ?.takeIf { !field.value(it).isNullOrBlank() }?.let { scrapeSourceLabel(it.source.wire) })
+                                ?.takeIf { !field.value(it).isNullOrBlank() }?.let { it.source.wire })
                         })
                     }
                     put("wholeTextSelected", state.textFieldIndices.isEmpty() && ReviewTextField.entries.all { state.editedValue(it) == null })
@@ -352,25 +340,17 @@ class MyGoSingleReview(
                             put("artist", hit.artist)
                             put("album", hit.album)
                             put("versionInfo", hit.versionInfo)
-                            put("durationLabel", candidateDurationLabel(hit.durationSec))
-                            put("source", scrapeSourceLabel(hit.source.wire))
+                            put("durationSec", hit.durationSec?.takeIf { it.isFinite() })
+                            put("recordingId", hit.recordingId)
+                            put("releaseId", hit.releaseId)
+                            put("source", hit.source.wire)
                             putJsonArray("warnings") { evaluateTextMatch(hit, query).warnings.forEach { add(it) } }
-                        })
-                    }
-                    putJsonArray("textGroups") {
-                        for (group in groupTextCandidates(state.text.items)) add(buildJsonObject {
-                            putJsonArray("indices") { group.candidateIndices.forEach { add(it) } }
-                            putJsonArray("releases") {
-                                for (release in group.releases) add(buildJsonObject {
-                                    putJsonArray("indices") { release.candidateIndices.forEach { add(it) } }
-                                })
-                            }
                         })
                     }
                     putJsonArray("covers") {
                         for (candidate in state.cover.items) add(buildJsonObject {
                             put("url", candidate.remoteUrl)
-                            put("source", scrapeSourceLabel(candidate.source.wire))
+                            put("source", candidate.source.wire)
                         })
                     }
                     if (session.lyrics !== state.lyrics.items) {
@@ -380,7 +360,7 @@ class MyGoSingleReview(
                     putJsonArray("lyrics") {
                         for ((index, candidate) in state.lyrics.items.withIndex()) add(buildJsonObject {
                             val preview = session.lyricPreviews[index]
-                            put("source", scrapeSourceLabel(candidate.source))
+                            put("source", candidate.source)
                             put("kind", preview.kind)
                             put("snippet", preview.snippet)
                         })
@@ -437,3 +417,15 @@ private fun ScrapeReviewState.Review.matchInput(): JsonObject = buildJsonObject 
 
 private fun lyricsExcerpt(text: String): String =
     if (text.length <= 1400) text else text.take(1000) + "\n（中间内容已省略）\n" + text.takeLast(400)
+
+private fun JsonObjectBuilder.putFailures(state: EditCloudMetaResult) {
+    val dimensions = listOf(state.text, state.cover, state.lyrics)
+    putJsonArray("failedSources") { dimensions.flatMap { it.failedSources }.distinct().forEach { add(it) } }
+    putJsonArray("failures") {
+        for (failure in dimensions.flatMap { it.sourceFailures }.distinct()) add(buildJsonObject {
+            put("source", failure.source)
+            put("reason", failure.kind.message)
+            put("httpStatus", failure.httpStatus)
+        })
+    }
+}

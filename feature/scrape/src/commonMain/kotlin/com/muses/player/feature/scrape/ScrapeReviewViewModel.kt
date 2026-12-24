@@ -109,7 +109,7 @@ sealed interface ScrapeReviewState {
      * 空态。
      * @param reason 展示文案：「暂无匹配」/「触发限流，稍后重试」/「搜索失败，请重试」等
      */
-    data class Empty(val reason: String) : ScrapeReviewState
+    data class Empty(val reason: String, val failures: EditCloudMetaResult? = null) : ScrapeReviewState
 
     /** 写回中（WebDAV 需数秒） */
     data object Writing : ScrapeReviewState
@@ -118,7 +118,7 @@ sealed interface ScrapeReviewState {
      * 写回成功。
      * @param nextSongId 批量模式下一首（S3 接线「应用并下一首」；单曲模式 null）
      */
-    data class Success(val nextSongId: String? = null, val message: String = "已更新") : ScrapeReviewState
+    data class Success(val nextSongId: String? = null, val coverSkipped: Boolean = false) : ScrapeReviewState
 }
 
 /** 搜索词（title/artist/album 三输入，默认预填本地值） */
@@ -485,9 +485,8 @@ class ScrapeReviewViewModel constructor(
             val networkFailure = text.status == EditDimStatus.NETWORK ||
                 cover.status == EditDimStatus.NETWORK ||
                 lyrics.status == EditDimStatus.NETWORK
-            val failures = describeScrapeFailures(result)
-            return ScrapeReviewState.Empty(if (networkFailure) failures.takeIf { it.isNotEmpty() }?.joinToString("\n")
-                ?: "部分来源请求失败，请检查网络后重试" else "暂无匹配")
+            return if (networkFailure) ScrapeReviewState.Empty("部分来源请求失败，请检查网络后重试", result)
+            else ScrapeReviewState.Empty("暂无匹配")
         }
         val review = ScrapeReviewState.Review(
             song = song,
@@ -676,7 +675,7 @@ class ScrapeReviewViewModel constructor(
                 } catch (_: Exception) {
                     // 出队失败不阻断成功态（队列页 reloadQueue 有懒清理）
                 }
-                reviewState = ScrapeReviewState.Success(nextSongId, singleWritebackSuccessMessage(row?.coverSkipped == true))
+                reviewState = ScrapeReviewState.Success(nextSongId, row?.coverSkipped == true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -2,6 +2,16 @@ package com.muses.player.core.scrape.text
 
 import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.model.scrape.TextMetaHit
+import kotlin.math.max
+import kotlin.math.min
+
+internal fun candidateIdentity(value: String?): String = normalizeNfkc(value.orEmpty()).lowercase()
+    .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+fun validTextDuration(value: Double?): Double? = value?.takeIf { it.isFinite() && it > 0 }
+
+/** 允许编码和片头片尾带来的小差异，长曲目最多容许 5 秒，避免误合并剪辑版本。 */
+internal fun durationTolerance(left: Double, right: Double) = max(3.0, min(5.0, min(left, right) * 0.02))
 
 /** 审核候选的规则依据；只参与人工审核排序，不改变播放时的自动补缺规则。 */
 data class TextMatchEvidence(

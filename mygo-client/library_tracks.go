@@ -9,6 +9,11 @@ import (
 
 // loadPlayableSongs 按 IDs 读取 Room songs 表中的未丢失曲目。
 func loadPlayableSongs(ctx context.Context, ids []string) (map[string]song, error) {
+	return librarySongsByID(ctx, ids, false)
+}
+
+// 刮削队列需要展示暂时离线的文件，播放队列仍只读取可用曲目。
+func librarySongsByID(ctx context.Context, ids []string, includeMissing bool) (map[string]song, error) {
 	result := make(map[string]song, len(ids))
 	if len(ids) == 0 {
 		return result, nil
@@ -17,7 +22,7 @@ func loadPlayableSongs(ctx context.Context, ids []string) (map[string]song, erro
 		const chunk = 900
 		for start := 0; start < len(ids); start += chunk {
 			end := min(start+chunk, len(ids))
-			if err := readPlayableChunk(ctx, tx, ids[start:end], result); err != nil {
+			if err := readSongChunk(ctx, tx, ids[start:end], result, includeMissing); err != nil {
 				return err
 			}
 		}
@@ -29,14 +34,18 @@ func loadPlayableSongs(ctx context.Context, ids []string) (map[string]song, erro
 	return result, nil
 }
 
-func readPlayableChunk(ctx context.Context, tx *sql.Tx, ids []string, out map[string]song) error {
+func readSongChunk(ctx context.Context, tx *sql.Tx, ids []string, out map[string]song, includeMissing bool) error {
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
 	}
+	filter := "missing=0 AND "
+	if includeMissing {
+		filter = ""
+	}
 	rows, err := tx.QueryContext(ctx,
-		"SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path,sourceType FROM songs WHERE missing=0 AND id IN ("+placeholders+")",
+		"SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path,sourceType FROM songs WHERE "+filter+"id IN ("+placeholders+")",
 		args...)
 	if err != nil {
 		return err

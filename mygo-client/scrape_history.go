@@ -12,10 +12,7 @@ type scrapeHistory struct {
 	Restoring bool
 	Version   int
 	Message   string
-	Batches   []struct {
-		ID, Date string
-		Songs    []struct{ ID, Title, Artist string }
-	}
+	Batches   []historyBatch
 }
 
 type scrapeHistoryEntry struct{ journal, id string }
@@ -24,7 +21,7 @@ type scrapeHistoryPreview struct {
 	Token                                             int64
 	Date, Blocker, CoverDescription, HistoricalLyrics string
 	FileSnapshotKnown, HasHistoricalCover             bool
-	Changes                                           []struct{ Label, Current, Historical string }
+	Changes                                           []historyChange
 }
 
 func scrapeHistorySheet(open *ui.Signal[*struct{}], syncBatch func()) {
@@ -47,6 +44,9 @@ func scrapeHistorySheet(open *ui.Signal[*struct{}], syncBatch func()) {
 				defer stop()
 				var data scrapeHistory
 				err := call(request, scrapePath, map[string]any{"action": "history"}, &data)
+				if err == nil && data.Batches == nil {
+					data.Batches, err = readScrapeBatches(request)
+				}
 				view.Post(func() {
 					if ctx.Err() != nil {
 						return

@@ -82,7 +82,7 @@ class RpcServer(
             emptyJson()
         }
         route("/library/playback-source") { _, body ->
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
+            val songId = body.stringOrNull("songId") ?: error("缺少 songId")
             engine.playbackSource(songId)
         }
         route("/settings/error-log") { _, _ ->
@@ -91,9 +91,9 @@ class RpcServer(
         }
         route("/settings/playback") { ex, body ->
             if (ex.requestMethod == "POST") {
-                val key = body.stringOrNull("key") ?: return@route error("缺少播放设置项")
+                val key = body.stringOrNull("key") ?: error("缺少播放设置项")
                 engine.playbackPreferences.update(key, body["value"] as? JsonPrimitive, android = false)
-            } else return@route error("请提交播放设置")
+            } else error("请提交播放设置")
             buildJsonObject { }
         }
         route("/sources/webdav-credential") { ex, body ->
@@ -106,15 +106,15 @@ class RpcServer(
             online.runtimeState(body["includeBuiltins"]?.jsonPrimitive?.booleanOrNull == true)
         }
         route("/sources/lx-stage") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从在线音源页校验脚本")
+            if (ex.requestMethod != "POST") error("请从在线音源页校验脚本")
             online.stage(body.stringOrNull("script").orEmpty(), body.stringOrNull("url"), body.stringOrNull("id"))
         }
         route("/sources/lx-rename") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从在线音源页编辑名称")
+            if (ex.requestMethod != "POST") error("请从在线音源页编辑名称")
             online.rename(body.stringOrNull("id").orEmpty(), body.stringOrNull("name").orEmpty())
         }
         route("/sources/lx-delete") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从在线音源页删除脚本")
+            if (ex.requestMethod != "POST") error("请从在线音源页删除脚本")
             val id = body.stringOrNull("id").orEmpty()
             val cleanup = body["cleanup"]?.jsonPrimitive?.booleanOrNull == true
             val result = online.delete(id)
@@ -126,22 +126,22 @@ class RpcServer(
             }
         }
         route("/sources/lx-import") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从在线音源页导入脚本")
+            if (ex.requestMethod != "POST") error("请从在线音源页导入脚本")
             online.confirmImport(body.stringOrNull("token").orEmpty(), body.stringOrNull("name").orEmpty())
         }
         route("/sources/lx-enabled") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请从在线音源页修改启用状态")
-            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的开关状态")
+            if (ex.requestMethod != "POST") error("请从在线音源页修改启用状态")
+            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: error("无效的开关状态")
             online.setEnabled(body.stringOrNull("id").orEmpty(), enabled)
         }
         route("/sources/lx-builtins") { ex, body ->
             if (ex.requestMethod == "GET") return@route online.builtinSettings()
             require(ex.requestMethod == "POST") { "请从设置页修改内置音源" }
-            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@route error("无效的开关状态")
+            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: error("无效的开关状态")
             online.setBuiltins(enabled)
         }
         route("/library/queue-track") { _, body ->
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少曲目编号")
+            val songId = body.stringOrNull("songId") ?: error("缺少曲目编号")
             engine.queueTrack(songId)
         }
         route("/player/online-tracks") { ex, body ->
@@ -152,7 +152,7 @@ class RpcServer(
             engine.queueTracks(body["songIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
         }
         route("/library/playback-queue") { _, body ->
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
+            val songId = body.stringOrNull("songId") ?: error("缺少 songId")
             engine.playbackQueue(
                 songId,
                 body.stringOrNull("scope"), body.stringOrNull("pageId"),
@@ -205,8 +205,8 @@ class RpcServer(
             engine.downloadQueue.preferences(requireNotNull(body.stringOrNull("action")), body.stringOrNull("value").orEmpty())
         }
         route("/library/favorite-selection") { ex, body ->
-            if (ex.requestMethod != "POST") return@route error("请通过播放器操作喜欢标记")
-            val songId = body.stringOrNull("songId") ?: return@route error("缺少 songId")
+            if (ex.requestMethod != "POST") error("请通过播放器操作喜欢标记")
+            val songId = body.stringOrNull("songId") ?: error("缺少 songId")
             engine.favorite(songId, body)
         }
         route("/lyrics") { ex, _ -> engine.lyrics(ex.queryParams["songId"].orEmpty()) }
@@ -243,26 +243,22 @@ class RpcServer(
         server.createContext(path) { ex ->
             if (!authorized(ex)) return@createContext reply(ex, 401, "unauthorized")
             if (token.isNotEmpty()) ex.requestHeaders.getFirst("X-Muses-Catalog")?.let(CatalogClient::register)
-            val body = ex.requestBody.use { it.readBytes() }
-            val json = if (body.isEmpty()) {
-                emptyJson()
-            } else {
-                Json.parseToJsonElement(body.decodeToString()).jsonObject
-            }
             val result = try {
+                val body = ex.requestBody.use { it.readBytes() }
+                val json = if (body.isEmpty()) emptyJson() else Json.parseToJsonElement(body.decodeToString()).jsonObject
                 runBlocking { handler(ex, json) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error(e.message ?: "请求处理失败")
+                val failure = buildJsonObject { put("error", e.message ?: "请求处理失败") }
+                return@createContext reply(ex, 400, failure.toString())
             }
-            reply(ex, if (result.containsKey("error")) 400 else 200, result.toString())
+            // 审核页的 error 是页面状态，成功返回的快照仍需交给客户端展示。
+            reply(ex, 200, result.toString())
         }
     }
 
     private fun emptyJson(): JsonObject = buildJsonObject { }
-
-    private fun error(message: String): JsonObject = buildJsonObject { put("error", message) }
 
     private fun JsonObject.stringOrNull(key: String): String? {
         val element: JsonElement = this[key] ?: return null

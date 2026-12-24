@@ -227,6 +227,20 @@ func TestExploreEngine(t *testing.T) {
 	if saved, err = onlineFavorites(ctx); err != nil || len(saved) != 0 {
 		t.Fatal(saved, err)
 	}
+	if err := call(ctx, singleReviewPath, map[string]string{"action": "open"}, &struct{}{}); err == nil || !strings.Contains(err.Error(), "HTTP 400") || !strings.Contains(err.Error(), "缺少曲目编号") {
+		t.Fatalf("无效审核请求未正确拒绝 %v", err)
+	}
+	var batch scrapeSnapshot
+	if err := call(ctx, scrapePath, nil, &batch); err != nil || batch.Stage != "queue" || batch.QueueIDs == nil {
+		t.Fatalf("刮削队列读取失败 %+v %v", batch, err)
+	}
+	var live scrapeHistory
+	if err := call(ctx, scrapePath, map[string]string{"action": "history"}, &live); err != nil || live.Restoring || live.Batches != nil {
+		t.Fatal(live, err)
+	}
+	if batches, err := readScrapeBatches(ctx); err != nil || len(batches) != 0 {
+		t.Fatal(batches, err)
+	}
 	checkLxEngine(t, ctx)
 	checkEngineSync(t, ctx)
 	checkRecommendationEngine(t, ctx)

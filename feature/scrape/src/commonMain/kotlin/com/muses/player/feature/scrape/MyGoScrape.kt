@@ -234,29 +234,10 @@ class MyGoScrape(
         }
     }
 
-    private suspend fun historySnapshot(): JsonObject {
-        val restoring = historyRestoring
-        val version = historyVersion
-        val message = historyMessage
-        val batches = orchestrator.getRollbackHistory()
-        return buildJsonObject {
-            put("restoring", restoring)
-            put("version", version)
-            put("message", message)
-            putJsonArray("batches") {
-                for (batch in batches) add(buildJsonObject {
-                    put("id", batch.journalId)
-                    put("date", batch.entries.firstOrNull()?.createdAt)
-                    putJsonArray("songs") {
-                        for (entry in batch.entries) add(buildJsonObject {
-                            put("id", entry.songId)
-                            put("title", entry.songBefore.title)
-                            put("artist", entry.songBefore.artist)
-                        })
-                    }
-                })
-            }
-        }
+    private fun historySnapshot() = buildJsonObject {
+        put("restoring", historyRestoring)
+        put("version", historyVersion)
+        put("message", historyMessage)
     }
 
     private fun historyRestoreBlocker(preview: WritebackOrchestrator.HistoryPreview): String? {
@@ -280,29 +261,19 @@ class MyGoScrape(
         put("date", entry.createdAt)
         put("fileSnapshotKnown", entry.fileSnapshotKnown)
         put("blocker", historyRestoreBlocker(preview))
-        putJsonArray("changes") {
-            fun change(field: String, label: String, from: String?, to: String?) {
-                if (field in fields) add(buildJsonObject {
-                    put("label", label)
-                    put("current", from)
-                    put("historical", to)
-                })
+        putJsonArray("changedFields") { fields.forEach { add(it) } }
+        for ((key, values) in listOf("current" to current, "before" to target)) {
+            putJsonObject(key) {
+                put("title", values.title)
+                put("artist", values.artist)
+                put("album", values.album)
+                put("lyricsLength", values.lyrics.orEmpty().length)
             }
-            change("title", "标题", current.title, target.title)
-            change("artist", "歌手", current.artist, target.artist)
-            change("album", "专辑", current.album, target.album)
-            change("lyrics", "歌词", "当前 " + current.lyrics.orEmpty().length + " 字", "历史 " + target.lyrics.orEmpty().length + " 字")
         }
         if ("lyrics" in fields) put("historicalLyrics", target.lyrics?.take(300))
         if ("cover" in fields) {
-            val cover = entry.coverSnapshot
-            put("coverDescription", when {
-                !entry.coverWritten -> "封面：仅恢复曲库展示地址"
-                cover == null -> "封面：没有可靠的主封面快照，无法恢复本次全部字段"
-                cover.isEmpty() -> "封面：恢复为无内嵌封面"
-                else -> "封面：恢复保存的主封面字节（不含其他图片帧）"
-            })
-            put("hasHistoricalCover", entry.coverWritten && !cover.isNullOrEmpty())
+            put("coverWritten", entry.coverWritten)
+            put("coverSize", entry.coverSnapshot?.length)
         }
     }
 
@@ -328,39 +299,27 @@ class MyGoScrape(
         if (state !is ScrapePageState.Preview) {
             lastPreview = null
         }
-        val ids = if (state == ScrapePageState.Queue) store.load().map { it.songId } else emptyList()
-        val tracks = if (ids.isEmpty()) emptyMap() else songs.getSongs(ids)
         val titles = viewModel.queueTitles.value
         val undoing = viewModel.undoing.value
         return buildJsonObject {
             put("error", viewModel.errorMessage.value)
             put("undoing", undoing || historyRestoring)
             put("throttleMessage", viewModel.throttleMessage.value)
-            put("rollbackCount", viewModel.rollbackHistory.value.size)
             put("remaining", if (state is ScrapePageState.Result) store.load().size else viewModel.queueSongIds.value.size)
             put("reviewFirstId", reviewFirstId)
             putJsonArray("reviewQueue") { viewModel.pendingReviewQueue.value.forEach { add(it) } }
             viewModel.pendingUndo.value?.let {
                 putJsonObject("pendingUndo") {
                     put("id", it.journalId)
-                    put("summary", pendingUndoSummaryText(it))
+                    put("songCount", it.songCount)
+                    put("unconfirmedCount", it.unconfirmedCount)
                 }
             }
             when (state) {
                 ScrapePageState.Queue -> {
                     put("stage", "queue")
-                    putJsonArray("tracks") {
-                        for (id in ids) {
-                            val song = tracks[id]
-                            add(buildJsonObject {
-                                put("id", id)
-                                put("title", song?.title ?: "待刮削歌曲")
-                                put("artist", song?.artist)
-                                put("album", song?.album)
-                                put("hasCover", !song?.coverUri.isNullOrBlank())
-                            })
-                        }
-                    }
+                    val ids = store.load().map { it.songId }
+                    putJsonArray("queueIds") { ids.forEach { add(it) } }
                 }
                 is ScrapePageState.Matching -> {
                     put("stage", "matching")
@@ -408,14 +367,14 @@ class MyGoScrape(
                 is ScrapePageState.Result -> {
                     put("stage", "result")
                     put("journalId", state.journalId)
-                    put("summary", buildScrapeResultSummary(state.results).joinToString("\n"))
                     putJsonArray("results") {
                         for (item in state.results) add(buildJsonObject {
                             put("id", item.songId)
                             put("title", state.titles[item.songId] ?: "已处理歌曲")
                             put("status", item.status.wire)
                             put("fileCode", item.fileResult.code)
-                            put("detail", writebackRowDetail(item))
+                            put("coverSkipped", item.coverSkipped)
+                            put("detail", item.error ?: item.fileResult.message)
                         })
                     }
                 }

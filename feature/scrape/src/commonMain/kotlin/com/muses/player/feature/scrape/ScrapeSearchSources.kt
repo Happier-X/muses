@@ -11,13 +11,3 @@ data class ScrapeSearchSources(
 ) {
     fun searchOptions() = SearchOptions(platform = metadata, lyricsPlatform = lyrics)
 }
-
-internal fun metadataSourceLabel(source: CloudPlatformId): String = when (source) {
-    CloudPlatformId.ALL -> "全部来源"
-    CloudPlatformId.ITUNES -> "iTunes"
-    CloudPlatformId.LRCAPI -> "LrcApi（仅封面）"
-    else -> scrapeSourceLabel(source.wire)
-}
-
-internal fun lyricsSourceLabel(source: CloudLyricsPlatformId): String =
-    if (source == CloudLyricsPlatformId.ALL) "全部来源" else scrapeSourceLabel(source.wire)

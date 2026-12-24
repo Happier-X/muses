@@ -8,70 +8,8 @@ class TextCandidateGroupsTest {
         source: OnlineTextSource = OnlineTextSource.WY, recording: String? = null, release: String? = null) =
         TextMetaHit(title, artist, album, source, duration, recording, release)
 
-    @Test fun `跨来源录音证据接近归组且不同专辑分别保留发行`() {
-        val groups = groupTextCandidates(listOf(hit(), hit(source = OnlineTextSource.ITUNES, duration = 181.0),
-            hit(source = OnlineTextSource.MUSICBRAINZ, album = "另一张专辑")))
-        assertEquals(listOf(0, 1, 2), groups.single().candidateIndices)
-        assertEquals(listOf(listOf(0, 1), listOf(2)), groups.single().releases.map { it.candidateIndices })
-    }
-
-    @Test fun `分组保留非连续原始索引且不删除重复来源`() {
-        val groups = groupTextCandidates(listOf(hit(), hit(artist = "另一歌手"), hit(source = OnlineTextSource.KW)))
-        assertEquals(listOf(listOf(0, 2), listOf(1)), groups.map { it.candidateIndices })
-        assertEquals(listOf(0, 2), groups.first().releases.single().candidateIndices)
-    }
-
-    @Test fun `同名异人近似歌手与独唱合唱不混组`() {
-        for ((a, b) in listOf("王菲" to "王菲菲", "甲" to "甲、乙", "甲" to "乙")) {
-            assertEquals(2, groupTextCandidates(listOf(hit(artist = a), hit(artist = b))).size)
-        }
-    }
-
-    @Test fun `缺失歌手或时长不能仅凭同名同专辑合并`() {
-        for (a in listOf(hit(artist = null), hit(artist = " "), hit(duration = null), hit(title = ""))) {
-            assertEquals(2, groupTextCandidates(listOf(a, hit())).size)
-        }
-        assertEquals(2, groupTextCandidates(listOf(hit(duration = null), hit(duration = null))).size)
-    }
-
-    @Test fun `真实录音ID可补缺失证据但不覆盖明确冲突`() {
-        val a = hit(recording = "musicbrainz:录音")
-        assertEquals(1, groupTextCandidates(listOf(a, hit(duration = null, recording = "musicbrainz:录音"))).size)
-        for (b in listOf(hit(artist = "其他歌手"), hit(title = "曲名 (Live)"), hit(duration = 210.0))) {
-            assertEquals(2, groupTextCandidates(listOf(a, b.copy(recordingId = a.recordingId))).size)
-        }
-    }
-
-    @Test fun `不同版本年份地点及普通歌名保持独立`() {
-        for ((a, b) in listOf("曲名" to "曲名 (Live)", "曲名 (Live)" to "曲名 (Remix)",
-            "曲名 (2020 Remaster)" to "曲名 (2024 Remaster)",
-            "曲名 (Live at Wembley)" to "曲名 (Live at Tokyo)", "Live Forever" to "Forever")) {
-            assertEquals(2, groupTextCandidates(listOf(hit(title = a), hit(title = b))).size)
-        }
-    }
-
-    @Test fun `时长近似不形成传递闭包`() {
-        val groups = groupTextCandidates(listOf(hit(duration = 180.0), hit(duration = 183.0), hit(duration = 186.0)))
-        assertEquals(listOf(listOf(0, 1), listOf(2)), groups.map { it.candidateIndices })
-    }
-
-    @Test fun `无ID候选不桥接两个冲突录音ID`() {
-        val groups = groupTextCandidates(listOf(hit(recording = "musicbrainz:甲"), hit(), hit(recording = "musicbrainz:乙")))
-        assertEquals(listOf(listOf(0, 1), listOf(2)), groups.map { it.candidateIndices })
-        // 不同命名空间的相同尾部不能当作相同录音的强证据。
-        assertEquals(2, groupTextCandidates(listOf(hit(recording = "wy:123", duration = null),
-            hit(recording = "musicbrainz:123", duration = null))).size)
-    }
-
-    @Test fun `发行ID冲突不桥接而空专辑独立保留`() {
-        val releases = groupTextCandidates(listOf(hit(release = "musicbrainz:甲"), hit(),
-            hit(release = "musicbrainz:乙"), hit(album = null), hit(album = null))).single().releases
-        assertEquals(listOf(listOf(0, 1), listOf(2), listOf(3), listOf(4)), releases.map { it.candidateIndices })
-    }
-
-    @Test fun `无效时长不能参与合并或提供身份得分`() {
+    @Test fun `无效时长不能提供身份得分`() {
         for (duration in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
-            assertEquals(2, groupTextCandidates(listOf(hit(duration = duration), hit())).size)
             val evidence = evaluateTextMatch(hit(duration = duration), OnlineTextQuery("曲", "曲名", artist = "歌手", durationSec = 180.0))
             assertTrue("时长接近" !in evidence.reasons)
         }
@@ -120,10 +58,8 @@ class TextCandidateGroupsTest {
         }
     }
 
-    @Test fun `来源额外版本说明参与身份判断与分组但不改写标题`() {
-        val regular = hit()
+    @Test fun `来源额外版本说明参与身份判断但不改写标题`() {
         val live = hit().copy(versionInfo = "live at Wembley")
-        assertEquals(2, groupTextCandidates(listOf(regular, live)).size)
         val evidence = evaluateTextMatch(live, OnlineTextQuery("曲", "曲名", artist = "歌手"))
         assertTrue(evidence.requiresReview)
         assertTrue(evidence.warnings.any { "现场" in it })
