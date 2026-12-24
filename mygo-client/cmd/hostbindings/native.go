@@ -10,7 +10,15 @@ import (
 
 // 目录、脚本等操作返回带 value 的信封，传输和播放回调由平台提供。
 func renderNative(out *bytes.Buffer, names map[reflect.Type]string) {
-	out.WriteString("\nobject NativeApi {\n")
+	out.WriteString(`
+object NativeApi {
+    private fun nativeEnvelope(raw: String) = hostResult<JsonObject>(raw).also { data ->
+        data["error"]?.jsonPrimitive?.contentOrNull?.let { error(it) }
+    }
+    private inline fun <reified T> nativeValue(raw: String): T =
+        workflowJson.decodeFromJsonElement(nativeEnvelope(raw)["value"] ?: error("数据读写失败"))
+
+`)
 	seen := map[string]bool{}
 	for _, m := range contract.NativeMethods {
 		if seen[m.Name] {
@@ -19,14 +27,14 @@ func renderNative(out *bytes.Buffer, names map[reflect.Type]string) {
 		seen[m.Name] = true
 		op := m.Operation
 		cmd := "cmd"
-		custom := op == "transferAudio" || op == "parseLyrics" || op == "listening"
+		custom := m.Async() || op == "parseLyrics" || op == "listening"
 		if op == "transferAudio" || op == "listening" || op == "metadata" {
 			cmd = "action"
 		}
 		var params, fields []string
 		if custom {
 			callback := "send: (ByteArray) -> ByteArray"
-			if op == "transferAudio" {
+			if m.Async() {
 				callback = "send: suspend (ByteArray) -> ByteArray"
 			}
 			params = append(params, callback)
@@ -58,7 +66,7 @@ func renderNative(out *bytes.Buffer, names map[reflect.Type]string) {
 			typ = fieldType(m.Result, m.Result.Implements(reflect.TypeFor[interface{ IsSet() }]()), "scrape", names)
 		}
 		prefix := ""
-		if op == "transferAudio" {
+		if m.Async() {
 			prefix = "suspend "
 		}
 		fmt.Fprintf(out, "    %sfun %s(%s): %s {\n", prefix, m.Name, strings.Join(params, ", "), typ)
@@ -70,15 +78,16 @@ func renderNative(out *bytes.Buffer, names map[reflect.Type]string) {
 		if custom {
 			send = "send"
 		}
+		if op == "probe" {
+			out.WriteString("        return send(bytes).singleOrNull() == 1.toByte()\n    }\n")
+			continue
+		}
 		fmt.Fprintf(out, "        val response = %s(bytes).decodeToString()\n", send)
 		switch op {
-		case "scriptStore", "libraryRepository", "sourceManager":
-			out.WriteString("        val data = hostResult<JsonObject>(response)\n        data[\"error\"]?.jsonPrimitive?.contentOrNull?.let { error(it) }\n")
-			if op == "sourceManager" {
-				out.WriteString("        return data\n")
-			} else {
-				out.WriteString("        return workflowJson.decodeFromJsonElement(data[\"value\"] ?: error(\"数据读写失败\"))\n")
-			}
+		case "scriptStore", "libraryRepository":
+			out.WriteString("        return nativeValue(response)\n")
+		case "sourceManager":
+			out.WriteString("        return nativeEnvelope(response)\n")
 		default:
 			out.WriteString("        return hostResult(response)\n")
 		}

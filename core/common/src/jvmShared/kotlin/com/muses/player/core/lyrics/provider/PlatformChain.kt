@@ -24,7 +24,7 @@ class PlatformLyricsProvider(
     companion object {
         /** platform.ts platformLyricsProviders 默认顺序 */
         fun defaultChain(http: LyricsHttp): List<PlatformLyricsProvider> =
-            HostApi.lyricPlanOrder()
+            HostApi.Search.lyricPlanOrder()
                 .map { PlatformLyricsProvider(it, http) }
     }
 }

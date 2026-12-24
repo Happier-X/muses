@@ -1,4 +1,7 @@
 package com.muses.player.feature.shell.di
+import com.muses.player.core.scrape.NativeApi
+
+import com.muses.player.core.scrape.hostAttempt
 
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.lyrics.LyricsMatcher
@@ -9,7 +12,6 @@ import com.muses.player.core.model.online.OnlineTrackCandidateProvider
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackSession
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.koin.dsl.module
 
@@ -37,46 +39,23 @@ fun catalogModule(request: suspend (ByteArray) -> ByteArray) = module {
 /** 只负责宿主模型与 Go 目录之间的转换，复用播放快照的引用格式。 */
 class MyGoCatalog(val request: suspend (ByteArray) -> ByteArray) :
     OnlinePlayableUrlProbe, OnlineTrackCandidateProvider {
-    private suspend fun call(op: String, body: JsonObjectBuilder.() -> Unit) =
-        request(buildJsonObject { put("op", op); body() }.toString().encodeToByteArray())
-
     override suspend fun canOpen(url: String) = canOpen(url, null)
 
     override suspend fun canOpen(url: String, expectedDurationMs: Long?) =
-        call("probe") {
-            put("url", url)
-            put("expectedMs", expectedDurationMs ?: 0)
-        }.singleOrNull() == 1.toByte()
+        NativeApi.probe(send = request, url = url, expectedMs = expectedDurationMs ?: 0)
 
     override suspend fun candidates(ref: OnlineTrackRef, platforms: List<String>): List<OnlineTrackRef> =
-        try {
-            val data = call("candidates") {
-                put("platform", ref.platform)
-                put("musicInfoJson", ref.musicInfoJson)
-                putJsonArray("platforms") { platforms.forEach { add(it) } }
+        hostAttempt({
+            NativeApi.candidates(send = request, platform = ref.platform, musicInfoJson = ref.musicInfoJson, platforms = platforms).map {
+                ref.copy(platform = it.platform, musicInfoJson = it.musicInfoJson)
             }
-            Json.parseToJsonElement(data.decodeToString()).jsonArray.map {
-                val row = it.jsonObject
-                ref.copy(platform = row.getValue("platform").jsonPrimitive.content,
-                    musicInfoJson = row.getValue("musicInfoJson").jsonPrimitive.content)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
-        }
+        }) { _ -> emptyList() }
 
-    private suspend fun tracks(key: String, values: List<String>): List<Song> {
-        if (values.isEmpty()) return emptyList()
-        val data = call("tracks") { putJsonArray(key) { values.forEach { add(it) } } }
-        return OnlineTrackSession.decodeSaved(Json.parseToJsonElement(data.decodeToString()))
-    }
-
-    suspend fun find(id: String): Song? =
-        if (id.startsWith("online:")) tracks("ids", listOf(id)).firstOrNull() else null
+    suspend fun find(id: String): Song? = if (!id.startsWith("online:")) null else
+        OnlineTrackSession.decodeSaved(NativeApi.trackIds(send = request, ids = listOf(id))).firstOrNull()
 
     suspend fun favoriteCandidates(pageIds: List<String>, favorites: FavoriteSongsStore) =
-        favorites.selectionData(tracks("pages", pageIds))
+        favorites.selectionData(if (pageIds.isEmpty()) emptyList() else OnlineTrackSession.decodeSaved(NativeApi.trackPages(send = request, pages = pageIds)))
 
     suspend fun onlineTracks(body: JsonObject) = OnlineTrackSession.exchange(body)
 }

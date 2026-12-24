@@ -1,5 +1,9 @@
 package com.muses.player.core.lxsdk
 
+import com.muses.player.core.scrape.HostNotice
+
+import com.muses.player.core.scrape.hostAttempt
+
 import com.muses.player.core.lxsdk.crypto.LxCrypto
 import com.muses.player.core.lxsdk.http.LxHttpClient
 import com.muses.player.core.scrape.HostApi
@@ -45,7 +49,7 @@ class LoadedLxScript(
         requestTimeoutMs: Long,
     ): Boolean = loadMutex.withLock {
         if (engine != null) return@withLock true
-        try {
+        hostAttempt({
             val e = LxScriptEngine(
                 scriptSource = source,
                 crypto = crypto,
@@ -56,10 +60,8 @@ class LoadedLxScript(
             engine = e
             loadError = null
             true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            loadError = e.message ?: "脚本加载失败"
+        }) { e ->
+            loadError = HostNotice.ScriptLoad.detail(e)
             false
         }
     }
@@ -103,9 +105,9 @@ class LxScriptRepository(
     // 只在锁内切换实例，加载和实际请求均在锁外执行。
     private fun reconcile(mode: String, entries: List<Pair<String, String>>) {
         val incoming = entries.toMap()
-        val plan = HostApi.syncScripts(
-            mode, entries.map { it.first }, scripts.map { it.scriptId },
-            scripts.map { incoming[it.scriptId] == it.source },
+        val plan = HostApi.Source.syncScripts(
+            mode = mode, stored = entries.map { it.first }, running = scripts.map { it.scriptId },
+            same = scripts.map { incoming[it.scriptId] == it.source },
         )
         val next = plan.keep.map(scripts::get) + plan.add.map { index ->
             val (id, source) = entries[index]
@@ -123,12 +125,10 @@ class LxScriptRepository(
 
     suspend fun scripts(): List<LoadedLxScript> = mutex.withLock {
         if (!synced) {
-            try {
+            hostAttempt({
                 storedScriptsProvider?.let { reconcile("register", it()) }
                 synced = true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
+            }) { _ ->
                 // 目录暂时不可读时继续使用已登记的脚本，下一次查询重试。
             }
         }
@@ -137,7 +137,7 @@ class LxScriptRepository(
 
     suspend fun loadAll(exclude: Set<String> = emptySet()): List<LoadedLxScript> {
         val all = scripts()
-        val snapshot = HostApi.lxRuntimeLoad(
+        val snapshot = HostApi.Source.lxRuntimeLoad(
             stored = all.map { it.scriptId }, exclude = exclude,
         ).map(all::get)
         coroutineScope {
@@ -158,7 +158,7 @@ class LxScriptRepository(
      */
     suspend fun declarationsFor(platform: String): List<Pair<String, LxSourceDeclaration>> {
         val all = scripts()
-        return HostApi.lxRuntimeProviders(all.map { it.sources[platform] }, null).map { index ->
+        return HostApi.Source.lxRuntimeProviders(declarations = all.map { it.sources[platform] }, method = null).map { index ->
             val script = all[index]
             (script.meta.name ?: script.scriptId) to script.sources.getValue(platform)
         }
@@ -196,9 +196,9 @@ class LxScriptRepository(
         exactQuality: Boolean = false,
     ): LxMusicUrl {
         val candidates = loadAll()
-        if (candidates.isEmpty()) throw LxResolveException(HostApi.routeEmpty())
-        val plan = HostApi.routePlan((quality ?: LxQuality.DEFAULT).key, platform, exactQuality,
-            candidates.map { it.routeSource(platform) })
+        if (candidates.isEmpty()) throw LxResolveException(HostApi.Download.routeEmpty())
+        val plan = HostApi.Download.routePlan(requested = (quality ?: LxQuality.DEFAULT).key, platform = platform, exact = exactQuality,
+            sources = candidates.map { it.routeSource(platform) })
         val failures = plan.failures.toMutableList()
         for (group in plan.groups) {
             val level = group.quality?.let { requireNotNull(LxQuality.fromKey(it)) }
@@ -278,17 +278,15 @@ class LxScriptRepository(
         call: suspend (LxScriptEngine) -> T,
     ): T {
         val candidates = scripts()
-        if (candidates.isEmpty()) throw LxResolveException(HostApi.routeEmpty())
+        if (candidates.isEmpty()) throw LxResolveException(HostApi.Download.routeEmpty())
         val failures = mutableListOf<String>()
         for (script in candidates) {
             script.ensureLoaded(crypto, httpClient, requestTimeoutMs)
-            val plan = HostApi.routeSource(script.routeSource(platform), action.key)
+            val plan = HostApi.Download.routeSource(source = script.routeSource(platform), method = action.key)
             plan.failure?.let(failures::add)
             if (!plan.enabled) continue
             val engine = script.engine ?: continue
-            try { return call(engine) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { failures += "${plan.name}: ${e.message}" }
+            hostAttempt({ return call(engine) }) { e -> failures += "${plan.name}: ${e.message}" }
         }
         throw resolutionError(platform, "获取$what", failures)
     }
@@ -303,7 +301,7 @@ class LxScriptRepository(
 class LxResolveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 private fun resolutionError(platform: String, action: String, failures: List<String>) =
-    LxResolveException(HostApi.routingResolution(platform = platform, operation = action, failures = failures))
+    LxResolveException(HostApi.Download.routingResolution(platform = platform, operation = action, failures = failures))
 
 private val LoadedLxScript.displayName get() = meta.name ?: scriptId
 private fun LoadedLxScript.routeSource(platform: String) = RouteSource(displayName, loadError, sources[platform])
@@ -311,4 +309,4 @@ internal fun LoadedLxScript.runtimeRow() = sources.let {
     ScriptRow(scriptId, loadError, it.keys.toList(), it.values.toList())
 }
 
-suspend fun LxScriptRepository.musicPlatforms() = HostApi.routePlatforms(loadAll().map { it.runtimeRow() })
+suspend fun LxScriptRepository.musicPlatforms() = HostApi.Download.routePlatforms(loadAll().map { it.runtimeRow() })

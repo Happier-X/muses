@@ -1,5 +1,7 @@
 package com.muses.player.core.data.tag
 
+import com.muses.player.core.scrape.HostNotice
+
 import com.muses.player.core.scrape.NativeApi
 
 import kotlinx.serialization.json.*
@@ -12,7 +14,7 @@ import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import com.muses.player.core.scrape.ports.TagPortTags
 import java.io.File
 import java.io.FileOutputStream
-import com.muses.player.core.media.scanner.PlaybackLazyScan.FileTags
+import com.muses.player.core.scrape.PlaybackTags as FileTags
 
 /**
  * 音频标签读取器
@@ -98,7 +100,7 @@ class AudioTagReader constructor(
         }.getOrNull()
         val info = query(display, "date_modified", "_size", "_data") ?: query(display)
         return cachedFile(uriString, info?.first, info?.second) { file, _ ->
-            val input = context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException("无法打开音频")
+            val input = context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException(HostNotice.AudioOpen.text)
             input.use { file.outputStream().use { out -> it.copyTo(out) } }
         }
     }
@@ -122,7 +124,7 @@ class AudioTagReader constructor(
         source: String, extension: String? = null, revision: String? = null, etag: String? = null,
         modified: String? = null, length: String? = null, fetch: (File, Long?) -> Unit,
     ): File {
-        val plan = NativeApi.tagCheck(source, extension, revision, etag, modified, length)
+        val plan = NativeApi.tagCheck(url = source, extension = extension, revision = revision, etag = etag, modified = modified, length = length)
         val target = File(cacheDir, requireNotNull(plan.name))
         if (plan.hit) return target
         tagCache.remove(source)
@@ -137,7 +139,7 @@ class AudioTagReader constructor(
                 fetch(part, null)
             }
             fun commit(full: Boolean) =
-                NativeApi.tagCommit(source, extension, revision, etag, modified, length, part.name, full)
+                NativeApi.tagCommit(url = source, extension = extension, revision = revision, etag = etag, modified = modified, length = length, file = part.name, full = full)
             val result = commit(end == null)
             if (result.expand) {
                 fetch(part, requireNotNull(result.end))

@@ -3,9 +3,7 @@ package com.muses.player.core.media.playback
 import android.os.Bundle
 import android.util.Log
 import androidx.media3.session.MediaSession
-import java.lang.reflect.Constructor
 import java.lang.reflect.Field
-import java.lang.reflect.Method
 
 /**
  * 平台 MediaSession 歌词桥：向系统会话 metadata 注入歌词相关 key。
@@ -45,41 +43,33 @@ import java.lang.reflect.Method
 internal object SessionLyricsBridge {
 
     private const val TAG = "SessionLyricsBridge"
-
-    /** 全文歌词 key（平台 MediaMetadata.METADATA_KEY_LYRICS 的字面量） */
-    private const val KEY_LYRICS = "android.media.metadata.LYRICS"
-
-    // vivo 智能车载（Jovi InCar）私有协议：2026-09 由椒盐音乐 12.3.2 字符串解密还原
-    // （参考/decompiled/ANALYSIS.md 第 6 节；密钥常量对应 ucar.media.metadata.* 命名空间）
-    private const val KEY_UCAR_TITLE = "ucar.media.metadata.UCAR_TITLE"
-    private const val KEY_UCAR_ARTIST = "ucar.media.metadata.UCAR_ARTIST"
-    private const val KEY_UCAR_LYRICS_LINE = "ucar.media.metadata.LYRICS_LINE"
-
-    @Volatile
     private var dead = false
+    private val fields = mutableMapOf<Pair<Class<*>, String>, Field>()
 
-    // 反射链字段缓存：MediaSession.impl → sessionLegacyStub → sessionCompat
-    private var fieldSessionImpl: Field? = null
-    private var fieldLegacyStub: Field? = null
-    private var fieldSessionCompat: Field? = null
+    private class Access {
+        private fun legacy(name: String) = Class.forName("androidx.media3.session.legacy.$name")
+        private val compat = legacy("MediaSessionCompat")
+        private val meta = legacy("MediaMetadataCompat")
+        private val controller = compat.getMethod("getController").apply { isAccessible = true }
+        private val metadata = legacy("MediaControllerCompat").getMethod("getMetadata").apply { isAccessible = true }
+        private val bundle = meta.getMethod("getBundle").apply { isAccessible = true }
+        private val write = compat.getMethod("setMetadata", meta).apply { isAccessible = true }
+        private val create = meta.getDeclaredConstructor(Bundle::class.java).apply { isAccessible = true }
 
-    // legacy 包 public 方法（反射调用，编译期零依赖）+ MediaMetadataCompat 包私有 (Bundle) 构造
-    private var getControllerMethod: Method? = null
-    private var getMetadataMethod: Method? = null
-    private var getBundleMethod: Method? = null
-    private var setMetadataMethod: Method? = null
-    private var compatMetaCtor: Constructor<*>? = null
+        fun update(session: Any, values: Array<Pair<String, String?>>) {
+            val control = controller.invoke(session) ?: return
+            val old = metadata.invoke(control)?.let { bundle.invoke(it) as Bundle? }
+            if (values.all { (key, value) -> old?.getString(key) == value }) return
+            val next = old?.let { Bundle(it) } ?: Bundle()
+            for ((key, value) in values) {
+                if (value == null) next.remove(key) else next.putString(key, value)
+            }
+            write.invoke(session, create.newInstance(next))
+        }
+    }
+    private val access by lazy { Access() }
 
-    private var initialized = false
-
-    /**
-     * 把歌词相关的 key 同步到平台会话 metadata：
-     * - [lyricsRaw] → `android.media.metadata.LYRICS`（LRC 全文）
-     * - [ucarTitle] / [ucarArtist] → vivo Jovi InCar 的 `UCAR_TITLE` / `UCAR_ARTIST`
-     * - [ucarLine] → vivo Jovi InCar 的 `LYRICS_LINE`（当前歌词行）
-     *
-     * 传 null 表示移除对应 key。可高频调用：幂等短路保证无变化时开销 ≈ 一次 binder 读。
-     */
+    @Synchronized
     fun push(
         media3Session: MediaSession?,
         lyricsRaw: String?,
@@ -88,66 +78,18 @@ internal object SessionLyricsBridge {
         ucarLine: String? = null,
     ) {
         if (dead || media3Session == null) return
-        if (!ensureInitialized()) return
         try {
-            val compat = sessionCompat(media3Session) ?: return
-
-            // 读系统会话现状（public API 链：getController → getMetadata → getBundle）
-            val controller = getControllerMethod!!.invoke(compat) ?: return
-            val currentMeta = getMetadataMethod!!.invoke(controller)
-            val existing = currentMeta?.let { getBundleMethod!!.invoke(it) as Bundle? }
-
-            val targets = arrayOf(
-                KEY_LYRICS to lyricsRaw,
-                KEY_UCAR_TITLE to ucarTitle,
-                KEY_UCAR_ARTIST to ucarArtist,
-                KEY_UCAR_LYRICS_LINE to ucarLine,
-            )
-            if (targets.all { (key, value) -> existing?.getString(key) == value }) return
-
-            val bundle = if (existing == null) Bundle() else Bundle(existing)
-            for ((key, value) in targets) {
-                if (value == null) bundle.remove(key) else bundle.putString(key, value)
+            var current: Any = media3Session
+            for (key in SessionFields.path) {
+                val owner = current.javaClass
+                val field = fields.getOrPut(owner to key) { resolveField(owner, key) ?: return }
+                current = field.get(current) ?: return
             }
-            setMetadataMethod!!.invoke(compat, compatMetaCtor!!.newInstance(bundle))
-        } catch (t: Throwable) {
+            access.update(current, SessionFields.values(lyricsRaw, ucarTitle, ucarArtist, ucarLine))
+        } catch (failure: Throwable) {
             dead = true
-            Log.w(TAG, "注入会话歌词 key 失败，已禁用该桥（不影响播放/通知）", t)
+            Log.w(TAG, "系统会话歌词不可用，已停用该功能", failure)
         }
-    }
-
-    private fun ensureInitialized(): Boolean {
-        if (initialized) return true
-        return try {
-            val compatClass = Class.forName("androidx.media3.session.legacy.MediaSessionCompat")
-            val controllerClass = Class.forName("androidx.media3.session.legacy.MediaControllerCompat")
-            val metaClass = Class.forName("androidx.media3.session.legacy.MediaMetadataCompat")
-            getControllerMethod = compatClass.getMethod("getController").also { it.isAccessible = true }
-            getMetadataMethod = controllerClass.getMethod("getMetadata").also { it.isAccessible = true }
-            getBundleMethod = metaClass.getMethod("getBundle").also { it.isAccessible = true }
-            setMetadataMethod = compatClass.getMethod("setMetadata", metaClass).also { it.isAccessible = true }
-            compatMetaCtor = metaClass.getDeclaredConstructor(Bundle::class.java).also { it.isAccessible = true }
-            initialized = true
-            true
-        } catch (t: Throwable) {
-            dead = true
-            Log.w(TAG, "初始化 legacy MediaSessionCompat 反射失败，歌词桥禁用", t)
-            false
-        }
-    }
-
-    // ── 反射链：MediaSession.impl → sessionLegacyStub → sessionCompat ──
-
-    private fun sessionCompat(media3Session: MediaSession): Any? {
-        val impl = read(media3Session, fieldSessionImpl, "impl") { fieldSessionImpl = it } ?: return null
-        val stub = read(impl, fieldLegacyStub, "sessionLegacyStub") { fieldLegacyStub = it } ?: return null
-        return read(stub, fieldSessionCompat, "sessionCompat") { fieldSessionCompat = it }
-    }
-
-    /** 读 [target] 的 [cached] 字段；未缓存则按 [name] 沿类与父类链解析并缓存 */
-    private fun read(target: Any, cached: Field?, name: String, store: (Field) -> Unit): Any? {
-        (cached ?: resolveField(target.javaClass, name)?.also(store))?.let { return it.get(target) }
-        return null
     }
 
     private fun resolveField(cls: Class<*>, name: String): Field? {

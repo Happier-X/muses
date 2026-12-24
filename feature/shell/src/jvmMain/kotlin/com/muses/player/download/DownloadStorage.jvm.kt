@@ -1,5 +1,7 @@
 package com.muses.player.download
 
+import com.muses.player.core.scrape.HostNotice
+
 import com.muses.player.core.model.download.DownloadTarget
 import com.muses.player.core.model.download.DownloadTask
 import com.muses.player.core.data.repository.SettingsRepository
@@ -20,15 +22,15 @@ actual fun createDownloadStorage(settings: SettingsRepository): DownloadStorage 
         val copy = DownloadCopy(files, target, settings.downloadDeviceDirectory.first(),
             File(System.getProperty("user.home"), "Downloads/Muses"), progress)
         val directory = File(copy.plan.root)
-        require(directory.isAbsolute) { "保存目录无效" }
+        require(directory.isAbsolute) { HostNotice.InvalidDirectory.text }
         directory.mkdirs()
-        check(directory.isDirectory) { "保存目录不可用" }
+        check(directory.isDirectory) { HostNotice.DirectoryUnavailable.text }
         val root = directory.canonicalFile
         val warnings = mutableListOf<String>()
         for ((index, file) in files.withIndex()) {
             try {
             val destination = File(root, file.name).canonicalFile
-            require(destination.parentFile == root) { "文件名无效" }
+            require(destination.parentFile == root) { HostNotice.Filename.text }
             val staging = Files.createTempFile(root.toPath(), ".muses-", ".part")
             try {
             Files.newOutputStream(staging, StandardOpenOption.WRITE).use { copy.copy(file, it) }

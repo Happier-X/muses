@@ -11,4 +11,4 @@ fun storedLyricDocument(raw: String?, format: String? = null): LyricsDocument? {
 }
 
 /** 原始逐字时间统一为绝对毫秒，普通 LRC 仍按行显示。 */
-fun timedLyricsJson(lines: List<LyricLine>): JsonArray = HostApi.lyricTimed(lines)
+fun timedLyricsJson(lines: List<LyricLine>): JsonArray = HostApi.Media.lyricTimed(lines)

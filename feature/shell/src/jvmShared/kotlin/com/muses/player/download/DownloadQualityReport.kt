@@ -10,4 +10,4 @@ internal fun downloadQualityReport(
     selected: LxQuality,
     format: String,
     actual: DownloadAudioQuality?,
-): DownloadQualityReport = HostApi.audioReport(selected.key, format, actual)
+): DownloadQualityReport = HostApi.Media.audioReport(key = selected.key, format = format, actual = actual)

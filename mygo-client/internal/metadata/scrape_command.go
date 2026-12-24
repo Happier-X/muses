@@ -5,7 +5,51 @@ import (
 	"strings"
 )
 
+// 验证完成后才发出操作序列。撤销必须重新读取队列、再次核对日志编号。
 func scrapeCommand(m object) any {
+	result := obj(validateScrape(m))
+	if result["error"] != nil {
+		return result
+	}
+	cmd := val(result, "cmd")
+	body := obj(m, "body")
+	steps := []string{cmd}
+	switch cmd {
+	case "":
+		steps = []string{}
+	case "start":
+		steps = []string{"reload", "start"}
+	case "queue":
+		steps = []string{"queue", "reload"}
+	case "refreshQueue":
+		steps = []string{"reload"}
+	case "undo":
+		steps = []string{"reload", "verifyUndo"}
+	case "undoLast", "undoPending":
+		steps = []string{"dismissError", cmd}
+	case "toggleChecked", "toggleField", "setAllChecked", "setAllFields", "selectFields":
+		steps = []string{"edit"}
+	case "history", "historyPreview", "historyCover", "restoreHistory":
+		steps = []string{"history"}
+	}
+	switch cmd {
+	case "enqueue", "remove", "retry", "advanceReview", "reviewWritebackFailure", "historyPreview":
+		if body["id"] == nil {
+			return object{"error": "缺少曲目编号"}
+		}
+		result["id"] = val(body, "id")
+	}
+	if cmd == "historyPreview" {
+		if body["journalId"] == nil {
+			return object{"error": "缺少历史记录编号"}
+		}
+		result["journal"] = val(body, "journalId")
+	}
+	result["steps"] = steps
+	return result
+}
+
+func validateScrape(m object) any {
 	body := obj(m, "body")
 	cmd, id := val(body, "action"), val(body, "id")
 	fail := func(reason string) object { return object{"error": reason} }

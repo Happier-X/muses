@@ -1,5 +1,7 @@
 package com.muses.player.core.lxsdk
 
+import com.muses.player.core.scrape.HostNotice
+
 
 /** 脚本可响应的 action 类型 */
 enum class LxAction(val key: String) {
@@ -45,5 +47,5 @@ sealed class LxException(message: String, cause: Throwable? = null) : Exception(
     class UnsupportedRequest(message: String) : LxException(message)
 
     /** 引擎已关闭 */
-    class Closed : LxException("音源引擎已关闭")
+    class Closed : LxException(HostNotice.EngineClosed.text)
 }

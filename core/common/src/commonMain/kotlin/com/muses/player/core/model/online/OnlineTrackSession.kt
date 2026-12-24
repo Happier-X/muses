@@ -16,29 +16,29 @@ object OnlineTrackSession {
     }
 
     fun rememberResolution(original: OnlineTrackRef, resolved: OnlineTrackRef) =
-        update(HostApi.onlineReplace(original, resolved))
+        update(HostApi.Library.onlineReplace(original = original, resolved = resolved))
 
     fun resolvedReference(ref: OnlineTrackRef): OnlineTrackRef =
-        HostApi.onlineResolve(ref)
+        HostApi.Library.onlineResolve(ref)
 
     fun remember(candidates: List<Song>) {
-        candidates.chunked(64).forEach { update(HostApi.onlineRemember(it)) }
+        candidates.chunked(64).forEach { update(HostApi.Library.onlineRemember(it)) }
     }
 
     fun exchange(body: JsonObject): JsonObject {
-        val result = HostApi.onlineExchange(body["restore"] ?: JsonNull, body["songIds"] ?: JsonNull)
+        val result = HostApi.Library.onlineExchange(restore = body["restore"] ?: JsonNull, songIds = body["songIds"] ?: JsonNull)
         if ("restore" in body) revision.update { it + 1 }
         return result
     }
 
-    fun decodeSaved(rows: JsonElement): List<Song> = HostApi.onlineDecode(rows)
+    fun decodeSaved(rows: JsonElement): List<Song> = HostApi.Library.onlineDecode(rows)
 
     suspend fun find(songId: String) = findAll(listOf(songId))[songId]
     suspend fun findAll(ids: List<String>): Map<String, Song> = buildMap {
-        ids.distinct().chunked(64).forEach { putAll(HostApi.onlineFind(it)) }
+        ids.distinct().chunked(64).forEach { putAll(HostApi.Library.onlineFind(it)) }
     }
 
     fun observe(songId: String): Flow<Song?> = changes.map { find(songId) }.distinctUntilChanged()
-    suspend fun size(): Int = HostApi.onlineSize()
-    suspend fun clear() = update(HostApi.onlineClear())
+    suspend fun size(): Int = HostApi.Library.onlineSize()
+    suspend fun clear() = update(HostApi.Library.onlineClear())
 }

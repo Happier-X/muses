@@ -2,7 +2,27 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+val jniOutput = layout.buildDirectory.dir("generated/mygo/jni")
+val jniBindings = tasks.register<Exec>("generateJniBindings") {
+    val output = jniOutput
+    inputs.files(rootProject.fileTree("mygo-client/cmd/hostbindings"), rootProject.fileTree("mygo-client/internal/contract"), rootProject.file("mygo-client/go.mod"))
+    inputs.files(listOf("audio", "overlay", "catalog").map { rootProject.file("mygo-client/${it}_android.go") })
+    outputs.dir(output)
+    // 整个模型包迁出时，生成器不会再写对应文件，需移除上轮遗留的绑定。
+    doFirst {
+        output.get().asFile.listFiles()?.filter { it.isFile && it.extension == "kt" }?.forEach {
+            check(it.delete()) { "无法移除旧绑定 ${it.name}" }
+        }
+    }
+    workingDir(rootProject.file("mygo-client"))
+    environment("CGO_ENABLED", "0")
+    commandLine("go", "run", "./cmd/hostbindings", output.get().file("OverlayNative.kt").asFile.absolutePath, "jni")
+}
+
+tasks.named("preBuild") { dependsOn(jniBindings) }
+
 android {
+    sourceSets["main"].kotlin.srcDir(jniOutput.get().asFile)
     sourceSets["test"].kotlin.srcDir("../common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
     namespace = "com.muses.player.core.media"
     compileSdk = libs.versions.compileSdk.get().toInt()

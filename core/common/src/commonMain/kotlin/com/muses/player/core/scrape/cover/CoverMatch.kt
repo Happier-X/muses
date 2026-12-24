@@ -23,7 +23,7 @@ class CoverMatcher(
             { network -> OnlineCoverMatchResult.Fail(if (network) OnlineCoverMatchFailReason.NETWORK else OnlineCoverMatchFailReason.NO_MATCH) }
         ) { provider ->
             val url = provider.searchCoverUrl(query) ?: return@search null
-            if (HostApi.memoUrl(url = url))
+            if (HostApi.Search.memoUrl(url = url))
                 OnlineCoverMatchResult.Ok(remoteUrl = url, source = provider.id) else null
         }
     }

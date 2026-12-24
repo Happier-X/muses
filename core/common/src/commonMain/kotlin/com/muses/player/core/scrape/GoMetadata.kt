@@ -5,7 +5,6 @@ import com.muses.player.core.network.observeProviderRequest
 import com.muses.player.core.scrape.cover.*
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.text.*
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
 object GoMetadata {
@@ -14,7 +13,7 @@ object GoMetadata {
     fun call(action: String, body: JsonObjectBuilder.() -> Unit): String {
         val input = buildJsonObject { put("op", "metadata"); put("action", action); body() }
         val bytes = input.toString().encodeToByteArray()
-        require(bytes.size <= 16 * 1024 * 1024) { "歌曲数据过大，请减少批量处理数量" }
+        require(bytes.size <= 16 * 1024 * 1024) { HostNotice.SongTooLarge.text }
         return request(bytes).decodeToString()
     }
 }
@@ -22,19 +21,17 @@ object GoMetadata {
 private suspend fun ScrapeHttp.searchSource(
     source: String, title: String?, artist: String?, album: String?, cover: Boolean, candidates: Boolean,
 ): ScrapeResponse {
-    val plan = NativeApi.scrapePlan(source, title, artist, album, cover, candidates) ?: return ScrapeResponse()
+    val plan = NativeApi.scrapePlan(source = source, title = title, artist = artist, album = album, cover = cover, candidates = candidates) ?: return ScrapeResponse()
     val raw = getText(plan.url, plan.headers)
     val result = observeProviderRequest(plan.url) {
-        NativeApi.scrapeParse(source, title, artist, album, cover, candidates, raw) ?: error("搜索返回结构无效")
+        NativeApi.scrapeParse(source = source, title = title, artist = artist, album = album, cover = cover, candidates = candidates, raw = raw) ?: HostNotice.SearchMalformed.fail()
     }
     for (url in result.details) {
-        try {
+        hostAttempt({
             val headers = plan.headers + plan.detailHeaders
-            val pic = NativeApi.scrapeDetail(source, title, artist, album, cover, candidates, getText(url, headers))
+            val pic = NativeApi.scrapeDetail(source = source, title = title, artist = artist, album = album, cover = cover, candidates = candidates, raw = getText(url, headers))
             if (pic.isNotEmpty()) return ScrapeResponse(cover = pic)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+        }) { e ->
             if (!plan.skipDetailErrors) throw e
         }
     }
@@ -57,15 +54,26 @@ class GoCoverProvider(private val http: ScrapeHttp, override val id: OnlineCover
 val workflowJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
 inline fun <reified T> payload(value: T) = workflowJson.encodeToJsonElement(value)
-internal fun bindHost(binding: String, arguments: List<JsonElement>, extra: (JsonObjectBuilder.() -> Unit)? = null): String {
+internal fun bindHost(binding: String, extra: (JsonObjectBuilder.() -> Unit)? = null, arguments: JsonObjectBuilder.() -> Unit): String {
     val raw = GoMetadata.call("workflow") {
         put("stage", "binding")
         put("binding", binding)
-        put("arguments", JsonArray(arguments))
+        put("arguments", buildJsonObject(arguments))
         if (extra != null) put("extra", buildJsonObject(extra))
     }
-    check(raw != "\"__incompatible_binding__\"") { "客户端与宿主接口版本不一致" }
+    check(raw != "\"__incompatible_binding__\"") { HostNotice.BridgeMismatch.text }
     return raw
 }
 
 inline fun <reified T> hostResult(raw: String): T = workflowJson.decodeFromString(raw)
+
+/** 宿主调用失败时使用业务回退，始终向上传播协程取消。 */
+inline fun <T> hostAttempt(call: () -> T, recover: (Exception) -> T): T = try {
+    call()
+} catch (cancel: kotlinx.coroutines.CancellationException) {
+    throw cancel
+} catch (failure: Exception) {
+    recover(failure)
+}
+
+inline fun <T> hostOptional(call: () -> T): T? = hostAttempt(call) { null }

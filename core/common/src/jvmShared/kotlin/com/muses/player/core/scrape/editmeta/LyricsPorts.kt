@@ -1,5 +1,7 @@
 package com.muses.player.core.scrape.editmeta
 
+import com.muses.player.core.scrape.HostNotice
+
 import com.muses.player.core.lyrics.amll.AmllTtmlDbClient
 import com.muses.player.core.model.lyrics.AmllMatchQuery
 import com.muses.player.core.model.lyrics.AmllFailReason
@@ -37,8 +39,8 @@ class AmllLyricsPort(private val client: AmllTtmlDbClient) : LyricsSearchPort {
         }
         if (hit != null) return hit
         return when (failure) {
-            AmllFailReason.NETWORK -> throw IOException("AMLL 来源请求失败")
-            AmllFailReason.PARSE -> throw SerializationException("AMLL 歌词响应异常")
+            AmllFailReason.NETWORK -> throw IOException(HostNotice.AmllRequest.text)
+            AmllFailReason.PARSE -> throw SerializationException(HostNotice.AmllParse.text)
             AmllFailReason.ABORTED -> throw EditSearchAbortedException()
             AmllFailReason.NO_MATCH, null -> null
         }

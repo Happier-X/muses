@@ -37,23 +37,7 @@ class ScrapeViewModel(
     private val writebackOrchestrator: WritebackOrchestrator,
     private val songRepository: SongRepository,
     internal val workflowScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-) {
-    private val _queueSongIds = MutableStateFlow<List<String>>(emptyList())
-    val queueSongIds: StateFlow<List<String>> = _queueSongIds.asStateFlow()
-    private val _queueTitles = MutableStateFlow<Map<String, String>>(emptyMap())
-    val queueTitles: StateFlow<Map<String, String>> = _queueTitles.asStateFlow()
-    private val _pageState = MutableStateFlow<ScrapePageState>(ScrapePageState.Queue)
-    val pageState: StateFlow<ScrapePageState> = _pageState.asStateFlow()
-    private val _throttleMessage = MutableStateFlow<String?>(null)
-    val throttleMessage: StateFlow<String?> = _throttleMessage.asStateFlow()
-    private val _throttledIds = MutableStateFlow<List<String>>(emptyList())
-    val throttledIds: StateFlow<List<String>> = _throttledIds.asStateFlow()
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
-    private val _undoing = MutableStateFlow(false)
-    private val _pendingUndo = MutableStateFlow<ScrapeUndoInfo?>(null)
-    val pendingUndo: StateFlow<ScrapeUndoInfo?> = _pendingUndo.asStateFlow()
-    val undoing: StateFlow<Boolean> = _undoing.asStateFlow()
+) : BatchBindings() {
     private var matchingJob: Job? = null
     private var writebackJob: Job? = null
     private var interruptedPreview = ScrapePageState.Preview(emptyList())
@@ -70,21 +54,19 @@ class ScrapeViewModel(
     }
 
     fun reloadQueue() = workflowScope.launch {
-            try {
+            hostAttempt({
                 val ids = queueStore.load().map { it.songId }
                 _queueSongIds.value = ids
                 val songs = songRepository.getSongs(ids)
                 _queueTitles.value = songs.mapValues { it.value.title }
 
                 val journal = writebackOrchestrator.getCurrentRollbackJournal()
-            _pendingUndo.value = HostApi.batchProgressPending(
+            _pendingUndo.value = HostApi.Batch.batchProgressPending(
                 journalId = journal?.journalId,
                 saved = journal?.entries?.map { it.fileSaved },
             )
-        } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _errorMessage.value = "读取待刮削歌曲失败，请返回页面重试"
+        }) { _ ->
+                _errorMessage.value = HostApi.Review.batchIssue(operation = "load", busy = null)
             }
     }
 
@@ -98,16 +80,12 @@ class ScrapeViewModel(
 
     private suspend fun matchTextAndCover(song: Song): Pair<OnlineTextMatchResult, OnlineCoverMatchResult> =
         coroutineScope {
-            val query = HostApi.matchQuery(song.copy(lyrics = null))
+            val query = HostApi.Batch.matchQuery(song.copy(lyrics = null))
         val text = async {
-            try { textMetaMatcher.match(query.text) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { OnlineTextMatchResult.Fail(OnlineTextMatchFailReason.NETWORK) }
+            hostAttempt({ textMetaMatcher.match(query.text) }) { _ -> OnlineTextMatchResult.Fail(OnlineTextMatchFailReason.NETWORK) }
         }
         val cover = async {
-            try { coverMatcher.match(query.cover) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NETWORK) }
+            hostAttempt({ coverMatcher.match(query.cover) }) { _ -> OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NETWORK) }
         }
         text.await() to cover.await()
         }
@@ -136,14 +114,14 @@ class ScrapeViewModel(
     /** 首次匹配与重试共用一条路径；结果、人工选择和未匹配分组始终保留。 */
 
     private fun progress(cmd: String, missing: List<String>, input: JsonObjectBuilder.() -> Unit): MatchProgress =
-        HostApi.batchProgress(cmd, missing, _throttledIds.value, input).also {
+        HostApi.Batch.batchProgress(cmd = cmd, missing = missing, failed = _throttledIds.value, fields = input).also {
             _throttledIds.value = it.failed
             _throttleMessage.value = it.message
         }
 
     private fun matchSongs(ids: List<String>, base: ScrapePageState.Preview, retry: Boolean) {
         if (matchingJob?.isActive == true || _undoing.value) return
-        val start = HostApi.batchStatus(ids.size, -1, null, retry, _throttledIds.value) ?: return
+        val start = HostApi.Batch.batchStatus(count = ids.size, index = -1, title = null, retry = retry, failed = _throttledIds.value) ?: return
         _errorMessage.value = null
         _throttledIds.value = start.failed
         _throttleMessage.value = start.message
@@ -151,16 +129,16 @@ class ScrapeViewModel(
         _pageState.value = ScrapePageState.Matching(start.current, start.count, start.label)
         matchingJob = workflowScope.launch {
             val items = base.items.toMutableList()
-            try {
+            hostAttempt({
                 ids.forEachIndexed { index, songId ->
-                    _pageState.value = ScrapePageState.Matching(index, ids.size, _queueTitles.value[songId] ?: "正在读取歌曲…")
+                    _pageState.value = HostApi.Review.matchingRow(index = index, total = ids.size, title = _queueTitles.value[songId], active = false)
                     val song = songRepository.getSong(songId)
                     currentCoroutineContext().ensureActive()
                     val match = if (song == null) {
                         queueStore.remove(listOf(songId))
                         null
                     } else {
-                        _pageState.value = ScrapePageState.Matching(index, ids.size, "正在匹配：${song.title}")
+                        _pageState.value = HostApi.Review.matchingRow(index = index, total = ids.size, title = song.title, active = true)
                         if (retry) {
                             textMetaMatcher.invalidateNegativeCache(songId)
                             coverMatcher.invalidateNegativeCache(songId)
@@ -179,11 +157,9 @@ class ScrapeViewModel(
                     next.item?.let { if (i < 0) items.add(it) else items[i] = it }
                     interruptedPreview = ScrapePageState.Preview(items.toList(), next.missing)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+            }) { _ ->
                 currentCoroutineContext().ensureActive()
-                _errorMessage.value = "匹配中断，已完成的结果已保留；返回队列可重新匹配"
+                _errorMessage.value = HostApi.Review.batchIssue(operation = "match", busy = null)
             }
             _pageState.value = interruptedPreview
         }
@@ -198,18 +174,10 @@ class ScrapeViewModel(
 
     internal fun editPreview(body: JsonObject) = updatePreview { it.copy(items = it.items.applyPreview(body)) }
 
-    fun toggleChecked(songId: String) = updatePreview { it.copy(items = it.items.toggleChecked(songId)) }
-    fun setAllChecked(checked: Boolean) = updatePreview { it.copy(items = it.items.setAllChecked(checked)) }
-    fun toggleField(songId: String, field: String) = updatePreview { it.copy(items = it.items.toggleField(songId, field)) }
-    fun setAllFields(field: String, checked: Boolean) = updatePreview { it.copy(items = it.items.setAllFields(field, checked)) }
-    fun selectFields(fields: Set<String>) = updatePreview { it.copy(items = it.items.selectFields(fields)) }
-
+    override fun applyPreviewCommand(body: JsonObject) = editPreview(body)
     fun setWritebackSelection(fieldsBySong: Map<String, Set<String>>) = updatePreview { state ->
         state.copy(items = state.items.batch("byId") { put("selection", payload(fieldsBySong)) })
     }
-
-    fun updatePreviewItem(songId: String, title: String?, artist: String?, album: String?, lyrics: String? = null) =
-        updatePreview { it.copy(items = it.items.updateItem(songId, title, artist, album, lyrics)) }
 
     private inline fun updatePreview(transform: (ScrapePageState.Preview) -> ScrapePageState.Preview) {
         val state = _pageState.value as? ScrapePageState.Preview ?: return
@@ -228,7 +196,7 @@ class ScrapeViewModel(
     fun confirmWriteback(reviewedCovers: Map<String, ByteArray>) {
         val state = _pageState.value as? ScrapePageState.Preview ?: return
         val selected = buildMap {
-            for (part in state.items.chunked(64)) putAll(HostApi.previewChanges(part))
+            for (part in state.items.chunked(64)) putAll(HostApi.Batch.previewChanges(part))
         }
         if (selected.isEmpty()) return
         _errorMessage.value = null
@@ -238,7 +206,7 @@ class ScrapeViewModel(
                 val songs = songRepository.getSongs(selected.keys.toList())
                 val changes = selected.filterKeys { it in songs }
                 if (changes.isEmpty()) {
-                    _errorMessage.value = "所选歌曲已不在曲库中，请返回队列刷新"
+                    _errorMessage.value = HostApi.Review.batchIssue(operation = "missing", busy = null)
                     _pageState.value = state
                     return@launch
                 }
@@ -253,22 +221,21 @@ class ScrapeViewModel(
                 _pageState.value = ScrapePageState.Result(
                     applied.results, applied.journalId, state.items.associate { it.songId to it.songTitle },
                 )
-                try {
+                hostAttempt({
                     queueStore.remove(next.saved.toList())
                     reloadQueue()
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { _errorMessage.value = "更新已完成，但队列刷新失败，请返回队列重试" }
+                }) { _ -> _errorMessage.value = HostApi.Review.batchIssue(operation = "refresh", busy = null) }
             } catch (e: CancellationException) {
                 // 停止后回到候选页：已确认保存的歌曲保留在撤销记录中，未写入的仍在队列。
                 val confirmed = withContext(NonCancellable) {
                     writebackOrchestrator.getCurrentRollbackJournal()?.entries?.count { it.fileSaved } ?: 0
                 }
                 _pageState.value = state
-                _errorMessage.value = HostApi.batchProgressCancel(confirmed = confirmed)
+                _errorMessage.value = HostApi.Batch.batchProgressCancel(confirmed = confirmed)
                 reloadQueue()
                 throw e
             } catch (e: Exception) {
-                _errorMessage.value = if (e is WritebackInProgressException) e.message else "应用失败，请检查文件或 WebDAV 连接后重试"
+                _errorMessage.value = HostApi.Review.batchIssue(operation = "save", busy = (e as? WritebackInProgressException)?.message)
                 _pageState.value = state
             } finally {
                 writebackJob = null
@@ -289,7 +256,7 @@ class ScrapeViewModel(
         workflowScope.launch {
             try {
                 val result = writebackOrchestrator.revertScrapeJournal(id)
-                val plan = HostApi.batchProgressUndo(
+                val plan = HostApi.Batch.batchProgressUndo(
                     pending = pending,
                     reverted = result.reverted,
                     failed = result.failed,
@@ -299,7 +266,7 @@ class ScrapeViewModel(
                 if (plan.queue) _pageState.value = ScrapePageState.Queue
                 if (plan.refresh) reloadQueue().join()
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _errorMessage.value = if (e is WritebackInProgressException) e.message else "恢复曲库失败，请重试" }
+            catch (e: Exception) { _errorMessage.value = HostApi.Review.batchIssue(operation = "undo", busy = (e as? WritebackInProgressException)?.message) }
             finally { _undoing.value = false }
         }
     }
@@ -309,13 +276,11 @@ class ScrapeViewModel(
     internal fun discardPendingUndoJob(): Job? {
         val info = _pendingUndo.value ?: return null
         return workflowScope.launch {
-            try {
+            hostAttempt({
                 writebackOrchestrator.discardRollbackJournal(info.journalId)
                 reloadQueue().join()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _errorMessage.value = if (e is WritebackInProgressException) e.message else "放弃撤销记录失败，请重试"
+            }) { e ->
+                _errorMessage.value = HostApi.Review.batchIssue(operation = "discard", busy = (e as? WritebackInProgressException)?.message)
             }
         }
     }
@@ -329,7 +294,7 @@ class ScrapeViewModel(
 
     fun startReviewQueue(): String? {
         val preview = _pageState.value as? ScrapePageState.Preview ?: return null
-        val ids = HostApi.scrapePageReviewQueue(
+        val ids = HostApi.Batch.scrapePageReviewQueue(
             items = preview.items.map { it.songId },
             missing = preview.noMatchIds,
             failed = _throttledIds.value,
@@ -341,15 +306,15 @@ class ScrapeViewModel(
     fun cancelReviewQueue() { reviewTracker.cancel() }
 
     fun refreshAfterExternalWriteback(songId: String) {
-        updatePreview { state ->
-            state.copy(items = state.items.filter { it.songId != songId }, noMatchIds = state.noMatchIds.filter { it != songId })
-        }
-        _throttledIds.value = _throttledIds.value.filter { it != songId }
-        if (_throttledIds.value.isEmpty()) _throttleMessage.value = null
+        val state = _pageState.value as? ScrapePageState.Preview
+        val next = HostApi.Review.afterSave(id = songId, items = state?.items.orEmpty().map { it.songId },
+            missing = state?.noMatchIds.orEmpty(), failed = _throttledIds.value)
+        if (state != null) _pageState.value = state.copy(
+            items = next.retained.map(state.items::get), noMatchIds = next.missing)
+        _throttledIds.value = next.failed
+        if (next.clear) _throttleMessage.value = null
         workflowScope.launch {
-            try { queueStore.remove(listOf(songId)) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { _errorMessage.value = "更新已完成，但队列刷新失败" }
+            hostAttempt({ queueStore.remove(listOf(songId)) }) { _ -> _errorMessage.value = HostApi.Review.batchIssue(operation = "queue", busy = null) }
             reloadQueue()
         }
     }

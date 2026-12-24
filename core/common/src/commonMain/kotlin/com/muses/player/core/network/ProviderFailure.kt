@@ -1,10 +1,13 @@
 package com.muses.player.core.network
+
+import com.muses.player.core.scrape.HostNotice
+
+import com.muses.player.core.scrape.hostAttempt
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
 
 import io.ktor.client.plugins.HttpRequestTimeoutException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
@@ -13,14 +16,14 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /** 不携带响应正文、请求参数或鉴权信息的失败类型。 */
-private val messages by lazy { HostApi.providerPolicyMessages() }
+private val messages by lazy { HostApi.Search.providerPolicyMessages() }
 val ProviderFailureKind.message: String get() = messages.getValue(name)
 
 class ProviderHttpException(val status: Int) : IOException("http $status")
-class ProviderResponseException : IOException("来源响应内容无效")
-class ProviderTimeoutException : IOException("来源请求超时")
+class ProviderResponseException : IOException(HostNotice.InvalidResponse.text)
+class ProviderTimeoutException : IOException(HostNotice.SourceTimeout.text)
 
-fun providerFailureKind(error: Exception): ProviderFailureKind = HostApi.providerPolicyKind(
+fun providerFailureKind(error: Exception): ProviderFailureKind = HostApi.Search.providerPolicyKind(
     status = (error as? ProviderHttpException)?.status,
     timeout = error is ProviderTimeoutException || error is HttpRequestTimeoutException,
     invalid = error is ProviderResponseException || error is SerializationException,
@@ -46,17 +49,15 @@ private object ExpectedProviderNotFound : AbstractCoroutineContextElement(Key) {
 }
 suspend fun <T> expectingProviderNotFound(block: suspend () -> T): T = withContext(ExpectedProviderNotFound) { block() }
 
-suspend fun <T> observeProviderRequest(url: String, block: suspend () -> T): T = try {
+suspend fun <T> observeProviderRequest(url: String, block: suspend () -> T): T = hostAttempt({
     block()
-} catch (e: CancellationException) {
-    throw e
-} catch (e: Exception) {
+}) { e ->
     // LRCLIB 的精确查询以 404 表示未收录，仍应继续搜索接口，不能显示为来源失败。
     val optional = currentCoroutineContext()[ExpectedProviderNotFound.Key] != null
     val capture = currentCoroutineContext()[FailureCapture]
     if (capture != null) {
         val location = (e as? ProviderHttpException)?.let { io.ktor.http.Url(url) }
-        val expected = location != null && HostApi.providerPolicyExpected(
+        val expected = location != null && HostApi.Search.providerPolicyExpected(
             status = (e as? ProviderHttpException)?.status,
             optional = optional,
             host = location.host,

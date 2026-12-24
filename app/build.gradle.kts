@@ -2,12 +2,23 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+val platformOutput = layout.buildDirectory.dir("generated/mygo/platform")
+val platformBindings = tasks.register<Exec>("generatePlatformBindings") {
+    inputs.files(rootProject.fileTree("mygo-client/cmd/hostbindings"), rootProject.fileTree("mygo-client/internal/contract"), rootProject.file("mygo-client/go.mod"))
+    inputs.files(listOf("audio", "overlay", "catalog").map { rootProject.file("mygo-client/${it}_android.go") })
+    outputs.dir(platformOutput)
+    workingDir(rootProject.file("mygo-client"))
+    environment("CGO_ENABLED", "0")
+    commandLine("go", "run", "./cmd/hostbindings", platformOutput.get().file("PlatformBridge.kt").asFile.absolutePath, "android")
+}
+tasks.named("preBuild") { dependsOn(platformBindings) }
+
 android {
     namespace = "com.muses.player"
     val generated = layout.buildDirectory.dir("mygo").get().asFile
     val bridge = rootProject.file("mygo-client/android")
     sourceSets.getByName("main") {
-        kotlin.srcDirs("src/main/kotlin", bridge.resolve("src"), generated.resolve("host"))
+        kotlin.srcDirs("src/main/kotlin", bridge.resolve("src"), generated.resolve("host"), platformOutput.get().asFile)
         jniLibs.srcDir(generated.resolve("jniLibs"))
     }
     compileSdk = libs.versions.compileSdk.get().toInt()

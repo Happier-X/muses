@@ -7,5 +7,5 @@ import kotlinx.serialization.json.*
 object OnlinePlaybackHttp {
     const val USER_AGENT = "LX-Music-Mobile"
 
-    fun requestHeaders(existing: Map<String, String>): Map<String, String> = HostApi.sessionPlanHeaders(headers = existing)
+    fun requestHeaders(existing: Map<String, String>): Map<String, String> = HostApi.Library.sessionPlanHeaders(headers = existing)
 }

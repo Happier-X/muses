@@ -1,4 +1,9 @@
 package com.muses.player.engine
+import com.muses.player.core.scrape.NativeApi
+
+import com.muses.player.core.scrape.HostNotice
+
+import com.muses.player.core.scrape.hostAttempt
 
 import com.muses.player.core.model.online.encode
 import com.muses.player.core.model.online.parseOnlineTrack
@@ -21,7 +26,6 @@ import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.feature.shell.di.MyGoCatalog
 import com.muses.player.download.MyGoDownloads
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -43,7 +47,7 @@ class MusicEngine(
     val downloadQueue by lazy { downloads() }
 
     suspend fun enqueueDownload(songId: String): JsonObject {
-        val song = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目不存在，请刷新后重试")
+        val song = findPlaybackSong(songId) ?: search.find(songId) ?: HostNotice.TrackRefresh.fail()
         return downloadQueue.enqueue(song)
     }
 
@@ -56,23 +60,14 @@ class MusicEngine(
         }
     }
 
-    private suspend inline fun <reified T> listening(op: String, ids: List<String>): List<T> {
-        if (ids.isEmpty()) return emptyList()
-        val request = buildJsonObject {
-            put("op", op)
-            putJsonArray("ids") { ids.forEach { add(it) } }
-        }
-        return Json.decodeFromString(CatalogClient.request(request.toString().encodeToByteArray()).decodeToString())
-    }
-
     suspend fun searchFavorites(pageIds: List<String>): JsonObject = search.favoriteCandidates(pageIds, favorites)
 
-    private suspend fun playbackSong(songId: String): Song = findPlaybackSong(songId) ?: error("曲目不存在")
+    private suspend fun playbackSong(songId: String): Song = findPlaybackSong(songId) ?: HostNotice.TrackMissing.fail()
 
     suspend fun onlineTracks(body: JsonObject) = search.onlineTracks(body)
 
     suspend fun queueTrack(songId: String): JsonObject {
-        val track = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
+        val track = findPlaybackSong(songId) ?: search.find(songId) ?: HostNotice.TrackExpired.fail()
         OnlineTrackSession.remember(listOf(track))
         return track.playerData("track")
     }
@@ -83,25 +78,23 @@ class MusicEngine(
         GoLibrary.playable(songId)
             ?: OnlineTrackSession.find(songId)
             ?: favorites.savedOnlineSongs().get(songId)
-            ?: listening<RecentPlayEntry>("listeningHistory", listOf(songId)).firstOrNull()?.onlineSong()
+            ?: NativeApi.listeningHistory(send = CatalogClient::request, ids = listOf(songId)).firstOrNull()?.onlineSong()
 
     suspend fun favorite(songId: String, body: JsonObject): JsonObject {
-        val song = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
+        val song = findPlaybackSong(songId) ?: search.find(songId) ?: HostNotice.TrackExpired.fail()
         return if ("liked" in body) favorites.commitSelection(song, body) else favorites.selectionData(listOf(song))
     }
 
     suspend fun playbackSource(songId: String): JsonObject {
         val song = playbackSong(songId)
         val resolved = if (song.sourceType == SourceType.ONLINE) {
-                try {
-                    val reference = requireNotNull(parseOnlineTrack(song.path)) { "在线曲目地址无效" }
+                hostAttempt({
+                    val reference = requireNotNull(parseOnlineTrack(song.path)) { HostNotice.OnlineAddress.text }
                     val preferred = reference.copy(quality = playbackPreferences.preferredQuality())
                     OnlineTrackSession.remember(listOf(song.copy(path = preferred.encode())))
                     online.resolve(preferred).url
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    throw IllegalStateException("在线音源解析失败，请检查音源脚本是否可用。", e)
+                }) { e ->
+                    throw IllegalStateException(HostNotice.ResolveRetry.text, e)
                 }
         } else null
         return song.playerData("source", resolved)
@@ -109,7 +102,7 @@ class MusicEngine(
 }
 
 private fun Song.playerData(method: String, resolved: String? = null): JsonObject {
-    val result = HostApi.playerCommand(
+    val result = HostApi.Media.playerCommand(
         method = method,
         song = this@playerData.copy(lyrics = null),
         resolved = resolved,

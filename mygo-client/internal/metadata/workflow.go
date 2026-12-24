@@ -50,12 +50,22 @@ func workflow(data []byte, stage string) any {
 	}
 	if stage == "binding" {
 		var ok bool
-		stage, m, ok = contract.Bind(val(m, "binding"), list(m, "arguments"), obj(m, "extra"))
+		stage, m, ok = contract.Bind(val(m, "binding"), obj(m, "arguments"), obj(m, "extra"))
 		if !ok {
 			return "__incompatible_binding__"
 		}
 	}
 	switch stage {
+	case "overlayControl":
+		return overlayControl(m)
+	case "reviewControl":
+		return reviewControl(m)
+	case "writeRun":
+		return writeRun(m)
+	case "tagTransaction":
+		return tagTransaction(m)
+	case "downloadWork":
+		return downloadWork(m)
 	case "lyricDisplay":
 		return lyricDisplay(m)
 	case "downloadAction":

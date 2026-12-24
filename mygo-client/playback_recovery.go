@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"muses/mygo-client/internal/contract"
+	mediaplan "muses/mygo-client/internal/metadata"
 	"slices"
 	"sync"
 )
@@ -116,11 +118,27 @@ func (r *mediaRecovery) decide(f mediaFailure) recoveryDecision {
 }
 
 func (r *mediaRecovery) reply(data []byte) []byte {
-	var f mediaFailure
-	result := recoveryDecision{Message: playbackUnknownFailure, Stop: true, Next: -1}
-	if json.Unmarshal(data, &f) == nil {
-		result = r.decide(f)
+	var in struct {
+		mediaFailure
+		ErrorCode        int
+		Title, URI, Host *string
+		Indices          []int
 	}
-	out, _ := json.Marshal(result)
+	result := recoveryDecision{Message: playbackUnknownFailure, Stop: true, Next: -1}
+	if json.Unmarshal(data, &in) == nil && (in.Indices == nil || len(in.Indices) == len(in.Queue)) {
+		if in.Indices != nil {
+			in.Index = slices.Index(in.Indices, in.Index)
+		}
+		result = r.decide(in.mediaFailure)
+		if result.Next >= 0 && in.Indices != nil {
+			result.Next = in.Indices[result.Next]
+		}
+	}
+	report := mediaplan.PlaybackReport(result.Message, in.ErrorCode, in.Source, in.HTTP, in.Title, in.URI, in.Host)
+	response := contract.RecoveryDecision{Report: report, Message: result.Message, Next: int32(result.Next), Stop: result.Stop}
+	if result.Next < 0 {
+		response.Visible = &result.Message
+	}
+	out, _ := json.Marshal(response)
 	return out
 }

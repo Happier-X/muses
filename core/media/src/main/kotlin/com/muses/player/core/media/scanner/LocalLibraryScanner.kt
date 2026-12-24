@@ -1,4 +1,6 @@
 package com.muses.player.core.media.scanner
+
+import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -33,13 +35,13 @@ class LocalLibraryScanner constructor(
             List(values.length()) { values.getString(it) }
         }
         val files = if (action == "list") emptyList() else strings("files")
-        val plan = requireNotNull(HostApi.scannerRequest(
+        val plan = requireNotNull(HostApi.Library.scannerRequest(
             root = root.canonicalFile.invariantSeparatorsPath,
             operation = action,
             files = files.map { File(it).canonicalFile.invariantSeparatorsPath },
             fresh = args.optBoolean("fresh"),
             output = args.optString("output"),
-        )) { "扫描参数无效或音乐路径超出音源目录" }
+        )) { HostNotice.ScanInput.text }
         if (action == "index") {
             withTimeoutOrNull(plan.timeout) {
                 suspendCancellableCoroutine<Unit> { continuation ->
@@ -48,7 +50,7 @@ class LocalLibraryScanner constructor(
                         if (pending.decrementAndGet() == 0 && continuation.isActive) continuation.resume(Unit)
                     }
                 }
-            } ?: error("媒体索引超时，请稍后重试")
+            } ?: HostNotice.IndexTimeout.fail()
             return files.size
         }
         // 只打开 Go 已创建的文件，取消后不能重新创建缓存。
@@ -84,7 +86,7 @@ class LocalLibraryScanner constructor(
         var count = 0
         fun flush() {
             if (batch.isEmpty()) return
-            val rows = HostApi.scannerRows(
+            val rows = HostApi.Library.scannerRows(
                 rows = batch,
                 prefix = prefix,
                 collection = collection.toString(),
@@ -94,7 +96,7 @@ class LocalLibraryScanner constructor(
             count += rows.size
             batch.clear()
         }
-        requireNotNull(context.contentResolver.query(collection, columns, selection, null, null)) { "系统媒体库不可用" }.use { cursor ->
+        requireNotNull(context.contentResolver.query(collection, columns, selection, null, null)) { HostNotice.MediaStore.text }.use { cursor ->
             val indices = columns.map(cursor::getColumnIndexOrThrow)
             while (cursor.moveToNext()) {
                 coroutineContext.ensureActive()
@@ -128,7 +130,7 @@ class LocalLibraryScanner constructor(
 internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> = buildMap {
     if (tag == null) return@buildMap
     val raw = runCatching { tag.fields.asSequence().toList() }.getOrDefault(emptyList())
-    val plan = HostApi.scannerFields(
+    val plan = HostApi.Library.scannerFields(
         allowed = fields,
         names = raw.map { it.id },
         standard = buildJsonObject {

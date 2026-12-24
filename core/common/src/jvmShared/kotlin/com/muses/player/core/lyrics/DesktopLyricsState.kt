@@ -19,6 +19,6 @@ fun LyricsDocument.hasPreciseDesktopLyrics(): Boolean = lines.any {
 }
 
 fun overlayPayload(id: String, shared: DesktopLyricsSnapshot, fallback: DesktopLyricsSnapshot) =
-    HostApi.lyricOverlay(id, shared.takeIf { it.songId == id }, fallback.takeIf { it.songId == id }).encodeToByteArray()
+    HostApi.Media.lyricOverlay(id = id, page = shared.takeIf { it.songId == id }, service = fallback.takeIf { it.songId == id }).encodeToByteArray()
 
-fun notificationPayload(document: LyricsDocument) = HostApi.lyricNotification(document.lines).encodeToByteArray()
+fun notificationPayload(document: LyricsDocument) = HostApi.Media.lyricNotification(document.lines).encodeToByteArray()

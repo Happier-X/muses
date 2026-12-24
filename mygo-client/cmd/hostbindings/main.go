@@ -21,6 +21,8 @@ func render(specs []contract.Method) []byte {
 		names[reflect.TypeOf(spec.Value)] = spec.Package
 	}
 	seen := map[string]bool{}
+	domains := map[string]*bytes.Buffer{}
+	var order []string
 	for _, m := range specs {
 		if seen[m.Name] {
 			panic("重复的接口 " + m.Name)
@@ -43,28 +45,76 @@ func render(specs []contract.Method) []byte {
 				typ = fieldType(input, input.Implements(reflect.TypeFor[interface{ IsSet() }]()), "scrape", names)
 				value = "payload(" + k + ")"
 			} else if t != "j" {
-				typ += "?"
+				if !field.Required {
+					typ += "?"
+				}
 				value = "JsonPrimitive(" + k + ")"
 			}
 			params = append(params, k+": "+typ)
-			values = append(values, value)
+			values = append(values, fmt.Sprintf("put(%q, %s)", k, value))
 		}
-		call := fmt.Sprintf("bindHost(%q, listOf(%s)%s)", m.ID(), strings.Join(values, ", "), extra)
+		call := fmt.Sprintf("bindHost(%q%s) { %s }", m.ID(), extra, strings.Join(values, "; "))
 		if m.Result != nil {
 			typ := fieldType(m.Result, m.Result.Implements(reflect.TypeFor[interface{ IsSet() }]()), "scrape", names)
 			call = "hostResult<" + typ + ">(" + call + ")"
 		}
-		fmt.Fprintf(&out, "    fun %s(%s) =\n        %s\n", m.Name, strings.Join(params, ", "), call)
+		domain := m.Domain()
+		if domains[domain] == nil {
+			domains[domain] = &bytes.Buffer{}
+			order = append(order, domain)
+		}
+		fmt.Fprintf(domains[domain], "        fun %s(%s) =\n            %s\n", m.Name, strings.Join(params, ", "), call)
+	}
+	for _, d := range order {
+		fmt.Fprintf(&out, "    object %s {\n%s    }\n", d, domains[d])
 	}
 	out.WriteString("}\n")
 	renderNative(&out, names)
 	renderRoutes(&out)
+	renderDispatch(&out)
+	out.WriteString("\nenum class HostNotice(val text: String) {\n")
+	for _, item := range contract.Notices {
+		fmt.Fprintf(&out, "    %s(%q),\n", item.Key, item.Text)
+	}
+	out.WriteString("    ;\n    fun fail(): Nothing = error(text)\n    fun detail(e: Throwable) = e.message ?: text\n}\n")
+	out.WriteString(`
+fun installNotice(status: Int): String = when (status) {
+`)
+	for _, item := range contract.InstallResults {
+		fmt.Fprintf(&out, "    %d -> HostNotice.%s.text\n", item.Status, item.Notice)
+	}
+	out.WriteString(`    else -> "安装失败（$status）"
+}
+
+fun downloadNotice(state: String?, title: String?, upload: String?): String {
+    if (title == null) return upload?.let { "刮削补传中 · $it" } ?: HostNotice.DownloadPreparing.text
+    val label = when (state) {
+`)
+	for _, item := range contract.DownloadLabels {
+		fmt.Fprintf(&out, "        %q -> %q\n", item.State, item.Label)
+	}
+	out.WriteString(`        else -> "下载中"
+    }
+    return "$label · $title"
+}
+`)
 	return out.Bytes()
 }
 func main() {
 	path := os.Args[1]
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		panic(err)
+	}
+	if len(os.Args) == 3 && os.Args[2] == "jni" {
+		writeJNI(filepath.Dir(path), false)
+		return
+	}
+	if len(os.Args) == 3 && os.Args[2] == "android" {
+		writeJNI(filepath.Dir(path), true)
+		if err := os.WriteFile(path, renderPlatform(), 0644); err != nil {
+			panic(err)
+		}
+		return
 	}
 	writeModels(filepath.Dir(path))
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "LxQuality.kt"), renderQualities(), 0644); err != nil {

@@ -1,5 +1,7 @@
 package com.muses.player.engine
 
+import com.muses.player.core.scrape.HostNotice
+
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.data.repository.CredentialsRepository
@@ -104,7 +106,7 @@ internal object CatalogClient {
             connection.outputStream.use { it.write(data) }
             connection.inputStream.use {
                 val limit = 32 * 1024 * 1024
-                it.readNBytes(limit + 1).also { bytes -> require(bytes.size <= limit) { "目录响应过大" } }
+                it.readNBytes(limit + 1).also { bytes -> require(bytes.size <= limit) { HostNotice.CatalogSize.text } }
             }
         } finally {
             connection.disconnect()

@@ -35,13 +35,13 @@ internal class OnlineSessionLyricsLoader(
         selected?.let { publish(it) }
         if (selected?.hasPreciseDesktopLyrics() == true) return
         fun precision(doc: LyricsDocument?) = doc?.let { if (it.hasPreciseDesktopLyrics()) "precise" else "line" }
-        val delays = HostApi.lyricPlanDelays()
+        val delays = HostApi.Search.lyricPlanDelays()
         for ((attempt, wait) in delays.withIndex()) {
             if (wait > 0) delay(wait)
             val shared = sharedLyrics(song.id)?.takeIf { it.lines.isNotEmpty() }
             fun step(phase: String, script: LyricsDocument? = null, match: LyricsDocument? = null) =
-                HostApi.lyricStep(attempt, precision(selected), precision(shared),
-                    precision(script), precision(match), phase)
+                HostApi.Search.lyricStep(attempt = attempt, selected = precision(selected), shared = precision(shared),
+                    script = precision(script), matched = precision(match), phase = phase)
             val first = step("shared")
             if (first.publish == "shared") {
                 selected = requireNotNull(shared)

@@ -22,7 +22,7 @@ class PlaybackLazyScanTest : com.muses.player.core.lyrics.fixture.GoLyricFixture
         tagsVersion = 0,
     )
 
-    private fun fullTags() = PlaybackLazyScan.FileTags(
+    private fun fullTags() = com.muses.player.core.scrape.PlaybackTags(
         title = "夜曲",
         artist = "周杰伦",
         album = "十一月的萧邦",

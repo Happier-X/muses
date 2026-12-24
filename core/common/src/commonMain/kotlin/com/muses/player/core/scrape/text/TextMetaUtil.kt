@@ -15,9 +15,9 @@ internal inline fun <reified T> match(stage: String, query: OnlineTextQuery, hit
 
 internal fun textRequest(stage: String, query: OnlineTextQuery, hit: TextMetaHit?,
     hits: List<TextMetaHit>?, max: Int, cover: Boolean, cache: NegativeCache?) =
-    NativeApi.textMatch(stage, query.copy(durationSec = query.durationSec.duration()),
-        cache?.let { query.songId }, cache?.scope, cache?.now?.invoke(), cover,
-        hit?.sanitized(), hits?.map { it.sanitized() }, max).toString()
+    NativeApi.textMatch(stage = stage, query = query.copy(durationSec = query.durationSec.duration()),
+        id = cache?.let { query.songId }, scope = cache?.scope, now = cache?.now?.invoke(), cover = cover,
+        hit = hit?.sanitized(), hits = hits?.map { it.sanitized() }, max = max).toString()
 
 fun pickBestHit(hits: List<TextMetaHit>, query: OnlineTextQuery): TextMetaHit? =
     hits.getOrNull(match("pick", query, hits = hits))

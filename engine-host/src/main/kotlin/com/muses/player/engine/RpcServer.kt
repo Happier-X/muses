@@ -1,7 +1,11 @@
 package com.muses.player.engine
 
+import com.muses.player.core.scrape.HostNotice
+
+import com.muses.player.core.scrape.hostAttempt
+
 import com.muses.player.download.HostCommand
-import com.muses.player.core.scrape.HostOperation
+import com.muses.player.core.scrape.clientDispatch
 import com.muses.player.core.data.repository.RecommendationStorage
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SettingsRepository
@@ -17,7 +21,6 @@ import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -73,41 +76,36 @@ class RpcServer(
         route("/") { ex, body ->
             val request = HostCommand(ex.requestURI.path, body, ex.requestMethod)
             suspend fun shared() = request.shared(online, engine.downloadQueue, recommendations, token.isNotEmpty())
-            when (val op = request.operation) {
-                HostOperation.Untagged -> {
-                    scrape().enqueueUntaggedAfterScan(settings)
+            if (request.operation is com.muses.player.core.scrape.HostOperation.Credential) {
+                require(token.isNotEmpty() && ex.requestMethod == "POST") { HostNotice.ClientOnly.text }
+            }
+            request.operation.clientDispatch(
+                fallback = { shared() },
+                onUntagged = { scrape().enqueueUntaggedAfterScan(settings); emptyJson() },
+                onPlaybackSource = engine::playbackSource,
+                onPlaybackSettings = { key, value ->
+                    engine.playbackPreferences.update(requireNotNull(key) { HostNotice.MissingKey.text }, value, android = false)
                     emptyJson()
-                }
-                is HostOperation.PlaybackSource -> engine.playbackSource(op.songId)
-                is HostOperation.PlaybackSettings -> {
-                    engine.playbackPreferences.update(requireNotNull(op.key) { "缺少参数 key" }, op.value, android = false)
+                },
+                onCredential = { action, id, key, password ->
+                    webDav.credential(action, id, key, password)
                     emptyJson()
-                }
-                is HostOperation.Credential -> {
-                    require(token.isNotEmpty() && ex.requestMethod == "POST") { "请从客户端管理音源" }
-                    webDav.credential(op.action, op.id, op.token, op.password)
-                    emptyJson()
-                }
-                is HostOperation.DeleteWithSongs -> {
+                },
+                onDeleteWithSongs = { id ->
                     shared()
-                    val ids = engine.removeSourceSongs(op.id)
+                    val ids = engine.removeSourceSongs(id)
                     buildJsonObject {
                         putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
-                        put("message", "删除成功")
+                        put("message", HostNotice.Deleted.text)
                     }
-                }
-                is HostOperation.QueueTrack -> engine.queueTrack(op.songId)
-                HostOperation.OnlineTracks -> engine.onlineTracks(body)
-                is HostOperation.Candidates -> engine.searchFavorites(op.pageIds)
-                HostOperation.Sync -> sync().request(body)
-                HostOperation.Scrape -> scrape().request(body)
-                HostOperation.ScrapeSnapshot -> scrape().request()
-                HostOperation.Review -> singleReview().request(body)
-                is HostOperation.Enqueue -> engine.enqueueDownload(op.songId)
-                is HostOperation.Favorite -> engine.favorite(op.songId, body)
-                HostOperation.Lyrics -> engine.lyrics(ex.queryParams["songId"].orEmpty())
-                else -> shared()
-            }
+                },
+                onQueueTrack = engine::queueTrack, onOnlineTracks = { engine.onlineTracks(body) },
+                onCandidates = engine::searchFavorites, onSync = { sync().request(body) },
+                onScrape = { scrape().request(body) }, onScrapeSnapshot = { scrape().request() },
+                onReview = { singleReview().request(body) }, onEnqueue = engine::enqueueDownload,
+                onFavorite = { engine.favorite(it, body) },
+                onLyrics = { engine.lyrics(ex.queryParams["songId"].orEmpty()) },
+            )
         }
         server.start()
     }
@@ -121,14 +119,12 @@ class RpcServer(
         server.createContext(path) { ex ->
             if (!authorized(ex)) return@createContext reply(ex, 401, "unauthorized")
             if (token.isNotEmpty()) ex.requestHeaders.getFirst("X-Muses-Catalog")?.let(CatalogClient::register)
-            val result = try {
+            val result = hostAttempt({
                 val body = ex.requestBody.use { it.readBytes() }
                 val json = if (body.isEmpty()) emptyJson() else Json.parseToJsonElement(body.decodeToString()).jsonObject
                 runBlocking { handler(ex, json) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val failure = buildJsonObject { put("error", e.message ?: "请求处理失败") }
+            }) { e ->
+                val failure = buildJsonObject { put("error", HostNotice.RequestFailed.detail(e)) }
                 return@createContext reply(ex, 400, failure.toString())
             }
             // 审核页的 error 是页面状态，成功返回的快照仍需交给客户端展示。

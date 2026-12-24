@@ -1,31 +1,6 @@
 package com.muses.player.feature.scrape
-import com.muses.player.core.scrape.*
-import kotlinx.serialization.json.*
 
-internal fun List<PreviewCandidate>.applyPreview(body: JsonObject) = chunked(64).flatMap { part ->
-    HostApi.previewEdit(part, body).also {
-        check(it.size == part.size) { "未能完整更新预览，请重试" }
-    }
-}
+import kotlinx.serialization.json.*
 
 internal fun List<PreviewCandidate>.batch(action: String, args: JsonObjectBuilder.() -> Unit) =
     applyPreview(buildJsonObject { put("action", action); args() })
-
-internal fun List<PreviewCandidate>.toggleChecked(songId: String): List<PreviewCandidate> =
-    batch("toggleChecked") { put("id", songId) }
-internal fun List<PreviewCandidate>.setAllChecked(checked: Boolean): List<PreviewCandidate> =
-    batch("setAllChecked") { put("checked", checked) }
-internal fun List<PreviewCandidate>.toggleField(songId: String, field: String): List<PreviewCandidate> =
-    batch("toggleField") { put("id", songId); put("field", field) }
-internal fun List<PreviewCandidate>.setAllFields(field: String, checked: Boolean): List<PreviewCandidate> =
-    batch("setAllFields") { put("checked", checked); put("field", field) }
-internal fun List<PreviewCandidate>.selectFields(fields: Set<String>): List<PreviewCandidate> =
-    batch("selectFields") { put("selected", payload(fields)) }
-internal fun List<PreviewCandidate>.updateItem(songId: String, title: String?, artist: String?, album: String?, lyrics: String? = null): List<PreviewCandidate> =
-    batch("edit") {
-        put("id", songId)
-        put("title", title)
-        put("artist", artist)
-        put("album", album)
-        put("lyrics", lyrics)
-    }

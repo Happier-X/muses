@@ -9,6 +9,6 @@ import kotlinx.serialization.json.*
  * 规格书 = Web 层 src/features/player/{queue,session,recent}.ts 的类型段，逐字段翻译。
  */
 
-fun com.muses.player.core.model.Song.toRecentPlayEntry(playedAt: Long): RecentPlayEntry = HostApi.listeningFlowRecent(song = this@toRecentPlayEntry.copy(lyrics = null), now = playedAt)
+fun com.muses.player.core.model.Song.toRecentPlayEntry(playedAt: Long): RecentPlayEntry = HostApi.Library.listeningFlowRecent(song = this@toRecentPlayEntry.copy(lyrics = null), now = playedAt)
 
-fun RecentPlayEntry.onlineSong(): com.muses.player.core.model.Song? = HostApi.listeningFlowHistory(song = this@onlineSong)
+fun RecentPlayEntry.onlineSong(): com.muses.player.core.model.Song? = HostApi.Library.listeningFlowHistory(song = this@onlineSong)

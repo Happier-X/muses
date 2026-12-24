@@ -29,7 +29,7 @@ val webdavModule = module {
 
 /** 流播直连，不占用扫描和预取的限流配额。 */
 private fun webDavHttp(registry: WebDavAuthRegistry, limiter: WebDavRateLimiter?): OkHttpClient {
-    val profile = HostApi.httpPolicyProfile(stream = limiter == null)
+    val profile = HostApi.Search.httpPolicyProfile(stream = limiter == null)
 
     val client = OkHttpClient.Builder()
         .connectTimeout(profile.connect, TimeUnit.SECONDS)

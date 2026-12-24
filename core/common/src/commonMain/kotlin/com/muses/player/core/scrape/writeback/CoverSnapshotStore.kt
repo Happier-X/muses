@@ -1,4 +1,6 @@
 package com.muses.player.core.scrape.writeback
+
+import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -12,28 +14,28 @@ import kotlinx.coroutines.withContext
 class CoverSnapshotStore(private val directory: File, private val maxTotalBytes: Long = 256L * 1024 * 1024) {
     private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     private fun target(id: String): File {
-        require(Regex("[0-9a-f]{64}").matches(id)) { "封面快照标识无效" }
+        require(Regex("[0-9a-f]{64}").matches(id)) { HostNotice.SnapshotId.text }
         return File(directory, id)
     }
     suspend fun save(bytes: ByteArray): String = withContext(Dispatchers.IO) {
-        require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "主封面快照超出大小上限" }
-        check(directory.isDirectory || directory.mkdirs()) { "无法创建封面快照目录" }
+        require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { HostNotice.SnapshotLimit.text }
+        check(directory.isDirectory || directory.mkdirs()) { HostNotice.SnapshotDirectory.text }
         val temporary = File.createTempFile("snapshot-", ".tmp", directory)
         try {
             temporary.outputStream().use { it.write(bytes); it.fd.sync() }
-            val result = HostApi.coverStore(
+            val result = HostApi.Storage.coverStore(
                 directory = directory.absolutePath,
                 temporary = temporary.name,
                 limit = maxTotalBytes,
-            ) ?: error("无法保存主封面快照")
+            ) ?: HostNotice.SnapshotSave.fail()
             result["id"]?.jsonPrimitive?.content ?: error(result.getValue("error").jsonPrimitive.content)
         } finally { temporary.delete() }
     }
 
     suspend fun read(id: String): ByteArray = withContext(Dispatchers.IO) {
         val file = target(id)
-        check(file.isFile && file.length() in 1..(20L * 1024 * 1024)) { "封面快照不存在或大小无效" }
-        file.readBytes().also { check(hash(it) == id) { "封面快照已损坏" } }
+        check(file.isFile && file.length() in 1..(20L * 1024 * 1024)) { HostNotice.SnapshotMissing.text }
+        file.readBytes().also { check(hash(it) == id) { HostNotice.SnapshotDamaged.text } }
     }
     fun location(id: String): String = target(id).toURI().toString()
 }

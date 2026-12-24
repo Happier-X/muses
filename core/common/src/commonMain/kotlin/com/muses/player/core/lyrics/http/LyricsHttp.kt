@@ -42,7 +42,7 @@ class LyricsHttp(
 
     private suspend fun execText(url: String, headers: Map<String, String>, seconds: Long?, body: String?) =
         requestGate.withSource(url) {
-            val plan = HostApi.requestPlanLyrics(headers, body, seconds)
+            val plan = HostApi.Search.requestPlanLyrics(headers = headers, body = body, seconds = seconds)
             beforeRequest()
             val response = plan.execute(client, url)
             if (!response.status.isSuccess()) throw ProviderHttpException(response.status.value)

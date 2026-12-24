@@ -129,5 +129,70 @@ func playerCommand(m object) any {
 		}
 		plan["shuffle"] = enabled
 	}
+	m["plan"] = plan
+	plan["effects"] = mediaEffects(m)
 	return plan
+}
+
+// 显示序号和播放器的内部序号在随机播放时不同。所有操作都针对同一份时间轴快照。
+func mediaEffects(m object) []contract.PlayerEffect {
+	plan := obj(m, "plan")
+	effects := []contract.PlayerEffect{}
+	emit := func(op string) { effects = append(effects, contract.PlayerEffect{Op: op}) }
+	index := func(op string, i int) { effects = append(effects, contract.PlayerEffect{Op: op, Index: int32(i)}) }
+	order := as[[]int](m["order"])
+	switch plan["cmd"] {
+	case "toggle":
+		if m["playing"] == true {
+			emit("pause")
+		} else {
+			emit("play")
+		}
+	case "clear-error", "queue-play", "queue-remove":
+		if plan["cmd"] == "clear-error" {
+			emit("clearError")
+		}
+		i := integer(plan["index"])
+		if plan["index"] == nil || i < 0 || i >= len(order) {
+			break
+		}
+		if plan["cmd"] == "queue-remove" {
+			index("remove", order[i])
+			break
+		}
+		emit("reset")
+		index("select", order[i])
+		if m["idle"] == true {
+			emit("prepare")
+		}
+		emit("ready")
+	case "queue-clear":
+		emit("reset")
+		emit("clear")
+	case "shuffle":
+		emit("shuffle")
+	case "repeat":
+		if integer(plan["mode"]) == 0 {
+			emit("one")
+		} else {
+			emit("all")
+		}
+	case "seek":
+		emit("seek")
+	case "next", "previous":
+		emit("reset")
+		if len(order) <= 1 {
+			emit("restart")
+			break
+		}
+		delta := 1
+		if plan["cmd"] == "previous" {
+			delta = -1
+		}
+		target := sessionPlan(object{"cmd": "skip", "index": m["position"], "order": m["order"], "delta": delta}).(int)
+		if target >= 0 {
+			index("select", target)
+		}
+	}
+	return effects
 }

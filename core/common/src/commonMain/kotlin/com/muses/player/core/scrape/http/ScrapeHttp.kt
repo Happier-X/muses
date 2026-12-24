@@ -47,7 +47,7 @@ class ScrapeHttp(
     }
 
     suspend fun getBytes(url: String, headers: Map<String, String> = emptyMap(), maxBytes: Int = MAX_COVER_BYTES): ByteArray {
-        require(maxBytes > 0) { "封面大小上限必须大于零" }
+        require(maxBytes > 0) { HostNotice.CoverLimit.text }
         return readCover(url, headers, maxBytes, false)
     }
 
@@ -59,9 +59,9 @@ class ScrapeHttp(
             try {
                 val plan = coverReadPlan(length, limit, verify)
                     ?: if (verify) throw com.muses.player.core.network.ProviderResponseException()
-                    else throw java.io.IOException("封面数据超过大小上限")
+                    else throw java.io.IOException(HostNotice.CoverOverflow.text)
                 val bytes = plan.read { buffer, count -> channel.readAvailable(buffer, 0, count) }
-                if (plan.probe && !HostApi.transportImage(
+                if (plan.probe && !HostApi.Download.transportImage(
                     mime = mime,
                     prefix = kotlin.io.encoding.Base64.encode(bytes),
                 )) throw com.muses.player.core.network.ProviderResponseException()
@@ -80,13 +80,13 @@ class ScrapeHttp(
         headers: Map<String, String>,
         onSuccess: suspend io.ktor.client.statement.HttpResponse.() -> T,
     ): T = requestGate.withSource(url) {
-        val request = HostApi.requestPlanScrape(headers)
+        val request = HostApi.Search.requestPlanScrape(headers)
         var attempt = 0
         while (true) {
             rateLimiter.acquire()
             beforeRequest()
             val outcome = client.prepareRequest(url) { request.configure(this) }.execute { response ->
-                val plan = HostApi.httpResponse(
+                val plan = HostApi.Search.httpResponse(
                     status = response.status.value, attempt = if (response.status.value == 429) attempt++ else null,
                     header = response.headers["Retry-After"], now = if (response.status.value == 429) nowMs() else null
                 )
@@ -101,7 +101,7 @@ class ScrapeHttp(
             delay((outcome as RequestAttempt.Retry).delayMs ?: throw ProviderHttpException(429))
         }
         @Suppress("UNREACHABLE_CODE")
-        error("请求循环意外结束")
+        HostNotice.RequestLoop.fail()
     }
 
     companion object {
@@ -119,10 +119,10 @@ internal suspend fun ReadPlan.read(receive: suspend (ByteArray, Int) -> Int): By
         if (probe && left == 0) break
         val n = receive(bytes, min(bytes.size.toLong(), left.toLong() + 1).toInt())
         if (n < 0) break
-        if (n > left) throw java.io.IOException("封面数据超过大小上限")
+        if (n > left) throw java.io.IOException(HostNotice.CoverOverflow.text)
         out.write(bytes, 0, n)
     }
     return out.toByteArray()
 }
 
-internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = HostApi.httpPolicyCover(length = length, limit = limit, verify = verify)
+internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = HostApi.Search.httpPolicyCover(length = length, limit = limit, verify = verify)

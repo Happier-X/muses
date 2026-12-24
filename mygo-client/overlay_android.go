@@ -281,3 +281,24 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_reassertLine(env *
 	}
 	return 0
 }
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_drag
+func Java_com_muses_player_core_media_playback_OverlayNative_drag(env *C.JNIEnv, receiver C.jobject, moving C.jboolean, dx, dy C.jfloat, slop, x, y, w, h, sw, sh C.jint) C.jlong {
+	return C.jlong(mediaplan.OverlayDrag(moving != 0, float32(dx), float32(dy), int(slop), int(x), int(y), int(w), int(h), int(sw), int(sh)))
+}
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_width
+func Java_com_muses_player_core_media_playback_OverlayNative_width(env *C.JNIEnv, receiver C.jobject, screen C.jint, density C.jfloat) C.jint {
+	return C.jint(mediaplan.OverlayWidth(int(screen), float32(density)))
+}
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_sample
+func Java_com_muses_player_core_media_playback_OverlayNative_sample(env *C.JNIEnv, receiver C.jobject, w, h C.jint) C.jint {
+	return C.jint(mediaplan.ThumbnailSample(int(w), int(h)))
+}
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_focusSize
+func Java_com_muses_player_core_media_playback_PlaybackNative_focusSize(env *C.JNIEnv, receiver C.jobject, width, height C.jint) C.jlong {
+	w, h := mediaplan.FocusSize(int(width), int(height))
+	return C.jlong(int64(w)<<32 | int64(h))
+}

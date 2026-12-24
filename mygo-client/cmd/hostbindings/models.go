@@ -133,6 +133,9 @@ func renderModels() map[string]*bytes.Buffer {
 		}
 		fmt.Fprint(w, "}\n\n")
 	}
+	renderStorage(files)
+	renderPorts(files)
+	renderReview(files)
 	return files
 }
 

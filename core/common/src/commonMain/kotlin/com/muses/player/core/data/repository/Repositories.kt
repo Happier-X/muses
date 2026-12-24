@@ -8,28 +8,6 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
-/** 曲库仓库 */
-interface SongRepository {
-    suspend fun duplicates(song: Song): List<Song>
-    /** 删除该音源下全部歌曲（删除音源时同步清理，对齐 Web reconcileSourceSongs(id, [])） */
-    suspend fun deleteSourceSongs(sourceId: String)
-    /** 按 id 取单曲（M3 刮削写回链路） */
-    suspend fun getSong(id: String): Song?
-    /** 批量取单曲（写回等多选链路一次查全量，分片防 IN 上限；默认逐条，Go 端在事务内查询） */
-    suspend fun getSongs(ids: List<String>): Map<String, Song> =
-        ids.mapNotNull { id -> getSong(id)?.let { id to it } }.toMap()
-    /** 单曲写入/更新（M3 刮削写回链路，对齐 Web upsertSong） */
-    suspend fun upsert(song: Song)
-}
-
-/** 音源仓库 */
-interface SourceRepository {
-    fun observeSources(): Flow<List<Source>>
-    suspend fun getSource(id: String): Source?
-    suspend fun upsert(source: Source)
-    suspend fun deleteById(id: String)
-}
-
 /** 双端共用同一个曲库。只传业务字段，不允许调用方指定数据库路径或 SQL。 */
 object GoLibrary : SongRepository, SourceRepository {
     private val songRevision = MutableStateFlow(0L)
@@ -47,7 +25,7 @@ object GoLibrary : SongRepository, SourceRepository {
 
     suspend fun queue(ids: List<String>) = rows(ids, NativeApi::libraryQueue)
     override suspend fun duplicates(song: Song) =
-        queue(read { NativeApi.libraryMatches(song.id, song.title, song.artist) })
+        queue(read { NativeApi.libraryMatches(id = song.id, title = song.title, artist = song.artist) })
     override suspend fun getSong(id: String) = read { NativeApi.librarySong(id) }
     override suspend fun getSongs(ids: List<String>) = rows(ids, NativeApi::librarySongs).associateBy { it.id }
 

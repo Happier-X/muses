@@ -86,18 +86,18 @@ class LxScriptEngine(
         js = instance
         try {
             installBindings(instance)
-            instance.evaluate<Any?>(HostApi.lxBoot(raw = scriptSource))
+            instance.evaluate<Any?>(HostApi.Source.lxBoot(raw = scriptSource))
             withTimeout(requestTimeoutMs) {
                 instance.evaluate<Any?>(scriptSource, filename = "lx-source.js")
                 initialized.await()
             }
-            return descriptor ?: throw LxException.ScriptInitFailed(HostApi.lxRuntimeInitMissing(missing = true))
+            return descriptor ?: throw LxException.ScriptInitFailed(HostApi.Source.lxRuntimeInitMissing(missing = true))
         } catch (e: Exception) {
             runCatching { instance.close() }
             js = null
             val timeout = e is kotlinx.coroutines.TimeoutCancellationException
             if (e is LxException || e is kotlinx.coroutines.CancellationException && !timeout) throw e
-            throw LxException.ScriptInitFailed(HostApi.lxRuntimeInit(timeout = timeout, reason = e.message), e)
+            throw LxException.ScriptInitFailed(HostApi.Source.lxRuntimeInit(timeout = timeout, reason = e.message), e)
         }
     }
 
@@ -115,17 +115,17 @@ class LxScriptEngine(
         musicInfoJson: String,
     ): LxMusicUrl {
         val url = request<String>("musicUrl", platform, musicInfoJson, quality)
-            ?: throw LxException.ScriptRuntimeError("musicUrl 未返回有效地址（脚本返回空）")
+            ?: throw LxException.ScriptRuntimeError(HostNotice.InvalidUrl.text)
         return LxMusicUrl(url, quality)
     }
 
     suspend fun getLyric(platform: String, musicInfoJson: String): LxLyric =
         request<LxLyric>("lyric", platform, musicInfoJson)
-            ?: throw LxException.ScriptRuntimeError("lyric 未返回有效结果")
+            ?: throw LxException.ScriptRuntimeError(HostNotice.InvalidLyric.text)
 
     suspend fun getPic(platform: String, musicInfoJson: String): LxPic =
         LxPic(request<String>("pic", platform, musicInfoJson)
-            ?: throw LxException.ScriptRuntimeError("pic 未返回有效地址"))
+            ?: throw LxException.ScriptRuntimeError(HostNotice.InvalidCover.text))
 
     fun close() {
         if (closed) return
@@ -146,10 +146,10 @@ class LxScriptEngine(
         action: String, platform: String, rawInfo: String, quality: LxQuality? = null,
     ): T? {
         checkNotClosed()
-        val desc = descriptor ?: throw LxException.ScriptInitFailed("脚本尚未加载，请先调用 load()")
+        val desc = descriptor ?: throw LxException.ScriptInitFailed(HostNotice.ScriptNotLoaded.text)
 
         val slotKey = "$action-${nextSlotId()}"
-        val command = HostApi.lxRuntimeInvoke(
+        val command = HostApi.Source.lxRuntimeInvoke(
             actions = desc.sources[platform]?.actions,
             method = action,
             platform = platform,
@@ -176,7 +176,7 @@ class LxScriptEngine(
                 )
             }
             if (raw.isNullOrBlank()) return null
-            return hostResult<T?>(HostApi.lxResponse(method = action, raw = raw))
+            return hostResult<T?>(HostApi.Source.lxResponse(method = action, raw = raw))
         } finally {
             pendingResultsLock.withLock { pendingResults.remove(slotKey) }
         }
@@ -215,7 +215,7 @@ class LxScriptEngine(
             }
             function("reject") { args ->
                 val key = args.getOrNull(0) as? String
-                val message = args.getOrNull(1) as? String ?: "脚本执行失败"
+                val message = args.getOrNull(1) as? String ?: HostNotice.ScriptExecution.text
                 pendingResults[key]?.completeExceptionally(LxException.ScriptRuntimeError(message))
                 null
             }
@@ -236,7 +236,7 @@ class LxScriptEngine(
     }
 
     /** 解析 inited 事件负载为领域模型 */
-    private fun parseInited(payloadJson: String?) = LxScriptDescriptor(meta, HostApi.lxDescriptor(raw = payloadJson))
+    private fun parseInited(payloadJson: String?) = LxScriptDescriptor(meta, HostApi.Source.lxDescriptor(raw = payloadJson))
 
     private fun checkNotClosed() {
         if (closed) throw LxException.Closed()

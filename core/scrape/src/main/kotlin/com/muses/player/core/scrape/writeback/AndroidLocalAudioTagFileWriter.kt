@@ -1,5 +1,7 @@
 package com.muses.player.core.scrape.writeback
 
+import com.muses.player.core.scrape.HostNotice
+
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
@@ -45,7 +47,7 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
     private suspend fun writeLocal(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?, expectedRevision: String?): FileWriteResult =
         withContext(Dispatchers.IO) {
             suspend fun reviewUnchanged() = expectedRevision == null || readLocalAudioRevision(song) == expectedRevision
-            fun reviewConflict() = FileWriteResult(false, "review_changed", "审核期间音频文件已变化，已停止保存，请重新读取后再审核。")
+            fun reviewConflict() = FileWriteResult(false, "review_changed", HostNotice.ReviewChanged.text)
             if (!reviewUnchanged()) return@withContext reviewConflict()
             val resolver = context.contentResolver
             val sourceUri = Uri.parse(song.path)
@@ -64,7 +66,7 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
                     else writer.writeReviewed(target, changes, coverBytes, expectedRevision)
             }
             if (authorizedUri == null && !song.path.startsWith("content://")) {
-                return@withContext FileWriteResult(false, "write_failed", "本地目录没有写入权限，请在音源设置中重新选择歌曲所在目录后重试。")
+                return@withContext FileWriteResult(false, "write_failed", HostNotice.FolderReadOnly.text)
             }
             val uri = authorizedUri ?: sourceUri
             val name = runCatching {
@@ -73,14 +75,14 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
                 }
             }.getOrNull() ?: physical?.name.orEmpty()
             val extension = audioExtension(name)
-            ?: return@withContext FileWriteResult(false, "write_failed", "无法确认本地音频格式。")
+            ?: return@withContext FileWriteResult(false, "write_failed", HostNotice.AudioFormat.text)
             val directory = File(context.filesDir, "local-tag-writeback").apply { mkdirs() }
             val original = File.createTempFile("original-", ".$extension", directory)
             val prepared = File.createTempFile("prepared-", ".$extension", directory)
             try {
                 resolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(original).use { output -> input.copyTo(output); output.fd.sync() }
-                } ?: return@withContext FileWriteResult(false, "write_failed", "无法读取本地音频。")
+                } ?: return@withContext FileWriteResult(false, "write_failed", HostNotice.AudioRead.text)
                 if (!reviewUnchanged() || (expectedRevision != null && !matchesReviewedAudioCopy(original, expectedRevision))) {
                     original.delete()
                     return@withContext reviewConflict()
@@ -92,7 +94,7 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
                 withContext(kotlinx.coroutines.NonCancellable) {
                     var writeStarted = false
                     fun commit(file: File) {
-                        val descriptor = resolver.openFileDescriptor(uri, "rw") ?: error("没有本地音频写入权限")
+                        val descriptor = resolver.openFileDescriptor(uri, "rw") ?: HostNotice.AudioPermission.fail()
                         android.os.ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
                                 // 成功打开后才开始截断；打开被拒时原文件没有改变，无需恢复。
                                 writeStarted = true
@@ -109,7 +111,7 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
                         commit(prepared)
                         resolver.openInputStream(uri)?.use { input ->
                             FileOutputStream(prepared).use { input.copyTo(it) }
-                        } ?: error("无法回读保存后的音频")
+                        } ?: HostNotice.AudioVerify.fail()
                         val verified = tagPort.verifyTags(prepared, changes, coverBytes)
                         check(verified.ok) { verified.message.orEmpty() }
                         original.delete()

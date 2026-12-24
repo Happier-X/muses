@@ -1,7 +1,8 @@
 package com.muses.player.core.lyrics.provider
+
+import com.muses.player.core.scrape.hostOptional
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.lyrics.provider.qrc.QrcDecoder
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -20,7 +21,7 @@ internal suspend fun fetchTxQrc(http: LyricsHttp, songId: Long): String? {
         "trans":1,"trans_t":0,"type":-1}}}
     """.trimIndent().replace(Regex("\\s"), "")
 
-    return try {
+    return hostOptional {
         val body = http.postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", payload, TX_DESKTOP_HEADERS) as? JsonObject
             ?: return null
         if (body["code"]?.jsonPrimitive?.content != "0") return null
@@ -28,9 +29,5 @@ internal suspend fun fetchTxQrc(http: LyricsHttp, songId: Long): String? {
         if (req["code"]?.jsonPrimitive?.content != "0") return null
         val hex = (req["data"] as? JsonObject)?.get("lyric")?.jsonPrimitive?.content?.trim()?.takeUnless { it.isEmpty() } ?: return null
         QrcDecoder.decryptToPlain(hex)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
     }
 }

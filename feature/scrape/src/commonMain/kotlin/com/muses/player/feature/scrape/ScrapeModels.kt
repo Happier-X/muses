@@ -9,4 +9,4 @@ fun PreviewCandidate.resolvedLyrics(): String? = editLyrics ?: matchedLyrics
 fun PreviewCandidate.hasLyricsChange(): Boolean = !resolvedLyrics().isNullOrBlank()
 
 /** 只允许选择确实存在的新值，空候选不能产生无效写回。 */
-fun PreviewCandidate.availableFields(): Set<String> = HostApi.reviewAvailable(payload(this))
+fun PreviewCandidate.availableFields(): Set<String> = HostApi.Review.reviewAvailable(payload(this))

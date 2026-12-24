@@ -5,11 +5,11 @@ import java.util.Base64
 
 /** 脚本宿主保留字节接口，编码、压缩和加密由 MyGo 执行。 */
 open class LxCryptoJvm : LxCrypto {
-    override val methods by lazy { HostApi.lxRuntimeTools() }
+    override val methods by lazy { HostApi.Source.lxRuntimeTools() }
 
     override fun invoke(name: String, args: List<Any?>): String? {
         if (name in listOf("inflate", "deflate") && args.firstOrNull() !is String) return null
-        return requireNotNull(HostApi.lxRuntimeTool(
+        return requireNotNull(HostApi.Source.lxRuntimeTool(
             method = name,
             size = (args.firstOrNull() as? Number)?.toInt(),
             input = args.firstOrNull() as? String,
@@ -21,8 +21,8 @@ open class LxCryptoJvm : LxCrypto {
 
     private fun call(cmd: String, data: ByteArray? = null, input: String? = null, format: String? = null,
         key: String? = null, iv: String? = null, size: Int? = null): String =
-        requireNotNull(HostApi.codec(
-            cmd, data?.let { Base64.getEncoder().encodeToString(it) }, input, format, key, iv, size
+        requireNotNull(HostApi.Source.codec(
+            cmd = cmd, data = data?.let { Base64.getEncoder().encodeToString(it) }, input = input, format = format, key = key, iv = iv, size = size
         )) { "音源脚本字节转换失败，请检查参数和数据格式" }
 
     override fun md5(input: String) = call("md5", input = input)

@@ -1,5 +1,7 @@
 package com.muses.player.core.media.playback
 
+import com.muses.player.core.scrape.HostNotice
+
 import com.muses.player.core.model.online.parseOnlineTrack
 
 import android.net.Uri
@@ -50,12 +52,12 @@ class OnlineResolvingDataSourceFactory(
             } catch (e: InterruptedException) {
                 // Media3 取消加载会中断线程；保留中断语义，不作为音源故障上报。
                 Thread.currentThread().interrupt()
-                throw InterruptedIOException("在线直链加载已中断").apply { initCause(e) }
+                throw InterruptedIOException(HostNotice.StreamInterrupted.text).apply { initCause(e) }
             } catch (e: CancellationException) {
-                throw InterruptedIOException("在线直链加载已取消").apply { initCause(e) }
+                throw InterruptedIOException(HostNotice.StreamCancelled.text).apply { initCause(e) }
             } catch (e: Exception) {
                 onResolveError(trackUri, e)
-                throw IOException("在线音源直链解析失败：${e.message ?: "未知错误"}", e)
+                throw IOException("在线音源直链解析失败：${HostNotice.Unknown.detail(e)}", e)
             }
             if (resolved == null) {
                 val timeout = IOException("在线音源直链解析超时（${resolveTimeoutMs} ms）")

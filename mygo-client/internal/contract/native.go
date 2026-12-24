@@ -13,7 +13,21 @@ type NativeMethod struct {
 	Args                     []Argument
 }
 
+// 目录查询和播放记录通过各自的受限回调执行，不会回退到默认元数据连接。
+func (m NativeMethod) Async() bool {
+	switch m.Operation {
+	case "transferAudio", "tracks", "probe", "candidates", "listeningHistory":
+		return true
+	}
+	return false
+}
+
 var NativeMethods = []NativeMethod{
+	{"probe", "probe", "", result[bool](), []Argument{{"url", result[string]()}, {"expectedMs", result[int64]()}}},
+	{"trackIds", "tracks", "", result[JsonArray](), []Argument{{"ids", result[[]string]()}}},
+	{"trackPages", "tracks", "", result[JsonArray](), []Argument{{"pages", result[[]string]()}}},
+	{"candidates", "candidates", "", result[[]CandidateRef](), []Argument{{"platform", result[string]()}, {"musicInfoJson", result[string]()}, {"platforms", result[[]string]()}}},
+	{"listeningHistory", "listeningHistory", "", result[[]RecentPlayEntry](), []Argument{{"ids", result[[]string]()}}},
 	{"libraryVisible", "libraryRepository", "visible", result[unique[string]](), []Argument{}},
 	{"libraryUntagged", "libraryRepository", "untagged", result[[]string](), []Argument{}},
 	{"libraryPlayable", "libraryRepository", "playable", result[*Song](), []Argument{{"id", result[string]()}}},
@@ -68,4 +82,9 @@ var NativeMethods = []NativeMethod{
 	{"transferQuality", "transferAudio", "quality", result[TransferState](), []Argument{{"id", result[string]()}, {"validator", result[string]()}, {"higher", result[bool]()}}},
 	{"transferPoll", "transferAudio", "poll", result[TransferState](), []Argument{{"id", result[string]()}}},
 	{"transferCancel", "transferAudio", "cancel", result[TransferState](), []Argument{{"id", result[string]()}}},
+}
+
+type CandidateRef struct {
+	Platform      string `json:"platform"`
+	MusicInfoJson string `json:"musicInfoJson"`
 }

@@ -1,10 +1,11 @@
 package com.muses.player.core.lxsdk
 
+import com.muses.player.core.scrape.hostOptional
+
 import com.muses.player.core.model.online.OnlineTrackLyrics
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.isEmpty
-import kotlinx.coroutines.CancellationException
 
 /**
  * 把 [LxScriptRepository] 的 `lyric` / `pic` 能力适配为 [OnlineTrackMetadataResolver] 端口。
@@ -21,19 +22,11 @@ class LxOnlineMetadataResolver(
     private val repository: LxScriptRepository,
 ) : OnlineTrackMetadataResolver {
 
-    override suspend fun resolveCover(ref: OnlineTrackRef): String? = try {
+    override suspend fun resolveCover(ref: OnlineTrackRef): String? = hostOptional {
         repository.resolveCover(ref.platform, ref.musicInfoJson).takeIf { it.isNotBlank() }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
     }
 
-    override suspend fun resolveLyrics(ref: OnlineTrackRef): OnlineTrackLyrics? = try {
+    override suspend fun resolveLyrics(ref: OnlineTrackRef): OnlineTrackLyrics? = hostOptional {
         repository.resolveLyric(ref.platform, ref.musicInfoJson)?.takeUnless { it.isEmpty }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
     }
 }

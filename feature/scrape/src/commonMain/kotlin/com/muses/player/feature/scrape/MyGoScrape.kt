@@ -56,7 +56,7 @@ class MyGoScrape(
     private fun plan(body: JsonObject, refreshed: Boolean = false): ScrapeAction {
         val page = viewModel.pageState.value
         val preview = page as? ScrapePageState.Preview
-        return HostApi.scrapeAction(
+        return HostApi.Batch.scrapeAction(
             body = body, queue = page == ScrapePageState.Queue,
             running = page is ScrapePageState.Writing || page is ScrapePageState.Matching,
             busy = viewModel.undoing.value, pending = viewModel.pendingUndo.value?.journalId,
@@ -69,38 +69,27 @@ class MyGoScrape(
     suspend fun request(body: JsonObject): JsonObject = withContext(dispatcher) {
         viewModel.initialLoad.join()
         actions.withLock {
-            val id = body["id"]?.jsonPrimitive?.contentOrNull
             var reviewFirstId: String? = null
             val command = plan(body)
-            when (val action = requireNotNull(command.cmd)) {
-                "" -> Unit
-                "history", "historyPreview", "historyCover", "restoreHistory" -> return@withLock historyRequest(action, body)
+            val id = command.id
+            val steps = ArrayDeque(command.steps)
+            while (steps.isNotEmpty()) when (steps.removeFirst()) {
+                "history" -> return@withLock historyRequest(command)
                 "enqueue" -> {
-                    val songId = requireNotNull(id) { "缺少曲目编号" }
-                    val song = songs.getSong(songId)
-                    require(song != null && song.sourceType != SourceType.ONLINE) { "请选择曲库中的本地或 WebDAV 曲目" }
+                    val songId = requireNotNull(id) { HostNotice.MissingId.text }
+                    HostApi.Review.reviewCheckSong(source = songs.getSong(songId)?.sourceType?.name, batch = true)?.let { error(it) }
                     store.enqueue(listOf(songId))
                 }
-                "remove" -> {
-                    store.remove(listOf(requireNotNull(id)))
-                }
-                "clear" -> {
-                    store.clear()
-                }
-                "start" -> {
-                    viewModel.reloadQueue().join()
-                    viewModel.startMatching()
-                }
+                "remove" -> store.remove(listOf(requireNotNull(id)))
+                "clear" -> store.clear()
+                "start" -> viewModel.startMatching()
                 "stop" -> viewModel.stopMatching()
-                "queue" -> {
-                    viewModel.backToQueue()
-                    viewModel.reloadQueue().join()
-                }
+                "queue" -> viewModel.backToQueue()
                 "retry" -> viewModel.retrySingle(requireNotNull(id))
-                "refreshQueue" -> viewModel.reloadQueue().join()
+                "reload" -> viewModel.reloadQueue().join()
                 "dismissError" -> viewModel.dismissError()
                 "retryThrottled" -> viewModel.retryThrottled()
-                "toggleChecked", "toggleField", "setAllChecked", "setAllFields", "selectFields" -> viewModel.editPreview(body)
+                "edit" -> viewModel.editPreview(body)
                 "startReviewQueue" -> reviewFirstId = viewModel.startReviewQueue()
                 "advanceReview" -> reviewFirstId = viewModel.advanceReview(requireNotNull(id))
                 "cancelReviewQueue" -> viewModel.cancelReviewQueue()
@@ -109,7 +98,7 @@ class MyGoScrape(
                 "review" -> {
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
                     val item = preview.items[command.index]
-                    return@withLock buildJsonObject { put("lyrics", HostApi.previewLyrics(item)) }
+                    return@withLock buildJsonObject { put("lyrics", HostApi.Batch.previewLyrics(item)) }
                 }
                 "apply" -> {
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
@@ -118,24 +107,21 @@ class MyGoScrape(
                     val current = songs.getSongs(fields.keys.toList())
                     for (part in selected.chunked(32)) {
                         val ids = part.map { it.songId }.toSet()
-                        check(HostApi.checkSelection(
+                        check(HostApi.Batch.checkSelection(
                             items = part,
                             fields = payload(fields.filterKeys { it in ids }),
                             current = payload(current.filterKeys { it in ids }),
-                        )) { "曲库或所选字段已变化，请返回队列重新匹配" }
+                        )) { HostNotice.SelectionChanged.text }
                     }
-                    check(viewModel.pageState.value === preview) { "匹配预览已变更，请刷新后重新确认" }
+                    check(viewModel.pageState.value === preview) { HostNotice.PreviewChanged.text }
                     viewModel.setWritebackSelection(fields)
                     viewModel.confirmWriteback()
                 }
                 "stopWriteback" -> viewModel.cancelWriteback()
-                "undo" -> {
-                    viewModel.reloadQueue().join()
-                    val undo = requireNotNull(plan(body, refreshed = true).cmd)
-                    viewModel.dismissError()
-                    if (undo == "undoLast") viewModel.undoLastWriteback() else viewModel.undoPendingJournal()
-                }
-                else -> error("未知的刮削操作")
+                "verifyUndo" -> steps.addAll(plan(body, refreshed = true).steps)
+                "undoLast" -> viewModel.undoLastWriteback()
+                "undoPending" -> viewModel.undoPendingJournal()
+                else -> HostNotice.ScrapeAction.fail()
             }
             snapshot(reviewFirstId)
         }
@@ -143,34 +129,35 @@ class MyGoScrape(
 
     suspend fun request(): JsonObject = request(buildJsonObject {})
 
-    private suspend fun historyRequest(action: String, body: JsonObject): JsonObject {
+    private suspend fun historyRequest(command: ScrapeAction): JsonObject {
+        val action = command.cmd
         if (action == "history") return historySnapshot()
         if (action == "historyPreview") {
             historyReview = null
-            val journal = requireNotNull(body["journalId"]?.jsonPrimitive?.contentOrNull)
-            val song = requireNotNull(body["id"]?.jsonPrimitive?.contentOrNull)
+            val journal = requireNotNull(command.journal)
+            val song = requireNotNull(command.id)
             val review = HistoryReview(Random.nextLong(1, 1L shl 51), orchestrator.previewHistoricalEntry(journal, song))
             historyReview = review
             return historyPreviewSnapshot(review)
         }
         val review = requireNotNull(historyReview)
         if (action == "historyCover") {
-            val bytes = requireNotNull(orchestrator.readHistoricalCover(review.preview)) { "没有可查看的主封面快照" }
+            val bytes = requireNotNull(orchestrator.readHistoricalCover(review.preview)) { HostNotice.NoCoverSnapshot.text }
             return buildJsonObject { put("image", Base64.Default.encode(bytes)) }
         }
-        check(historyPreviewSnapshot(review)["blocker"] == JsonNull) { "此历史版本无法完整恢复，请重新核对" }
+        check(historyPreviewSnapshot(review)["blocker"] == JsonNull) { HostNotice.RestoreBlocked.text }
         historyReview = null
         historyMessage = null
         historyRestoring = true
         scope.launch {
             try {
                 val result = orchestrator.restoreHistoricalEntry(review.preview)
-                historyMessage = HostApi.scrapePageHistory(reverted = result.reverted, failed = result.failed)
+                historyMessage = HostApi.Batch.scrapePageHistory(reverted = result.reverted, failed = result.failed)
                 viewModel.reloadQueue().join()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                historyMessage = e.message ?: "历史恢复失败，原记录已保留"
+                historyMessage = HostNotice.RestoreFailed.detail(e)
             } finally {
                 historyRestoring = false
                 historyVersion++
@@ -185,7 +172,7 @@ class MyGoScrape(
         put("message", historyMessage)
     }
 
-    private fun historyPreviewSnapshot(review: HistoryReview): JsonObject = HostApi.historyPreview(
+    private fun historyPreviewSnapshot(review: HistoryReview): JsonObject = HostApi.Batch.historyPreview(
         token = review.token, entry = review.preview.entry.copy(coverSnapshot = null),
         coverSize = review.preview.entry.coverSnapshot?.length,
         hasRevision = review.preview.revision != null, current = review.preview.currentValues
@@ -213,7 +200,7 @@ class MyGoScrape(
             else -> emptyList()
         }
         val preview = state as? ScrapePageState.Preview
-        val page = HostApi.scrapePage(
+        val page = HostApi.Batch.scrapePage(
             error = viewModel.errorMessage.value, undo = viewModel.undoing.value,
             restoring = historyRestoring, throttle = viewModel.throttleMessage.value,
             remaining = viewModel.queueSongIds.value.size, first = reviewFirstId,
@@ -225,7 +212,7 @@ class MyGoScrape(
             titles = preview?.let { viewModel.queueTitles.value }
         )
         if (state !is ScrapePageState.Preview) return page
-        val rows = state.items.chunked(64).flatMap { HostApi.previewSummary(it) }
+        val rows = state.items.chunked(64).flatMap { HostApi.Batch.previewSummary(it) }
         return JsonObject(page + ("candidates" to JsonArray(rows)))
     }
 }

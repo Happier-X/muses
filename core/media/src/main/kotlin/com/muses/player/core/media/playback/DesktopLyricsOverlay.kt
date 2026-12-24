@@ -1,5 +1,7 @@
 package com.muses.player.core.media.playback
 
+import com.muses.player.core.scrape.HostNotice
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -14,20 +16,10 @@ import com.muses.player.core.lyrics.DesktopLyricsSnapshot
 import com.muses.player.core.lyrics.overlayPayload
 import java.nio.ByteBuffer
 import kotlinx.coroutines.*
-import org.json.JSONObject
-import kotlin.math.roundToInt
+import com.muses.player.core.scrape.*
 
-object OverlayNative {
-    init { System.loadLibrary("mygoapp") }
-    external fun open(data: ByteArray): Long
-    external fun lineText(session: Long, position: Long): ByteArray
-    external fun sessionLrc(session: Long): ByteArray
-    external fun tick(session: Long, position: Long, now: Long, playing: Boolean, translation: Boolean): Long
-    external fun prepare(session: Long, data: ByteArray): ByteArray
-    external fun paint(frameId: Long, pixels: ByteBuffer, now: Long)
-    external fun release(frameId: Long)
-    external fun accent(uri: ByteArray): Int
-
+@androidx.annotation.Keep
+open class SystemThumbnailDecoder {
     // 供 Go 调用。仅在需要系统内容权限、原生降采样或特殊格式解码时进入。
     fun decodeSystemThumbnail(uri: ByteArray, raw: ByteArray): ByteArray? = runCatching {
         fun decode(options: android.graphics.BitmapFactory.Options): Bitmap? {
@@ -41,10 +33,9 @@ object OverlayNative {
         }
         val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         decode(opts)
-        require(opts.outWidth > 0 && opts.outHeight > 0)
+        opts.inSampleSize = OverlayNative.sample(opts.outWidth, opts.outHeight)
+        require(opts.inSampleSize > 0)
         opts.inJustDecodeBounds = false
-        opts.inSampleSize = 1
-        while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize >= 320) opts.inSampleSize *= 2
         val image = decode(opts) ?: return@runCatching null
         try {
             val bytes = java.io.ByteArrayOutputStream()
@@ -70,26 +61,23 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
     private var params: WindowManager.LayoutParams? = null
     private var anchorY = 0
     private var locked = false
-    private var controlsVisible = false
-    private var editingStyle = false
+    private var controls = OverlayControls(false, false, 0, 22)
     private var accent = 0
     private var color = 0L
-    private var size = 22
     private var page: DesktopLyricsSnapshot? = null
     private var service: DesktopLyricsSnapshot? = null
     private var session = 0L
     private var revision = 0L
     private var generation = 0L
-    private var lastSpec = ""
-    private val hideControls = Runnable {
-        controlsVisible = false
-        editingStyle = false
-        refresh()
+    private var lastSpec: OverlayInput? = null
+    private fun changeControls(action: String, size: Int = controls.size) {
+        controls = HostApi.Media.overlayControls(actionName = action, visible = controls.visible, editing = controls.editing, size = size)
     }
+    private val hideControls = Runnable { changeControls("hide"); refresh() }
 
     fun setAccentColor(argb: Int?) { accent = argb ?: 0; refresh() }
     fun setStyle(size: Int, color: Long) {
-        this.size = size.coerceIn(14, 40)
+        changeControls("resize", size)
         this.color = color
         refresh()
     }
@@ -110,11 +98,11 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
 
     private fun scheduleHide() {
         handler.removeCallbacks(hideControls)
-        if (!controlsVisible || editingStyle) return
+        if (controls.timeout == 0) return
         val timeout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-            context.getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis(8000,
+            context.getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis(controls.timeout,
                 AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_ICONS)
-        else 8000
+        else controls.timeout
         handler.postDelayed(hideControls, timeout.toLong())
     }
 
@@ -130,7 +118,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
                     pending = OverlayNative.open(overlayPayload(id, shared, fallback))
                 }
                 if (token != generation || !current()) return
-                check(pending != 0L) { "无法读取悬浮歌词文档" }
+                check(pending != 0L) { HostNotice.OverlayRead.text }
                 if (session != 0L) OverlayNative.release(session)
                 session = pending
                 pending = 0L
@@ -150,25 +138,23 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
     }
 
     private fun windowWidth(m: android.util.DisplayMetrics) =
-        minOf(m.widthPixels - (24 * m.density).toInt(), (520 * m.density).toInt())
+        OverlayNative.width(m.widthPixels, m.density)
 
     private fun refresh() {
         val handle = session.takeIf { it != 0L } ?: return
         val m = context.resources.displayMetrics
-        val spec = JSONObject().put("Width", windowWidth(m)).put("Density", m.density).put("Scaled", m.scaledDensity)
-            .put("Size", size).put("Color", color).put("Accent", accent.toLong() and 0xffffffffL)
-            .put("Controls", controlsVisible).put("Editing", editingStyle)
-            .put("Session", handle).put("Revision", revision).toString()
+        val spec = OverlayInput(windowWidth(m), m.density.toDouble(), m.scaledDensity.toDouble(),
+            controls.size, color, accent.toLong() and 0xffffffffL, controls.visible, controls.editing, handle, revision)
         if (lastSpec == spec) return
         lastSpec = spec
         preparation?.cancel()
         preparation = renderer.launch {
             var frameId = 0L
             try {
-                val bytes = OverlayNative.prepare(handle, spec.encodeToByteArray())
+                val bytes = OverlayNative.prepare(handle, workflowJson.encodeToString(OverlayInput.serializer(), spec).encodeToByteArray())
                 if (bytes.isEmpty()) return@launch
-                val frame = JSONObject(bytes.decodeToString())
-                frameId = frame.getLong("ID")
+                val frame = workflowJson.decodeFromString(OverlayLayout.serializer(), bytes.decodeToString())
+                frameId = frame.ID
                 withContext(Dispatchers.Main.immediate) {
                     if (lastSpec == spec && Settings.canDrawOverlays(context)) {
                         install(frame)
@@ -178,7 +164,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.w("Muses", "悬浮歌词窗口更新失败", e)
+                android.util.Log.w("Muses", HostNotice.OverlayUpdate.text, e)
                 withContext(Dispatchers.Main.immediate) { hide() }
             } finally {
                 if (frameId != 0L) OverlayNative.release(frameId)
@@ -186,10 +172,10 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         }
     }
 
-    private fun install(frame: JSONObject) {
+    private fun install(frame: OverlayLayout) {
         val metrics = context.resources.displayMetrics
-        val width = frame.getInt("Width")
-        val height = frame.getInt("Height")
+        val width = frame.Width
+        val height = frame.Height
         val current = view ?: Surface()
         val layout = params ?: WindowManager.LayoutParams(width, height,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -217,8 +203,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
 
     private fun action(name: String, value: Long) {
         when (name) {
-            "toggle" -> { controlsVisible = !controlsVisible; editingStyle = false; refresh() }
-            "style" -> { editingStyle = !editingStyle; refresh() }
+            "toggle", "style" -> { changeControls(name); refresh() }
             "close" -> { hide(); onClose() }
             "lock" -> { setLocked(true); onLock() }
             "prev" -> onPrevious()
@@ -245,29 +230,27 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
 
         init { setWillNotDraw(false) }
 
-        fun bind(frame: JSONObject) {
+        fun bind(frame: OverlayLayout) {
             if (frameId != 0L) OverlayNative.release(frameId)
-            frameId = frame.getLong("ID")
-            animated = frame.getBoolean("Animated")
-            val w = frame.getInt("Width")
-            val h = frame.getInt("Height")
+            frameId = frame.ID
+            animated = frame.Animated
+            val w = frame.Width
+            val h = frame.Height
             if (!::bitmap.isInitialized || bitmap.width != w || bitmap.height != h) {
                 bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
             }
             removeAllViews()
-            val buttons = frame.getJSONArray("Buttons")
-            repeat(buttons.length()) { index ->
-                val button = buttons.getJSONObject(index)
+            for (button in frame.Buttons) {
                 val target = View(context).apply {
-                    contentDescription = button.getString("Label")
-                    isSelected = button.getBoolean("Selected")
+                    contentDescription = button.Label
+                    isSelected = button.Selected
                     isFocusable = true
-                    setOnClickListener { action(button.getString("Action"), button.getLong("Value")) }
+                    setOnClickListener { action(button.Action, button.Value) }
                 }
-                addView(target, FrameLayout.LayoutParams(button.getInt("W"), button.getInt("H"), Gravity.TOP or Gravity.LEFT).apply {
-                    leftMargin = button.getInt("X")
-                    topMargin = button.getInt("Y")
+                addView(target, FrameLayout.LayoutParams(button.W, button.H, Gravity.TOP or Gravity.LEFT).apply {
+                    leftMargin = button.X
+                    topMargin = button.Y
                 })
             }
             invalidate()
@@ -294,9 +277,10 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
                     moving = false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
-                    if (!moving && dx * dx + dy * dy > slop * slop) {
+                    val screen = context.resources.displayMetrics
+                    val position = OverlayNative.drag(moving, event.rawX - downX, event.rawY - downY,
+                        slop, initialX, initialY, width, height, screen.widthPixels, screen.heightPixels)
+                    if (position >= 0 && !moving) {
                         moving = true
                         val cancel = MotionEvent.obtain(event)
                         cancel.action = MotionEvent.ACTION_CANCEL
@@ -304,7 +288,8 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
                         cancel.recycle()
                     }
                     if (moving) {
-                        place(layout, (initialX + dx).roundToInt(), (initialY + dy).roundToInt(), width, height)
+                        layout.x = (position ushr 32).toInt()
+                        layout.y = position.toInt()
                         anchorY = layout.y
                         manager.updateViewLayout(this, layout)
                     }
@@ -333,8 +318,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         session = 0L
         page = null
         service = null
-        lastSpec = ""
-        controlsVisible = false
-        editingStyle = false
+        lastSpec = null
+        controls = controls.copy(visible = false, editing = false, timeout = 0)
     }
 }

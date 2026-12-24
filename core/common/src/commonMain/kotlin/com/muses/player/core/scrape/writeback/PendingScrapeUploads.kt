@@ -1,4 +1,6 @@
 package com.muses.player.core.scrape.writeback
+
+import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -18,9 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
-fun audioFileHash(file: File): String = HostApi.pendingAudioDigest(file = file.absolutePath)["hash"]?.jsonPrimitive?.content ?: error("本地音频完整性核验失败")
-
-fun interface UploadedAudioInvalidator { fun invalidate(path: String) }
+fun audioFileHash(file: File): String = HostApi.Storage.pendingAudioDigest(file = file.absolutePath)["hash"]?.jsonPrimitive?.content ?: HostNotice.AudioDigest.fail()
 
 /** 音频和任务记录均持久保存；只清理已经核验上传成功的应用私有副本。 */
 class PendingScrapeUploads(private val directory: File) {
@@ -33,7 +33,7 @@ class PendingScrapeUploads(private val directory: File) {
     private val uploadMutex = Mutex()
     private val root = directory.absolutePath
     private val state = MutableStateFlow(
-        if (File(directory, "tasks.json").isFile) requireNotNull(HostApi.pendingList(root).tasks) else emptyList())
+        if (File(directory, "tasks.json").isFile) requireNotNull(HostApi.Storage.pendingList(root).tasks) else emptyList())
     val tasks = state.asStateFlow()
     private val uploadingState = MutableStateFlow<String?>(null)
     val uploading = uploadingState.asStateFlow()
@@ -49,7 +49,7 @@ class PendingScrapeUploads(private val directory: File) {
 
     suspend fun exportCopy(id: String, save: suspend (File) -> Unit) = withContext(Dispatchers.IO) {
         val copy = mutex.withLock {
-            File(requireNotNull(accept(HostApi.pendingExport(root, id, uploadingState.value)).copy))
+            File(requireNotNull(accept(HostApi.Storage.pendingExport(directory = root, id = id, active = uploadingState.value)).copy))
         }
         try { save(copy) } finally { copy.delete(); copy.parentFile?.delete() }
     }
@@ -60,7 +60,7 @@ class PendingScrapeUploads(private val directory: File) {
         mutex.withLock {
             val id = UUID.randomUUID().toString()
             val task = PendingScrapeUpload(id, songId, sourceId, sourceUrl, url, title, "", originalHash, "", metadata = metadata)
-            accept(HostApi.pendingPrepare(root, id, task, audio.absolutePath, audio.extension))
+            accept(HostApi.Storage.pendingPrepare(directory = root, id = id, task = task, file = audio.absolutePath, extension = audio.extension))
             state.value.single { it.id == id }
         }
     }
@@ -78,7 +78,7 @@ class PendingScrapeUploads(private val directory: File) {
                 var phase = "start"
                 var tag: String? = null
                 while (true) {
-                    val step = HostApi.pendingStep(root, task.id, phase, tag)
+                    val step = HostApi.Storage.pendingStep(directory = root, id = task.id, phase = phase, tag = tag)
                     step.problem?.let { error(it) }
                     phase = requireNotNull(step.next)
                     if (phase == "done") break
@@ -87,23 +87,23 @@ class PendingScrapeUploads(private val directory: File) {
                             "head" -> tag = client.strongETag(task.url)
                             "get", "verify" -> client.get(task.url, probe)
                             "write" -> client.putIfMatch(task.url, audio, requireNotNull(tag))
-                            else -> error("补传步骤无效")
+                            else -> HostNotice.UploadStep.fail()
                         }
                     }
                 }
                 withContext(NonCancellable) {
                     onUploaded(task)
-                    mutex.withLock { accept(HostApi.pendingDone(root, task.id)) }
+                    mutex.withLock { accept(HostApi.Storage.pendingDone(directory = root, id = task.id)) }
                     audio.delete()
                 }
                 true
             } catch (e: TimeoutCancellationException) {
-                reportError(task.id, "网盘保存确认超时，本地文件已保留，请稍后补传")
+                reportError(task.id, HostNotice.ConfirmTimeout.text)
                 false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                reportError(task.id, e.message ?: "上传未完成，请稍后补传")
+                reportError(task.id, HostNotice.UploadIncomplete.detail(e))
                 false
             } finally {
                 probe.delete()
@@ -113,7 +113,7 @@ class PendingScrapeUploads(private val directory: File) {
     }
 
     suspend fun reportError(id: String, message: String) = withContext(Dispatchers.IO) {
-        mutex.withLock { accept(HostApi.pendingError(root, id, message)) }
+        mutex.withLock { accept(HostApi.Storage.pendingError(directory = root, id = id, message = message)) }
         Unit
     }
 }

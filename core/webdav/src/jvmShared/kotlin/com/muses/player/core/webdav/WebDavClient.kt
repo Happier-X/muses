@@ -46,7 +46,7 @@ internal class KtorWebDavClient constructor(
     private fun responsePolicy(response: HttpResponse, head: Boolean = false, conditional: Boolean = false,
         upload: Boolean = false, attempt: Int = 0): com.muses.player.core.scrape.HttpDecision {
         val status = response.status.value
-        val plan = HostApi.httpPolicyResponse(
+        val plan = HostApi.Search.httpPolicyResponse(
             dav = true,
             head = head,
             tag = response.headers["ETag"],
@@ -135,7 +135,7 @@ internal class KtorWebDavClient constructor(
     }
 
     companion object {
-        internal fun encodeUrl(raw: String): String = HostApi.transportUrl(raw = raw)
+        internal fun encodeUrl(raw: String): String = HostApi.Download.transportUrl(raw = raw)
 
         @OptIn(ExperimentalEncodingApi::class)
         fun basicHeader(username: String?, password: String): String {

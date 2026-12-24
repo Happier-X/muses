@@ -51,7 +51,7 @@ class LxHttpClient(
 
     private suspend fun execute(url: String, optionsJson: String?): HttpResponse {
         val raw = optionsJson?.let { runCatching { json.parseToJsonElement(it).toString() }.getOrNull() }
-        val plan = HostApi.requestPlanScript(raw = raw ?: "{}")
+        val plan = HostApi.Search.requestPlanScript(raw = raw ?: "{}")
         return plan.execute(client, url)
     }
 }

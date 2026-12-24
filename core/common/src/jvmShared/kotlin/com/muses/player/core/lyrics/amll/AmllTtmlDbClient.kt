@@ -1,5 +1,7 @@
 package com.muses.player.core.lyrics.amll
 
+import com.muses.player.core.scrape.hostAttempt
+
 import com.muses.player.core.scrape.NativeApi
 
 import com.muses.player.core.lyrics.http.LyricsHttp
@@ -7,7 +9,6 @@ import com.muses.player.core.model.lyrics.*
 import com.muses.player.core.model.scrape.MatchConfidence
 import com.muses.player.core.network.ProviderDiagnosticContext
 import java.util.UUID
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -23,10 +24,10 @@ open class AmllTtmlDbClient(
     open suspend fun match(query: AmllMatchQuery): AmllMatchResult {
         val diagnosing = kotlin.coroutines.coroutineContext[ProviderDiagnosticContext.Key] != null
         fun invoke(stage: String, raw: String? = null, reset: Boolean = false, last: Boolean = false,
-            score: Int = 0, value: String? = null) = NativeApi.amll(session, stage, query.songId, query.title,
-            query.artist, query.album, query.durationSec?.takeIf { it.isFinite() && it > 0 }, nowMs(), diagnosing,
-            query.bypassNegativeCache, raw, reset, last, score, value)
-        val reply = try {
+            score: Int = 0, value: String? = null) = NativeApi.amll(session = session, stage = stage, songId = query.songId, title = query.title,
+            artist = query.artist, album = query.album, duration = query.durationSec?.takeIf { it.isFinite() && it > 0 }, now = nowMs(), diagnosing = diagnosing,
+            bypass = query.bypassNegativeCache, raw = raw, reset = reset, last = last, score = score, value = value)
+        val reply = hostAttempt({
             var plan = invoke("match")
             if (plan.index) loading.withLock {
                 if (invoke("match").index) {
@@ -45,9 +46,7 @@ open class AmllTtmlDbClient(
                 val text = http.getText(plan.url, emptyMap(), 12L)
                 invoke("fetched", text, score = plan.score, value = plan.file)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
+        }) { _ ->
             invoke("failed")
         }
         reply.reason?.let { return AmllMatchResult.Fail(AmllFailReason.valueOf(it)) }

@@ -1,10 +1,11 @@
 package com.muses.player.core.lyrics.provider
 
+import com.muses.player.core.scrape.hostAttempt
+
 import com.muses.player.core.scrape.NativeApi
 
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.*
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
 internal fun LyricStep.hit() = text.takeIf { it.isNotBlank() }?.let {
@@ -16,8 +17,8 @@ internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, so
     var stage = ""
     var raw = ""
     while (true) {
-        val step = NativeApi.lyrics(source, value, query.trackRef.takeIf { stage.isEmpty() },
-            query.title, query.artist, query.album, query.durationSec?.takeIf { it.isFinite() && it > 0 }, stage, raw)
+        val step = NativeApi.lyrics(source = source, value = value, ref = query.trackRef.takeIf { stage.isEmpty() },
+            title = query.title, artist = query.artist, album = query.album, duration = query.durationSec?.takeIf { it.isFinite() && it > 0 }, stage = stage, raw = raw)
         if (step.value.isNotEmpty()) value = step.value
         when (step.stage) {
             "wyPrivate" -> {
@@ -36,11 +37,9 @@ internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, so
         }
         if (step.url.isEmpty()) return step.hit()
         stage = step.stage
-        raw = try {
+        raw = hostAttempt({
             http.getText(step.url, step.headers)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
+        }) { _ ->
             if (stage != "exact") return null
             ""
         }

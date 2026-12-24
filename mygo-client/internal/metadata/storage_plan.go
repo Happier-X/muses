@@ -53,6 +53,30 @@ func storageGrant(path, primary string, trees []any, file bool) any {
 }
 func storagePlan(m object) any {
 	switch m["cmd"] {
+	case "folder":
+		if val(m, "authority") != "com.android.externalstorage.documents" {
+			return nil
+		}
+		volume, rel, _ := strings.Cut(val(m, "tree"), ":")
+		if strings.TrimSpace(volume) == "" || volume == "." || volume == ".." || strings.EqualFold(volume, "raw") || strings.ContainsAny(volume, "/\\") || strings.Contains(rel, "\\") {
+			return nil
+		}
+		for _, part := range strings.Split(rel, "/") {
+			if part == "." || part == ".." {
+				return nil
+			}
+		}
+		root := "/storage/" + volume
+		if strings.EqualFold(volume, "primary") {
+			root = strings.TrimRight(val(m, "primary"), "/")
+		}
+		if root == "" {
+			return nil
+		}
+		if rel != "" {
+			return root + "/" + rel
+		}
+		return root
 	case "grant":
 		return storageGrant(val(m, "path"), val(m, "primary"), list(m, "trees"), m["file"] == true)
 	case "extension":

@@ -40,9 +40,9 @@ internal fun Song.mediaItem(uri: Uri = Uri.parse(path)): MediaItem {
 }
 
 internal fun queueStart(songs: List<Song>, id: String?, position: Long? = null): Pair<Int, Long> {
-    val result = HostApi.startQueue(songs.map { it.id }, id, position != null, position)
+    val result = HostApi.Library.startQueue(items = songs.map { it.id }, id = id, restore = position != null, position = position)
     return result.index to result.position
 }
 
 internal fun queueChanges(cmd: String, items: List<String>, known: Collection<String>): List<Int> =
-    HostApi.queueChanges(cmd, items, known.toList())
+    HostApi.Library.queueChanges(cmd = cmd, items = items, known = known.toList())

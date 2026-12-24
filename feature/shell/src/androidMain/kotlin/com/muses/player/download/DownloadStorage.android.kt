@@ -1,5 +1,7 @@
 package com.muses.player.download
 
+import com.muses.player.core.scrape.HostNotice
+
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
@@ -56,19 +58,19 @@ private class AndroidDownloadStorage(
                     var found = false
                     while (cursor.moveToNext()) if (cursor.getString(0) == file.name) found = true
                     found
-                } ?: error("无法检查本地目录")
-                check(!exists) { "目标文件已存在，未覆盖" }
-                DocumentsContract.createDocument(resolver, parent.second, mime, file.name) ?: error("无法创建文件，请重新授权本地目录")
+                } ?: HostNotice.FolderCheck.fail()
+                check(!exists) { HostNotice.FileExists.text }
+                DocumentsContract.createDocument(resolver, parent.second, mime, file.name) ?: HostNotice.CreateDocument.fail()
             } else {
                 resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
                     put(MediaStore.MediaColumns.MIME_TYPE, mime)
                     put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Muses")
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }) ?: error("无法创建下载文件")
+                }) ?: HostNotice.CreateDownload.fail()
             }
             created = uri
-            resolver.openOutputStream(uri, "w")?.use { copy.copy(file, it) } ?: error("目录没有写入权限")
+            resolver.openOutputStream(uri, "w")?.use { copy.copy(file, it) } ?: HostNotice.WritePermission.fail()
             if (parent == null) resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             if (index == 0) audioUri = uri
             } catch (e: Exception) {
@@ -91,7 +93,7 @@ private class AndroidDownloadStorage(
             .filter { it.isWritePermission && it.uri.authority == "com.android.externalstorage.documents" }
             .mapNotNull { p -> runCatching { p.uri to DocumentsContract.getTreeDocumentId(p.uri) }.getOrNull() }
         val grant = com.muses.player.core.scrape.writeback.storageGrant(directory.canonicalPath, grants.map { it.second },
-            Environment.getExternalStorageDirectory().canonicalPath, false) ?: error("该目录未授权写入，请重新选择目录")
+            Environment.getExternalStorageDirectory().canonicalPath, false) ?: HostNotice.FolderGrant.fail()
         val permission = grants[grant.index]
         var current = DocumentsContract.buildDocumentUriUsingTree(permission.first, permission.second)
         for (part in grant.parts) {
@@ -101,7 +103,7 @@ private class AndroidDownloadStorage(
                 var id: String? = null
                 while (cursor.moveToNext()) if (cursor.getString(1) == part && cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) id = cursor.getString(0)
                 id
-            } ?: error("本地目录不存在或权限已失效")
+            } ?: HostNotice.FolderMissing.fail()
             current = DocumentsContract.buildDocumentUriUsingTree(permission.first, found)
         }
         return permission.first to current

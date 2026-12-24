@@ -26,18 +26,18 @@ class LxSourceManager(
 
     suspend fun runtimeState(includeBuiltins: Boolean): JsonObject {
         val loaded = runtime.loadAll(if (includeBuiltins) emptySet() else scripts.builtinIds())
-        return HostApi.routeRuntime(loaded.map { it.runtimeRow() })
+        return HostApi.Download.routeRuntime(loaded.map { it.runtimeRow() })
     }
 
-    suspend fun builtinSettings(): JsonObject = HostApi.scriptBuiltins(settings.builtinLxSourcesEnabled.first(), builtinUpdater.status.value)
+    suspend fun builtinSettings(): JsonObject = HostApi.Source.scriptBuiltins(enabled = settings.builtinLxSourcesEnabled.first(), status = builtinUpdater.status.value)
 
     suspend fun stage(script: String, sourceUrl: String?, replaceId: String?): JsonObject = changes.withLock {
         withContext(Dispatchers.IO) { NativeApi.sourceReset() }
-        HostApi.scriptValidate(script.isBlank(), script.encodeToByteArray().size)
+        HostApi.Source.scriptValidate(blank = script.isBlank(), size = script.encodeToByteArray().size)
             ?.let { throw IllegalArgumentException(it) }
         val descriptor = runtime.validate(script)
         withContext(Dispatchers.IO) {
-            NativeApi.sourceStage(script, sourceUrl, replaceId, descriptor.meta.name, descriptor.sources.keys.toList())
+            NativeApi.sourceStage(script = script, url = sourceUrl, id = replaceId, name = descriptor.meta.name, platforms = descriptor.sources.keys.toList())
         }
     }
 
@@ -51,10 +51,10 @@ class LxSourceManager(
             }
         }
 
-    suspend fun confirmImport(token: String, displayName: String) = change { NativeApi.sourceSave(token, displayName) }
-    suspend fun rename(id: String, displayName: String) = change(reload = false) { NativeApi.sourceRename(id, displayName) }
+    suspend fun confirmImport(token: String, displayName: String) = change { NativeApi.sourceSave(token = token, name = displayName) }
+    suspend fun rename(id: String, displayName: String) = change(reload = false) { NativeApi.sourceRename(id = id, name = displayName) }
     suspend fun delete(id: String) = change { NativeApi.sourceRemove(id) }
-    suspend fun setEnabled(id: String, enabled: Boolean) = change(notify = false) { NativeApi.sourceToggle(id, enabled) }
+    suspend fun setEnabled(id: String, enabled: Boolean) = change(notify = false) { NativeApi.sourceToggle(id = id, enabled = enabled) }
 
     suspend fun setBuiltins(enabled: Boolean): JsonObject = changes.withLock {
         withContext(NonCancellable) { builtinUpdater.setEnabled(enabled) }

@@ -1,4 +1,6 @@
 package com.muses.player.core.media.playback
+
+import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.scrape.HostApi
 
@@ -50,14 +52,11 @@ internal class MediaNotificationActions(
 ) : MediaSession.Callback {
     private val toggleMutex = Mutex()
     private val currentSong = MutableStateFlow<Song?>(null)
-    private val likeCommand = SessionCommand(ACTION_LIKE, Bundle.EMPTY)
-    private val lyricsCommand = SessionCommand(ACTION_LYRICS, Bundle.EMPTY)
-
     override fun onConnectAsync(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.ConnectionResult> =
         Futures.immediateFuture(
             MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                    .add(likeCommand).add(lyricsCommand).build())
+                    .apply { NotificationBindings.actions.values.forEach { add(it) } }.build())
                 .build(),
         )
 
@@ -87,19 +86,8 @@ internal class MediaNotificationActions(
             val library = GoLibrary.changes
             combine(currentSong, favorites.changes, library, settings.desktopLyricsEnabled) { song, _, _, lyrics ->
                 val state = song?.let { favoriteDecision(it) }
-                val buttons = HostApi.mediaButtons(state = state ?: JsonNull, enabled = lyrics)
-                buttons.mapIndexed { index, item ->
-                        val selected = item.selected
-                    val icon = if (index == 0) {
-                        if (selected) R.drawable.ic_notification_liked else R.drawable.ic_notification_like
-                    } else if (selected) R.drawable.ic_notification_lyrics_on else R.drawable.ic_notification_lyrics
-                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                        .setCustomIconResId(icon)
-                        .setDisplayName(item.label)
-                        .setEnabled(item.enabled)
-                        .setSessionCommand(if (index == 0) likeCommand else lyricsCommand)
-                        .setSlots(CommandButton.SLOT_OVERFLOW).build()
-                }
+                val buttons = HostApi.Media.mediaButtons(state = state ?: JsonNull, enabled = lyrics)
+                buttons.map(NotificationBindings::button)
             }.collect { session.setMediaButtonPreferences(it) }
         }
     }
@@ -110,19 +98,18 @@ internal class MediaNotificationActions(
         customCommand: SessionCommand,
         args: Bundle,
     ): ListenableFuture<SessionResult> {
-        if (customCommand.customAction != ACTION_LIKE && customCommand.customAction != ACTION_LYRICS) {
-            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
-        }
+        val action = NotificationBindings.command(customCommand.customAction)
+            ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
         val songId = session.player.currentMediaItem?.mediaId
         val result = SettableFuture.create<SessionResult>()
         scope.launch {
             try {
                 val code = toggleMutex.withLock {
-                    val lyrics = customCommand.customAction == ACTION_LYRICS
+                    val lyrics = action == "lyrics"
                     val enabled = lyrics && settings.desktopLyricsEnabled.first()
                     val song = if (lyrics) null else songId?.let { songs.getSong(it) ?: OnlineTrackSession.find(it) }
                     val state = song?.takeIf { session.player.currentMediaItem?.mediaId == songId }?.let { favoriteDecision(it) }
-                    val plan = HostApi.mediaToggle(
+                    val plan = HostApi.Media.mediaToggle(
                         lyrics = lyrics,
                         enabled = enabled,
                         permission = lyrics && Settings.canDrawOverlays(context),
@@ -150,8 +137,8 @@ internal class MediaNotificationActions(
                 result.cancel(false)
                 throw e
             } catch (e: Exception) {
-                android.util.Log.w("MediaNotificationActions", "通知操作失败", e)
-                showMessage("操作失败，请重试")
+                android.util.Log.w("MediaNotificationActions", HostNotice.NotificationAction.text, e)
+                showMessage(HostNotice.Retry.text)
                 result.set(SessionResult(SessionResult.RESULT_ERROR_UNKNOWN))
             }
         }
@@ -159,9 +146,4 @@ internal class MediaNotificationActions(
     }
 
     private fun showMessage(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-
-    companion object {
-        const val ACTION_LIKE = "com.muses.player.TOGGLE_LIKE"
-        const val ACTION_LYRICS = "com.muses.player.TOGGLE_DESKTOP_LYRICS"
-    }
 }

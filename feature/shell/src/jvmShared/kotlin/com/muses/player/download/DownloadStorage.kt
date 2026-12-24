@@ -30,7 +30,7 @@ expect fun keepDownloadsRunning(running: Boolean)
 
 internal class DownloadCopy(files: List<File>, target: DownloadTarget, configured: String, default: File,
     private val progress: suspend (Long, Long) -> Unit) {
-    val plan = HostApi.storagePlanSave(
+    val plan = HostApi.Storage.storagePlanSave(
         directory = target.directory,
         kind = target.kind.name,
         configured = configured,

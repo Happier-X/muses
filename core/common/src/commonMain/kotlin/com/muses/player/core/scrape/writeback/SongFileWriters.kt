@@ -1,7 +1,12 @@
 package com.muses.player.core.scrape.writeback
+
+import com.muses.player.core.scrape.HostNotice
+
+import com.muses.player.core.scrape.hostAttempt
+
+import com.muses.player.core.scrape.hostOptional
 import com.muses.player.core.scrape.HostApi
 
-import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SourceRepository
@@ -13,47 +18,16 @@ import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.ports.TagPort
 import com.muses.player.core.webdav.WebDavClient
 import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/**
- * 音频标签文件写入器（规格书 = src/features/scrape/writeback.ts 的 writeFile 分派语义）：
- * 按 song.sourceType 选择本地 / WebDAV 写入方式，失败返回 FileWriteResult 不抛异常。
- *
- * W3 上收 commonMain（任务 09-05-scrape-kmp R4）：
- * - 三仓库依赖（Song/Source/CredentialsRepository）为 :core:common commonMain 实体，直连无需 Port；
- * - WebDavClient 走 commonMain 接口（同包名上收）；
- * - TagWriter（core:media）依赖经 [TagPort] 收口，写入请求改传 ScrapeChanges + 封面字节
- *   （原 TagWriter.TagWriteRequest 映射下沉至 TagPort 实现，语义冻结）；
- * - `android.util.Log` → [safeLogW]/[safeLogE] expect/actual；
- * - URL 重建的 `android.net.Uri` 兜底分支改纯字符串解析（取值语义对齐 scheme/authority/path）。
- */
-fun interface AudioTagFileWriter {
-    suspend fun write(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult
-    suspend fun captureSnapshot(song: Song): com.muses.player.core.scrape.ports.AudioFileSnapshot? = null
-
-    /** 已提供审核基准时，未实现条件检查的写入器必须停止，不能静默退为普通写入。 */
-    suspend fun writeReviewed(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?, expectedRevision: String): FileWriteResult =
-        FileWriteResult(false, "review_check_unsupported", "当前写入方式无法核对审核时的文件版本，请重新读取后再审核。")
-}
-
-/** 远程封面字节获取（对齐 Web ensureLocalCover：失败返回 null 跳过内嵌，不阻断写回） */
-fun interface CoverBytesFetcher {
-    suspend fun fetch(remoteUrl: String): ByteArray?
-}
-
 /** 默认实现：Ktor 二进制 GET（ScrapeHttp.getBytes，P2c 起经 CIO） */
 class HttpCoverBytesFetcher(private val http: ScrapeHttp = ScrapeHttp()) : CoverBytesFetcher {
-    override suspend fun fetch(remoteUrl: String): ByteArray? = try {
+    override suspend fun fetch(remoteUrl: String): ByteArray? = hostOptional {
         http.getBytes(remoteUrl)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
     }
 }
 
@@ -76,11 +50,10 @@ class LocalAudioTagFileWriter(
     },
 ) : AudioTagFileWriter {
     override suspend fun captureSnapshot(song: Song) = withContext(Dispatchers.IO) {
-        try {
+        hostOptional {
             val file = if (song.path.startsWith("file:", true)) File(java.net.URI(song.path)) else File(song.path)
             tagPort.readSnapshot(file)
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { null }
+        }
     }
 
     override suspend fun write(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult =
@@ -92,103 +65,41 @@ class LocalAudioTagFileWriter(
     private suspend fun writeLocal(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?, expectedRevision: String?): FileWriteResult =
         withContext(Dispatchers.IO) {
             val path = if (song.path.startsWith("file:", true)) File(java.net.URI(song.path)).path else song.path
-            val original = File(path)
-            if (!original.isFile) return@withContext if (expectedRevision != null)
-                FileWriteResult(false, "review_changed", "审核后的音频文件已不可用，请重新读取后再审核。")
-                else FileWriteResult(false, "write_failed", "本地音频文件不存在。")
-            val staged = File.createTempFile(".muses-tags-", ".${original.extension}", original.absoluteFile.parentFile)
+            val original = File(path).canonicalFile
+            currentCoroutineContext().ensureActive()
+            val plan = HostApi.Write.tagStage(file = original.path, expected = expectedRevision)
+            plan.failure?.let { return@withContext it }
+            val staged = File(requireNotNull(plan.path))
             try {
-                val revision = localFileRevision(original)
-                if (expectedRevision != null && revision != expectedRevision) {
-                    return@withContext FileWriteResult(false, "review_changed", "审核期间音频文件已变化，已停止保存，请重新读取后再审核。")
-                }
-                original.copyTo(staged, overwrite = true)
-                if (!matchesReviewedAudioCopy(staged, revision)) throw LocalFileChangedException()
+                currentCoroutineContext().ensureActive()
                 val result = tagPort.writeAndVerify(staged, changes, coverBytes)
                 if (!result.ok) return@withContext result
-                ensureLocalFileUnchanged(original, revision)
-                if (!replaceAtomically(staged, original, atomicReplace)) overwriteInPlace(staged, original, revision)
+                fun guard(fallback: Boolean) = HostApi.Write.tagReplacement(file = original.path, staged = staged.path, expected = plan.revision, fallback = fallback)
+                guard(false)?.let { return@withContext it }
+                currentCoroutineContext().ensureActive()
+                hostAttempt({ atomicReplace(staged, original) }) { _ -> guard(true)?.let { return@withContext it } }
                 tagPort.verifyTags(original, changes, coverBytes)
             } catch (e: CancellationException) { throw e }
-            catch (_: LocalFileChangedException) {
-                FileWriteResult(false, "file_changed", "保存期间音频文件已被其他程序修改，已停止覆盖，请重新读取后再审核。")
-            }
-            catch (e: Exception) { FileWriteResult(false, "write_failed", "本地文件保存失败：${e.message}") }
+            catch (e: Exception) { HostApi.Write.tagFailure(kind = "local", message = e.message) }
             finally { staged.delete() }
         }
 }
 
-private class LocalFileChangedException : java.io.IOException()
-
-private suspend fun localFileRevision(file: File): String {
-    currentCoroutineContext().ensureActive()
-    val revision = HostApi.fileRevision(file = file.canonicalPath)
-    currentCoroutineContext().ensureActive()
-    return revision ?: throw LocalFileChangedException()
-}
-
 suspend fun matchesReviewedAudioCopy(file: File, expectedRevision: String): Boolean {
     currentCoroutineContext().ensureActive()
-    return HostApi.fileRevisionCopy(file = file.canonicalPath, expected = expectedRevision) == true
+    return HostApi.Storage.fileRevisionCopy(file = file.canonicalPath, expected = expectedRevision) == true
 }
 
 suspend fun readLocalAudioRevision(song: Song): String? = withContext(Dispatchers.IO) {
     if (song.sourceType != SourceType.LOCAL || song.path.startsWith("content:", true)) return@withContext null
-    try {
+    hostOptional {
         val file = if (song.path.startsWith("file:", true)) File(java.net.URI(song.path)) else File(song.path)
         if (!file.isFile) return@withContext null
-        localFileRevision(file)
-    } catch (e: CancellationException) { throw e }
-    catch (_: Exception) { null }
-}
-
-/** 乐观检查只覆盖当前保存过程，不能代替跨进程的条件替换或审核时的版本快照。 */
-private suspend fun ensureLocalFileUnchanged(file: File, expected: String) {
-    if (localFileRevision(file) != expected) throw LocalFileChangedException()
-}
-
-private fun replaceAtomically(staged: File, original: File, atomicReplace: (File, File) -> Unit): Boolean = try {
-    atomicReplace(staged, original); true
-} catch (e: CancellationException) { throw e }
-catch (_: Exception) { false }
-
-/**
- * 原地覆盖写入：SAF 授权目录下允许改写已有文件，只是不允许 rename 替换。
- * 覆盖前先备份原文件，写入失败时回滚，避免半截文件盖掉原音频。
- */
-private suspend fun overwriteInPlace(staged: File, original: File, revision: String) {
-    val parent = original.absoluteFile.parentFile
-    val backup = File.createTempFile(".muses-backup-", ".${original.extension}", parent)
-    try {
-        original.copyTo(backup, overwrite = true)
-        // 检查发生在备份之后、破坏性写入之前；冲突时不能把备份覆盖到外部新内容上。
-        ensureLocalFileUnchanged(original, revision)
-        try {
-            copyOver(staged, original)
-        } catch (e: Exception) {
-            runCatching { copyOver(backup, original) }
-            throw e
-        }
-    } finally { backup.delete() }
-}
-
-private fun copyOver(source: File, target: File) {
-    FileOutputStream(target).use { output ->
-        source.inputStream().use { it.copyTo(output) }
-        output.fd.sync()
+        HostApi.Storage.fileRevision(file.canonicalPath)
     }
 }
 
-/**
- * WebDAV 写路径（对齐 writeWebDavFile 五步）：
- * 1. 按 song.sourceId 精确查找音源（多音源读写目标必须一致）；缺失 → no_password 文案 A
- * 2. 取密码；未配置 → no_password 文案 B
- * 3. 完整地址 = serverUrl + encodePath(song.path)（与读取链路一致）
- * 4. 下载到临时文件 → TagPort 写标签 → put 上传
- * 5. 各阶段失败映射 code：download_failed / write_failed / put_failed
- *
- * 认证用户名取自 source.username（Room v5 起持久化）。
- */
+/** 乐观检查只覆盖当前保存过程，不能代替跨进程的条件替换或审核时的版本快照。 */
 class WebDavAudioTagFileWriter(
     private val sourceRepository: SourceRepository,
     private val credentialsRepository: CredentialsRepository,
@@ -203,50 +114,33 @@ class WebDavAudioTagFileWriter(
 
     override suspend fun write(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {
         pendingUploads.forSong(song.id)?.let {
-            error("这首歌曲已有待上传的刮削文件，请到下载页补传后再进行新的刮削。")
+            HostNotice.PendingUpload.fail()
         }
         val source = sourceRepository.getSource(song.sourceId)
-        val server = source?.url
-        if (source?.type != SourceType.WEBDAV || server.isNullOrBlank()) {
-            return FileWriteResult(false, "no_password", "未找到歌曲所属的 WebDAV 音源，请重新扫描后重试。")
-        }
-        val plan = HostApi.davTarget(server = server, path = song.path) ?: return FileWriteResult(false, "download_failed", "文件地址与当前网盘不匹配，请重新扫描后重试。")
-        val url = plan.getValue("url").jsonPrimitive.content
-        val password = credentialsRepository.getPassword(source.id)
-            ?: return FileWriteResult(false, "no_password", "WebDAV 密码未配置，请到音源设置补全后重试。")
+        val plan = HostApi.Write.tagWebDav(server = source, path = song.path)
+        plan.failure?.let { return it }
+        val url = requireNotNull(plan.url)
+        val remote = requireNotNull(source)
+        val password = credentialsRepository.getPassword(remote.id)
+            ?: return HostApi.Write.tagFailure(kind = "password", message = null)
         val client = webDavClientFactory().newSession()
-        client.authenticate(source.username.orEmpty(), password)
-        val tempFile = try {
+        client.authenticate(remote.username.orEmpty(), password)
+        val temp = try {
             tempDir.mkdirs()
-            File.createTempFile("muses-scrape-", plan.getValue("extension").jsonPrimitive.content, tempDir)
-        } catch (e: Exception) {
-            return FileWriteResult(false, "download_failed", "创建临时文件失败: ${e.message}")
-        }
+            File.createTempFile("muses-scrape-", requireNotNull(plan.extension), tempDir)
+        } catch (e: Exception) { return HostApi.Write.tagFailure(kind = "temp", message = e.message) }
         try {
-            try {
-                client.get(url, tempFile)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                return FileWriteResult(false, "download_failed", e.message ?: "下载 WebDAV 音频失败。")
-            }
-            val originalHash = withContext(Dispatchers.IO) { audioFileHash(tempFile) }
-            val tagResult = withContext(Dispatchers.IO) { tagPort.writeAndVerify(tempFile, changes, coverBytes) }
-            if (!tagResult.ok) {
-                return FileWriteResult(ok = false, code = tagResult.code, message = tagResult.message)
-            }
-
-            val pending = pendingUploads.prepare(song.id, source.id, server, url,
-                changes.title ?: song.title, tempFile, originalHash,
-                PendingScrapeMetadata(changes.title, changes.artist, changes.album,
-                    changes.coverUri ?: changes.coverRemoteUrl, changes.lyrics, changes.lyricsFormat?.wire))
-            if (!pendingUploads.upload(pending, client)) return FileWriteResult(false,
-                "pending_upload", "本地已保存，待上传。可到下载页手动补传。")
-            return FileWriteResult(ok = true)
-        } finally {
-            tempFile.delete()
-        }
+            hostAttempt({ client.get(url, temp) }) { e -> return HostApi.Write.tagFailure(kind = "download", message = e.message) }
+            val original = withContext(Dispatchers.IO) { audioFileHash(temp) }
+            val result = withContext(Dispatchers.IO) { tagPort.writeAndVerify(temp, changes, coverBytes) }
+            if (!result.ok) return result
+            val upload = HostApi.Write.tagUpload(title = song.title, changes = changes, format = changes.lyricsFormat?.wire)
+            val task = pendingUploads.prepare(song.id, remote.id, requireNotNull(remote.url), url,
+                upload.title, temp, original, upload.metadata)
+            return if (pendingUploads.upload(task, client)) FileWriteResult(ok = true)
+                else HostApi.Write.tagFailure(kind = "pending", message = null)
+        } finally { temp.delete() }
     }
-
 }
 
 class SourceTagWriter(private val local: AudioTagFileWriter, private val remote: AudioTagFileWriter) :
@@ -258,6 +152,6 @@ class SourceTagWriter(private val local: AudioTagFileWriter, private val remote:
         when (song.sourceType) {
             SourceType.LOCAL -> local.write(song, changes, coverBytes)
             SourceType.WEBDAV -> remote.write(song, changes, coverBytes)
-            SourceType.ONLINE -> FileWriteResult(false, "online_unsupported", "在线音源曲目不支持标签写回。")
+            SourceType.ONLINE -> FileWriteResult(false, "online_unsupported", HostNotice.OnlineReadOnly.text)
         }
 }

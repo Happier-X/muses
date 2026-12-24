@@ -1,9 +1,10 @@
 package com.muses.player.core.download
 
+import com.muses.player.core.data.repository.SavedData
+
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import com.muses.player.core.data.repository.FavoriteSelection
 import com.muses.player.core.model.download.DownloadTarget
 import com.muses.player.core.model.download.DownloadTask
@@ -16,34 +17,26 @@ import kotlinx.serialization.json.Json
 
 /** 与曲库独立的持久队列；在线歌曲快照不会因进程退出而丢失。 */
 class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
-    private val key = stringPreferencesKey("download_queue_v1")
-    private val targetKey = stringPreferencesKey("download_target_v1")
-    private val json = Json { ignoreUnknownKeys = true }
-    private fun decode(raw: String?): List<DownloadTask> = if (raw == null) emptyList() else json.decodeFromString(raw)
-    val tasks = dataStore.data.map { decode(it[key]) }
-    val defaultTarget = dataStore.data.map { prefs -> prefs[targetKey]?.let { json.decodeFromString<DownloadTarget>(it) } ?: DownloadTarget() }
-    suspend fun setDefaultTarget(target: DownloadTarget) { dataStore.edit { it[targetKey] = json.encodeToString(target) } }
-    suspend fun load() = tasks.first()
-
-    suspend fun update(transform: (List<DownloadTask>) -> List<DownloadTask>) {
-        dataStore.edit { it[key] = json.encodeToString(transform(decode(it[key]))) }
-    }
+    val tasks = SavedData.downloads.observe(dataStore)
+    val defaultTarget = SavedData.target.observe(dataStore)
+    suspend fun setDefaultTarget(target: DownloadTarget) = SavedData.target.save(dataStore, target)
+    suspend fun load() = SavedData.downloads.load(dataStore)
+    suspend fun update(transform: (List<DownloadTask>) -> List<DownloadTask>) =
+        SavedData.downloads.update(dataStore, transform)
 
     // 在同一笔事务内校验收藏及队列。只从本地收藏取歌曲快照，拒绝过期批次。
     suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? {
         var accepted: Map<String, String>? = null
         dataStore.edit { prefs ->
-            val queue = decode(prefs[key])
-            val saved = json.decodeFromString<List<FavoriteSelection>>(
-                prefs[stringPreferencesKey("favorite_songs_v1")] ?: "[]"
-            )
-            val edit = HostApi.queueFavorites(
+            val queue = SavedData.downloads.read(prefs)
+            val saved = SavedData.favorites.read(prefs)
+            val edit = HostApi.Library.queueFavorites(
                 queue = queue.map { it.brief() },
                 plan = plan,
                 favorites = saved.map { QueueBookmark(it.track.brief(), it.liked) },
-                quality = prefs[stringPreferencesKey("download_quality")],
+                quality = prefs[SavedData.quality],
             ) ?: return@edit
-            prefs[key] = json.encodeToString(edit.keep.map(queue::get) + edit.add.map {
+            SavedData.downloads.write(prefs, edit.keep.map(queue::get) + edit.add.map {
                 DownloadTask(it.id, saved[it.source].track, it.quality)
             })
             accepted = edit.accepted
@@ -55,7 +48,7 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
     private suspend fun commit(task: DownloadTask, previous: String?): DownloadCommit {
         lateinit var plan: DownloadCommit
         update { tasks ->
-            plan = HostApi.downloadCommit(task.track.id, previous, tasks.map { it.brief() })
+            plan = HostApi.Download.downloadCommit(id = task.track.id, previous = previous, queue = tasks.map { it.brief() })
             when (val index = plan.index) {
                 null -> tasks
                 -1 -> tasks + task
@@ -78,7 +71,7 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
     ): Set<String> {
         var accepted = emptySet<String>()
         update { tasks ->
-            val patches = HostApi.queue(
+            val patches = HostApi.Library.queue(
                 cmd = cmd,
                 id = id,
                 ids = ids(),

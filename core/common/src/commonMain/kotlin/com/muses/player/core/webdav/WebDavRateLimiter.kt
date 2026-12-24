@@ -43,7 +43,7 @@ class WebDavRateLimiter(
     fun reserveBlockingDelayMs(): Long {
         if (intervalMs <= 0L) return 0L
         return synchronized(lock) {
-            val reservation = HostApi.httpPolicyReserve(
+            val reservation = HostApi.Search.httpPolicyReserve(
                 now = nowMs(),
                 interval = intervalMs,
                 next = nextAvailableMs,

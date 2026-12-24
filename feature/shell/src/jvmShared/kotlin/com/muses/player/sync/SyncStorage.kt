@@ -1,4 +1,8 @@
 package com.muses.player.sync
+
+import com.muses.player.core.data.repository.SavedData
+
+import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.scrape.HostApi
 
 
@@ -20,10 +24,6 @@ class SyncStorage(
 ) {
     private companion object {
         const val CREDENTIAL_ID = "muses-data-sync"
-        val CONFIG = stringPreferencesKey("webdav_sync_config")
-        val DEVICE_ID = stringPreferencesKey("webdav_sync_device_id")
-        val LAST_SYNC = longPreferencesKey("webdav_sync_last_success")
-        val SELECTION = stringPreferencesKey("webdav_sync_selection")
     }
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -31,22 +31,22 @@ class SyncStorage(
 
     suspend fun request(body: JsonObject): JsonObject {
         when (body.text("action")) {
-            "select" -> dataStore.edit { it[SELECTION] = body.getValue("selection").jsonObject.toString() }
+            "select" -> dataStore.edit { it[SavedData.selection] = body.getValue("selection").jsonObject.toString() }
             "save" -> {
                 val config = body.getValue("config").jsonObject
-                val previous = json.parseToJsonElement(dataStore.data.first()[CONFIG] ?: "{}").jsonObject
+                val previous = json.parseToJsonElement(dataStore.data.first()[SavedData.syncConfig] ?: "{}").jsonObject
                 val password = body.text("password")
-                val plan = requireNotNull(HostApi.syncPlanSave(
+                val plan = requireNotNull(HostApi.Storage.syncPlanSave(
                     config = config,
                     previous = previous,
                     hasPassword = password.isNotEmpty(),
-                )) { "更换同步账户需要重新输入密码" }
+                )) { HostNotice.SyncPassword.text }
                 if (password.isNotEmpty()) credentials.savePassword(CREDENTIAL_ID, password)
                 require(!credentials.getPassword(CREDENTIAL_ID).isNullOrEmpty())
                 dataStore.edit {
-                    it[CONFIG] = config.toString()
-                    if (it[DEVICE_ID] == null) it[DEVICE_ID] = UUID.randomUUID().toString()
-                    if (plan.reset) it[LAST_SYNC] = 0L
+                    it[SavedData.syncConfig] = config.toString()
+                    if (it[SavedData.device] == null) it[SavedData.device] = UUID.randomUUID().toString()
+                    if (plan.reset) it[SavedData.lastSync] = 0L
                 }
             }
             "apply" -> {
@@ -63,16 +63,16 @@ class SyncStorage(
                                 is Boolean -> flags[key] = value
                             }
                         }
-                        val patch = HostApi.syncChanges(body.getValue("originalPreferences"), text, flags,
-                            body.getValue("preferences"))
+                        val patch = HostApi.Storage.syncChanges(before = body.getValue("originalPreferences"), strings = text, flags = flags,
+                            values = body.getValue("preferences"))
                         patch.strings.forEach { (key, value) -> prefs[stringPreferencesKey(key)] = value }
                         patch.flags.forEach { (key, value) -> prefs[booleanPreferencesKey(key)] = value }
                     }
                     prefs[stringPreferencesKey(plan.key)] = body.getValue("snapshot").jsonObject.toString()
-                    prefs[LAST_SYNC] = System.currentTimeMillis()
+                    prefs[SavedData.lastSync] = System.currentTimeMillis()
                 }
             }
-            else -> error("未知的同步存储操作")
+            else -> HostNotice.SyncAction.fail()
         }
         return buildJsonObject { }
     }

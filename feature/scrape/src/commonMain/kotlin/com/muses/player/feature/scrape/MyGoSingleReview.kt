@@ -52,14 +52,14 @@ class MyGoSingleReview(
     }
 
     suspend fun request(body: JsonObject): JsonObject = withContext(dispatcher) {
-        val id = requireNotNull(body.string("id")) { "缺少曲目编号" }
-        val action = body.string("action").orEmpty()
         actions.withLock {
+            val gate = HostApi.Review.reviewGate(body = body, current = active?.id, writing = active?.vm?.state?.value == ScrapeReviewState.Writing)
+            gate.error?.let { error(it) }
+            val id = gate.id ?: return@withLock buildJsonObject {}
+            val action = gate.action
             if (action == "open") {
-                check(active?.vm?.state?.value != ScrapeReviewState.Writing) { "请等待当前歌曲写回完成" }
-                val song = songs.getSong(id) ?: error("歌曲已不在曲库中")
-                require(song.sourceType != SourceType.ONLINE) { "在线曲目无法写回标签" }
-                val ids = body["queue"]?.jsonArray?.map { it.jsonPrimitive.content } ?: queue.load().map { it.songId }
+                HostApi.Review.reviewCheckSong(source = songs.getSong(id)?.sourceType?.name, batch = false)?.let { error(it) }
+                val ids = gate.queue ?: queue.load().map { it.songId }
                 active?.scope?.cancel()
                 val scope = CoroutineScope(SupervisorJob() + dispatcher)
                 val vm = ScrapeReviewViewModel(id, ids.joinToString(","), search, songs, orchestrator, queue,
@@ -78,15 +78,14 @@ class MyGoSingleReview(
                     }
                 }
             }
-            val session = active?.takeIf { it.id == id }
-                ?: if (action == "leave") return@withLock buildJsonObject {} else error("审核页已切换，请重新打开")
+            val session = requireNotNull(active)
             val vm = session.vm
             val state = current(session)
             val review = state as? ScrapeReviewState.Review
-            val output = HostApi.reviewAction(
+            val output = HostApi.Review.reviewAction(
                 body = body, state = state.stage(), revision = session.revision,
                 matching = vm.aiState.value == ScrapeAiState.Matching, retrying = review?.retryingFailures,
-                title = vm.keyword.value.title, review = if (action in selectionActions) payload(review) else JsonNull
+                title = vm.keyword.value.title, review = if (gate.selection) payload(review) else JsonNull
             )
             output.error?.let { error(it) }
             output.keyword?.let(vm::updateKeywords)
@@ -103,21 +102,21 @@ class MyGoSingleReview(
                 "cancelAi" -> vm.cancelAiMatching()
                 "metadataSource" -> vm.updateMetadataSource(CloudPlatformId.entries[output.source])
                 "lyricsSource" -> vm.updateLyricsSource(CloudLyricsPlatformId.entries[output.source])
-                "lrcApi" -> lrcApiSettings.setBaseUrl(body.string("value").orEmpty())
+                "lrcApi" -> lrcApiSettings.setBaseUrl(gate.value.orEmpty())
                 "clearSavedDraft" -> drafts.clear(id)
                 "search" -> vm.search()
                 "matchAi" -> {
-                    val input = HostApi.aiInput(state = requireNotNull(review))
+                    val input = HostApi.Review.aiInput(state = requireNotNull(review))
                     val seq = vm.beginAiMatching() ?: return@withLock snapshot(session)
                     return@withLock JsonObject(snapshot(session) + ("matchInput" to JsonObject(input + ("seq" to JsonPrimitive(seq)))))
                 }
-                "finishAi" -> vm.finishAiMatching(body.getValue("seq").jsonPrimitive.int,
-                    output.decision, body.string("error"))
+                "finishAi" -> vm.finishAiMatching(gate.sequence,
+                    output.decision, gate.failure)
                 "retrySources" -> vm.retryFailedSources()
                 "lyricsPreview" -> {
-                    val index = body["index"]?.jsonPrimitive?.intOrNull ?: -1
+                    val index = gate.index
                     val items = requireNotNull(review).lyrics.items
-                    val candidate = items.getOrNull(index) ?: error("歌词候选已变更，请重新查看")
+                    val candidate = items.getOrNull(index) ?: HostNotice.LyricExpired.fail()
                     val preview = session.lyricPreviews.getOrNull(index)?.takeIf { session.lyrics === items }
                         ?: lyricsCandidatePreview(candidate)
                     return@withLock buildJsonObject { put("text", preview.text ?: preview.snippet) }
@@ -148,7 +147,7 @@ class MyGoSingleReview(
         val ai = session.vm.aiState.value
         val success = state as? ScrapeReviewState.Success
         val lrcApi = lrcApiSettings.readBaseUrl()
-        return HostApi.reviewSnapshot(
+        return HostApi.Review.reviewSnapshot(
             revision = session.revision, songTitle = session.vm.currentSong?.title,
             keyword = session.vm.keyword.value, error = session.vm.applyError.value,
             draftWriteFailed = draftWriteFailed, lrcApi = lrcApi, matching = ai == ScrapeAiState.Matching,
@@ -166,16 +165,4 @@ class MyGoSingleReview(
             }
         )
     }
-}
-
-private val selectionActions = setOf("text", "textField", "cover", "lyrics", "toggle", "edit", "editFields", "setChecked")
-
-private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
-
-private fun ScrapeReviewState.stage() = when (this) {
-    ScrapeReviewState.Searching -> "searching"
-    ScrapeReviewState.Writing -> "writing"
-    is ScrapeReviewState.Empty -> "empty"
-    is ScrapeReviewState.Success -> "success"
-    is ScrapeReviewState.Review -> "review"
 }

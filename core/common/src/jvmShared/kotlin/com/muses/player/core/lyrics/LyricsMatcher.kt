@@ -1,4 +1,6 @@
 package com.muses.player.core.lyrics
+
+import com.muses.player.core.scrape.hostAttempt
 import com.muses.player.core.scrape.HostApi
 
 import com.muses.player.core.scrape.payload
@@ -20,7 +22,7 @@ class LyricsMatcher(
 ) {
 
     suspend fun match(query: OnlineLyricsQuery): OnlineLyricsMatchResult {
-        val order = HostApi.lyricPlanPlan(
+        val order = HostApi.Search.lyricPlanPlan(
             title = query.title,
             songId = query.songId,
             platform = query.trackRef?.platform,
@@ -39,19 +41,17 @@ class LyricsMatcher(
                 continue
             }
             val provider = fallbackProviders[index]
-            val hit = try { provider.searchLyrics(query) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) {
+            val hit = hostAttempt({ provider.searchLyrics(query) }) { _ ->
                 if (amllFailure != null) network = true
                 continue
             } ?: continue
-            val result = HostApi.lyricPlanHit(
+            val result = HostApi.Search.lyricPlanHit(
                 native = amllFailure == null,
                 hit = payload(hit),
             ) ?: continue
             return OnlineLyricsMatchResult.Ok(result.text, result.format, provider.id, result.translationText)
         }
-        return OnlineLyricsMatchResult.Fail(HostApi.lyricPlanFailure(
+        return OnlineLyricsMatchResult.Fail(HostApi.Search.lyricPlanFailure(
             network = network,
             empty = fallbackProviders.isEmpty(),
             reason = amllFailure?.name,

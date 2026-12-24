@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"muses/mygo-client/internal/contract"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -71,6 +72,17 @@ func audioFlow(m object) any {
 			s["coverUri"] = m["uri"]
 			return s
 		}
+	case "refresh":
+		if m["tags"] == nil {
+			return nil
+		}
+		before := as[contract.Song](m["song"])
+		m["cmd"] = "scan"
+		next := audioFlow(m)
+		if !reflect.DeepEqual(before, as[contract.Song](next)) {
+			return next
+		}
+		return audioFlow(object{"cmd": "cover", "song": m["song"], "uri": get(m, "tags", "coverUri")})
 	case "scan":
 		s, t := obj(m, "song"), obj(m, "tags")
 		if t == nil || s == nil {

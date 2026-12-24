@@ -206,10 +206,7 @@ class PlaybackService : MediaSessionService() {
                 showPauseButton: Boolean,
             ): com.google.common.collect.ImmutableList<androidx.media3.session.CommandButton> {
                 val buttons = super.getMediaButtons(session, playerCommands, mediaButtonPreferences, showPauseButton)
-                val like = buttons.filter { it.sessionCommand?.customAction == MediaNotificationActions.ACTION_LIKE }
-                val lyrics = buttons.filter { it.sessionCommand?.customAction == MediaNotificationActions.ACTION_LYRICS }
-                val playback = buttons.filter { it.sessionCommand?.customAction !in setOf(MediaNotificationActions.ACTION_LIKE, MediaNotificationActions.ACTION_LYRICS) }
-                return com.google.common.collect.ImmutableList.copyOf(like + playback + lyrics)
+                return com.google.common.collect.ImmutableList.copyOf(buttons.sortedBy(NotificationBindings::order))
             }
             override fun getNotificationContentTitle(
                 mediaMetadata: androidx.media3.common.MediaMetadata,
@@ -443,11 +440,9 @@ class PlaybackService : MediaSessionService() {
             val artist = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
             val cover = runCatching icon@{
                 val drawable = notification.getLargeIcon()?.loadDrawable(this) ?: return@icon null
-                val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 128
-                val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 128
-                val scale = minOf(1.0, 128.0 / maxOf(w, h))
+                val size = PlaybackNative.focusSize(drawable.intrinsicWidth, drawable.intrinsicHeight)
                 android.graphics.Bitmap.createBitmap(
-                    (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1),
+                    (size ushr 32).toInt(), size.toInt(),
                     android.graphics.Bitmap.Config.ARGB_8888,
                 ).also {
                     drawable.setBounds(0, 0, it.width, it.height)
@@ -543,7 +538,7 @@ class PlaybackService : MediaSessionService() {
         }
         if (player.currentMediaItem?.mediaId != item.mediaId) return
         val online = OnlineTrackSession.find(item.mediaId)
-        val original = HostApi.mediaMetadata(
+        val original = HostApi.Media.mediaMetadata(
             library = MediaTitle(dbSong?.title, dbSong?.artist),
             online = MediaTitle(online?.title, online?.artist),
             item = MediaTitle(item.mediaMetadata.title?.toString(), item.mediaMetadata.artist?.toString()),
@@ -632,24 +627,18 @@ class PlaybackService : MediaSessionService() {
         val snapshot = playbackStateRepository.readSnapshot() ?: return
         if (snapshot.items.isEmpty()) return
 
-        val online = snapshot.restoreOnlineSongs(Listening.online(snapshot.items.map { it.songId }))
-        val onlineById = online.associateBy { it.id }
         val ids = snapshot.items.map { it.songId }
+        val online = snapshot.restoreOnlineSongs(Listening.online(ids))
+        val onlineById = online.associateBy { it.id }
         val local = songRepository.getSongs(ids)
-        val order = HostApi.mediaRestore(
-            queue = ids,
-            local = local.keys.toList(),
-            online = onlineById.keys.toList(),
-        )
-        val resolved = order.mapNotNull { local[it] ?: onlineById[it] }
-        if (resolved.isEmpty()) return
-
-        val (index, position) = queueStart(resolved, snapshot.currentSongId, snapshot.positionMs)
-        val items = resolved.map { it.mediaItem() }
+        val plan = HostApi.Media.restoreTimeline(ids, local.keys.toList(), onlineById.keys.toList(),
+            snapshot.currentSongId, snapshot.positionMs)
+        if (plan.ids.isEmpty()) return
+        val items = plan.ids.map { (local[it] ?: onlineById.getValue(it)).mediaItem() }
         onMain {
             if (player.mediaItemCount != 0) return@onMain
             OnlineTrackSession.remember(online)
-            player.setMediaItems(items, index, position)
+            player.setMediaItems(items, plan.index, plan.position)
             player.prepare()
         }
     }
@@ -664,17 +653,13 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun saveSnapshotNow(player: Player) {
         val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        val snapshot = HostApi.mediaSnapshot(
+        val snapshot = HostApi.Media.mediaSnapshot(
             queue = ids,
             current = player.currentMediaItem?.mediaId,
             index = player.currentMediaItemIndex,
             position = player.currentPosition,
         )
-        val saved = OnlineTrackSession.exchange(
-            buildJsonObject { put("songIds", Json.encodeToJsonElement(ids.distinct())) },
-        )
-        val online = Json.decodeFromJsonElement<List<SavedOnlineSong>>(saved.getValue("songs"))
-        playbackStateRepository.writeSnapshot(snapshot.copy(onlineSongs = online))
+        playbackStateRepository.writeSnapshot(snapshot)
     }
 
     private val persistenceListener = object : Player.Listener {
@@ -686,105 +671,56 @@ class PlaybackService : MediaSessionService() {
          */
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             val player = mediaSession?.player ?: return
-            val sourceType = PlaybackSourceMetadata.sourceType(player.currentMediaItem)
+            val item = player.currentMediaItem
             val response = generateSequence(error.cause) { it.cause }.take(64)
                 .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-            val httpCode = response?.responseCode
-            val mediaIndices = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
-            val failure = RecoveryInput(error.errorCodeName, sourceType?.name, httpCode,
-                player.currentMediaItem?.mediaId, mediaIndices.indexOf(player.currentMediaItemIndex),
-                mediaIndices.map { player.getMediaItemAt(it).mediaId })
-            val payload = Json.encodeToString(RecoveryInput.serializer(), failure).encodeToByteArray()
+            val order = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
+            val input = RecoveryInput(order, error.errorCode, item?.mediaMetadata?.title?.toString(),
+                item?.localConfiguration?.uri?.toString(), response?.dataSpec?.uri?.host,
+                error.errorCodeName, PlaybackSourceMetadata.sourceType(item)?.name, response?.responseCode,
+                item?.mediaId, player.currentMediaItemIndex, order.map { player.getMediaItemAt(it).mediaId })
+            val payload = Json.encodeToString(RecoveryInput.serializer(), input).encodeToByteArray()
             val decision = Json.decodeFromString<RecoveryDecision>(PlaybackNative.recoverQueue(payload).decodeToString())
-            val errorCopy = decision.Message
-            val onlineRef = com.muses.player.core.model.online.parseOnlineTrack(
-                player.currentMediaItem?.localConfiguration?.uri?.toString(),
-            )
-
-            // R2 埋点：播放失败留痕（含限流/恢复链分支），供设置页复制反馈
-            val report = HostApi.mediaFailure(
-                message = errorCopy,
-                code = error.errorCode,
-                sourceType = sourceType?.name,
-                http = httpCode,
-                name = player.currentMediaItem?.mediaMetadata?.title?.toString(),
-                platform = onlineRef?.platform,
-                script = onlineRef?.sourceId,
-                host = response?.dataSpec?.uri?.host,
-            )
-            errorLogStore.log(ErrorLogStore.Level.ERROR, "Playback", report.detail, error)
-            report.warning?.let { errorLogStore.log(ErrorLogStore.Level.WARN, "Playback", it, error) }
-            val candidateIndex = decision.Next
-            PlaybackNative.error = if (candidateIndex < 0) errorCopy else null
+            errorLogStore.log(ErrorLogStore.Level.ERROR, "Playback", decision.Report.detail, error)
+            decision.Report.warning?.let { errorLogStore.log(ErrorLogStore.Level.WARN, "Playback", it, error) }
+            PlaybackNative.error = decision.Visible
             if (decision.Stop) {
                 player.stop()
-            } else if (candidateIndex in mediaIndices.indices) {
-                // 继续恢复时不清媒体会话，避免异步 clear 覆盖下一首刚写入的 metadata
-                player.seekTo(mediaIndices[candidateIndex], 0)
+            } else if (decision.Next in 0 until player.mediaItemCount) {
+                player.seekTo(decision.Next, 0)
                 player.prepare()
                 player.playWhenReady = true
             }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
-            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                // 替换当前曲的歌词 metadata 也可能产生转场事件，只有 songId 真正变化才重置。
-                val currentId = player.currentMediaItem?.mediaId
-                if (currentId != transitionSongId) {
-                    metadataModified = false
-                    appliedLyricMetadata = null
-                    transitionSongId = currentId
-                    scheduleSnapshotSave(player)
-                    // 听歌统计：转场先结算上一段时长（上一曲的时长归到它自己名下），
-                    // 播放次数只在「存在播放意图」时计——冷启动恢复队列同样产生转场事件，
-                    // 此时 playWhenReady=false，不应误计
-                    val playRequested = player.playWhenReady
-                    val playingNow = player.isPlaying
-                    if (currentId != null) serviceScope.launch {
-                        val entity = songRepository.getSong(currentId)
-                        (entity ?: OnlineTrackSession.find(currentId))?.let { song ->
-                            Listening.event("transition", playingNow, playRequested, song.toRecentPlayEntry(System.currentTimeMillis()))
-                        }
-                        // 播放时核对文件版本并读取有效缓存，文件变化后刷新曲库。
-                        // 编排收口 U26 共用 [PlaybackLazyScan]；本处只负责读标签（AudioTagReader Range 探测）+ 入库
-                        // 封面缺失同样进入（版本已齐也不跳过）：后补内嵌/首次漏读可经 coverBackfill 回填
-                        if (entity != null && entity.sourceType != com.muses.player.core.model.SourceType.ONLINE) {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                try {
-                                    val fileTags = audioTagReader.readTagForUpdate(entity.path, entity.id)
-                                    val song = entity
-                                    val merged = com.muses.player.core.media.scanner.PlaybackLazyScan.merge(
-                                        song,
-                                        fileTags,
-                                    )
-                                    if (merged != null) {
-                                        songRepository.upsert(merged)
-                                    } else {
-                                        com.muses.player.core.media.scanner.PlaybackLazyScan.coverBackfill(
-                                            song,
-                                            fileTags?.coverUri,
-                                        )?.let { songRepository.upsert(it) }
-                                    }
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    // 静默失败保持 tagsVersion=0 下次重试，不阻塞播放；留痕供设置页排查
-                                    errorLogStore.log(ErrorLogStore.Level.WARN, "PlaybackLazyScan", "懒扫描失败 id=${entity.id} path=${entity.path.take(80)}: ${e.message}", e)
-                                }
-                            }
-                        }
+            val id = player.currentMediaItem?.mediaId
+            val plan = MediaEvents(events, id != transitionSongId)
+            if (plan.save) scheduleSnapshotSave(player)
+            if (!plan.reset) return
+            metadataModified = false
+            appliedLyricMetadata = null
+            transitionSongId = id
+            if (id == null) return
+            val requested = player.playWhenReady
+            val playing = player.isPlaying
+            serviceScope.launch {
+                val local = songRepository.getSong(id)
+                val song = local ?: OnlineTrackSession.find(id) ?: return@launch
+                Listening.event("transition", playing, requested, song.toRecentPlayEntry(System.currentTimeMillis()))
+                if (local == null || local.sourceType == com.muses.player.core.model.SourceType.ONLINE) return@launch
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    try {
+                        val tags = audioTagReader.readTagForUpdate(local.path, id)
+                        com.muses.player.core.media.scanner.PlaybackLazyScan.merge(local, tags)?.let { songRepository.upsert(it) }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        errorLogStore.log(ErrorLogStore.Level.WARN, "PlaybackLazyScan", "读取标签失败 id=$id", e)
                     }
                 }
             }
-            if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
-                events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
-                events.contains(Player.EVENT_TIMELINE_CHANGED)
-            ) {
-                scheduleSnapshotSave(player)
-            }
         }
 
-        /** 播放/暂停翻转：听歌时长结算与起段的主要驱动（切歌另见 [onEvents] 转场分支） */
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val player = mediaSession?.player ?: return
             serviceScope.launch {
@@ -873,21 +809,4 @@ class PlaybackService : MediaSessionService() {
         mediaSession = null
         super.onDestroy()
     }
-}
-
-/** 仅在播放器主线程传递 Media3 事件与结果。 */
-internal object PlaybackNative {
-    init { System.loadLibrary("mygoapp") }
-    var error: String? = null
-    external fun notificationFavorite(path: ByteArray, snapshot: ByteArray): ByteArray
-    external fun focusSupported(): Boolean
-    external fun focusNotification(title: ByteArray, artist: ByteArray, cover: Boolean): ByteArray
-    external fun notificationPoll(now: Long, last: Long, changed: Boolean, song: Boolean, installed: Boolean,
-        online: Boolean, fresh: Boolean): Int
-    external fun desktopSource(online: Boolean, document: Boolean, precise: Boolean, loading: Boolean): Int
-    external fun reassertLine(now: Long, last: Long, changed: Boolean, overwritten: Boolean): Boolean
-    external fun lyricPoll(now: Long, read: Long, cover: Long, changed: Boolean, precise: Boolean): Int
-    external fun overlayPosition(x: Int, y: Int, w: Int, h: Int, sw: Int, sh: Int): Long
-    external fun reset()
-    external fun recoverQueue(payload: ByteArray): ByteArray
 }

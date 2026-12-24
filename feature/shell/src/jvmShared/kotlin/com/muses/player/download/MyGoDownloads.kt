@@ -1,4 +1,6 @@
 package com.muses.player.download
+
+import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -25,7 +27,7 @@ class MyGoDownloads(
         value: String = "",
         authorizeTarget: suspend (DownloadTarget) -> Boolean = { true },
     ): JsonObject {
-        val problem = HostApi.queueDownloadPreference(
+        val problem = HostApi.Library.queueDownloadPreference(
             setting = action,
             value = value,
             absolute = action == "directory" && File(value).isAbsolute,
@@ -45,12 +47,12 @@ class MyGoDownloads(
     // 授权前用当前音源校验完整路径，不能信任客户端传来的目录。
     private suspend fun resolveTarget(key: String): DownloadTarget {
         val sources = manager.currentSources()
-        return HostApi.destinationTarget(key = key, sources = sources) ?: error("保存位置已变更，请重新选择")
+        return HostApi.Download.destinationTarget(key = key, sources = sources) ?: HostNotice.TargetChanged.fail()
     }
 
     fun pendingDuplicate(): JsonObject {
         val prompt = manager.libraryDuplicatePrompt.value ?: return buildJsonObject { }
-        return HostApi.queueDuplicate(
+        return HostApi.Library.queueDuplicate(
             id = prompt.id,
             title = prompt.song.title,
             quality = prompt.quality,
@@ -60,8 +62,8 @@ class MyGoDownloads(
 
     suspend fun snapshot(): JsonObject {
         manager.awaitReady()
-        return HostApi.downloadView(manager.scheduledTaskIds(), manager.scheduledScrapeUploadIds(),
-            manager.uploadingScrapeId.value, manager.pendingScrapeUploads.value.map {
+        return HostApi.Download.downloadView(scheduled = manager.scheduledTaskIds(), retrying = manager.scheduledScrapeUploadIds(),
+            active = manager.uploadingScrapeId.value, uploads = manager.pendingScrapeUploads.value.map {
                 com.muses.player.core.scrape.UploadSummary(it.id, it.title, it.error, it.sourceId)
             })
     }
@@ -72,7 +74,7 @@ class MyGoDownloads(
         value: String = "",
         authorizeTarget: suspend (DownloadTarget) -> Boolean = { true },
     ): JsonObject {
-        val plan = HostApi.downloadAction(action, id, value)
+        val plan = HostApi.Download.downloadAction(operation = action, id = id, value = value)
         plan.error?.let { error(it) }
         when (plan.operation) {
             "duplicate" -> return pendingDuplicate()
@@ -93,7 +95,7 @@ class MyGoDownloads(
                     check(manager.configureTask(plan.id, target, plan.quality)) { plan.failure }
                 }
             }
-            else -> error("未知的下载操作")
+            else -> HostNotice.DownloadAction.fail()
         }
         return buildJsonObject { }
     }

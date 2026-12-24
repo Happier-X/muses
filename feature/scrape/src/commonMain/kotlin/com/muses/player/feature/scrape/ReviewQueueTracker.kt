@@ -22,7 +22,7 @@ class ReviewQueueTracker {
     val queue: StateFlow<List<String>> = _queue.asStateFlow()
 
     private fun change(action: String, items: List<String> = _queue.value, id: String? = null): String? {
-        val step = HostApi.reviewQueue(action, items, id)
+        val step = HostApi.Review.reviewQueue(operation = action, items = items, id = id)
         _queue.value = step.items
         return step.next
     }

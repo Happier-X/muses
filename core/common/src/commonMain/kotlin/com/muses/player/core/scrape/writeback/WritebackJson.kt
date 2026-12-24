@@ -1,5 +1,7 @@
 package com.muses.player.core.scrape.writeback
 
+import com.muses.player.core.scrape.HostNotice
+
 import com.muses.player.core.model.scrape.*
 import com.muses.player.core.scrape.GoMetadata
 import kotlinx.serialization.json.*
@@ -27,7 +29,7 @@ object WritebackJson {
             return JsonObject(parts.first() + (key to merged)).toString()
         }
         val result = GoMetadata.request(payload).decodeToString()
-        check(result.startsWith("{")) { "刮削快照转换失败" }
+        check(result.startsWith("{")) { HostNotice.SnapshotFormat.text }
         return result
     }
 

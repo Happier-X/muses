@@ -1,9 +1,9 @@
 package dev.mygo
 
-import android.Manifest
+import com.muses.player.core.scrape.HostNotice
+
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
@@ -17,8 +17,7 @@ import kotlinx.coroutines.sync.withLock
 private val permissionRequests = Mutex()
 
 internal suspend fun MyGoActivity.requestStartupPermissions() = permissionRequests.withLock {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withLock
-    val missing = listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+    val missing = MusicPermissions.startup
         .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
     if (missing.isNotEmpty()) {
         awaitResult(ActivityResultContracts.RequestMultiplePermissions(), missing.toTypedArray())
@@ -26,18 +25,14 @@ internal suspend fun MyGoActivity.requestStartupPermissions() = permissionReques
 }
 
 internal suspend fun MyGoActivity.requestLocalMusicPermission(): Boolean = permissionRequests.withLock {
-    val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
+    val permission = MusicPermissions.library
     checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
         awaitResult(ActivityResultContracts.RequestPermission(), permission)
 }
 
 internal suspend fun MyGoActivity.pickLocalMusicDirectory(): String? {
     val uri = awaitResult(ActivityResultContracts.OpenDocumentTree(), null) ?: return null
-    val path = requireNotNull(resolveLocalFolderPath(uri)) { "请选择设备存储或存储卡中的音乐文件夹" }
+    val path = requireNotNull(resolveLocalFolderPath(uri)) { HostNotice.SelectStorage.text }
     contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
     return path
 }
@@ -58,20 +53,15 @@ internal suspend fun <I, O> MyGoActivity.awaitResult(contract: ActivityResultCon
 /** DocumentsContract 文档 id 转物理路径（externalstorage provider 标准格式）。 */
 internal fun resolveLocalFolderPath(treeUri: Uri): String? =
     runCatching {
-        require(treeUri.authority == "com.android.externalstorage.documents")
-        val docId = DocumentsContract.getTreeDocumentId(treeUri)
-        val (volume, subPath) = docId.split(':', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-        require(volume.isNotBlank() && '/' !in volume && volume != "." && volume != "..")
-        require(subPath.split('/').none { it == "." || it == ".." })
-        when {
-            volume.equals("primary", ignoreCase = true) ->
-                Environment.getExternalStorageDirectory().absolutePath + if (subPath.isNotEmpty()) "/$subPath" else ""
-            else -> "/storage/$volume" + if (subPath.isNotEmpty()) "/$subPath" else ""
-        }
+        com.muses.player.core.scrape.HostApi.Storage.localFolder(
+            treeUri.authority,
+            DocumentsContract.getTreeDocumentId(treeUri),
+            Environment.getExternalStorageDirectory().absolutePath,
+        )
     }.getOrNull()
 
 internal fun MyGoActivity.requireMusicPermission(path: String) {
     require(contentResolver.persistedUriPermissions.any {
         it.isReadPermission && resolveLocalFolderPath(it.uri)?.trimEnd('/') == path.trimEnd('/')
-    }) { "请重新选择音乐文件夹并授予访问权限" }
+    }) { HostNotice.MusicPermission.text }
 }

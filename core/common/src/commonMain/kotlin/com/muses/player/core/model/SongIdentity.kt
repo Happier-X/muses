@@ -10,6 +10,6 @@ private fun Song.identity() = buildJsonObject {
 }
 
 fun Song.matchingTracks(items: List<Song>): List<Song> = items.chunked(512).flatMap { rows ->
-    val matches = HostApi.duplicates(song = identity(), items = JsonArray(rows.map { it.identity() }))
+    val matches = HostApi.Download.duplicates(song = identity(), items = JsonArray(rows.map { it.identity() }))
     matches.map(rows::get)
 }

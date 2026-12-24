@@ -1,5 +1,7 @@
 package com.muses.player.core.webdav
 
+import com.muses.player.core.scrape.HostNotice
+
 import com.muses.player.core.scrape.NativeApi
 
 import android.content.Context
@@ -28,9 +30,9 @@ class DiskWebDavAudioCache constructor(
     private val directory get() = File(context.cacheDir, "webdav-cache").apply { mkdirs() }
 
     override fun getCachedFile(url: String) =
-        NativeApi.audioGet(directory.absolutePath, url)?.let { File(directory, it) }
+        NativeApi.audioGet(directory = directory.absolutePath, url = url)?.let { File(directory, it) }
 
-    fun getCachedMeta(url: String) = NativeApi.audioMeta(directory.absolutePath, url)?.let {
+    fun getCachedMeta(url: String) = NativeApi.audioMeta(directory = directory.absolutePath, url = url)?.let {
         CacheMeta(it[0].ifEmpty { null }, it[1].ifEmpty { null })
     }
 
@@ -39,8 +41,8 @@ class DiskWebDavAudioCache constructor(
         val staged = File.createTempFile("dav-", ".tmp", directory)
         try {
             file.copyTo(staged, overwrite = true)
-            check(NativeApi.audioPut(directory.absolutePath, url, staged.name, eTag, lastModified) != JsonNull) {
-                "保存音频缓存失败"
+            check(NativeApi.audioPut(directory = directory.absolutePath, url = url, file = staged.name, eTag = eTag, modified = lastModified) != JsonNull) {
+                HostNotice.CacheWrite.text
             }
         } finally {
             staged.delete()

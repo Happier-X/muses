@@ -1,5 +1,7 @@
 package com.muses.player.core.data.repository
 
+import com.muses.player.core.scrape.HostNotice
+
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -16,7 +18,7 @@ class PlatformCredentials(
 ) : CredentialsRepository {
 
     override suspend fun savePassword(sourceId: String, password: String) {
-        require(password.isNotEmpty()) { "密码不能为空" }
+        require(password.isNotEmpty()) { HostNotice.EmptyPassword.text }
         val encrypted = encrypt(password.toByteArray(Charsets.UTF_8))
         val encoded = Base64.getEncoder().encodeToString(encrypted)
         dataStore.edit { prefs -> prefs[keyFor(sourceId)] = encoded }

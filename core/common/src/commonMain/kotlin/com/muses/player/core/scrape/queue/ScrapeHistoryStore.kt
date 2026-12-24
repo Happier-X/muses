@@ -1,11 +1,12 @@
 package com.muses.player.core.scrape.queue
+
+import com.muses.player.core.data.repository.SavedData
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import com.muses.player.core.model.scrape.ScrapeHistoryEntry
 import com.muses.player.core.data.store.platformNowIso
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,11 +25,10 @@ class ScrapeHistoryStore(
     private val nowIso: () -> String = { platformNowIso() },
 ) {
 
-    private val key = stringPreferencesKey("scrape_history")
     private val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val updated: SharedFlow<Unit> = updates
 
-    suspend fun load() = HostApi.historyRead(dataStore.data.first()[key], JsonNull, null, false)
+    suspend fun load() = HostApi.Library.historyRead(raw = dataStore.data.first()[SavedData.history], append = JsonNull, at = null, clear = false)
 
     suspend fun append(entries: List<ScrapeHistoryEntry>) {
         if (entries.isNotEmpty()) change(entries)
@@ -39,10 +39,10 @@ class ScrapeHistoryStore(
     private suspend fun change(entries: List<ScrapeHistoryEntry>?) {
         var changed = false
         dataStore.edit { prefs ->
-            val next = HostApi.scrapeHistory(
-                prefs[key], payload(entries), entries?.let { nowIso() }, entries == null
+            val next = HostApi.Library.scrapeHistory(
+                raw = prefs[SavedData.history], append = payload(entries), at = entries?.let { nowIso() }, clear = entries == null
             ) ?: return@edit
-            prefs[key] = next.toString()
+            prefs[SavedData.history] = next.toString()
             changed = true
         }
         if (changed) updates.tryEmit(Unit)

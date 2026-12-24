@@ -10,4 +10,4 @@ fun DownloadTrack.toSong() = Song(id, sourceId, reference, title, artist, album,
 
 fun Song.downloadTrack() = DownloadTrack(id, sourceId, path, title, artist, album, durationMs, coverUri, lyrics)
 
-fun downloadBaseName(track: DownloadTrack): String = HostApi.destinationName(title = track.title, artist = track.artist)
+fun downloadBaseName(track: DownloadTrack): String = HostApi.Download.destinationName(title = track.title, artist = track.artist)

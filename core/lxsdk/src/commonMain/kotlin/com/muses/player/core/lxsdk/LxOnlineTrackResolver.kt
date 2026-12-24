@@ -1,5 +1,9 @@
 package com.muses.player.core.lxsdk
 
+import com.muses.player.core.scrape.HostNotice
+
+import com.muses.player.core.scrape.hostAttempt
+
 import com.muses.player.core.model.online.OnlinePlayableUrl
 import com.muses.player.core.model.online.OnlineResolveException
 import com.muses.player.core.model.online.OnlineTrackRef
@@ -32,25 +36,24 @@ class LxOnlineTrackResolver(
     override suspend fun resolve(ref: OnlineTrackRef): OnlinePlayableUrl {
         if (candidateProvider == null) return resolveDirect(ref).also { OnlineTrackSession.rememberResolution(ref, ref) }
         return withTimeoutOrNull(50_000) { resolveWithFallback(ref) }
-            ?: throw OnlineResolveException("寻找可播放音源超时，请稍后重试")
+            ?: throw OnlineResolveException(HostNotice.ResolveTimeout.text)
     }
 
     private suspend fun resolveWithFallback(ref: OnlineTrackRef): OnlinePlayableUrl {
         val platforms = repository.musicPlatforms()
-        if (platforms.isEmpty()) throw OnlineResolveException("没有可用的在线音源脚本，请先导入脚本")
+        if (platforms.isEmpty()) throw OnlineResolveException(HostNotice.NoSource.text)
         var failure: Exception? = null
-        suspend fun attempt(candidate: OnlineTrackRef, timeout: Long): OnlinePlayableUrl? = try {
+        suspend fun attempt(candidate: OnlineTrackRef, timeout: Long): OnlinePlayableUrl? = hostAttempt({
             withTimeoutOrNull(timeout) { resolveDirect(candidate) }?.also {
                 OnlineTrackSession.rememberResolution(ref, candidate)
             }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { failure = e; null }
+        }) { e -> failure = e; null }
 
         if (ref.platform in platforms) attempt(ref, 12_000)?.let { return it }
         for (candidate in candidateProvider!!.candidates(ref, platforms).take(4)) {
             attempt(candidate, 7_000)?.let { return it }
         }
-        throw OnlineResolveException("当前音源无法播放，其他平台也未找到可播放的同曲版本", failure)
+        throw OnlineResolveException(HostNotice.PlaybackUnavailable.text, failure)
     }
 
     private suspend fun resolveDirect(ref: OnlineTrackRef): OnlinePlayableUrl {
@@ -69,9 +72,9 @@ class LxOnlineTrackResolver(
         } catch (e: CancellationException) {
             throw e
         } catch (e: LxResolveException) {
-            throw OnlineResolveException(e.message ?: "在线音源解析失败", e)
+            throw OnlineResolveException(HostNotice.ResolveFailed.detail(e), e)
         } catch (e: LxException) {
-            throw OnlineResolveException(e.message ?: "在线音源解析失败", e)
+            throw OnlineResolveException(HostNotice.ResolveFailed.detail(e), e)
         } catch (e: Exception) {
             throw OnlineResolveException("在线音源解析异常：${e.message}", e)
         }

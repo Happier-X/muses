@@ -24,7 +24,7 @@ class ProviderRequestGate(
         /** 每次真实请求（包括重试）均经过此处；取消等待不会预占未来许可。 */
         suspend fun beforeRequest() {
             val wait = lastStart?.let {
-                HostApi.providerPolicyDelay(last = it, interval = intervalMs, now = nowMs())
+                HostApi.Search.providerPolicyDelay(last = it, interval = intervalMs, now = nowMs())
             } ?: 0L
             if (wait > 0L) delay(wait)
             lastStart = nowMs()
@@ -47,6 +47,6 @@ class ProviderRequestGate(
     }
 }
 
-private fun providerPermit(url: String, interval: Long) = HostApi.providerPolicyPermit(host = Url(url).host, interval = interval)
+private fun providerPermit(url: String, interval: Long) = HostApi.Search.providerPolicyPermit(host = Url(url).host, interval = interval)
 
 internal fun providerRequestKey(url: String) = providerPermit(url, 0).key

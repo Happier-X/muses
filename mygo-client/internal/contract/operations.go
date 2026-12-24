@@ -201,6 +201,7 @@ type MediaTitle struct {
 	Label  *string `json:"label" fallback:"null"`
 }
 type MediaButton struct {
+	Command  string `json:"command"`
 	Selected bool   `json:"selected"`
 	Label    string `json:"label"`
 	Enabled  bool   `json:"enabled"`
@@ -243,10 +244,13 @@ type ScanFields struct {
 	Names  []string          `json:"names"`
 }
 type ScrapeAction struct {
-	Cmd      *string `json:"cmd" fallback:"null"`
-	Error    *string `json:"error" fallback:"null"`
-	Selected []int32 `json:"selected" fallback:"emptyList()"`
-	Index    int32   `json:"index" fallback:"-1"`
+	ID       *string  `json:"id" fallback:"null"`
+	Journal  *string  `json:"journal" fallback:"null"`
+	Steps    []string `json:"steps" fallback:"emptyList()"`
+	Cmd      *string  `json:"cmd" fallback:"null"`
+	Error    *string  `json:"error" fallback:"null"`
+	Selected []int32  `json:"selected" fallback:"emptyList()"`
+	Index    int32    `json:"index" fallback:"-1"`
 }
 type DownloadSeed struct {
 	Lyrics *string `json:"lyrics" fallback:"null"`
@@ -263,18 +267,19 @@ type QueueChange struct {
 }
 
 type PlayerAction struct {
-	Cmd      *string  `json:"cmd" fallback:"null"`
-	Error    *string  `json:"error" fallback:"null"`
-	Index    *int32   `json:"index" fallback:"null"`
-	Mode     int32    `json:"mode" fallback:"0"`
-	Position int64    `json:"position" fallback:"0L"`
-	Online   bool     `json:"online" fallback:"false"`
-	Removed  []string `json:"removed" fallback:"emptyList()"`
-	Saved    bool     `json:"saved" fallback:"false"`
-	SongId   *string  `json:"songId" fallback:"null"`
-	Ordered  []string `json:"ordered" fallback:"emptyList()"`
-	Shuffle  *bool    `json:"shuffle" fallback:"null"`
-	Source   *string  `json:"source" fallback:"null"`
+	Effects  []PlayerEffect `json:"effects" fallback:"emptyList()"`
+	Cmd      *string        `json:"cmd" fallback:"null"`
+	Error    *string        `json:"error" fallback:"null"`
+	Index    *int32         `json:"index" fallback:"null"`
+	Mode     int32          `json:"mode" fallback:"0"`
+	Position int64          `json:"position" fallback:"0L"`
+	Online   bool           `json:"online" fallback:"false"`
+	Removed  []string       `json:"removed" fallback:"emptyList()"`
+	Saved    bool           `json:"saved" fallback:"false"`
+	SongId   *string        `json:"songId" fallback:"null"`
+	Ordered  []string       `json:"ordered" fallback:"emptyList()"`
+	Shuffle  *bool          `json:"shuffle" fallback:"null"`
+	Source   *string        `json:"source" fallback:"null"`
 }
 type PlayerTrack struct {
 	Id     string  `json:"id"`
@@ -297,17 +302,24 @@ type PlayerState struct {
 	PlaybackError   *string      `json:"playbackError" fallback:"null"`
 }
 type RecoveryInput struct {
-	Code    string   `json:"Code"`
-	Source  *string  `json:"Source" fallback:"null"`
-	HTTP    *int32   `json:"HTTP" fallback:"null"`
-	Current *string  `json:"Current" fallback:"null"`
-	Index   int32    `json:"Index"`
-	Queue   []string `json:"Queue"`
+	Indices   []int32  `json:"Indices"`
+	ErrorCode int32    `json:"ErrorCode"`
+	Title     *string  `json:"Title"`
+	URI       *string  `json:"URI"`
+	Host      *string  `json:"Host"`
+	Code      string   `json:"Code"`
+	Source    *string  `json:"Source" fallback:"null"`
+	HTTP      *int32   `json:"HTTP" fallback:"null"`
+	Current   *string  `json:"Current" fallback:"null"`
+	Index     int32    `json:"Index"`
+	Queue     []string `json:"Queue"`
 }
 type RecoveryDecision struct {
-	Message string `json:"Message"`
-	Next    int32  `json:"Next"`
-	Stop    bool   `json:"Stop"`
+	Report  PlaybackFailure `json:"Report"`
+	Visible *string         `json:"Visible" fallback:"null"`
+	Message string          `json:"Message"`
+	Next    int32           `json:"Next"`
+	Stop    bool            `json:"Stop"`
 }
 type RouteDecision struct {
 	Command *string `json:"command" fallback:"null"`
@@ -429,4 +441,169 @@ type ReviewDraft struct {
 	SongId       string              `json:"songId"`
 	Keyword      ReviewKeyword       `json:"keyword"`
 	Sources      ScrapeSearchSources `json:"sources"`
+}
+
+type DownloadPreparation struct {
+	Cached   bool            `json:"cached"`
+	Rate     bool            `json:"rate"`
+	Warnings []string        `json:"warnings"`
+	Ref      *OnlineTrackRef `json:"ref" fallback:"null"`
+	Error    *string         `json:"error" fallback:"null"`
+}
+type CacheResult struct {
+	Hash    *string `json:"hash" fallback:"null"`
+	Error   *string `json:"error" fallback:"null"`
+	Warning *string `json:"warning" fallback:"null"`
+}
+type TransferDestination struct {
+	Upload  bool    `json:"upload"`
+	Recover bool    `json:"recover"`
+	Warning *string `json:"warning" fallback:"null"`
+}
+type SavedResult struct {
+	Song     *Song    `json:"song" fallback:"null"`
+	Warnings []string `json:"warnings"`
+	Failure  string   `json:"failure"`
+}
+type DownloadCause struct {
+	Type      string   `json:"type"`
+	Message   *string  `json:"message" fallback:"null"`
+	Sensitive bool     `json:"sensitive"`
+	Frames    []string `json:"frames"`
+}
+type DownloadFailure struct {
+	Message string `json:"message"`
+	Detail  string `json:"detail"`
+}
+type TransferDecision struct {
+	Progress    bool    `json:"progress"`
+	Notice      bool    `json:"notice"`
+	Expired     bool    `json:"expired" fallback:"false"`
+	Unavailable bool    `json:"unavailable" fallback:"false"`
+	Done        bool    `json:"done" fallback:"false"`
+	Error       *string `json:"error" fallback:"null"`
+}
+
+type TagStage struct {
+	Path     *string          `json:"path" fallback:"null"`
+	Revision *string          `json:"revision" fallback:"null"`
+	Failure  *FileWriteResult `json:"failure" fallback:"null"`
+}
+type DavWritePlan struct {
+	Url       *string          `json:"url" fallback:"null"`
+	Extension *string          `json:"extension" fallback:"null"`
+	Failure   *FileWriteResult `json:"failure" fallback:"null"`
+}
+type TagUpload struct {
+	Title    string                `json:"title"`
+	Metadata PendingScrapeMetadata `json:"metadata"`
+}
+type SnapshotCheck struct {
+	Save   bool    `json:"save" fallback:"false"`
+	Absent bool    `json:"absent" fallback:"false"`
+	Error  *string `json:"error" fallback:"null"`
+}
+type WriteGroup struct {
+	Limit int32   `json:"limit"`
+	Items []int32 `json:"items"`
+}
+type WriteSchedule struct {
+	Groups    []WriteGroup `json:"groups"`
+	Journal   string       `json:"journal"`
+	Snapshots []int32      `json:"snapshots"`
+}
+type WriteLabel struct {
+	Id     string  `json:"id"`
+	Title  string  `json:"title"`
+	Artist *string `json:"artist" fallback:"null"`
+}
+type RestoreEntry struct {
+	Changes  ScrapeChanges `json:"changes"`
+	Song     Song          `json:"song"`
+	Key      *string       `json:"key" fallback:"null"`
+	Write    bool          `json:"write"`
+	Snapshot bool          `json:"snapshot"`
+}
+type AuditDecision struct {
+	Key   *string          `json:"key" fallback:"null"`
+	Audit *RollbackJournal `json:"audit" fallback:"null"`
+	Error *string          `json:"error" fallback:"null"`
+}
+type PreviewResult struct {
+	Preview *HistoryPreview `json:"preview" fallback:"null"`
+	Error   *string         `json:"error" fallback:"null"`
+}
+
+type BatchFilter struct {
+	Retained []int32  `json:"retained"`
+	Missing  []string `json:"missing"`
+	Failed   []string `json:"failed"`
+	Clear    bool     `json:"clear"`
+}
+type ReviewGate struct {
+	Selection bool      `json:"selection" fallback:"false"`
+	Value     *string   `json:"value" fallback:"null"`
+	Failure   *string   `json:"failure" fallback:"null"`
+	Sequence  int32     `json:"sequence" fallback:"-1"`
+	Index     int32     `json:"index" fallback:"-1"`
+	Id        *string   `json:"id" fallback:"null"`
+	Action    string    `json:"action"`
+	Error     *string   `json:"error" fallback:"null"`
+	Queue     *[]string `json:"queue" fallback:"null"`
+}
+
+type OverlayControls struct {
+	Visible bool  `json:"visible"`
+	Editing bool  `json:"editing"`
+	Timeout int32 `json:"timeout"`
+	Size    int32 `json:"size"`
+}
+type OverlayTarget struct {
+	X        int32  `json:"X"`
+	Y        int32  `json:"Y"`
+	W        int32  `json:"W"`
+	H        int32  `json:"H"`
+	Action   string `json:"Action"`
+	Label    string `json:"Label"`
+	Value    int64  `json:"Value"`
+	Selected bool   `json:"Selected"`
+}
+type OverlayLayout struct {
+	ID       int64           `json:"ID"`
+	Width    int32           `json:"Width"`
+	Height   int32           `json:"Height"`
+	Animated bool            `json:"Animated"`
+	Buttons  []OverlayTarget `json:"Buttons"`
+}
+type OverlayInput struct {
+	Width    int32   `json:"Width"`
+	Density  float64 `json:"Density"`
+	Scaled   float64 `json:"Scaled"`
+	Size     int32   `json:"Size"`
+	Color    int64   `json:"Color"`
+	Accent   int64   `json:"Accent"`
+	Controls bool    `json:"Controls"`
+	Editing  bool    `json:"Editing"`
+	Session  int64   `json:"Session"`
+	Revision int64   `json:"Revision"`
+}
+
+type PlayerEffect struct {
+	Op    string `json:"op"`
+	Index int32  `json:"index" fallback:"0"`
+}
+
+type PlaybackTags struct {
+	Title        *string `json:"title" fallback:"null"`
+	Artist       *string `json:"artist" fallback:"null"`
+	Album        *string `json:"album" fallback:"null"`
+	Lyrics       *string `json:"lyrics" fallback:"null"`
+	CoverUri     *string `json:"coverUri" fallback:"null"`
+	DurationMs   int64   `json:"durationMs" fallback:"0L"`
+	AudioQuality *string `json:"audioQuality" fallback:"null"`
+}
+type TimelineRestore struct {
+	IDs      []string `json:"ids"`
+	Index    int32    `json:"index"`
+	Position int64    `json:"position"`
 }

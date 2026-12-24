@@ -11,7 +11,7 @@ import java.io.File
 
 /** 写入后回读核验，不能仅凭标签库返回成功就宣称文件已保存。 */
 fun TagPort.writeAndVerify(file: File, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {
-    HostApi.tagPlanBefore(
+    HostApi.Write.tagPlanBefore(
         changes = changes,
         cover = coverBytes?.isNotEmpty() == true,
     )?.let { return it }
@@ -22,7 +22,7 @@ fun TagPort.writeAndVerify(file: File, changes: ScrapeChanges, coverBytes: ByteA
 
 fun TagPort.verifyTags(file: File, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {
     val actual = readTags(file)
-    return HostApi.verifyTags(
+    return HostApi.Write.verifyTags(
         changes = changes, actual = payload(actual?.let { mapOf(
             "title" to it.title, "artist" to it.artist, "album" to it.album, "lyrics" to it.lyrics) }),
         hasCover = actual?.cover?.isNotEmpty() == true,

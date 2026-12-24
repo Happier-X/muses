@@ -2,11 +2,19 @@ package metadata
 
 import (
 	"fmt"
+	"math"
+	"muses/mygo-client/internal/contract"
 	"strings"
 )
 
 func mediaPlan(m object) any {
 	switch m["cmd"] {
+	case "timeline":
+		m["cmd"] = "restore"
+		ids := mediaPlan(m).([]string)
+		start := obj(sessionPlan(object{"cmd": "queue", "items": ids, "id": m["current"], "position": m["position"], "restore": true}))
+		start["ids"] = ids
+		return start
 	case "buttons":
 		liked := get(m, "state", "current") == true
 		label := val(m, "state", "label")
@@ -17,7 +25,7 @@ func mediaPlan(m object) any {
 		if m["enabled"] == true {
 			lyrics = "关闭桌面歌词"
 		}
-		return []object{{"label": label, "selected": liked, "enabled": m["state"] != nil}, {"label": lyrics, "selected": m["enabled"] == true, "enabled": true}}
+		return []object{{"command": "favorite", "label": label, "selected": liked, "enabled": m["state"] != nil}, {"command": "lyrics", "label": lyrics, "selected": m["enabled"] == true, "enabled": true}}
 	case "toggle":
 		if m["lyrics"] == true {
 			if m["enabled"] != true && m["permission"] != true {
@@ -53,7 +61,16 @@ func mediaPlan(m object) any {
 		for _, id := range list(m, "queue") {
 			items = append(items, object{"songId": id})
 		}
-		return object{"items": items, "originalOrder": items, "currentSongId": m["current"], "positionMs": max(int64(0), longValue(m["position"])), "currentIndex": m["index"]}
+		unique := []string{}
+		seen := map[string]bool{}
+		for _, id := range as[[]string](m["queue"]) {
+			if !seen[id] {
+				unique = append(unique, id)
+				seen[id] = true
+			}
+		}
+		saved := playingOnline.call(object{"cmd": "exchange", "songIds": unique})
+		return object{"items": items, "onlineSongs": get(saved, "songs"), "originalOrder": items, "currentSongId": m["current"], "positionMs": max(int64(0), longValue(m["position"])), "currentIndex": m["index"]}
 	case "restore":
 		local := map[string]bool{}
 		for _, id := range list(m, "local") {
@@ -143,4 +160,79 @@ func DesktopSource(online, document, precise, loading bool) int {
 		flags |= 2
 	}
 	return flags
+}
+
+func overlayControl(m object) object {
+	visible, editing := m["visible"] == true, m["editing"] == true
+	switch m["actionName"] {
+	case "hide", "lock", "close":
+		visible, editing = false, false
+	case "toggle":
+		visible, editing = !visible, false
+	case "style":
+		editing = visible && !editing
+	}
+	delay := 0
+	if visible && !editing {
+		delay = 8000
+	}
+	return object{"visible": visible, "editing": editing, "timeout": delay, "size": max(14, min(40, integer(m["size"])))}
+}
+
+func OverlayDrag(moving bool, dx, dy float32, slop, x, y, w, h, sw, sh int) int64 {
+	if !moving && dx*dx+dy*dy <= float32(slop*slop) {
+		return -1
+	}
+	round := func(start int, delta float32) int { return int(math.Floor(float64(float32(start)+delta) + 0.5)) }
+	return OverlayPosition(round(x, dx), round(y, dy), w, h, sw, sh)
+}
+func OverlayWidth(screen int, density float32) int {
+	return min(screen-int(24*density), int(520*density))
+}
+func ThumbnailSample(w, h int) int {
+	if min(w, h) <= 0 {
+		return 0
+	}
+	size := 1
+	for max(w, h)/size >= 320 {
+		size *= 2
+	}
+	return size
+}
+
+// 只记录音源和服务器名称，不记录播放地址或令牌。
+func PlaybackReport(message string, code int, source string, http int, title, uri, host *string) contract.PlaybackFailure {
+	m := object{"cmd": "failure", "message": message, "code": code}
+	if source != "" {
+		m["sourceType"] = source
+	}
+	if http != 0 {
+		m["http"] = http
+	}
+	if title != nil {
+		m["name"] = *title
+	}
+	if host != nil {
+		m["host"] = *host
+	}
+	if uri != nil {
+		if ref := parseURI(*uri); ref != nil {
+			m["platform"] = ref["platform"]
+			m["script"] = ref["sourceId"]
+		}
+	}
+	return as[contract.PlaybackFailure](mediaPlan(m))
+}
+
+// FocusSize 将通知大图等比缩小到 128 像素内，无固有尺寸的方向按上限处理。
+func FocusSize(width, height int) (int, int) {
+	const limit = 128
+	if width <= 0 {
+		width = limit
+	}
+	if height <= 0 {
+		height = limit
+	}
+	scale := min(1.0, float64(limit)/float64(max(width, height)))
+	return max(1, int(float64(width)*scale)), max(1, int(float64(height)*scale))
 }

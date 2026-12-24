@@ -9,7 +9,7 @@ object GoLyrics {
 
     fun parse(format: String, raw: String, translation: String? = null, romanization: String? = null, words: String? = null): LyricsDocument {
         if (raw.isBlank() && words.isNullOrBlank()) return LyricsDocument(emptyList())
-        return NativeApi.parseLyrics(request, format, raw, translation, romanization, words)
+        return NativeApi.parseLyrics(send = request, format = format, raw = raw, translation = translation, romanization = romanization, words = words)
     }
 }
 

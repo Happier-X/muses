@@ -26,20 +26,20 @@ class FileLxScriptStore(
     private fun initialBundles() = if (installed) null else bundles
 
     @Synchronized fun active(includeBuiltins: Boolean) =
-        NativeApi.scriptsActive(directory, initialBundles(), includeBuiltins)
+        NativeApi.scriptsActive(directory = directory, bundles = initialBundles(), includeBuiltins = includeBuiltins)
             .also { installed = true }.map { it.getValue("id") to it.getValue("source") }
 
-    fun applySync(body: JsonObject) = NativeApi.scriptsSync(directory, bundles,
-        body.getValue("baseline"), body.getValue("selection"), body["scripts"], body["originalScripts"])
+    fun applySync(body: JsonObject) = NativeApi.scriptsSync(directory = directory, bundles = bundles,
+        baseline = body.getValue("baseline"), selection = body.getValue("selection"), entries = body["scripts"], original = body["originalScripts"])
 
-    fun builtinIds() = NativeApi.scriptsIds(directory, bundles)
-    @Synchronized fun list() = NativeApi.scriptsList(directory, initialBundles()).also { installed = true }
+    fun builtinIds() = NativeApi.scriptsIds(directory = directory, bundles = bundles)
+    @Synchronized fun list() = NativeApi.scriptsList(directory = directory, bundles = initialBundles()).also { installed = true }
     fun get(id: String) = list().firstOrNull { it.id == id }
     fun save(id: String, source: String, enabled: Boolean = true, sourceUrl: String? = null) =
-        NativeApi.scriptsSave(directory, id, source, enabled, sourceUrl)
+        NativeApi.scriptsSave(directory = directory, id = id, source = source, enabled = enabled, sourceUrl = sourceUrl)
 
-    fun setEnabled(id: String, enabled: Boolean) = NativeApi.scriptsToggle(directory, id, enabled)
-    fun delete(id: String) = NativeApi.scriptsDelete(directory, id)
+    fun setEnabled(id: String, enabled: Boolean) = NativeApi.scriptsToggle(directory = directory, id = id, enabled = enabled)
+    fun delete(id: String) = NativeApi.scriptsDelete(directory = directory, id = id)
     fun updateBuiltin(id: String, expectedSource: String, source: String, sourceUrl: String) =
-        NativeApi.scriptsUpdate(directory, bundles, id, expectedSource, source, sourceUrl)
+        NativeApi.scriptsUpdate(directory = directory, bundles = bundles, id = id, expected = expectedSource, source = source, sourceUrl = sourceUrl)
 }

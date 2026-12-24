@@ -3,13 +3,14 @@ package main
 import (
 	"encoding/binary"
 	"io"
+	"muses/mygo-client/internal/contract"
 	"sync"
 	"time"
 )
 
 func newAndroidPCM(rate, inputs int) *androidPCM {
 	channels := min(inputs, 2)
-	return &androidPCM{rate: rate, inputChannels: inputs, channels: channels, ready: sync.NewCond(&sync.Mutex{}), buffer: make([]float32, max(1, rate/5)*channels)}
+	return &androidPCM{rate: rate, inputChannels: inputs, channels: channels, ready: sync.NewCond(&sync.Mutex{}), buffer: make([]float32, max(1, rate/contract.PCMBufferDivisor)*channels)}
 }
 
 // Media3 产出 PCM，MyGo 的解码协程从有界缓冲读取，JNI 写入保持非阻塞。
@@ -56,7 +57,7 @@ func (p *androidPCM) write(src []byte) int {
 	if p.ended {
 		return 0
 	}
-	inputFrame := p.inputChannels * 2
+	inputFrame := p.inputChannels * contract.PCMBytes
 	frames := min(len(src)/inputFrame, (len(p.buffer)-p.used)/p.channels)
 	tail := (p.head + p.used) % len(p.buffer)
 	for frame := range frames {
@@ -100,11 +101,11 @@ type pcmOutput interface {
 }
 
 const (
-	pcmPlay = iota
-	pcmPause
-	pcmDrain
-	pcmRelease
-	pcmFlush
+	pcmPlay    = contract.PCMPlay
+	pcmPause   = contract.PCMPause
+	pcmDrain   = contract.PCMDrain
+	pcmRelease = contract.PCMRelease
+	pcmFlush   = contract.PCMFlush
 )
 
 // 一个输出句柄跨越多次拖动和切歌。清空时替换解码器，旧读取者只能读到旧缓冲。

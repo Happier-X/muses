@@ -6,7 +6,7 @@ import org.jaudiotagger.audio.AudioFileIO
 
 /** 下载替换只比较实际音频头；未知、不同有损编码或指标交叉升降均不自动替换。 */
 fun DownloadAudioQuality.higherThan(other: DownloadAudioQuality): Boolean =
-    HostApi.audioHigher(actual = this, other = other)
+    HostApi.Media.audioHigher(actual = this, other = other)
 
 /** 完整文件核验，不受远程头部范围和 M4A 尾部元数据位置限制。 */
 fun audioDurationMs(file: File): Long? = try {
@@ -18,7 +18,7 @@ fun audioDurationMs(file: File): Long? = try {
 
 fun readAudioQuality(file: File): DownloadAudioQuality? = try {
     val header = AudioFileIO.read(file).audioHeader
-    HostApi.audioMeasure(
+    HostApi.Media.audioMeasure(
         lossless = header.isLossless,
         bitDepth = runCatching { header.bitsPerSample }.getOrDefault(0),
         sampleRate = runCatching { header.sampleRateAsNumber }.getOrDefault(0),

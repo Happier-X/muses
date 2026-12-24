@@ -22,51 +22,46 @@ import kotlinx.serialization.json.JsonObject
  */
 class PlaybackStateRepository constructor(private val dataStore: DataStore<Preferences>) {
 
-    companion object {
-        private val SNAPSHOT_KEY = stringPreferencesKey("playback_snapshot")
-        private val CONFIG_KEY = stringPreferencesKey("playback_config")
-
-    }
 
     // ── 数据结构 ──────────────────────────────────────────
 
     /** 队列+会话合并快照（恢复时一次性读取） */
     suspend fun readSnapshot(): PlaybackSnapshot? =
-        HostApi.sessionRead(dataStore.data.first()[SNAPSHOT_KEY])
+        HostApi.Library.sessionRead(dataStore.data.first()[SavedData.snapshot])
 
     suspend fun readConfig(): PlayerConfig =
-        HostApi.sessionConfig(dataStore.data.first()[CONFIG_KEY]) ?: PlayerConfig()
+        HostApi.Library.sessionConfig(dataStore.data.first()[SavedData.config]) ?: PlayerConfig()
 
     suspend fun clearSnapshot() {
-        dataStore.edit { it.remove(SNAPSHOT_KEY) }
+        dataStore.edit { it.remove(SavedData.snapshot) }
     }
 
     private suspend fun commit(plan: (Preferences) -> JsonObject?) {
         dataStore.edit { prefs ->
             val patch = plan(prefs) ?: return@edit
-            if ("clear" in patch) prefs.remove(SNAPSHOT_KEY)
-            patch["snapshot"]?.let { prefs[SNAPSHOT_KEY] = it.toString() }
-            patch["config"]?.let { prefs[CONFIG_KEY] = it.toString() }
+            if ("clear" in patch) prefs.remove(SavedData.snapshot)
+            patch["snapshot"]?.let { prefs[SavedData.snapshot] = it.toString() }
+            patch["config"]?.let { prefs[SavedData.config] = it.toString() }
         }
     }
 
     suspend fun removeSongs(songIds: Set<String>) {
-        if (songIds.isNotEmpty()) commit { HostApi.sessionRemove(it[SNAPSHOT_KEY], songIds) }
+        if (songIds.isNotEmpty()) commit { HostApi.Library.sessionRemove(raw = it[SavedData.snapshot], ids = songIds) }
     }
 
     suspend fun writeSnapshot(snapshot: PlaybackSnapshot) =
-        commit { HostApi.sessionSave(snapshot, null) }
+        commit { HostApi.Library.sessionSave(snapshot = snapshot, config = null) }
 
     suspend fun writeConfig(config: PlayerConfig) =
-        commit { HostApi.sessionSave(null, config) }
+        commit { HostApi.Library.sessionSave(snapshot = null, config = config) }
 
     suspend fun writeSession(snapshot: PlaybackSnapshot, config: PlayerConfig) =
-        commit { HostApi.sessionSave(snapshot, config) }
+        commit { HostApi.Library.sessionSave(snapshot = snapshot, config = config) }
 }
 
 /** 新快照优先；旧版仅 ID 快照从播放历史补救已播放过的在线歌曲。 */
 fun PlaybackSnapshot.restoreOnlineSongs(recent: List<RecentPlayEntry> = emptyList()): List<Song> {
-    return HostApi.listeningFlowRestore(
+    return HostApi.Library.listeningFlowRestore(
         queued = items.map { it.songId },
         saved = onlineSongs,
         recent = recent,

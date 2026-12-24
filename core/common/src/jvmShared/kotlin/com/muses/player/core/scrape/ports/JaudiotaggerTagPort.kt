@@ -1,4 +1,8 @@
 package com.muses.player.core.scrape.ports
+
+import com.muses.player.core.scrape.HostNotice
+
+import com.muses.player.core.scrape.hostAttempt
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -28,13 +32,12 @@ object JaudiotaggerTagPort : TagPort {
      */
     override fun readSnapshot(file: File): AudioFileSnapshot? {
         val tags = readTags(file) ?: return null
-        return try {
+        return hostAttempt({
             val tag = AudioFileIO.read(file).tag
             val artwork = tag?.firstArtwork
             val bytes = artwork?.binaryData
             AudioFileSnapshot(tags.copy(cover = bytes), artwork == null || bytes?.isNotEmpty() == true)
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { AudioFileSnapshot(tags, false) }
+        }) { _ -> AudioFileSnapshot(tags, false) }
     }
 
     override fun readTags(file: File): TagPortTags? {
@@ -57,7 +60,7 @@ object JaudiotaggerTagPort : TagPort {
             runCatching {
                 if (file.length() > 4L * 1024 * 1024) return@runCatching null
                 val bytes = file.readBytes()
-                val version = HostApi.tagPlanId3(
+                val version = HostApi.Write.tagPlanId3(
                     prefix = java.util.Base64.getEncoder().encodeToString(bytes.copyOf(minOf(10, bytes.size))),
                     length = bytes.size,
                 ) ?: return@runCatching null
@@ -85,8 +88,8 @@ object JaudiotaggerTagPort : TagPort {
      */
     override fun writeTags(file: File, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {
         // 在读取或修改音频前拒绝错误页、文本和无法识别的封面数据。
-        val plan = HostApi.tagHeader(
-            changes, coverBytes?.let { java.util.Base64.getEncoder().encodeToString(it.copyOf(minOf(it.size, 256 * 1024))) }
+        val plan = HostApi.Write.tagHeader(
+            changes = changes, prefix = coverBytes?.let { java.util.Base64.getEncoder().encodeToString(it.copyOf(minOf(it.size, 256 * 1024))) }
         )
         plan.error?.let { return it }
         return try {
@@ -119,7 +122,7 @@ object JaudiotaggerTagPort : TagPort {
             FileWriteResult(
                 ok = false,
                 code = "write_failed",
-                message = e.message ?: "写入音频标签失败。",
+                message = HostNotice.TagWrite.detail(e),
             )
         }
     }

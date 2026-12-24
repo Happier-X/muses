@@ -1,4 +1,6 @@
 package com.muses.player.core.scrape.writeback
+
+import com.muses.player.core.data.repository.SavedData
 import com.muses.player.core.scrape.HostApi
 
 import com.muses.player.core.scrape.payload
@@ -7,7 +9,6 @@ import kotlinx.serialization.json.*
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import com.muses.player.core.model.scrape.RollbackJournal
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
@@ -22,20 +23,15 @@ import kotlinx.serialization.json.Json
  */
 class RollbackJournalStore(private val dataStore: DataStore<Preferences>) {
 
-    companion object {
-        /** Web ROLLBACK_KEY = 'muses:scrape-rollback' */
-        private val KEY = stringPreferencesKey("scrape_rollback_journal")
-        private val HISTORY = stringPreferencesKey("scrape_rollback_history")
-    }
 
     /** 读当前 journal；坏数据/无数据 → null（Web readRollbackJournal 防御语义） */
     suspend fun read(): RollbackJournal? =
-        WritebackJson.decodeJournal(dataStore.data.first()[KEY])
+        WritebackJson.decodeJournal(dataStore.data.first()[SavedData.journal])
 
     private fun history(current: RollbackJournal?, raw: String?): List<RollbackJournal> {
         val previous = raw?.let { runCatching { Json.decodeFromString<List<String>>(it) }.getOrNull() }.orEmpty()
         val rows = listOfNotNull(current) + previous.mapNotNull(WritebackJson::decodeJournal)
-        val plan = HostApi.journalHistory(buildJsonArray {
+        val plan = HostApi.Write.journalHistory(buildJsonArray {
             rows.forEach { row -> addJsonObject {
                 put("id", row.journalId)
                 put("saved", payload(row.entries.map { it.fileSaved }))
@@ -49,20 +45,20 @@ class RollbackJournalStore(private val dataStore: DataStore<Preferences>) {
 
     suspend fun write(journal: RollbackJournal) {
         dataStore.edit { prefs ->
-            val previous = WritebackJson.decodeJournal(prefs[KEY])
+            val previous = WritebackJson.decodeJournal(prefs[SavedData.journal])
             if (previous != null && previous.journalId != journal.journalId) {
-                val archived = history(previous, prefs[HISTORY]).map(WritebackJson::encodeJournal)
-                val indices = HostApi.journalPlanArchive(
+                val archived = history(previous, prefs[SavedData.archive]).map(WritebackJson::encodeJournal)
+                val indices = HostApi.Write.journalPlanArchive(
                     sizes = archived.map { it.encodeToByteArray().size },
                 )
-                prefs[HISTORY] = Json.encodeToString(indices.map(archived::get))
+                prefs[SavedData.archive] = Json.encodeToString(indices.map(archived::get))
             }
-            prefs[KEY] = WritebackJson.encodeJournal(journal)
+            prefs[SavedData.journal] = WritebackJson.encodeJournal(journal)
         }
     }
 
     suspend fun readHistory(): List<RollbackJournal> = dataStore.data.first().let {
-        history(WritebackJson.decodeJournal(it[KEY]), it[HISTORY])
+        history(WritebackJson.decodeJournal(it[SavedData.journal]), it[SavedData.archive])
     }
 
     suspend fun clearIfMatches(journalId: String) = replace(journalId, null, null)
@@ -73,16 +69,16 @@ class RollbackJournalStore(private val dataStore: DataStore<Preferences>) {
     private suspend fun replace(id: String, expected: RollbackJournal?, replacement: RollbackJournal?): Boolean {
         var changed = false
         dataStore.edit { prefs ->
-            val current = WritebackJson.decodeJournal(prefs[KEY])
-            val decision = HostApi.journalPlanReplace(
+            val current = WritebackJson.decodeJournal(prefs[SavedData.journal])
+            val decision = HostApi.Write.journalPlanReplace(
                 current = current?.journalId,
                 expected = id,
                 unchanged = expected == null || expected == current,
                 replacement = replacement != null,
             )
             when (decision) {
-                "replace" -> prefs[KEY] = WritebackJson.encodeJournal(requireNotNull(replacement))
-                "remove" -> prefs.remove(KEY)
+                "replace" -> prefs[SavedData.journal] = WritebackJson.encodeJournal(requireNotNull(replacement))
+                "remove" -> prefs.remove(SavedData.journal)
                 else -> return@edit
             }
             changed = true
@@ -93,7 +89,7 @@ class RollbackJournalStore(private val dataStore: DataStore<Preferences>) {
     /** Web revertScrapeJournal 尾部的 localStorage.removeItem */
     suspend fun clear() {
         dataStore.edit { prefs ->
-            prefs.remove(KEY)
+            prefs.remove(SavedData.journal)
         }
     }
 }

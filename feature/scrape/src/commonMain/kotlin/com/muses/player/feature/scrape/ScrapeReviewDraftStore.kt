@@ -17,13 +17,13 @@ import kotlinx.serialization.json.Json
 
 /** 候选与人工决定一同落盘，恢复时不重新搜索，也不会自动写回。 */
 internal fun ReviewDraft.restore(song: Song, nextId: String?, currentRevision: String?) =
-    HostApi.draftDoc(doc, song, draftBaseline(song), currentRevision, nextId)
+    HostApi.Review.draftDoc(doc = doc, song = song, baseline = draftBaseline(song), revision = currentRevision, next = nextId)
 
 internal fun draftBaseline(song: Song): String = MessageDigest.getInstance("SHA-256")
     .digest(song.toString().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
 internal fun reviewDraft(s: ScrapeReviewState.Review, input: ReviewKeyword, sources: ScrapeSearchSources,
-    fileRevision: String?, baseline: String) = HostApi.draft(s, input, sources, baseline, fileRevision)
+    fileRevision: String?, baseline: String) = HostApi.Review.draft(state = s, input = input, sources = sources, baseline = baseline, revision = fileRevision)
 
 /** 单一顺序队列独立于页面生命周期，防止退出页面丢写或旧保存复活已清理的草稿。 */
 class ScrapeReviewDraftStore(
@@ -44,7 +44,7 @@ class ScrapeReviewDraftStore(
         operations.send {
             try {
                 val raw = dataStore.data.first()[key(songId)]
-                result.complete(raw?.let { HostApi.readDraft(json.parseToJsonElement(it).jsonObject) })
+                result.complete(raw?.let { HostApi.Review.readDraft(json.parseToJsonElement(it).jsonObject) })
             } catch (e: CancellationException) { result.cancel(e); throw e }
             catch (e: Exception) { result.completeExceptionally(e) }
         }
@@ -63,27 +63,24 @@ class ScrapeReviewDraftStore(
 
     private fun write(songId: String, content: () -> String?) {
         operations.trySend {
-            val success = try {
+            val success = hostAttempt({
                 val raw = content()
                 val target = key(songId, raw?.encodeToByteArray()?.size ?: 0)
                 dataStore.edit { if (raw == null) it.remove(target) else it[target] = raw }
                 true
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { false }
-            failedWrites = try {
-                HostApi.journalPlanDraftResult(
+            }) { _ -> false }
+            failedWrites = hostAttempt({
+                HostApi.Write.journalPlanDraftResult(
                     failed = failedWrites,
                     id = songId,
                     ok = success,
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+            }) { _ ->
                 // 状态同步失败时保留队列，后续写入仍可重试。
                 failedWrites + songId
             }
         }
     }
 
-    private fun key(songId: String, size: Int = 0) = stringPreferencesKey(requireNotNull(HostApi.journalPlanDraft(id = songId, size = size)) { "审核草稿过大，未保存" })
+    private fun key(songId: String, size: Int = 0) = stringPreferencesKey(requireNotNull(HostApi.Write.journalPlanDraft(id = songId, size = size)) { HostNotice.DraftSize.text })
 }

@@ -47,28 +47,18 @@ private class MyGoAudioOutputProvider(context: Context) : ForwardingAudioOutputP
         return MyGoAudioOutput(config)
     }
 
-    private fun pcmConfig(config: FormatConfig): FormatConfig =
-        config.buildUpon()
-            .setEnableOffload(false)
-            .setEnableTunneling(false)
-            .setEnableHighResolutionPcmOutput(false)
-            .setEnablePlaybackParameters(false)
-            .build()
 }
 
 @UnstableApi
-private class MyGoAudioOutput(private val config: OutputConfig) : AudioOutput {
+private class MyGoAudioOutput(config: OutputConfig) : PcmOutput(config) {
     private val channels = config.channelMask.countOneBits()
     private val listeners = mutableSetOf<AudioOutput.Listener>()
     private var reportedAdvance = false
-    private val scratch by lazy { ByteBuffer.allocateDirect(16_384) }
+    private val scratch by lazy { ByteBuffer.allocateDirect(stagingSize) }
 
-    private val handle = MusesPcm.open(config.sampleRate, channels).also { id ->
+    override val handle = MusesPcm.open(config.sampleRate, channels).also { id ->
         if (id == 0L) throw AudioOutputProvider.InitializationException()
     }
-
-    override fun play() = MusesPcm.control(handle, MusesPcm.PLAY)
-    override fun pause() = MusesPcm.control(handle, MusesPcm.PAUSE)
 
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
         if (!buffer.hasRemaining()) return true
@@ -76,7 +66,6 @@ private class MyGoAudioOutput(private val config: OutputConfig) : AudioOutput {
         val written = if (buffer.isDirect) {
             MusesPcm.write(handle, buffer, offset, buffer.remaining())
         } else {
-            val frameBytes = channels * 2
             val count = minOf(scratch.capacity(), buffer.remaining()).let { it - it % frameBytes }
             val view = buffer.duplicate()
             view.limit(offset + count)
@@ -89,20 +78,12 @@ private class MyGoAudioOutput(private val config: OutputConfig) : AudioOutput {
         return !buffer.hasRemaining()
     }
 
-    override fun flush() {
-        MusesPcm.control(handle, MusesPcm.FLUSH)
-        reportedAdvance = false
-    }
+    override fun flushed() { reportedAdvance = false }
 
-    override fun stop() = MusesPcm.control(handle, MusesPcm.DRAIN)
-
-    override fun release() {
-        MusesPcm.control(handle, MusesPcm.RELEASE)
+    override fun released() {
         listeners.toList().forEach { it.onReleased() }
         listeners.clear()
     }
-
-    override fun setVolume(volume: Float) = MusesPcm.volume(handle, volume)
 
     override fun getPositionUs(): Long {
         val position = MusesPcm.positionUs(handle)
@@ -113,32 +94,6 @@ private class MyGoAudioOutput(private val config: OutputConfig) : AudioOutput {
         return position
     }
 
-    override fun isOffloadedPlayback() = false
-    override fun getAudioSessionId() = C.AUDIO_SESSION_ID_UNSET
-    override fun getSampleRate() = config.sampleRate
-    override fun getBufferSizeInFrames(): Long = config.sampleRate * 6L / 5
-    override fun getPlaybackParameters(): PlaybackParameters = PlaybackParameters.DEFAULT
-    override fun isStalled() = false
     override fun addListener(listener: AudioOutput.Listener) { listeners.add(listener) }
     override fun removeListener(listener: AudioOutput.Listener) { listeners.remove(listener) }
-    override fun setPlaybackParameters(playbackParams: PlaybackParameters) = Unit
-    override fun setOffloadDelayPadding(delayInFrames: Int, paddingInFrames: Int) = Unit
-    override fun setOffloadEndOfStream() = Unit
-    override fun attachAuxEffect(effectId: Int) = Unit
-    override fun setAuxEffectSendLevel(level: Float) = Unit
-    override fun setPreferredDevice(preferredDevice: AudioDeviceInfo?) = Unit
-}
-
-internal object MusesPcm {
-    const val PLAY = 0
-    const val PAUSE = 1
-    const val DRAIN = 2
-    const val RELEASE = 3
-    const val FLUSH = 4
-
-    @JvmStatic external fun open(rate: Int, channels: Int): Long
-    @JvmStatic external fun write(handle: Long, buffer: ByteBuffer, offset: Int, size: Int): Int
-    @JvmStatic external fun positionUs(handle: Long): Long
-    @JvmStatic external fun control(handle: Long, action: Int)
-    @JvmStatic external fun volume(handle: Long, value: Float)
 }

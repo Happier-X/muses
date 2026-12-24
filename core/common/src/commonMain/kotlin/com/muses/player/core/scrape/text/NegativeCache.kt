@@ -1,16 +1,17 @@
 package com.muses.player.core.scrape.text
 
+import com.muses.player.core.scrape.hostAttempt
+
 import com.muses.player.core.data.store.platformNowMs
 import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.hostResult
-import kotlinx.coroutines.CancellationException
 
 class NegativeCache(internal val now: () -> Long = ::platformNowMs) {
     internal val scope = java.util.UUID.randomUUID().toString()
 
-    internal fun size(): Int = hostResult(HostApi.negativeCache(scope, "size", null, null, null))
+    internal fun size(): Int = hostResult(HostApi.Search.negativeCache(scope = scope, cmd = "size", id = null, now = null, query = null))
     internal fun remove(songId: String) {
-        HostApi.negativeCache(scope, "remove", songId, null, null)
+        HostApi.Search.negativeCache(scope = scope, cmd = "remove", id = songId, now = null, query = null)
     }
 
     internal suspend fun <P, T> search(
@@ -19,11 +20,9 @@ class NegativeCache(internal val now: () -> Long = ::platformNowMs) {
     ): T {
         var network = false
         for (provider in providers) {
-            try { lookup(provider)?.let { return it } }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { network = true }
+            hostAttempt({ lookup(provider)?.let { return it } }) { _ -> network = true }
         }
-        if (!network) HostApi.negativeCache(scope, "miss", songId, now(), query)
+        if (!network) HostApi.Search.negativeCache(scope = scope, cmd = "miss", id = songId, now = now(), query = query)
         return failed(network)
     }
 }
