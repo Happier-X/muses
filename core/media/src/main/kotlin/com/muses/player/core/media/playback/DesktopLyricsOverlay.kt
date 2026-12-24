@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 object OverlayNative {
     init { System.loadLibrary("mygoapp") }
     external fun open(data: ByteArray): Long
-    external fun lineIndex(session: Long, position: Long): Int
+    external fun lineText(session: Long, position: Long): ByteArray
     external fun sessionLrc(session: Long): ByteArray
     external fun tick(session: Long, position: Long, now: Long, playing: Boolean, translation: Boolean): Long
     external fun prepare(session: Long, data: ByteArray): ByteArray

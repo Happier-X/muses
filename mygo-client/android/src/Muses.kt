@@ -24,8 +24,7 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.lyrics.DesktopLyricsSnapshot
 import com.muses.player.core.lyrics.DesktopLyricsState
 import com.muses.player.core.lyrics.model.LyricsDocument
-import com.muses.player.core.lyrics.model.storedLyricLines
-import com.muses.player.core.lyrics.model.timedLyricsJsonText
+import com.muses.player.core.lyrics.model.timedLyricsJson
 import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.lxsdk.PlaybackPreferences
@@ -371,16 +370,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 if (method == "/lyrics") {
                     val id = args.getString("songId")
                     val (result, lines) = withContext(Dispatchers.IO) {
-                        val song = dao.getById(id)
-                        val raw = song?.lyrics
-                        val format = song?.lyricsFormat
-                        val stored = storedLyricLines(raw, format)
-                        val parsed = if (stored.isEmpty() && id.startsWith("online:")) {
-                            val path = OnlineTrackSession.find(id)?.path ?: song?.path
-                            path?.let { OnlineTrackRef.parse(it) }?.let { onlineMetadata.lyricLines(it) }.orEmpty()
-                        } else stored
-                        JSONObject().put("text", raw).put("format", format)
-                            .put("lines", JSONArray(timedLyricsJsonText(parsed))) to parsed
+                        val path = OnlineTrackSession.find(id)?.path ?: dao.getById(id)?.path
+                        val parsed = path?.let { OnlineTrackRef.parse(it) }?.let { onlineMetadata.lyricLines(it) }.orEmpty()
+                        JSONObject().put("lines", JSONArray(timedLyricsJson(parsed).toString())) to parsed
                     }
                     if (lines.isNotEmpty() && player.currentSongId == id) {
                         val meta = player.currentMeta

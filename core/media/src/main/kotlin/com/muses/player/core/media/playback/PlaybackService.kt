@@ -37,7 +37,6 @@ import com.muses.player.core.data.tag.AudioTagReader
 import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
 import com.muses.player.core.lyrics.matchDocument
 import com.muses.player.core.lyrics.model.LyricsDocument
-import com.muses.player.core.lyrics.model.storedLyricDocument
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -95,7 +94,6 @@ class PlaybackService : MediaSessionService() {
     private var metadataModified = false
     /** 当前曲歌词行缓存（解析一次，position 轮询只做二分查找） */
     private var notificationSession = 0L
-    private var lyricsLines: List<com.muses.player.core.lyrics.model.LyricLine>? = null
     /** 当前曲歌词 LRC 全文原样（随 [SessionLyricsBridge] 注入平台会话 LYRICS key） */
     private var lyricsRaw: String? = null
     private var onlineNotificationLyricsJob: kotlinx.coroutines.Job? = null
@@ -320,8 +318,6 @@ class PlaybackService : MediaSessionService() {
             launch { settingsRepository.coverContentColorEnabled.collect { coverAccentEnabled = it } }
             var lastId: String? = null
             var fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot()
-            var storedInput: Pair<String?, String?>? = null
-            var storedDocument: LyricsDocument? = null
             var lastRead = 0L
             var lyricsJob: kotlinx.coroutines.Job? = null
             while (true) {
@@ -351,8 +347,6 @@ class PlaybackService : MediaSessionService() {
                         overlay.hide()
                         fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id,
                             player.mediaMetadata.title?.toString().orEmpty(), player.mediaMetadata.artist?.toString())
-                        storedInput = null
-                        storedDocument = null
                         lastId = id
                         lastRead = now - 2_000L
                         lastCoverRead = now - 2_000L
@@ -371,21 +365,13 @@ class PlaybackService : MediaSessionService() {
                         if (song != null) {
                             if (!enabled || player.currentMediaItem?.mediaId != id) continue
                             coverUri = song.coverUri
-                            val input = song.lyrics to song.lyricsFormat?.wire
-                            if (input != storedInput) {
-                                val document = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                                    storedLyricDocument(input.first, input.second)
-                                }
-                                if (!enabled || player.currentMediaItem?.mediaId != id) continue
-                                storedInput = input
-                                storedDocument = document
-                            }
                             val ref = com.muses.player.core.model.online.OnlineTrackRef.parse(song.path)
-                            val document = if (ref == null || storedDocument?.hasPreciseDesktopLyrics() == true) {
-                                storedDocument
-                            } else fallback.document ?: storedDocument
-                            fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id, song.title, song.artist, document)
-                            if (ref != null && lyricsJob == null && document?.hasPreciseDesktopLyrics() != true) {
+                            if (ref == null || fallback.document == null) {
+                                fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(
+                                    id, song.title, song.artist, raw = song.lyrics, format = song.lyricsFormat?.wire,
+                                )
+                            }
+                            if (ref != null && lyricsJob == null && fallback.document?.hasPreciseDesktopLyrics() != true) {
                                 // Activity 被回收后仍可读取在线歌词；请求独立于进度轮询，切歌立即取消。
                                 lyricsJob = launch lyrics@{
                                     try {
@@ -400,8 +386,7 @@ class PlaybackService : MediaSessionService() {
                                         )
                                         loader.load(song) { selected ->
                                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                            if (!enabled || player.currentMediaItem?.mediaId != id ||
-                                                storedDocument?.hasPreciseDesktopLyrics() == true) return@load
+                                            if (!enabled || player.currentMediaItem?.mediaId != id) return@load
                                             fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id, song.title, song.artist, selected)
                                         }
                                     } catch (e: CancellationException) { throw e }
@@ -522,7 +507,7 @@ class PlaybackService : MediaSessionService() {
                         if (!enabled || player.currentMediaItem?.mediaId != currentId) continue
                         lastSongId = currentId
                         lastLyricsRetryAt = android.os.SystemClock.elapsedRealtime()
-                    } else if (currentId != null && lyricsLines.isNullOrEmpty() &&
+                    } else if (currentId != null && notificationSession == 0L &&
                         android.os.SystemClock.elapsedRealtime() - lastLyricsRetryAt >= 2_000L
                     ) {
                         // 切歌时懒扫描/在线匹配可能尚未写回歌词，稍后再读一次曲库。
@@ -604,10 +589,7 @@ class PlaybackService : MediaSessionService() {
             }
             return
         }
-        val document = kotlinx.coroutines.withContext(Dispatchers.Default) {
-            storedLyricDocument(song?.lyrics)
-        }
-        if (document != null) installNotificationLyrics(document, song?.lyrics) {
+        if (!song?.lyrics.isNullOrBlank()) installNotificationLyrics(null, song?.lyrics, song?.lyricsFormat?.wire) {
             enabled() && player.currentMediaItem?.mediaId == songId
         }
     }
@@ -615,13 +597,11 @@ class PlaybackService : MediaSessionService() {
     /** 根据播放位置更新 MediaMetadata：标题=歌词行，艺术家=原始标题与原始艺术家 */
     private fun updateNotificationMetadataWithLyric(player: Player) {
         val session = mediaSession ?: return
-        val lines = lyricsLines
-        if (lines.isNullOrEmpty()) {
+        if (notificationSession == 0L) {
             if (metadataModified) restoreNotificationMetadata(player)
             return
         }
-        val index = OverlayNative.lineIndex(notificationSession, player.currentPosition)
-        val lyricLine = lines.getOrNull(index)?.text?.trim()?.takeIf { it.isNotEmpty() }
+        val lyricLine = OverlayNative.lineText(notificationSession, player.currentPosition).decodeToString().ifEmpty { null }
         val origTitle = originalTitle?.toString() ?: ""
         val origArtist = originalArtist?.toString() ?: ""
         val originalTrackLabel = listOf(origTitle, origArtist)
@@ -894,25 +874,26 @@ class PlaybackService : MediaSessionService() {
         if (notificationSession != 0L) OverlayNative.release(notificationSession)
         notificationSession = 0L
         onlineNotificationDocument = null
-        lyricsLines = null
         lyricsRaw = null
     }
 
-    private suspend fun installNotificationLyrics(document: LyricsDocument, raw: String?, current: () -> Boolean) {
-        if (document.lines.isEmpty() || !current()) return
+    private suspend fun installNotificationLyrics(document: LyricsDocument?, raw: String?, format: String? = null, current: () -> Boolean) {
+        if ((document?.lines.isNullOrEmpty() && raw.isNullOrBlank()) || !current()) return
         var pending = 0L
         try {
             val full = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                pending = OverlayNative.open(com.muses.player.core.lyrics.notificationPayload(document))
-                check(pending != 0L) { "无法读取通知歌词文档" }
+                val payload = if (document != null) com.muses.player.core.lyrics.notificationPayload(document)
+                else org.json.JSONObject().put("service", org.json.JSONObject().put("raw", raw).put("format", format))
+                    .toString().encodeToByteArray()
+                pending = OverlayNative.open(payload)
+                if (pending == 0L) return@withContext null
                 raw ?: OverlayNative.sessionLrc(pending).decodeToString()
             }
-            if (!current()) return
+            if (full == null || !current()) return
             clearNotificationLyrics()
             notificationSession = pending
             pending = 0L
             onlineNotificationDocument = document.takeIf { raw == null }
-            lyricsLines = document.lines
             lyricsRaw = full
         } finally {
             if (pending != 0L) OverlayNative.release(pending)

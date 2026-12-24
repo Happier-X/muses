@@ -68,7 +68,7 @@ func TestDetailRoundTrip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "engine.json"), []byte(`{"port":2345,"token":"test"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	const id = "歌 +&/1"
+	const id = "online:歌 +&/1"
 	old := local
 	defer func() { local = old }()
 	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {

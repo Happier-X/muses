@@ -12,9 +12,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
-fun storedLyricLines(raw: String?, format: String?): List<LyricLine> =
-    storedLyricDocument(raw, format)?.lines.orEmpty()
-
 fun storedLyricDocument(raw: String?, format: String? = null): LyricsDocument? {
     if (raw.isNullOrBlank()) return null
     val document = when (format?.lowercase()) {
@@ -97,5 +94,3 @@ private fun JsonObjectBuilder.putTimedSyllables(key: String, syllables: List<Lyr
         }
     }
 }
-
-fun timedLyricsJsonText(lines: List<LyricLine>): String = timedLyricsJson(lines).toString()

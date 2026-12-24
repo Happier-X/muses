@@ -5,7 +5,6 @@ import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.model.playback.RecentPlayEntry
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.RoomSongRepository
-import com.muses.player.core.lyrics.model.storedLyricLines
 import com.muses.player.core.lyrics.model.timedLyricsJson
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.Song
@@ -51,17 +50,10 @@ class MusicEngine(
     private val songDao get() = engineDatabase.songDao()
 
     suspend fun lyrics(songId: String): JsonObject {
-        val song = songDao.getById(songId)
-        val stored = storedLyricLines(song?.lyrics, song?.lyricsFormat)
-        val lines = if (stored.isEmpty() && songId.startsWith("online:")) {
-            val track = OnlineTrackSession.find(songId) ?: findPlaybackSong(songId)
-            val reference = track?.path?.let { OnlineTrackRef.parse(it) }
-            reference?.let { metadata.lyricLines(it) }.orEmpty()
-        } else stored
+        val track = OnlineTrackSession.find(songId) ?: findPlaybackSong(songId)
+        val reference = track?.path?.let { OnlineTrackRef.parse(it) }
+        val lines = reference?.let { metadata.lyricLines(it) }.orEmpty()
         return buildJsonObject {
-            put("text", song?.lyrics)
-            put("format", song?.lyricsFormat)
-            put("source", song?.lyricsSource)
             put("lines", timedLyricsJson(lines))
         }
     }

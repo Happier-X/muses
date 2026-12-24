@@ -10,6 +10,7 @@ import (
 // 页面和后台服务可能先后完成解析，只有当前曲目的真实逐字歌词优先。
 type overlayDocument struct {
 	SongID, Title, Artist string
+	Raw, Format           string
 	Lines                 []lyricLine
 }
 
@@ -23,6 +24,10 @@ func (d overlayDocument) precise() bool {
 }
 
 func chooseOverlayDocument(id string, page, service overlayDocument) overlayDocument {
+	if service.SongID == id && service.Raw != "" {
+		service.Lines = storedLyrics(service.Raw, strings.ToLower(service.Format))
+		service.Raw = ""
+	}
 	if service.SongID != id {
 		service = overlayDocument{SongID: id}
 	}

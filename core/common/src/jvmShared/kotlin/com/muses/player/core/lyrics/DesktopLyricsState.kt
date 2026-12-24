@@ -15,6 +15,8 @@ data class DesktopLyricsSnapshot(
     val title: String = "",
     val artist: String? = null,
     val document: LyricsDocument? = null,
+    val raw: String? = null,
+    val format: String? = null,
 )
 
 object DesktopLyricsState {
@@ -31,7 +33,10 @@ private fun DesktopLyricsSnapshot.wire() = buildJsonObject {
     put("songId", songId)
     put("title", title)
     put("artist", artist)
-    put("lines", timedLyricsJson(document?.lines.orEmpty()))
+    if (raw != null) {
+        put("raw", raw)
+        put("format", format)
+    } else put("lines", timedLyricsJson(document?.lines.orEmpty()))
 }
 
 fun overlayPayload(id: String, shared: DesktopLyricsSnapshot, fallback: DesktopLyricsSnapshot) =

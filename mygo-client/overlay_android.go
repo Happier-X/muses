@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"image"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -63,8 +64,12 @@ func Java_com_muses_player_core_media_playback_OverlayNative_open(env *C.JNIEnv,
 	if json.Unmarshal(data, &input) != nil {
 		return 0
 	}
+	doc := chooseOverlayDocument(input.SongID, input.Page, input.Service)
+	if input.SongID == "" && len(doc.Lines) == 0 {
+		return 0
+	}
 	id := overlayID.Add(1)
-	overlayTimelines.Store(id, &overlayTimeline{doc: chooseOverlayDocument(input.SongID, input.Page, input.Service), line: -1})
+	overlayTimelines.Store(id, &overlayTimeline{doc: doc, line: -1})
 	return C.jlong(id)
 }
 
@@ -170,13 +175,18 @@ func Java_com_muses_player_core_media_playback_OverlayNative_accent(env *C.JNIEn
 	return C.jint(nativePreview(env, receiver, uri).accent)
 }
 
-//export Java_com_muses_player_core_media_playback_OverlayNative_lineIndex
-func Java_com_muses_player_core_media_playback_OverlayNative_lineIndex(env *C.JNIEnv, receiver C.jobject, id, position C.jlong) C.jint {
-	value, ok := overlayTimelines.Load(int64(id))
-	if !ok {
-		return -1
+//export Java_com_muses_player_core_media_playback_OverlayNative_lineText
+func Java_com_muses_player_core_media_playback_OverlayNative_lineText(env *C.JNIEnv, receiver C.jobject, id, position C.jlong) C.jbyteArray {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var raw []byte
+	if value, ok := overlayTimelines.Load(int64(id)); ok {
+		doc := value.(*overlayTimeline).doc
+		if index := doc.indexAt(int64(position)); index >= 0 {
+			raw = []byte(strings.TrimSpace(doc.Lines[index].Text))
+		}
 	}
-	return C.jint(value.(*overlayTimeline).doc.indexAt(int64(position)))
+	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(raw))), C.jint(len(raw)))
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_sessionLrc
