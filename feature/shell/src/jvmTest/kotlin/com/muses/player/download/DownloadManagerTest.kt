@@ -540,23 +540,14 @@ class DownloadManagerTest {
         }
     }
 
-    @Test fun snapshotSeparatesDownloadAndUploadProgress() = runBlocking {
+    @Test fun snapshotOnlyReportsLiveDownloadState() = runBlocking {
         Harness().use { h ->
             h.manager.enqueueSong(h.song())
-            h.store.update { tasks -> tasks.map {
-                it.copy(status = DownloadStatus.FAILED, failureStage = DownloadStatus.UPLOADING,
-                    target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, "/Music", h.source.name),
-                    downloadedBytes = 50, totalBytes = 100, transferredBytes = 20, transferTotalBytes = 40,
-                    warnings = listOf("歌词", "歌词"))
-            } }
             val favorites = FavoriteSongsStore(h.dataStore, h.songs, h.scope)
             val snapshot = MyGoDownloads(h.manager, favorites, h.settings).snapshot()
-            val task = snapshot.getValue("tasks").jsonArray.single().jsonObject
-            for ((key, expected) in mapOf("targetKind" to "WEBDAV", "failureStage" to "UPLOADING",
-                "downloadedBytes" to "50", "totalBytes" to "100", "transferredBytes" to "20", "transferTotalBytes" to "40")) {
-                assertEquals(expected, task.getValue(key).jsonPrimitive.content, key)
-            }
-            assertEquals(listOf("歌词", "歌词"), task.getValue("warningItems").jsonArray.map { it.jsonPrimitive.content })
+            assertTrue(snapshot.getValue("scheduledTaskIds").jsonArray.isEmpty())
+            assertFalse("tasks" in snapshot)
+            assertEquals(1, h.store.load().size)
         }
     }
 
@@ -574,17 +565,18 @@ class DownloadManagerTest {
         }
     }
 
-    @Test fun downloadSettingsReadCurrentSourcesAndQualityKeys() = runBlocking {
+    @Test fun downloadSettingsValidateQualityAndRespectAuthorization() = runBlocking {
         Harness().use { h ->
             val bridge = MyGoDownloads(h.manager, FavoriteSongsStore(h.dataStore, h.songs, h.scope), h.settings)
             h.manager.saveDefaultTarget(h.target)
-            val prefs = bridge.preferences()
-            assertEquals(LxQuality.entries.map { it.key }, prefs.getValue("qualityKeys").jsonArray.map { it.jsonPrimitive.content })
-            assertEquals(h.localSource.name, prefs.getValue("targetLabel").jsonPrimitive.content)
-            h.sourceList.clear()
-            val updated = bridge.preferences()
-            assertEquals("", updated.getValue("target").jsonPrimitive.content)
-            assertEquals(1, updated.getValue("targets").jsonArray.size)
+            bridge.preferences("quality", "flac")
+            assertEquals("flac", h.settings.downloadPreferredQuality.first())
+            assertFailsWith<IllegalArgumentException> { bridge.preferences("quality", "bad") }
+            val key = "LOCAL:${h.target.sourceId}:${h.target.directory}"
+            assertFailsWith<IllegalStateException> { bridge.preferences("target", "$key/other") }
+            bridge.preferences("target", key) { false }
+            bridge.preferences("target", "DEVICE::") { false }
+            assertEquals(h.target, h.manager.currentDefaultTarget())
         }
     }
 
@@ -592,7 +584,7 @@ class DownloadManagerTest {
         Harness().use { h ->
             val bridge = MyGoDownloads(h.manager, FavoriteSongsStore(h.dataStore, h.songs, h.scope), h.settings)
             h.manager.saveDefaultTarget(h.target)
-            val key = bridge.preferences().getValue("target").jsonPrimitive.content
+            val key = "LOCAL:${h.target.sourceId}:${h.target.directory}"
             h.sourceList.clear()
             assertFailsWith<IllegalStateException> { bridge.preferences("target", key) }
             assertEquals(h.target, h.manager.currentDefaultTarget())

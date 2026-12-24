@@ -38,7 +38,7 @@ func decodePlaybackSettings(p preferences.Snapshot, android bool) playbackSettin
 		DesktopFontSize:    int(min(int64(40), max(int64(14), p.Long("desktop_lyrics_font_size", 22)))),
 		DesktopColor:       uint32(p.Long("desktop_lyrics_color", 0)),
 	}
-	for _, key := range []string{"128k", "192k", "320k", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master"} {
+	for _, key := range playbackQualityKeys {
 		result.Qualities = append(result.Qualities, playbackQuality{key, downloadQualityLabel(key)})
 		if p.String("online_preferred_quality") == key {
 			result.Quality = key
@@ -46,3 +46,5 @@ func decodePlaybackSettings(p preferences.Snapshot, android bool) playbackSettin
 	}
 	return result
 }
+
+var playbackQualityKeys = []string{"128k", "192k", "320k", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master"}

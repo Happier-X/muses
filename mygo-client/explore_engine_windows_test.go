@@ -68,6 +68,39 @@ func TestExploreEngine(t *testing.T) {
 	if err := media(ctx, "/cover", "online:wy:900", &cover); err != nil || string(cover) != "cover" {
 		t.Fatal("引擎读取 Go 目录封面失败", err, string(cover))
 	}
+	var downloadPrefs downloadPreferences
+	if err := updateDownloadPreferences(ctx, "quality", "flac", &downloadPrefs); err != nil || downloadPrefs.Quality != "flac" || downloadPrefs.Target != "DEVICE::" {
+		t.Fatalf("下载设置写入后读取失败 %+v %v", downloadPrefs, err)
+	}
+	if err := call(ctx, "/library/download-enqueue", map[string]string{"songId": "online:wy:900"}, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	downloads, err := loadDownloadQueue(ctx)
+	if err != nil || len(downloads.Tasks) != 1 || downloads.Tasks[0].SongID != "online:wy:900" || downloads.Tasks[0].Status != "WAITING" || downloads.Tasks[0].QualityKey != "flac" {
+		t.Fatalf("读取宿主写入的下载队列失败 %+v %v", downloads.Tasks, err)
+	}
+	taskID := downloads.Tasks[0].ID
+	changeDownload := func(action, value string) downloadQueue {
+		t.Helper()
+		body := map[string]string{"action": action, "id": taskID, "value": value}
+		if err := call(ctx, downloadsPath, body, &struct{}{}); err != nil {
+			t.Fatal(action, err)
+		}
+		current, err := loadDownloadQueue(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+	if q := changeDownload("quality", "320k"); len(q.Tasks) != 1 || q.Tasks[0].QualityKey != "320k" {
+		t.Fatal(q.Tasks)
+	}
+	if q := changeDownload("target", "DEVICE::"); len(q.Tasks) != 1 || q.Tasks[0].TargetKey != "DEVICE::" {
+		t.Fatal(q.Tasks)
+	}
+	if q := changeDownload("remove", ""); len(q.Tasks) != 0 {
+		t.Fatal(q.Tasks)
+	}
 	providers := catalogPlatforms()
 	if len(providers) != 5 {
 		t.Fatal(providers)

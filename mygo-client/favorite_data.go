@@ -138,6 +138,7 @@ func combineFavorites(local, online []song) []song {
 func loadDownloadQueue(ctx context.Context) (downloadQueue, error) {
 	var response struct {
 		downloadQueue
+		ScheduledTaskIDs   []string
 		FavoriteCandidates []song
 		LegacyMissing      *int `json:"missingFavorites"`
 	}
@@ -145,6 +146,20 @@ func loadDownloadQueue(ctx context.Context) (downloadQueue, error) {
 		return downloadQueue{}, err
 	}
 	queue := response.downloadQueue
+	if response.ScheduledTaskIDs != nil {
+		state, err := readDownloadState(ctx, true)
+		if err != nil {
+			return downloadQueue{}, err
+		}
+		for i := range queue.ScrapeUploads {
+			item := &queue.ScrapeUploads[i]
+			item.Source = state.scrapeSource(item.SourceID)
+		}
+		queue.Tasks, err = state.tasks(response.ScheduledTaskIDs)
+		if err != nil {
+			return downloadQueue{}, err
+		}
+	}
 	if response.FavoriteCandidates == nil {
 		if response.LegacyMissing != nil {
 			queue.MissingFavorites = *response.LegacyMissing

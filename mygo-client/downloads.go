@@ -26,8 +26,8 @@ type downloadTask struct {
 }
 
 type pendingScrapeUpload struct {
-	ID, Title, Source, Error string
-	Queued, Uploading        bool
+	ID, Title, SourceID, Source, Error string
+	Queued, Uploading                  bool
 }
 
 type downloadQueue struct {
@@ -578,11 +578,7 @@ func downloadTaskTarget(task downloadTask, expanded bool) {
 }
 
 func downloadTaskOptions(task func() downloadTask, action string, busy func() bool, apply func(string, string)) {
-	loadExplorePart(downloadSettingsPath, func(ctx context.Context, path string) (downloadPreferences, error) {
-		var prefs downloadPreferences
-		err := call(ctx, path, nil, &prefs)
-		return prefs, err
-	}, func(prefs downloadPreferences) {
+	loadExplorePart(downloadSettingsPath, readDownloadPreferences, func(prefs downloadPreferences) {
 		options := prefs.Targets
 		selected := func() string {
 			if key := task().TargetKey; key != "" {

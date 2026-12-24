@@ -5,18 +5,22 @@ import (
 	"strings"
 )
 
+type downloadProgress struct {
+	RequestedQualityKey                       string
+	DownloadedBytes                           *int64
+	TransferredBytes                          int64
+	TransferTotalBytes                        *int64
+	FailureStage, TargetKind, TransferMessage string
+	SkippedExisting                           bool
+	WarningItems                              []string
+}
+
 // 下载与写入目标可能有不同的总大小。按当前阶段选择一对进度值。
 func (task *downloadTask) UnmarshalJSON(data []byte) error {
 	type fields downloadTask
 	var raw struct {
 		fields
-		RequestedQualityKey                       string
-		DownloadedBytes                           *int64
-		TransferredBytes                          int64
-		TransferTotalBytes                        *int64
-		FailureStage, TargetKind, TransferMessage string
-		SkippedExisting                           bool
-		WarningItems                              []string
+		downloadProgress
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -26,6 +30,11 @@ func (task *downloadTask) UnmarshalJSON(data []byte) error {
 		// 旧宿主已计算好进度和状态文案。
 		return nil
 	}
+	task.applyProgress(raw.downloadProgress)
+	return nil
+}
+
+func (task *downloadTask) applyProgress(raw downloadProgress) {
 	if task.Quality == "" {
 		task.Quality = downloadQualityLabel(task.QualityKey)
 	}
@@ -62,5 +71,4 @@ func (task *downloadTask) UnmarshalJSON(data []byte) error {
 		}
 	}
 	task.Warnings = strings.Join(warnings, "\n")
-	return nil
 }

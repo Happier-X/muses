@@ -173,6 +173,8 @@ class DownloadManager(
         .callTimeout(15, TimeUnit.MINUTES).build()
     private val ready = scope.async { store.recoverInterrupted() }
     val tasks = store.tasks
+    internal suspend fun awaitReady() { ready.await() }
+
     suspend fun currentTasks(): List<DownloadTask> {
         ready.await()
         return store.load()

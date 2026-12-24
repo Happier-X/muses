@@ -209,9 +209,8 @@ class RpcServer(
             engine.enqueueDownload(requireNotNull(body.stringOrNull("songId")) { "缺少曲目编号" })
         }
         route("/settings/downloads") { ex, body ->
-            if (ex.requestMethod == "POST") {
-                engine.downloadQueue.preferences(requireNotNull(body.stringOrNull("action")), body.stringOrNull("value").orEmpty())
-            } else engine.downloadQueue.preferences()
+            require(ex.requestMethod == "POST") { "请提交下载设置" }
+            engine.downloadQueue.preferences(requireNotNull(body.stringOrNull("action")), body.stringOrNull("value").orEmpty())
         }
         route("/library/favorite-selection") { ex, body ->
             if (ex.requestMethod != "POST") return@route error("请通过播放器操作喜欢标记")

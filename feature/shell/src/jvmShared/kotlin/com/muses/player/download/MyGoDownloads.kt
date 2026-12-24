@@ -4,11 +4,12 @@ import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.LxQuality
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.SourceType
+import com.muses.player.core.model.decodeWebDavSourcePaths
+import com.muses.player.core.model.download.DownloadTargetKind
 import com.muses.player.core.model.download.DownloadStatus
 import com.muses.player.core.model.download.DownloadTarget
-import com.muses.player.core.model.download.downloadTargetAvailable
 import java.io.File
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -30,8 +31,6 @@ class MyGoDownloads(
         value: String = "",
         authorizeTarget: suspend (DownloadTarget) -> Boolean = { true },
     ): JsonObject {
-        val sources = manager.currentSources()
-        val targets = downloadTargetOptions(sources)
         when (action) {
             null -> Unit
             "quality" -> {
@@ -39,7 +38,7 @@ class MyGoDownloads(
                 settings.setDownloadPreferredQuality(value)
             }
             "target" -> {
-                val target = targets.firstOrNull { it.clientKey() == value } ?: error("保存位置已变更，请重新选择")
+                val target = resolveTarget(value)
                 if (authorizeTarget(target)) manager.saveDefaultTarget(target)
             }
             "directory" -> {
@@ -48,27 +47,30 @@ class MyGoDownloads(
             }
             else -> error("未知的下载设置")
         }
-        val target = manager.currentDefaultTarget()
-        val currentTarget = targets.firstOrNull { it.clientKey() == target.clientKey() }
-        val quality = settings.downloadPreferredQuality.first()
-        val directory = settings.downloadDeviceDirectory.first()
-        return buildJsonObject {
-            put("quality", quality)
-            put("directory", directory)
-            put("target", currentTarget?.clientKey() ?: "")
-            val targetLabel = currentTarget?.label ?: target.label
-            put("targetLabel", targetLabel + if (downloadTargetAvailable(target, sources)) "" else "（音源已删除）")
-            putJsonArray("qualityKeys") { LxQuality.entries.forEach { add(it.key) } }
-            putJsonArray("targets") {
-                for (option in targets) add(buildJsonObject {
-                    put("key", option.clientKey())
-                    put("label", option.label)
-                })
-            }
-        }
+        return buildJsonObject { }
     }
 
-    private fun DownloadTarget.clientKey(): String = "${kind.name}:${sourceId.orEmpty()}:$directory"
+    // 授权前用当前音源校验完整路径，不能信任客户端传来的目录。
+    private suspend fun resolveTarget(key: String): DownloadTarget {
+        if (key == "DEVICE::") return DownloadTarget()
+        for (source in manager.currentSources()) {
+            val prefix = "${source.type.name}:${source.id}:"
+            if (!key.startsWith(prefix)) continue
+            val path = key.removePrefix(prefix)
+            when (source.type) {
+                SourceType.LOCAL -> if (path.isNotBlank() && path == source.path)
+                    return DownloadTarget(DownloadTargetKind.LOCAL, source.id, path, source.name)
+                SourceType.WEBDAV -> {
+                    val dirs = decodeWebDavSourcePaths(source.path).ifEmpty { listOf("/") }
+                    if (path in dirs) return DownloadTarget(DownloadTargetKind.WEBDAV, source.id, path,
+                        if (dirs.size == 1) source.name else "${source.name} · $path")
+                }
+                else -> Unit
+            }
+        }
+        error("保存位置已变更，请重新选择")
+    }
+
     suspend fun taskArtwork(taskId: String): String? =
         manager.currentTasks().firstOrNull { it.id == taskId }?.track?.coverUri?.takeIf(::isOnlineArtwork)
 
@@ -94,17 +96,14 @@ class MyGoDownloads(
         }
     }
 
-    suspend fun snapshot(message: String? = null): JsonObject {
+    suspend fun snapshot(): JsonObject {
+        manager.awaitReady()
         val scheduled = manager.scheduledTaskIds()
-        val tasks = manager.currentTasks()
-        val sources = manager.currentSources()
-        val targetsByKey = downloadTargetOptions(sources).associateBy { it.clientKey() }
-        val defaultTarget = manager.currentDefaultTarget()
         val pendingScrape = manager.pendingScrapeUploads.value
         val scheduledScrape = manager.scheduledScrapeUploadIds()
         val uploadingScrape = manager.uploadingScrapeId.value
         return buildJsonObject {
-            put("message", message)
+            putJsonArray("scheduledTaskIds") { scheduled.forEach { add(it) } }
             put("preparingFavorites", manager.preparingFavoriteDownloads.value)
             put("scrapeScheduled", scheduledScrape.isNotEmpty())
             put("scrapeUploading", uploadingScrape)
@@ -113,42 +112,9 @@ class MyGoDownloads(
                     put("id", task.id)
                     put("title", task.title)
                     put("error", task.error)
-                    put("source", sources.firstOrNull { it.id == task.sourceId }?.name ?: "原 WebDAV 音源不可用")
+                    put("sourceId", task.sourceId)
                     put("queued", task.id in scheduledScrape)
                     put("uploading", task.id == uploadingScrape)
-                })
-            }
-            putJsonArray("tasks") {
-                for (task in tasks) add(buildJsonObject {
-                    put("id", task.id)
-                    put("songId", task.track.id)
-                    put("title", task.track.title)
-                    put("artist", task.track.artist)
-                    put("album", task.track.album)
-                    if (isOnlineArtwork(task.track.coverUri)) put("coverId", "download:" + task.id)
-                    put("status", task.status.name)
-                    put("active", task.status.active || task.id in scheduled && task.status != DownloadStatus.COMPLETED)
-                    val target = task.target ?: defaultTarget
-                    val targetLabel = targetsByKey[target.clientKey()]?.label ?: target.label
-                    put("targetLabel", targetLabel)
-                    put("targetUnavailable", !downloadTargetAvailable(target, sources))
-                    put("targetKey", task.target?.clientKey())
-                    put("qualityKey", task.quality)
-                    put("requestedQualityKey", task.requestedQuality)
-                    put("actualQuality", task.actualQualityLabel)
-                    put("hasLocalAudio", task.localAudioPath != null)
-                    put("qualityWarning", task.qualityWarning)
-                    put("error", task.error)
-                    putJsonArray("warningItems") { task.warnings.forEach { add(it) } }
-                    put("targetKind", target.kind.name)
-                    put("failureStage", task.failureStage?.name)
-                    put("skippedExisting", task.skippedExisting)
-                    put("transferMessage", task.transferMessage)
-                    put("downloadedBytes", task.downloadedBytes)
-                    put("totalBytes", task.totalBytes)
-                    put("transferredBytes", task.transferredBytes)
-                    put("transferTotalBytes", task.transferTotalBytes)
-                    put("location", task.savedLocation)
                 })
             }
         }
@@ -196,14 +162,13 @@ class MyGoDownloads(
             }
             "target" -> {
                 val taskId = requireNotNull(id)
-                val target = downloadTargetOptions(manager.currentSources()).firstOrNull { it.clientKey() == value }
-                    ?: error("保存位置已变更，请重新选择")
+                val target = resolveTarget(value)
                 if (authorizeTarget(target)) {
                     check(manager.configureTask(taskId, target = target)) { "任务状态已变更，无法调整保存位置" }
                 }
             }
             else -> error("未知的下载操作")
         }
-        return snapshot(message)
+        return buildJsonObject { put("message", message) }
     }
 }

@@ -91,11 +91,7 @@ func downloadSongAction(router *ui.Router, id string, onQueued func()) {
 }
 
 func downloadPreferencesRows() {
-	loadExplorePart(downloadSettingsPath, func(ctx context.Context, path string) (downloadPreferences, error) {
-		var prefs downloadPreferences
-		err := call(ctx, path, nil, &prefs)
-		return prefs, err
-	}, downloadPreferencesForm)
+	loadExplorePart(downloadSettingsPath, readDownloadPreferences, downloadPreferencesForm)
 }
 
 func downloadPreferencesForm(initial downloadPreferences) {
@@ -210,5 +206,12 @@ func downloadPreferencesForm(initial downloadPreferences) {
 }
 
 func updateDownloadPreferences(ctx context.Context, action, value string, result *downloadPreferences) error {
-	return call(ctx, downloadSettingsPath, map[string]string{"action": action, "value": value}, result)
+	if err := call(ctx, downloadSettingsPath, map[string]string{"action": action, "value": value}, &struct{}{}); err != nil {
+		return err
+	}
+	prefs, err := readDownloadPreferences(ctx, downloadSettingsPath)
+	if err == nil {
+		*result = prefs
+	}
+	return err
 }
