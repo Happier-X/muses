@@ -2,8 +2,9 @@ package main
 
 import (
 	"bytes"
-	"io"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -37,27 +38,24 @@ func TestLoadCoverReadsLocalFile(t *testing.T) {
 	}
 }
 
-func TestLoadCoverFallsBackToService(t *testing.T) {
-	testRoomLibrary(t)
-	called := 0
-	want := []byte("remote-cover")
-	old := local
-	t.Cleanup(func() { local = old })
-	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		called++
-		if r.URL.Path != "/cover" {
-			t.Fatalf("意外请求 %s", r.URL.Path)
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(want))}, nil
-	})}
-	// 夹具中的 a 有封面地址但文件不存在；download: 前缀与未知曲目都直接交给原服务。
-	for _, id := range []string{"a", "download:1", "不存在"} {
-		data, err := loadCover(t.Context(), id)
-		if err != nil || !bytes.Equal(data, want) {
-			t.Fatalf("%s: %q %v", id, data, err)
-		}
+func TestCoverWithoutEngine(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write([]byte(r.URL.Path))
+	}))
+	defer server.Close()
+	writePersonal(t, map[string]any{
+		"download_queue_v1": fmt.Sprintf(`[{"id":"1","track":{"coverUri":"%s/download"}},{"id":"2","track":{"coverUri":"file:///ignored"}}]`, server.URL),
+		"recent_plays":      fmt.Sprintf(`{"entries":[{"songId":"z","coverUri":"%s/history","playedAt":"4102444800000"}]}`, server.URL),
+	})
+	if _, err := db.Exec("UPDATE songs SET coverUri=? WHERE id='a'", server.URL+"/remote"); err != nil {
+		t.Fatal(err)
 	}
-	if called != 3 {
-		t.Fatal("回退次数不正确", called)
+	for id, want := range map[string]string{"download:1": "/download", "download:2": "", "z": "/history", "a": "/remote", "不存在": ""} {
+		data, err := loadCover(t.Context(), id)
+		if err != nil || string(data) != want {
+			t.Fatal(id, string(data), err)
+		}
 	}
 }

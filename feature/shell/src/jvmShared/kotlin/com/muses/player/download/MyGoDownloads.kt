@@ -71,12 +71,6 @@ class MyGoDownloads(
         error("保存位置已变更，请重新选择")
     }
 
-    suspend fun taskArtwork(taskId: String): String? =
-        manager.currentTasks().firstOrNull { it.id == taskId }?.track?.coverUri?.takeIf(::isOnlineArtwork)
-
-    private fun isOnlineArtwork(uri: String?): Boolean =
-        uri?.let { it.startsWith("https://") || it.startsWith("http://") } == true
-
     suspend fun pendingDuplicate(): JsonObject {
         val duplicate = manager.libraryDuplicatePrompt.value ?: return buildJsonObject { }
         val sources = manager.currentSources().associate { it.id to it.name }

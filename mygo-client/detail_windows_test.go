@@ -30,7 +30,7 @@ func TestCoverBytes(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data.Bytes()))}, nil
 	})}
 	var raw []byte
-	if err := e.request(context.Background(), client, mediaPath("/cover", "a"), nil, &raw); err != nil {
+	if err := e.request(context.Background(), client, "/binary", nil, &raw); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(raw, data.Bytes()) {
@@ -80,8 +80,6 @@ func TestDetailRoundTrip(t *testing.T) {
 		}
 		status, raw := 200, `{"text":"[00:01]第一句","format":"lrc"}`
 		switch r.URL.Path {
-		case "/cover":
-			status, raw = 404, "no cover"
 		case "/lyrics":
 		default:
 			return nil, fmt.Errorf("未知路径")

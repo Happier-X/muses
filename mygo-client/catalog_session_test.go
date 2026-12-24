@@ -112,7 +112,13 @@ func TestCatalogMedia(t *testing.T) {
 		{"probe", "/short", 60000, "\x01"}, {"probe", "/sample", 240000, ""}, {"probe", "/full", 240000, "\x01"}, {"probe", "/unknown", 240000, "\x01"},
 	} {
 		b, _ := json.Marshal(catalogCommand{Op: tc.op, URL: server.URL + tc.path, ExpectedMS: tc.duration})
-		if got := catalogDispatch(t.Context(), b, nil); string(got) != tc.want {
+		var got []byte
+		if tc.op == "image" {
+			got = catalogMedia(t.Context(), server.URL+tc.path, true, 0)
+		} else {
+			got = catalogDispatch(t.Context(), b, nil)
+		}
+		if string(got) != tc.want {
 			t.Errorf("%s 响应长度 %d", tc.path, len(got))
 		}
 	}

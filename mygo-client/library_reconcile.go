@@ -68,6 +68,13 @@ func stableSongID(sourceID, file string) string {
 	return fmt.Sprintf("%x", sum)
 }
 
+func nullText(value sql.NullString) string {
+	if value.Valid {
+		return value.String
+	}
+	return ""
+}
+
 type songRow struct {
 	ID, SourceID, SourceType, Path, Title string
 	Artist, AlbumTitle                    sql.NullString

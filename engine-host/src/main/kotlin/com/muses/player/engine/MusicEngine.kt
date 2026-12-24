@@ -73,30 +73,6 @@ class MusicEngine(
         }
     }
 
-    suspend fun cover(songId: String): ByteArray? {
-        val cover = if (songId.startsWith("download:")) {
-            downloadQueue.taskArtwork(songId.removePrefix("download:"))
-        } else {
-            songDao.getById(songId)?.coverUri
-                ?: OnlineTrackSession.find(songId)?.coverUri
-                ?: search.find(songId)?.coverUri
-                ?: favorites.state.value.savedOnlineSong(songId)?.coverUri
-                ?: listening<String>("listeningCover", listOf(songId)).firstOrNull()?.takeIf { it.isNotEmpty() }
-        } ?: return null
-        if (cover.startsWith("https://") || cover.startsWith("http://")) {
-            return try {
-                search.image(cover)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-        }
-        val file = java.io.File(cover)
-        return if (file.isFile) file.readBytes() else null
-    }
-
-
     private suspend inline fun <reified T> listening(op: String, ids: List<String>): List<T> {
         if (ids.isEmpty()) return emptyList()
         val request = buildJsonObject {

@@ -64,9 +64,9 @@ func TestExploreEngine(t *testing.T) {
 	if _, err := registerCatalog(ctx, "wy", "", []catalogSong{extra}); err != nil {
 		t.Fatal(err)
 	}
-	var cover []byte
-	if err := media(ctx, "/cover", "online:wy:900", &cover); err != nil || string(cover) != "cover" {
-		t.Fatal("引擎读取 Go 目录封面失败", err, string(cover))
+	cover, err := loadCover(ctx, "online:wy:900")
+	if err != nil || string(cover) != "cover" {
+		t.Fatal("读取在线目录封面失败", err, string(cover))
 	}
 	var downloadPrefs downloadPreferences
 	if err := updateDownloadPreferences(ctx, "quality", "flac", &downloadPrefs); err != nil || downloadPrefs.Quality != "flac" || downloadPrefs.Target != "DEVICE::" {

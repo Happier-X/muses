@@ -19,7 +19,6 @@ import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.mapper.toDomain
-import com.muses.player.core.data.repository.PlayStatsRepository
 import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.RecentPlaysRepository
@@ -113,7 +112,6 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
     private val recommendations by lazy { RecommendationStorage(settings, syncCredentials) }
     private val search: MyGoCatalog by inject()
     private val history: RecentPlaysRepository by inject()
-    private val playStats: PlayStatsRepository by inject()
     private val favorites: FavoriteSongsStore by inject()
     private val downloads: DownloadManager by inject()
     private val settings: SettingsRepository by inject()
@@ -415,19 +413,11 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(result)
                     return@launch
                 }
-                if (method == "/cover") {
+                if (method == "/cover/decode") {
                     val id = args.getString("songId")
                     val artwork = player.artworkUri.value.takeIf { player.currentSongId.value == id }
-                    val result = withContext(Dispatchers.IO) {
-                        if (id.startsWith("download:")) {
-                            cover(downloadQueue.taskArtwork(id.removePrefix("download:")))
-                        } else {
-                            val song = dao.getById(id)
-                            cover(song?.coverUri ?: artwork ?: search.find(id)?.coverUri ?: history.load().firstOrNull { it.songId == id }?.coverUri
-                                ?: favorites.state.value.savedOnlineSong(id)?.coverUri ?: playStats.load().songs[id]?.coverUri)
-                        }
-                    }
-                    reply.success(result)
+                    val uri = args.optString("uri").ifBlank { artwork ?: args.optString("fallback") }
+                    reply.success(withContext(Dispatchers.IO) { cover(uri.takeIf { it.isNotBlank() }) })
                     return@launch
                 }
                 if (method == "/player/state" &&

@@ -200,25 +200,6 @@ class RpcServer(
         }
         route("/lyrics") { ex, _ -> engine.lyrics(ex.queryParams["songId"].orEmpty()) }
 
-        // 封面：直接吐封面文件字节，界面按 URL 取
-        server.createContext("/cover") { ex ->
-            // 图片组件带不了请求头，token 也可以走查询参数
-            if (!authorized(ex) && ex.queryParams["token"] != token) {
-                return@createContext reply(ex, 401, "unauthorized")
-            }
-            val id = ex.queryParams["songId"].orEmpty()
-            if (token.isNotEmpty()) ex.requestHeaders.getFirst("X-Muses-Catalog")?.let(CatalogClient::register)
-            val bytes = runBlocking { engine.cover(id) }
-            if (bytes == null) {
-                reply(ex, 404, "no cover")
-            } else {
-                ex.responseHeaders.add("Content-Type", "image/jpeg")
-                ex.responseHeaders.add("Cache-Control", "max-age=86400")
-                ex.sendResponseHeaders(200, bytes.size.toLong())
-                ex.responseBody.use { it.write(bytes) }
-            }
-        }
-
         server.start()
     }
 

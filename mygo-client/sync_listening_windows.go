@@ -95,16 +95,6 @@ func applySyncListening(ctx context.Context, patch map[string]any) error {
 
 // 桌面引擎只请求当前操作涉及的歌曲，由 Go 统一读取并清理过期记录。
 func listeningCallback(ctx context.Context, cmd catalogCommand) ([]byte, error) {
-	if cmd.Op == "listeningCover" {
-		if len(cmd.IDs) != 1 {
-			return nil, errors.New("缺少封面编号")
-		}
-		uri, err := listeningCover(ctx, cmd.IDs[0])
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal([]string{uri})
-	}
 	rows, err := onlineHistory(ctx, cmd.IDs)
 	if err != nil {
 		return nil, err

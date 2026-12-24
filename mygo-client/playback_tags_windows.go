@@ -311,13 +311,6 @@ func applyPlaybackTags(old songRow, tags playbackTags, coverURI string) *songRow
 	return &refreshed
 }
 
-func nullText(value sql.NullString) string {
-	if value.Valid {
-		return value.String
-	}
-	return ""
-}
-
 func songFromRow(row songRow) song {
 	track := song{ID: row.ID, Title: row.Title, Artist: nullText(row.Artist), Album: nullText(row.AlbumTitle), DurationMs: row.DurationMs}
 	track.HasCover = row.CoverURI.Valid && strings.TrimSpace(row.CoverURI.String) != ""

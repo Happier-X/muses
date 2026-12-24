@@ -31,8 +31,6 @@ func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []
 		if err == nil {
 			return b
 		}
-	case "image":
-		return catalogMedia(ctx, command.URL, true, 0)
 	case "probe":
 		return catalogMedia(ctx, command.URL, false, command.ExpectedMS)
 	case "candidates":

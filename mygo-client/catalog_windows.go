@@ -51,7 +51,7 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			w.Write([]byte("[]"))
 			return
 		}
-		if cmd.Op == "listeningHistory" || cmd.Op == "listeningCover" {
+		if cmd.Op == "listeningHistory" {
 			result, err := listeningCallback(r.Context(), cmd)
 			if err != nil {
 				w.WriteHeader(http.StatusInternalServerError)

@@ -49,8 +49,6 @@ class MyGoCatalog(private val request: suspend (ByteArray) -> ByteArray) :
             put("expectedMs", expectedDurationMs ?: 0)
         }.singleOrNull() == 1.toByte()
 
-    suspend fun image(url: String) = call("image") { put("url", url) }.takeIf { it.isNotEmpty() }
-
     override suspend fun candidates(ref: OnlineTrackRef, platforms: List<String>): List<OnlineTrackRef> =
         try {
             val data = call("candidates") {

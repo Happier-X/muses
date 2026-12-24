@@ -2,46 +2,33 @@ package main
 
 import (
 	"context"
-	"database/sql"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-// loadCover 优先读取本地曲库已缓存的封面文件，其它来源仍交给原服务解析。
 func loadPlatformCover(ctx context.Context, id string) ([]byte, error) {
-	if id != "" && !strings.HasPrefix(id, "download:") {
-		var row songRow
-		var found bool
-		err := withLibrary(ctx, false, func(tx *sql.Tx) error {
-			var err error
-			row, found, err = loadSongRow(ctx, tx, id)
-			return err
-		})
-		if err == nil && found && !row.Missing && (row.SourceType == "LOCAL" || row.SourceType == "WEBDAV") {
-			uri := strings.TrimSpace(nullText(row.CoverURI))
-			if uri == "" {
-				var err error
-				uri, err = listeningCover(ctx, id)
-				if err == nil && uri == "" {
-					return nil, nil
-				}
-			}
-			if uri != "" {
-				if path := localCoverPath(uri); path != "" {
-					if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-						return data, nil
-					}
-				}
-			}
-		}
-	}
-	var data []byte
-	if err := media(ctx, "/cover", id, &data); err != nil {
+	uri, fallback := resolveCover(ctx, id)
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return data, nil
+	if uri == "" {
+		uri = fallback
+	}
+	if strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://") {
+		return catalogMedia(ctx, uri, true, 0), ctx.Err()
+	}
+	path := localCoverPath(uri)
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
 }
 
 func localCoverPath(uri string) string {
