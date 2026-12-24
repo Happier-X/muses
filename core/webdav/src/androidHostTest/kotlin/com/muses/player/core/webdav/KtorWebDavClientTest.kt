@@ -33,7 +33,6 @@ class KtorWebDavClientTest {
         val logs = mutableListOf<String>()
 
         private val errorLogStore = object : com.muses.player.core.data.log.ErrorLogStore {
-            override val latestSummary = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
             override fun log(
                 level: com.muses.player.core.data.log.ErrorLogStore.Level,
                 tag: String,
@@ -42,7 +41,6 @@ class KtorWebDavClientTest {
             ) {
                 logs += "$tag:$message"
             }
-            override suspend fun dump(): String? = logs.joinToString("\n").ifEmpty { null }
         }
 
         /** 空仓库 stub：Registry 无任何注册源 */

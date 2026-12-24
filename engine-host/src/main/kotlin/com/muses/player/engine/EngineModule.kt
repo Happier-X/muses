@@ -2,7 +2,6 @@ package com.muses.player.engine
 
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.db.createJvmDatabase
-import com.muses.player.core.data.log.RingBufferErrorLogStore
 import com.muses.player.core.data.repository.PlatformCredentials
 import com.muses.player.core.data.store.createDataStore
 import com.muses.player.core.data.repository.CredentialsRepository
@@ -46,15 +45,15 @@ internal fun invalidateAudioCache(url: String) {
     }
 }
 
-private class EngineLog(private val buffer: RingBufferErrorLogStore = RingBufferErrorLogStore()) :
-    ErrorLogStore by buffer {
+internal fun engineLogFile() = File(PlatformDirs.errorLogDir(), "crash-latest.txt")
+
+private class EngineLog : ErrorLogStore {
     @Synchronized
     override fun log(level: ErrorLogStore.Level, tag: String, message: String, throwable: Throwable?) {
-        buffer.log(level, tag, message, throwable)
         runCatching {
             val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
             val stack = throwable?.let { "\n" + it.stackTraceToString() }.orEmpty()
-            File(PlatformDirs.errorLogDir(), "crash-latest.txt").appendText("[$now][$level][$tag] $message$stack\n")
+            engineLogFile().appendText("[$now][$level][$tag] $message$stack\n")
         }
     }
 }

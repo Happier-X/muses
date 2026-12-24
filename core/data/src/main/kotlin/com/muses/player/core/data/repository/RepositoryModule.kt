@@ -1,8 +1,7 @@
 package com.muses.player.core.data.repository
 
-import com.muses.player.core.data.log.ErrorLogCrashPersistence
 import com.muses.player.core.data.log.ErrorLogStore
-import com.muses.player.core.data.log.RingBufferErrorLogStore
+import com.muses.player.core.data.log.NativeErrorLog
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 
@@ -19,12 +18,7 @@ val repositoryModule = module {
 
     single<CredentialsRepository> { PlatformCredentials(get()) }
 
-    /** 错误日志环形缓冲（任务 08-26-settings-log-viewer） */
-    singleOf(::RingBufferErrorLogStore)
-    single<ErrorLogStore> { get<RingBufferErrorLogStore>() }
-
-    /** 崩溃持久化能力（CrashHandler 专用，同一实现双接口绑定） */
-    single<ErrorLogCrashPersistence> { get<RingBufferErrorLogStore>() }
+    single<ErrorLogStore> { NativeErrorLog }
 
     /** 播放快照/最近播放（PlaybackService 恢复队列用，P2a 补漏：Hilt 时代靠 @Inject 构造自动提供） */
     singleOf(::PlaybackStateRepository)

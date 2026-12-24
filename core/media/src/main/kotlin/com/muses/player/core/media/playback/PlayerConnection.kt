@@ -13,7 +13,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.muses.player.core.data.log.ErrorLogStore
-import com.muses.player.core.data.log.RingBufferErrorLogStore
 import com.muses.player.core.media.scanner.CoverCacheWriter
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.model.SourceType
@@ -48,7 +47,7 @@ class PlayerConnection constructor(
     private val webDavCache: WebDavAudioCache,
     private val songDao: com.muses.player.core.data.dao.SongDao,
     /** 播放失败/解析失败日志（R2 埋点，与 PlaybackService 同源） */
-    private val errorLogStore: ErrorLogStore = RingBufferErrorLogStore(),
+    private val errorLogStore: ErrorLogStore,
 ) : PlaybackPort {
 
     /** 最近一次播放失败的安全文案；用户主动操作后清空（P4 播放页消费） */

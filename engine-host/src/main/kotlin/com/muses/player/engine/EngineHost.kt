@@ -29,6 +29,7 @@ object EngineHost {
 
 fun main() {
     System.setProperty("java.awt.headless", "true")
+    val logOffset = runCatching { engineLogFile().length() }.getOrDefault(0L)
     val koin = startKoin { modules(engineModules) }.koin
 
     val engine = MusicEngine(
@@ -37,7 +38,7 @@ fun main() {
         downloads = { favorites -> MyGoDownloads(koin.get(), favorites, koin.get()) },
     )
     val server = RpcServer(
-        engine, credentials = koin.get(), webDav = koin.get(), online = koin.get(), settings = koin.get(), errorLog = koin.get(),
+        engine, credentials = koin.get(), webDav = koin.get(), online = koin.get(), settings = koin.get(),
         scrape = { koin.get() }, singleReview = { koin.get() }, sync = { koin.get() },
     )
     server.start()
@@ -50,6 +51,7 @@ fun main() {
             put("token", server.token)
             put("pid", ProcessHandle.current().pid())
             put("version", EngineHost.version)
+            put("logOffset", logOffset)
         }.toString(),
     )
     println("[muses-engine] RPC 就绪 127.0.0.1:${server.port} (握手文件 ${handshake.absolutePath})")

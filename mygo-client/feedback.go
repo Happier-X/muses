@@ -23,8 +23,7 @@ func feedbackSettings() {
 		go func() {
 			request, stop := context.WithTimeout(ctx, 10*time.Second)
 			defer stop()
-			var result struct{ Text string }
-			err := call(request, "/settings/error-log", nil, &result)
+			text, err := readErrorLog(request)
 			mygo.RunOnMain(func() {
 				if ctx.Err() != nil {
 					return
@@ -34,11 +33,11 @@ func feedbackSettings() {
 					view.Toast("读取报错日志失败，请重试")
 					return
 				}
-				if result.Text == "" {
+				if text == "" {
 					view.Toast("暂无可复制的日志")
 					return
 				}
-				data := transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte(result.Text))))
+				data := transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte(text))))
 				if err := mygo.Clipboard.Write(data, mygo.ClipboardOptions{Concealed: true}); err != nil {
 					view.Toast("复制报错日志失败，请重试")
 					return

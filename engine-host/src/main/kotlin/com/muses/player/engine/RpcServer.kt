@@ -2,8 +2,6 @@ package com.muses.player.engine
 
 import com.muses.player.core.data.repository.RecommendationStorage
 import com.muses.player.core.data.repository.CredentialsRepository
-import com.muses.player.core.data.log.ErrorLogStore
-import com.muses.player.core.data.log.dumpWithVersion
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.store.LxSourceManager
 import com.muses.player.core.webdav.WebDavAuthRegistry
@@ -47,7 +45,6 @@ class RpcServer(
     private val webDav: WebDavAuthRegistry,
     private val online: LxSourceManager,
     private val settings: SettingsRepository,
-    private val errorLog: ErrorLogStore,
     private val scrape: () -> MyGoScrape,
     private val singleReview: () -> MyGoSingleReview,
     private val sync: () -> SyncStorage,
@@ -84,10 +81,6 @@ class RpcServer(
         route("/library/playback-source") { _, body ->
             val songId = body.stringOrNull("songId") ?: error("缺少 songId")
             engine.playbackSource(songId)
-        }
-        route("/settings/error-log") { _, _ ->
-            val text = errorLog.dumpWithVersion(EngineHost.version)
-            buildJsonObject { put("text", text.orEmpty()) }
         }
         route("/settings/playback") { ex, body ->
             if (ex.requestMethod == "POST") {

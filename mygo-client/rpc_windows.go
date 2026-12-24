@@ -16,8 +16,10 @@ import (
 )
 
 type endpoint struct {
-	Port  int
-	Token *string
+	Port      int
+	Token     *string
+	LogOffset *int64
+	Version   string
 }
 
 func handshake(data []byte) (endpoint, error) {

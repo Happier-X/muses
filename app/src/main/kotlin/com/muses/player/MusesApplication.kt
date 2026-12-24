@@ -4,11 +4,9 @@ import android.app.Application
 import android.content.Intent
 import androidx.work.Configuration
 import com.muses.player.core.data.log.CrashHandler
-import com.muses.player.core.data.log.ErrorLogCrashPersistence
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.di.appModules
 import org.jaudiotagger.tag.TagOptionSingleton
-import org.koin.android.ext.android.inject
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
@@ -22,7 +20,6 @@ const val OPEN_SETTINGS_ACTION = "com.muses.player.OPEN_SETTINGS"
 open class MusesApplication : Application(), Configuration.Provider {
     open fun myGoLaunchIntent(): Intent? = null
 
-    private val errorLogCrashPersistence: ErrorLogCrashPersistence by inject()
 
     override fun onCreate() {
         super.onCreate()
@@ -42,7 +39,7 @@ open class MusesApplication : Application(), Configuration.Provider {
             // 兜底：初始化失败不阻断启动，TagWriter 侧已有 SafeArtwork 兜底
         }
         // crash handler 必须最先安装，install 内部已 try-catch，不会把正常启动变成崩溃
-        CrashHandler.install(this, errorLogCrashPersistence)
+        CrashHandler.install(this)
         BuiltinLxUpdateWorker.schedule(this)
     }
 

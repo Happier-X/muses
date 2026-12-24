@@ -50,3 +50,5 @@
 -dontwarn java.awt.image.BufferedImage
 -dontwarn javax.imageio.ImageIO
 -dontwarn javax.imageio.stream.ImageInputStream
+
+-keep class com.muses.player.core.data.log.NativeErrorLog { *; }
