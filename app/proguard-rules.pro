@@ -43,6 +43,7 @@
 
 # MyGo 的 Android 宿主包含 JNI 按类名和方法名查找的桥接入口。
 -keep class dev.mygo.** { *; }
+-keep class com.muses.player.core.media.playback.OverlayNative { *; }
 
 # jaudiotagger 桌面分支引用（StandardArtwork.getImage 经 java.awt 解码；
 # 安卓走 TagOptionSingleton.setAndroid(true) 分支不调用，R8 仅屏蔽警告）

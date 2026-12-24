@@ -2,7 +2,7 @@ package com.muses.player.core.lyrics
 
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.model.LyricTimingKind
-import com.muses.player.core.model.lyrics.DesktopLyricsWord
+import com.muses.player.core.lyrics.model.LyricSyllable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -35,7 +35,7 @@ fun LyricsDocument.hasPreciseDesktopLyrics(): Boolean = lines.any {
 data class DesktopLyricsText(
     val primary: String,
     val secondary: String?,
-    val words: List<DesktopLyricsWord> = emptyList(),
+    val words: List<LyricSyllable> = emptyList(),
     val positionMs: Long = 0,
     val isPlaying: Boolean = false,
 )
@@ -49,22 +49,7 @@ fun desktopLyricsText(snapshot: DesktopLyricsSnapshot, positionMs: Long, showTra
         line.translation?.takeIf { showTranslation && it.isNotBlank() }
     } else snapshot.artist?.takeIf { it.isNotBlank() }
     val words = if (line?.timingKind == LyricTimingKind.Precise && line.text.isNotBlank()) {
-        val untrimmed = line.syllables.joinToString("") { it.text }
-        val exact = untrimmed == primary
-        val leading = if (exact) 0 else untrimmed.length - untrimmed.trimStart().length
-        var cursor = -leading
-        buildList {
-            if (!exact && untrimmed.trim() != primary) return@buildList
-            for (syllable in line.syllables) {
-                if (syllable.text.isEmpty()) continue
-                val start = cursor.coerceIn(0, primary.length)
-                cursor += syllable.text.length
-                val end = cursor.coerceIn(start, primary.length)
-                if (end > start && syllable.endTimeMs >= syllable.startTimeMs) {
-                    add(DesktopLyricsWord(start, end, syllable.startTimeMs, syllable.endTimeMs))
-                }
-            }
-        }
+        line.syllables
     } else emptyList()
     return DesktopLyricsText(primary, secondary, words, if (words.isEmpty()) 0 else positionMs,
         isPlaying)

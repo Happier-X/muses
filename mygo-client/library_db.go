@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
-
-	_ "modernc.org/sqlite"
 )
 
 // 每次操作在同一事务中校验结构和访问数据。
@@ -31,7 +29,7 @@ func withLibraryFile(ctx context.Context, path string, write bool, run func(*sql
 	if write {
 		mode = "rw"
 	}
-	db, err := sql.Open("sqlite", libraryURI(path, mode))
+	db, err := sql.Open(libraryDriver, libraryURI(path, mode))
 	if err != nil {
 		return err
 	}

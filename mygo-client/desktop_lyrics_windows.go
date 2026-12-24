@@ -419,26 +419,6 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 	})
 }
 
-func desktopLyricTint(argb uint32, accent s.Color, coverAccent, hasWords bool) s.Color {
-	if argb != 0 {
-		return s.RGB(uint8(argb>>16), uint8(argb>>8), uint8(argb))
-	}
-	if coverAccent && accent.IsSet() {
-		recoverChannel := func(value uint8) float64 { return max(0, min(1, (float64(value)/255-.78)/.22)) }
-		r, g, b := recoverChannel(accent.R), recoverChannel(accent.G), recoverChannel(accent.B)
-		peak := max(r, g, b)
-		if peak <= .02 {
-			return s.RGB(255, 255, 255)
-		}
-		vivid := func(channel float64) uint8 { return uint8(math.Round(255 * (.18 + .82*channel/peak))) }
-		return s.RGB(vivid(r), vivid(g), vivid(b))
-	}
-	if hasWords {
-		return s.RGB(0x7f, 0xd4, 0xff)
-	}
-	return s.RGB(255, 255, 255)
-}
-
 var (
 	desktopLyricCloseIcon = playbackIcon("M6 4l6 6 6-6 2 2-6 6 6 6-2 2-6-6-6 6-2-2 6-6-6-6z")
 	desktopLyricLockIcon  = playbackIcon("M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h1zm2 0h6V7a3 3 0 0 0-6 0v3zm2 4v3h2v-3z")

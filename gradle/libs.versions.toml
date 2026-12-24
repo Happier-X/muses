@@ -2,7 +2,6 @@
 # 与旧工程 android/ 保持同一版本线（已在本机验证可解析）
 agp = "9.5.3"
 kotlin = "2.4.21"
-compose-multiplatform = "1.12.2"
 ksp = "2.3.14"
 # P2a Hilt→Koin：BOM 统一版本（AC3），各工件不散装版本号
 koin-bom = "4.2.2"
@@ -14,8 +13,7 @@ targetSdk = "36"
 jvmTarget = "17"
 
 androidxCore = "1.19.1"
-composeBom = "2026.09.00"
-activityCompose = "1.13.0"
+activityVersion = "1.13.0"
 lifecycle = "2.11.1"
 media3 = "1.11.1"
 okhttp = "5.5.1"
@@ -39,39 +37,16 @@ kotlinxSerialization = "1.13.0"
 # 洛雪自定义音源：QuickJS 绑定（KMP android+jvm；1.1.0 最新稳定，Kotlin 2.4.21 + coroutines 1.11.0 构建，同版本线）
 # 1.1.0 破坏性变更仅在 ModuleLoader（import attributes、重载清理），本项目不直接使用 ModuleLoader
 quickjs = "1.1.0"
-tablerIcons = "2.2.1"
 jna = "5.19.1"
-# miuix（小米 HyperOS 风格 CMP 组件库）：0.9.4 正式版
-#（.module 实测 release、Gradle 9.7.1 构建），与本工程 CMP 1.12.0 + Kotlin 2.4.x 版本线对齐
-# 0.9.4 release notes 8 项破坏性变更已逐条核查（2026-09-20）：miuix-nav 已迁、minSdk 26>24、
-# RadioBtn/NavItem/InputField/PullToRefresh 项目未用；OverlayDialog 居中圆角新默认 32dp 已接受（不显式传）
-miuix = "0.9.4"
-
 [libraries]
 # U24：accompanist-lyrics-core 依赖摘除（唯一消费者 AmllMapper 死代码已随 U21 删除）
 # 歌词渲染层 lyrics-ui 已 vendor 为源码引入，不再作为外部依赖 —— 见 docs/THIRD_PARTY.md
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidxCore" }
-# Tabler Icons：KMP 侧统一用 -cmp 父件（含 android+jvm 变体）；-cmp-android 死坐标已删除
-# 纠偏：design 原写 `-desktop`，中央仓库真实产物为 `-cmp`（KMP 父件，含 android+jvm 变体），同 2.2.1
-tabler-icons-cmp = { group = "com.composables", name = "icons-tabler-outline-cmp", version.ref = "tablerIcons" }
-tabler-filled-icons-cmp = { group = "com.composables", name = "icons-tabler-filled-cmp", version.ref = "tablerIcons" }
-androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
-androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activityCompose" }
-androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activityVersion" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
 # U9：ViewModel/viewModelScope KMP 工件（2.8+ 官方多平台），feature:library commonMain 消费
 androidx-lifecycle-viewmodel = { group = "androidx.lifecycle", name = "lifecycle-viewmodel", version.ref = "lifecycle" }
 
-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
-# CMP 1.12 起 compose.runtime/ui/foundation/animation 等 accessor 弃用（Specify dependency directly）
-jb-compose-runtime = { group = "org.jetbrains.compose.runtime", name = "runtime", version.ref = "compose-multiplatform" }
-jb-compose-foundation = { group = "org.jetbrains.compose.foundation", name = "foundation", version.ref = "compose-multiplatform" }
-jb-compose-ui = { group = "org.jetbrains.compose.ui", name = "ui", version.ref = "compose-multiplatform" }
-compose-ui = { group = "androidx.compose.ui", name = "ui" }
-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 
 # P2a：Koin 4.2.2 BOM（CMP 就绪，P3 复用；无 version 经 BOM 统一）
 # Koin 工件显式挂 4.2.2（与 BOM 同线）：KMP sourceSets 依赖处理器不支持 platform(BOM)，
@@ -129,8 +104,6 @@ junit = { group = "junit", name = "junit", version.ref = "junit" }
 # M3 刮削引擎：localStorage snapshot → DataStore JSON（S3/S4 使用）
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 
-# miuix KMP 父件（含 android+jvm 变体，Gradle 按 target 解析；同 tabler-cmp 模式）
-miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui", version.ref = "miuix" }
 
 # S1 桌面凭据：Windows DPAPI 经 JNA（jna-platform 含 Crypt32Util；5.19.1 最新稳定线）
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
@@ -148,7 +121,6 @@ android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
-kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 androidx-room = { id = "androidx.room", version.ref = "room" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

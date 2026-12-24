@@ -102,7 +102,7 @@ var roomMigrations = []roomMigration{
 var librarySchemaLock sync.Mutex
 
 func libraryURI(path, mode string) string {
-	query := "mode=" + mode + "&_pragma=busy_timeout(3000)&_pragma=foreign_keys(1)"
+	query := "mode=" + mode + libraryTimeout + libraryForeignKeys
 	if mode == "rw" {
 		query += "&_txlock=immediate"
 	}
@@ -110,7 +110,7 @@ func libraryURI(path, mode string) string {
 }
 
 func libraryDatabaseURI(path, mode string) string {
-	query := "mode=" + mode + "&_pragma=busy_timeout(3000)"
+	query := "mode=" + mode + libraryTimeout
 	if mode != "ro" {
 		query += "&_txlock=immediate"
 	}
@@ -135,7 +135,7 @@ func ensureLibraryDatabase(ctx context.Context, path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	db, err := sql.Open("sqlite", libraryDatabaseURI(path, "rwc"))
+	db, err := sql.Open(libraryDriver, libraryDatabaseURI(path, "rwc"))
 	if err != nil {
 		return err
 	}
