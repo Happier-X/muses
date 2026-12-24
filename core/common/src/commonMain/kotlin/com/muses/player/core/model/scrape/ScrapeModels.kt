@@ -175,6 +175,7 @@ enum class WritebackStatus(val wire: String) {
 }
 
 /** 音频标签文件写入结果（Web WriteMetadataResult 对齐：ok=true 成功；失败带 code 便于文案，不抛异常） */
+@kotlinx.serialization.Serializable
 data class FileWriteResult(
     val ok: Boolean,
     val code: String? = null,
@@ -182,6 +183,7 @@ data class FileWriteResult(
 )
 
 /** 批量写回的单曲结果（逐行返回，互不影响） */
+@kotlinx.serialization.Serializable
 data class WritebackResult(
     val songId: String,
     val status: WritebackStatus,
@@ -196,6 +198,7 @@ data class WritebackResult(
 )
 
 /** 写回变更集合（undefined 字段表示不修改该字段；空串语义按 Web：清空） */
+@kotlinx.serialization.Serializable
 data class ScrapeChanges(
     val title: String? = null,
     val artist: String? = null,

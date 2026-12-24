@@ -99,11 +99,15 @@ val engineModule: Module = module {
 val engineModules: List<Module> = listOf(engineModule, lxSdkModule(), catalogModule(CatalogClient::request), webdavCoreModule)
 
 internal object CatalogClient {
+    val connected = kotlinx.coroutines.CompletableDeferred<Unit>()
     @Volatile private var endpoint: String? = null
     private val format = Regex("[0-9]{1,5}:[a-f0-9]{64}")
 
     fun register(value: String) {
-        if (format.matches(value) && value.substringBefore(':').toInt() in 1..65535) endpoint = value
+        if (format.matches(value) && value.substringBefore(':').toInt() in 1..65535) {
+            endpoint = value
+            connected.complete(Unit)
+        }
     }
 
     suspend fun request(data: ByteArray): ByteArray = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

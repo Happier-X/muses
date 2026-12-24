@@ -1,4 +1,6 @@
 package com.muses.player.core.scrape.queue
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -33,55 +35,33 @@ class ScrapeHistoryStore(
         const val MAX_ENTRIES: Int = 200
 
         /** Web genId 降级分支风格：时间戳（ISO）+ 批内序号 + 随机段保证批内唯一 */
-        private fun genId(nowIso: String, index: Int): String =
-            "hist-$nowIso-$index-${(0..Int.MAX_VALUE).random().toString(36)}"
     }
 
     private val _updated = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-
-    /** 历史变化事件 */
     val updated: SharedFlow<Unit> = _updated
 
-    /** 读原始条目；坏数据宽松回退空表（Web readRawEntries 语义） */
-    private suspend fun readRaw(): List<ScrapeHistoryEntry> =
-        WritebackJson.decodeHistory(dataStore.data.first()[KEY])?.entries ?: emptyList()
-
-    private suspend fun writeEntries(entries: List<ScrapeHistoryEntry>) {
-        dataStore.edit { prefs ->
-            prefs[KEY] = WritebackJson.encodeHistory(
-                ScrapeHistorySnapshot(version = SNAPSHOT_VERSION, entries = entries),
-            )
+    private fun sorted(raw: String?, added: List<ScrapeHistoryEntry>): List<ScrapeHistoryEntry> =
+        workflow("records") {
+            put("cmd", "history")
+            put("items", payload(WritebackJson.decodeHistory(raw)?.entries.orEmpty()))
+            if (added.isNotEmpty()) {
+                put("append", payload(added))
+                put("limit", MAX_ENTRIES)
+                put("at", nowIso())
+            }
         }
+
+    suspend fun load() = sorted(dataStore.data.first()[KEY], emptyList())
+
+    suspend fun append(entries: List<ScrapeHistoryEntry>) {
+        if (entries.isEmpty()) return
+        dataStore.edit { it[KEY] = WritebackJson.encodeHistory(ScrapeHistorySnapshot(1, sorted(it[KEY], entries))) }
         _updated.tryEmit(Unit)
     }
 
-    /** 加载历史：按 at 时间倒序返回（最新在前，对齐 loadScrapeHistory） */
-    suspend fun load(): List<ScrapeHistoryEntry> =
-        readRaw().sortedByDescending { it.at }
-
-    /**
-     * 批量追加历史：补 id 与 at=now；追加后滚动清理只保留最新 200 条（对齐 appendScrapeHistory）。
-     * 空批次不写回。
-     */
-    suspend fun append(entries: List<ScrapeHistoryEntry>) {
-        if (entries.isEmpty()) {
-            return
-        }
-        val now = nowIso()
-        val next = buildList {
-            addAll(readRaw())
-            addAll(entries.mapIndexed { index, entry ->
-                entry.copy(id = genId(now, index), at = now)
-            })
-        }.sortedByDescending { it.at }
-        writeEntries(next.take(MAX_ENTRIES))
-    }
-
-    /** 清空历史（空表不写回） */
     suspend fun clear() {
-        if (readRaw().isEmpty()) {
-            return
-        }
-        writeEntries(emptyList())
+        if (load().isEmpty()) return
+        dataStore.edit { it[KEY] = WritebackJson.encodeHistory(ScrapeHistorySnapshot(1, emptyList())) }
+        _updated.tryEmit(Unit)
     }
 }

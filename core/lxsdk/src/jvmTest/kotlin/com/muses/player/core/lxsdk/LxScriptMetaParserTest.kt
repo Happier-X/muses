@@ -6,7 +6,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** [LxScriptMetaParser] 单元测试：对齐洛雪「自定义源信息」规范 */
-class LxScriptMetaParserTest {
+class LxScriptMetaParserTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     @Test
     fun `解析标准双星注释块`() {

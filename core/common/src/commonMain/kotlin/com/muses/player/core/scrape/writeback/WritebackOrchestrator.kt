@@ -1,9 +1,10 @@
 package com.muses.player.core.scrape.writeback
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.FileWriteResult
-import com.muses.player.core.model.scrape.MetaFieldSource
 import com.muses.player.core.model.scrape.RollbackEntry
 import com.muses.player.core.model.scrape.RollbackJournal
 import com.muses.player.core.model.scrape.RollbackSongSnapshot
@@ -12,7 +13,6 @@ import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.model.scrape.ScrapeHistoryEntry
 import com.muses.player.core.model.scrape.WritebackResult
 import com.muses.player.core.model.scrape.WritebackStatus
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -120,42 +120,12 @@ class WritebackOrchestrator(
         if (!fileOk) return false
 
         val song = songRepository.getSong(songId) ?: return false
-        val metaSources = song.metaSources ?: com.muses.player.core.model.scrape.MetaSources()
-        val fieldSource = MetaFieldSource.EMBEDDED
-        val effectiveCoverUri = changes.coverUri ?: changes.coverRemoteUrl
-        val newMetaSources = com.muses.player.core.model.scrape.MetaSources(
-            title = if (changes.title != null) fieldSource else metaSources.title,
-            artist = if (changes.artist != null) fieldSource else metaSources.artist,
-            album = if (changes.album != null) fieldSource else metaSources.album,
-            // 封面取不到字节时只保留展示地址并标记待内嵌，后续可重新刮削；显式清空按已写入处理。
-            cover = if (effectiveCoverUri != null) {
-                if (coverWritten) fieldSource else com.muses.player.core.model.scrape.MetaFieldSource.SCRAPE
-            } else metaSources.cover,
-        )
-
-        songRepository.upsert(
-            song.copy(
-                title = changes.title ?: song.title,
-                artist = changes.artist ?: song.artist,
-                album = changes.album ?: song.album,
-                // 空串语义 = 清空（Web changes.coverUri || undefined）；coverRemoteUrl 同步落库为 coverUri 供 coil 直链展示
-                coverUri = when {
-                    effectiveCoverUri == null -> song.coverUri
-                    effectiveCoverUri.isEmpty() -> null
-                    else -> effectiveCoverUri
-                },
-                lyrics = changes.lyrics ?: song.lyrics,
-                lyricsFormat = changes.lyricsFormat ?: song.lyricsFormat,
-                lyricsSource = if (changes.lyrics != null) {
-                    com.muses.player.core.model.scrape.LyricsSource.EMBEDDED
-                } else {
-                    song.lyricsSource
-                },
-                metaSources = newMetaSources.takeIf {
-                    it.title != null || it.artist != null || it.album != null || it.cover != null
-                },
-            ),
-        )
+        songRepository.upsert(workflow<Song>("records") {
+            put("cmd", "update")
+            put("song", payload(song))
+            put("changes", payload(changes))
+            put("written", coverWritten)
+        })
         return true
     }
 
@@ -190,47 +160,21 @@ class WritebackOrchestrator(
         changesMap: Map<String, ScrapeChanges>,
         journalId: String,
     ): List<ScrapeHistoryEntry> {
-        val candidateMap = candidates.associateBy { it.songId }
-        return results.map { result ->
-            val song = candidateMap[result.songId]?.song
-            val changes = changesMap[result.songId] ?: ScrapeChanges()
-            // ScrapeChanges key → 可读字段名归并：coverRemoteUrl 与 coverUri 同属 cover
-            val changedFields = buildSet {
-                if (changes.coverUri != null || changes.coverRemoteUrl != null) add("cover")
-                if (changes.lyrics != null || changes.lyricsFormat != null) add("lyrics")
-                changes.title?.let { add("title") }
-                changes.artist?.let { add("artist") }
-                changes.album?.let { add("album") }
-            }
-            ScrapeHistoryEntry(
-                id = "history-${nowMs()}-${result.songId}",
-                journalId = journalId,
-                songId = result.songId,
-                songTitle = song?.title ?: result.songId,
-                songArtist = song?.artist,
-                at = nowMs().isoUtc(),
-                status = result.status,
-                failureReason = if (result.status != WritebackStatus.SUCCESS) {
-                    describeWritebackFailure(
-                        WritebackFailureInput(
-                            fileResultCode = result.fileResult.code.takeUnless { result.fileResult.ok },
-                            fileResultMessage = result.fileResult.message.takeUnless { result.fileResult.ok },
-                            error = result.error,
-                        ),
-                    )
-                } else {
-                    null
-                },
-                changedFields = changedFields.toList(),
-            )
+        return workflow("records") {
+            put("cmd", "log")
+            put("timestamp", nowMs())
+            put("journalId", journalId)
+            put("songs", buildJsonObject {
+                candidates.forEach { putJsonObject(it.songId) { put("title", it.song.title); put("artist", it.song.artist) } }
+            })
+            put("results", payload(results))
+            put("changes", payload(changesMap.mapValues { (_, c) -> c.copy(lyrics = c.lyrics?.let { "" }) }))
         }
     }
 
-    // ── 公开 API ─────────────────────────────────────────
+    @kotlinx.serialization.Serializable
+    private data class Restore(val changes: ScrapeChanges, val song: Song)
 
-    /**
-     * 批量写回：逐曲独立结果。写前自动快照到回滚 journal；返回 journalId 用于撤销。
-     */
     suspend fun applyScrapeChanges(
         candidates: List<ScrapeCandidate>,
         checkedIds: Set<String>,
@@ -477,19 +421,15 @@ class WritebackOrchestrator(
                     remaining.add(entry)
                     continue
                 }
-                val changes = ScrapeChanges(
-                    title = before.title.takeIf { restores("title") },
-                    artist = before.artist.orEmpty().takeIf { restores("artist") },
-                    album = before.album.orEmpty().takeIf { restores("album") },
-                    lyrics = before.lyrics.orEmpty().takeIf { restores("lyrics") },
-                    lyricsFormat = before.lyricsFormat.takeIf { restores("lyrics") },
-                    coverUri = if (!restoreCoverFile) null else when (entry.coverSnapshot) {
-                        null -> before.coverUri.orEmpty()
-                        "" -> ""
-                        else -> "snapshot:${entry.coverSnapshot}"
-                    },
-                    coverRemoteUrl = before.coverUri?.takeIf { restoreCoverFile && entry.coverSnapshot == null && (it.startsWith("http://") || it.startsWith("https://")) },
-                )
+                val plan = workflow<Restore>("records") {
+                    put("cmd", "restore")
+                    put("song", payload(song))
+                    put("entry", payload(entry))
+                    if (restoreCoverFile && !entry.coverSnapshot.isNullOrEmpty()) {
+                        put("location", coverSnapshotStore?.location(entry.coverSnapshot))
+                    }
+                }
+                val changes = plan.changes
                 val bytes = if (restoreCoverFile && !entry.coverSnapshot.isNullOrEmpty())
                     requireNotNull(coverSnapshotStore) { "封面快照存储不可用" }.read(entry.coverSnapshot)
                     else fetchCoverBytes(changes)
@@ -505,25 +445,7 @@ class WritebackOrchestrator(
                 } catch (_: Exception) {
                     // 缓存失效为旁路，失败不阻断文件与曲库恢复。
                 }
-                songRepository.upsert(
-                    song.copy(
-                        title = if (restores("title")) before.title else song.title,
-                        artist = if (restores("artist")) before.artist else song.artist,
-                        album = if (restores("album")) before.album else song.album,
-                        coverUri = if (restores("cover")) {
-                            if (restoreCoverFile && !entry.coverSnapshot.isNullOrEmpty()) coverSnapshotStore?.location(entry.coverSnapshot) else before.coverUri
-                        } else song.coverUri,
-                        lyrics = if (restores("lyrics")) before.lyrics else song.lyrics,
-                        lyricsFormat = if (restores("lyrics")) before.lyricsFormat else song.lyricsFormat,
-                        lyricsSource = if (restores("lyrics")) before.lyricsSource else song.lyricsSource,
-                        metaSources = if (fields == null) before.metaSources else com.muses.player.core.model.scrape.MetaSources(
-                            title = if (restores("title")) before.metaSources?.title else song.metaSources?.title,
-                            artist = if (restores("artist")) before.metaSources?.artist else song.metaSources?.artist,
-                            album = if (restores("album")) before.metaSources?.album else song.metaSources?.album,
-                            cover = if (restores("cover")) before.metaSources?.cover else song.metaSources?.cover,
-                        ).takeIf { it.title != null || it.artist != null || it.album != null || it.cover != null },
-                    ),
-                )
+                songRepository.upsert(plan.song)
                 reverted += 1
             } catch (e: CancellationException) {
                 throw e
@@ -630,28 +552,12 @@ class WritebackOrchestrator(
 /** 其他页面有写回或恢复在进行，本次未启动且可稍后重试。 */
 class WritebackInProgressException : IllegalStateException("正在写回或恢复标签，请等待完成后重试")
 
-private fun ScrapeChanges.changedFields(): Set<String> = buildSet {
-    if (title != null) add("title")
-    if (artist != null) add("artist")
-    if (album != null) add("album")
-    if (lyrics != null || lyricsFormat != null) add("lyrics")
-    if (coverUri != null || coverRemoteUrl != null) add("cover")
+private fun ScrapeChanges.changedFields(): Set<String> = workflow("records") {
+    put("cmd", "fields")
+    put("changes", payload(this@changedFields))
 }
 
-/** epoch ms → ISO UTC 字符串（Web new Date().toISOString() 对齐） */
-internal fun Long.isoUtc(): String {
-    val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
-        timeInMillis = this@isoUtc
-    }
-    return String.format(
-        Locale.ROOT,
-        "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ",
-        cal.get(java.util.Calendar.YEAR),
-        cal.get(java.util.Calendar.MONTH) + 1,
-        cal.get(java.util.Calendar.DAY_OF_MONTH),
-        cal.get(java.util.Calendar.HOUR_OF_DAY),
-        cal.get(java.util.Calendar.MINUTE),
-        cal.get(java.util.Calendar.SECOND),
-        cal.get(java.util.Calendar.MILLISECOND),
-    )
+internal fun Long.isoUtc(): String = workflow("records") {
+    put("cmd", "utc")
+    put("timestamp", this@isoUtc)
 }

@@ -1,4 +1,6 @@
 package com.muses.player.desktop
+import com.muses.player.core.scrape.editmeta.ScrapeChains
+import com.muses.player.core.scrape.writeback.SourceTagWriter
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -15,11 +17,6 @@ import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.lyrics.LyricsMatcher
 import com.muses.player.core.lyrics.lrclib.LrclibProvider
 import com.muses.player.core.lyrics.provider.PlatformLyricsProvider
-import com.muses.player.core.model.SourceType
-import com.muses.player.core.scrape.cover.CoverMatcher
-import com.muses.player.core.scrape.editmeta.AmllLyricsPort
-import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
-import com.muses.player.core.scrape.editmeta.ProviderLyricsPort
 import com.muses.player.core.scrape.international.*
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.gdstudio.*
@@ -29,9 +26,6 @@ import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import com.muses.player.core.scrape.ports.TagPort
 import com.muses.player.core.scrape.queue.ScrapeHistoryStore
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
-import com.muses.player.core.scrape.text.NegativeCache
-import com.muses.player.core.scrape.text.TextMetaMatcher
-import com.muses.player.core.scrape.writeback.AudioTagFileWriter
 import com.muses.player.core.scrape.writeback.HttpCoverBytesFetcher
 import com.muses.player.core.scrape.writeback.LocalAudioTagFileWriter
 import com.muses.player.core.scrape.writeback.RollbackJournalStore
@@ -127,43 +121,13 @@ internal object DesktopScrapeGraph : KoinComponent {
 
     private val musicBrainzClient by lazy { MusicBrainzClient(http) }
     val lrcApiSettings by lazy { LrcApiSettingsStore(engineSettings) }
-    private val reviewTextProviders by lazy {
-        TextMetaMatcher.defaultProviders(http).filter { it.id != com.muses.player.core.model.scrape.OnlineTextSource.MUSICBRAINZ } +
-            listOf(GdTextProvider(gdClient), MusicBrainzTextProvider(musicBrainzClient))
+    private val chains by lazy {
+        ScrapeChains(http, lyricsHttp, amllClient, lrclibProvider, gdClient, musicBrainzClient, lrcApiSettings, desktop = true)
     }
-    private val reviewCoverProviders by lazy {
-        CoverMatcher.defaultProviders(http) + listOf(GdCoverProvider(gdClient), MusicBrainzCoverProvider(musicBrainzClient), LrcApiCoverProvider(http, lrcApiSettings::readBaseUrl))
-    }
-
-    /** 编辑页全链云搜（多候选 + 粗排）；桌面批量匹配与单曲重搜共用 */
-    val editSearch: EditCloudMetaSearch by lazy {
-        EditCloudMetaSearch(
-            diagnosticCoverProbe = { http.verifyImage(it) },
-            textProviders = reviewTextProviders,
-            coverProviders = reviewCoverProviders,
-            // 歌词端口：AMLL 始终参与 + 平台五源 + LRCLIB（match.ts 组合顺序，对齐安卓 ScrapeModule）
-            lyricsPorts = buildList {
-                add(AmllLyricsPort(amllClient))
-                PlatformLyricsProvider.defaultChain(lyricsHttp).forEach { p ->
-                    add(ProviderLyricsPort(p))
-                }
-                add(ProviderLyricsPort(lrclibProvider))
-                add(GdLyricsPort(gdClient))
-                add(LrcApiLyricsPort(http, lrcApiSettings::readBaseUrl))
-            },
-        )
-    }
-
+    val editSearch get() = chains.search
+    val textMetaMatcher get() = chains.textMatcher
+    val coverMatcher get() = chains.coverMatcher
     private val tagPort: TagPort = JaudiotaggerTagPort
-
-    // U14：共享 ScrapeViewModel 的双 matcher（装配口径对齐安卓 ScrapeModule：文本五源 + 负缓存 / 封面默认六源）
-    val textMetaMatcher: TextMetaMatcher by lazy {
-        TextMetaMatcher(providers = reviewTextProviders, negativeCache = NegativeCache())
-    }
-
-    val coverMatcher: CoverMatcher by lazy {
-        CoverMatcher(reviewCoverProviders)
-    }
 
     val webDavClient: WebDavClient by inject()
 
@@ -187,26 +151,7 @@ internal object DesktopScrapeGraph : KoinComponent {
     }
 
     /** 按来源分流（Web writeback.ts writeFile 分派语义）；失败由各 writer 折叠为 FileWriteResult */
-    private val fileWriter: AudioTagFileWriter = object : AudioTagFileWriter {
-        override suspend fun captureSnapshot(song: com.muses.player.core.model.Song) =
-            if (song.sourceType == SourceType.LOCAL) localWriter.captureSnapshot(song) else null
-        override suspend fun writeReviewed(song: com.muses.player.core.model.Song, changes: com.muses.player.core.model.scrape.ScrapeChanges,
-            coverBytes: ByteArray?, expectedRevision: String): com.muses.player.core.model.scrape.FileWriteResult =
-            localWriter.writeReviewed(song, changes, coverBytes, expectedRevision)
-
-        override suspend fun write(song: com.muses.player.core.model.Song, changes: com.muses.player.core.model.scrape.ScrapeChanges,
-            coverBytes: ByteArray?): com.muses.player.core.model.scrape.FileWriteResult =
-        when (song.sourceType) {
-            SourceType.WEBDAV -> webdavWriter.write(song, changes, coverBytes)
-            // 在线音源曲目无本地文件，不支持标签写回（返回失败而非误走本地写入）
-            SourceType.ONLINE -> com.muses.player.core.model.scrape.FileWriteResult(
-                ok = false,
-                code = "online_unsupported",
-                message = "在线音源曲目不支持标签写回。",
-            )
-            SourceType.LOCAL -> localWriter.write(song, changes, coverBytes)
-        }
-    }
+    private val fileWriter by lazy { SourceTagWriter(localWriter, webdavWriter) }
 
     val coverBytesFetcher by lazy { HttpCoverBytesFetcher(http) }
 

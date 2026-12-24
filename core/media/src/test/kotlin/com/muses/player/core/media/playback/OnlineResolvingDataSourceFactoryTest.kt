@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
-class OnlineResolvingDataSourceFactoryTest {
+class OnlineResolvingDataSourceFactoryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun `在线解析后补齐播放标识并保留范围和原请求头`() {
         val upstream = RecordingDataSource()

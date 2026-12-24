@@ -26,6 +26,7 @@ import kotlin.test.fail
  * （固定锚点 epoch=1_700_000_000_000 = 2023-11-14T22:13:20Z 星期二，经 nowMs 注入）。
  */
 class ScrapeHttp429Test {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     private data class MockResp(
         val status: Int,

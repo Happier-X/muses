@@ -141,6 +141,7 @@ data class LxMusicUrl(
 )
 
 /** 歌词解析结果（洛雪四类歌词字段，均可为 null） */
+@Serializable
 data class LxLyric(
     /** 原始歌词 */
     val lyric: String? = null,

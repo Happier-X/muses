@@ -31,12 +31,9 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.withLock
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
-import okio.BufferedSink
 
 class DownloadManager(
     private val store: DownloadQueueStore,
@@ -170,10 +167,6 @@ class DownloadManager(
         // 文件查询与核验不沿用上传的长等待，避免一次 HEAD / GET 阻塞队列 15 分钟。
         .readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS)
         .callTimeout(90, TimeUnit.SECONDS).build()
-    private val webDavUploadClient = webDavClient.newBuilder()
-        // 网关接收完请求体后仍需完成上游保存，单独保留 PUT 的长等待。
-        .readTimeout(15, TimeUnit.MINUTES)
-        .callTimeout(15, TimeUnit.MINUTES).build()
     private val ready = scope.async { store.recoverInterrupted() }
     val tasks = store.tasks
     internal suspend fun awaitReady() { ready.await() }
@@ -830,262 +823,61 @@ class DownloadManager(
             parts.forEach { addPathSegment(it) }
             if (parts.isNotEmpty()) addPathSegment("")
         }.build()
-        var transferred = 0L
-        var audioLocation = ""
-        val warnings = mutableListOf<String>()
-        val job = currentCoroutineContext().job
-        for ((index, file) in files.withIndex()) {
-            try {
-            val url = directory.newBuilder().addPathSegment(file.name).build()
-            val head = Request.Builder().url(url).header("Authorization", authorization).head().build()
-            val existing = network(head, webDavClient) { response ->
-                check(response.code == 404 || response.isSuccessful) { "无法检查目标文件：HTTP ${response.code}" }
-                if (response.isSuccessful) RemoteDownloadFile(url, response.header("ETag"), response.header("Last-Modified")) else null
-            }
-            if (existing != null && index == 0 && recoverUpload) {
-                val confirmed = withTimeoutOrNull(90_000) {
-                    reportTransferMessage(taskId, "核验上次上传")
-                    confirmUploadedFile(url, authorization, file)
-                } == true
-                check(confirmed) { "上次上传的文件未通过完整性核验，已保留远端文件，请检查网盘保存结果后重试" }
-                transferred += file.length()
-                audioLocation = url.toString()
-                reportTransferred(taskId, transferred)
-                warnings += "已核验上次上传的音频"
-                continue
-            }
-            val collisions = mutableListOf<RemoteDownloadFile>()
-            existing?.let { collisions += it }
-            // 同一歌手和歌名的不同音频格式也属于同名歌曲，不能另存一份低音质版本。
-            for (extension in listOf("mp3", "flac", "m4a", "wav", "aac", "ogg", "opus", "ape", "aiff", "wma")) {
-                if (extension == file.extension.lowercase()) continue
-                val alternate = directory.newBuilder().addPathSegment("${file.nameWithoutExtension}.$extension").build()
-                val found = network(Request.Builder().url(alternate).header("Authorization", authorization).head().build(), webDavClient) {
-                    check(it.code == 404 || it.isSuccessful) { "无法检查同名文件：HTTP ${it.code}" }
-                    if (it.isSuccessful) RemoteDownloadFile(alternate, it.header("ETag"), it.header("Last-Modified")) else null
+        val audio = files.single()
+        val session = UUID.randomUUID().toString()
+        var done = false
+        var probe: String? = null
+        suspend fun exchange(action: String): TransferState {
+            val input = buildJsonObject {
+                put("op", "transferAudio")
+                put("id", session)
+                put("action", action)
+                if (action == "start") {
+                    put("task", taskId)
+                    put("directory", storage.stagingDirectory.absolutePath)
+                    put("url", directory.toString())
+                    put("upload", buildJsonObject {
+                        put("authorization", authorization)
+                        put("name", audio.name)
+                        put("recover", recoverUpload)
+                        put("confirmMS", uploadConfirmDelayMs)
+                        put("commitMS", uploadCommitTimeoutMs)
+                    })
                 }
-                found?.let { collisions += it }
-            }
-            if (collisions.isNotEmpty()) {
-                val incoming = DownloadAudioQuality.read(file)
-                for (collision in collisions) {
-                    val previous = remoteAudioQuality(collision, authorization, file.parentFile)
-                    if (incoming == null || previous == null || !incoming.higherThan(previous)) {
-                        val reason = if (incoming == null || previous == null) "无法确认音质" else "已有文件音质相同、更高或无法确认升级"
-                        return SavedDownload(collision.url.toString(), warnings = listOf("同名歌曲已存在，$reason，已跳过上传"), skippedExisting = true)
-                    }
-                }
-                warnings += "发现同名歌曲，新文件音质更高，已替换"
-            }
-            val completedBytes = transferred
-            val bodySent = CompletableDeferred<Unit>()
-            val body = object : RequestBody() {
-                override fun contentType() = "application/octet-stream".toMediaType()
-                override fun contentLength() = file.length()
-                override fun writeTo(sink: BufferedSink) {
-                    runBlocking { reportTransferMessage(taskId, null) }
-                    var last = 0L
-                    // 重定向或网络重试会再次写入同一个请求体，只统计本次文件位置。
-                    var fileTransferred = 0L
-                    file.inputStream().use { input ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            job.ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            sink.write(buffer, 0, count); fileTransferred += count
-                            val now = System.nanoTime()
-                            if (now - last > 250_000_000) { runBlocking { reportTransferred(taskId, completedBytes + fileTransferred) }; last = now }
-                        }
-                    }
-                    runBlocking { reportTransferred(taskId, completedBytes + fileTransferred) }
-                    sink.flush()
-                    bodySent.complete(Unit)
-                    runBlocking { reportTransferMessage(taskId, "等待服务器保存") }
+                if (action == "quality") {
+                    val name = requireNotNull(probe)
+                    require(File(name).name == name && name.startsWith("quality-"))
+                    val incoming = DownloadAudioQuality.read(audio)
+                    val old = DownloadAudioQuality.read(File(audio.parentFile, name))
+                    put("validator", name)
+                    put("higher", incoming != null && old != null && incoming.higherThan(old))
                 }
             }
-            try {
-                val put = Request.Builder().url(url).header("Authorization", authorization).apply {
-                    if (existing == null) header("If-None-Match", "*")
-                    else {
-                        existing.etag?.let { header("If-Match", it) }
-                        existing.lastModified?.let { header("If-Unmodified-Since", it) }
-                    }
-                }.put(body).build()
-                val verified = supervisorScope {
-                    val uploading = async {
-                        network(put, webDavUploadClient) {
-                            check(it.isSuccessful) {
-                                if (it.code == 423) "服务器锁定了目标文件（HTTP 423），请等待服务器任务结束后重试"
-                                else "上传失败：HTTP ${it.code}，已保存的文件不会被删除"
-                            }
-                        }
-                        false
-                    }
-                    val verifying = async {
-                        bodySent.await()
-                        while (true) {
-                            delay(uploadConfirmDelayMs)
-                            reportTransferMessage(taskId, "核验服务器保存结果")
-                            val confirmed = try {
-                                withTimeoutOrNull(90_000) { confirmUploadedFile(url, authorization, file) } == true
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { false }
-                            if (confirmed) return@async true
-                            reportTransferMessage(taskId, "等待服务器保存")
-                        }
-                        @Suppress("UNREACHABLE_CODE")
-                        false
-                    }
-                    // 从请求体发送完毕开始计时，不压缩大文件实际传输的时间。
-                    val commitDeadline = async<Boolean> {
-                        bodySent.await()
-                        delay(uploadCommitTimeoutMs)
-                        throw UploadCommitTimeoutException()
-                    }
-                    try {
-                        select<Boolean> {
-                            uploading.onAwait { it }
-                            verifying.onAwait { it }
-                            commitDeadline.onAwait { it }
-                        }
-                    } finally {
-                        uploading.cancel()
-                        verifying.cancel()
-                        commitDeadline.cancel()
-                    }
-                }
-                if (verified) warnings += "服务器响应较慢，已核验远端文件完整"
-            } catch (e: java.io.IOException) {
-                reportTransferMessage(taskId, "核验远端文件")
-                // PUT 已发送完但响应断连时，读回文件逐字节核验；不能仅凭大小认定成功，也不能盲目重传。
-                val confirmed = bodySent.isCompleted && withTimeoutOrNull(90_000) {
-                    confirmAfterDisconnect(url, authorization, file)
-                } == true
-                if (!confirmed) throw e
-                warnings += "上传响应中断，已核验远端文件完整"
-            }
-            // 用户授权的跨格式升级：仅在新音频完整保存后清理对应的低音质旧文件。
-            for (collision in collisions.filter { it.url != url }) {
-                try {
-                    val unchanged = network(Request.Builder().url(collision.url).header("Authorization", authorization).head().build(), webDavClient) {
-                        it.isSuccessful && when {
-                            collision.etag != null -> it.header("ETag") == collision.etag
-                            collision.lastModified != null -> it.header("Last-Modified") == collision.lastModified
-                            else -> false
-                        }
-                    }
-                    check(unchanged) { "无法确认旧文件仍未变化" }
-                    val remove = Request.Builder().url(collision.url).header("Authorization", authorization).apply {
-                        collision.etag?.let { header("If-Match", it) }
-                        collision.lastModified?.let { header("If-Unmodified-Since", it) }
-                    }.delete().build()
-                    network(remove, webDavClient) { check(it.isSuccessful || it.code == 404) { "旧文件替换失败" } }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { warnings += "高音质文件已保存，低音质旧文件未移除，请检查同名文件" }
-            }
-            transferred = completedBytes + file.length()
-            if (index == 0) audioLocation = url.toString()
-            } catch (e: CancellationException) {
-                if (index == 0) throw e
-                warnings += "部分歌曲信息未上传，音频已保存"
-                break
-            } catch (e: Exception) {
-                if (index == 0) throw e
-                warnings += "${file.extension} 附属信息上传失败，音频已保存"
-            }
+            return Json.decodeFromString<TransferState>(transfer(input.toString().encodeToByteArray()).decodeToString())
         }
-        return SavedDownload(audioLocation, warnings = warnings)
-    }
-
-    private data class RemoteDownloadFile(val url: HttpUrl, val etag: String?, val lastModified: String?)
-
-    private suspend fun remoteAudioQuality(remote: RemoteDownloadFile, authorization: String, directory: File): DownloadAudioQuality? {
-        val extension = remote.url.pathSegments.last().substringAfterLast('.')
-        val temporary = File.createTempFile("existing-quality-", ".$extension", directory)
-        return try {
-            network(Request.Builder().url(remote.url).header("Authorization", authorization).get().build(), webDavClient) {
-                if (it.code != 200 || (remote.etag != null && it.header("ETag") != null && it.header("ETag") != remote.etag)) return@network null
-                val stream = it.body?.byteStream() ?: return@network null
-                stream.use { input -> temporary.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var bytes = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        bytes += count
-                        check(bytes <= 4L * 1024 * 1024 * 1024) { "已有音频超过支持的大小" }
-                        output.write(buffer, 0, count)
-                    }
-                } }
-                DownloadAudioQuality.read(temporary)
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { null }
-        finally { temporary.delete() }
-    }
-
-    private suspend fun confirmAfterDisconnect(url: HttpUrl, authorization: String, file: File): Boolean {
-        // 只重查，不重传：OpenList 等网关的上游保存可能尚未完成。
-        repeat(3) { attempt ->
-            if (attempt > 0) delay(3_000)
-            try {
-                if (confirmUploadedFile(url, authorization, file)) return true
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (e: Exception) {
-                val detail = if (e is javax.net.ssl.SSLException || e is java.net.SocketTimeoutException)
-                    e.message.orEmpty().replace(Regex("https?://\\S+"), "[地址已隐藏]") else ""
-                errorLog?.log(ErrorLogStore.Level.WARN, "Download",
-                    "上传后第 ${attempt + 1} 次核验连接失败：${e.javaClass.simpleName} $detail")
-            }
-        }
-        return false
-    }
-
-    private suspend fun confirmUploadedFile(url: HttpUrl, authorization: String, file: File): Boolean {
-        val request = Request.Builder().url(url).header("Authorization", authorization)
-            .header("Accept-Encoding", "identity").get().build()
-        return network(request, webDavClient) { response ->
-            if (response.code != 200) {
-                errorLog?.log(ErrorLogStore.Level.WARN, "Download", "上传后核验返回 HTTP ${response.code}")
-                return@network false
-            }
-            val body = response.body ?: return@network false
-            if (body.contentLength() >= 0 && body.contentLength() != file.length()) {
-                errorLog?.log(ErrorLogStore.Level.WARN, "Download",
-                    "上传后核验大小不一致：远端 ${body.contentLength()}，本地 ${file.length()}")
-                return@network false
-            }
-            val job = currentCoroutineContext().job
-            body.byteStream().use { remote -> file.inputStream().use { local ->
-                val expected = ByteArray(64 * 1024)
-                val actual = ByteArray(expected.size)
-                while (true) {
-                    job.ensureActive()
-                    val count = local.read(expected)
-                    if (count < 0) return@network remote.read() == -1
-                    var offset = 0
-                    while (offset < count) {
-                        val read = remote.read(actual, offset, count - offset)
-                        if (read < 0) return@network false
-                        offset += read
-                    }
-                    for (i in 0 until count) if (expected[i] != actual[i]) {
-                        errorLog?.log(ErrorLogStore.Level.WARN, "Download", "上传后核验内容不一致")
-                        return@network false
-                    }
+        try {
+            var action = "start"
+            var message = ""
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val state = exchange(action)
+                done = state.Done
+                if (state.Ready) reportTransferred(taskId, state.Bytes)
+                if (message != state.Message) {
+                    message = state.Message
+                    reportTransferMessage(taskId, message.ifEmpty { null })
                 }
-                @Suppress("UNREACHABLE_CODE")
-                false
-            } }
+                if (state.Expired) throw UploadCommitTimeoutException()
+                check(state.Error.isEmpty()) { state.Error }
+                if (done) return SavedDownload(state.Location, warnings = state.Warnings, skippedExisting = state.Skipped)
+                probe = state.Probe
+                action = if (probe == null) "poll" else "quality"
+            }
+        } finally {
+            if (!done) withContext(NonCancellable) { runCatching { exchange("cancel") } }
         }
     }
 
-    /**
-     * 上传进度只是附带信息：写进度失败不能让已经发出去的 PUT 变成失败（否则 OkHttp 会中断请求，
-     * 服务端只看到连接被掐断，用户则看到一句没有信息量的网络错误）。
-     */
     private suspend fun reportTransferred(taskId: String, bytes: Long) {
         try {
             change(taskId) { it.copy(transferredBytes = bytes) }
@@ -1118,6 +910,8 @@ class DownloadManager(
 
 @kotlinx.serialization.Serializable
 private data class TransferState(
+    val Location: String = "", val Message: String = "", val Probe: String? = null,
+    val Expired: Boolean = false, val Skipped: Boolean = false, val Warnings: List<String> = emptyList(),
     val Ready: Boolean, val Done: Boolean, val Unavailable: Boolean, val Bytes: Long,
     val Total: Long?, val Validator: String, val Error: String, val Extension: String,
 )

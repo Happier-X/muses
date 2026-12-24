@@ -1,6 +1,10 @@
 package com.muses.player.feature.scrape
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
+@kotlinx.serialization.Serializable
 data class AiScrapeChoice(val index: Int? = null, val reason: String)
+@kotlinx.serialization.Serializable
 data class AiScrapeDecision(val text: AiScrapeChoice, val lyrics: AiScrapeChoice)
 
 sealed interface ScrapeAiState {
@@ -11,32 +15,4 @@ sealed interface ScrapeAiState {
 }
 
 /** 只修改当前审核页的选择，封面与未作判断的维度保持原样。 */
-internal fun ScrapeReviewState.Review.withAiSelection(decision: AiScrapeDecision): ScrapeReviewState.Review {
-    var review = this
-    decision.text.index?.let { index ->
-        val hit = text.items.getOrNull(index) ?: return@let
-        if (listOf(hit.title, hit.artist, hit.album).all { it.isNullOrBlank() }) return@let
-        val fields = defaultTextCheckedFields(song, hit, keyword)
-        val editedFields = buildSet {
-            addAll(textFieldIndices.keys.map { it.key })
-            if (editTitle != null) add("title")
-            if (editArtist != null) add("artist")
-            if (editAlbum != null) add("album")
-        }
-        review = review.copy(
-            selectedTextIndex = index,
-            checkedFields = (review.checkedFields - setOf("title", "artist", "album")) +
-                (fields - editedFields) + review.checkedFields.intersect(editedFields),
-        )
-    }
-    decision.lyrics.index?.let { index ->
-        val lyric = lyrics.items.getOrNull(index) ?: return@let
-        if (lyric.text.isBlank()) return@let
-        review = review.copy(
-            selectedLyricsIndex = index,
-            checkedFields = (review.checkedFields - "lyrics") +
-                if (lyric.text != song.lyrics) setOf("lyrics") else emptySet(),
-        )
-    }
-    return review
-}
+internal fun ScrapeReviewState.Review.withAiSelection(decision: AiScrapeDecision) = select("ai", decision = decision)

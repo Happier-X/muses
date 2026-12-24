@@ -56,6 +56,7 @@ kotlin {
             implementation(libs.ktor.client.mock)
         }
         // 引擎集成测试放 jvmTest：真实 QuickJS native 库 + Ktor MockEngine（纯 JVM 环境）
+        jvmTest.get().kotlin.srcDir("../common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
         jvmTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.datastore.preferences)

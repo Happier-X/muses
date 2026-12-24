@@ -13,7 +13,7 @@ import org.junit.Test
  * PlaybackLazyScan 编排单测（U26 上收自安卓 PlaybackService 懒扫描逻辑，双端共用）。
  * 覆盖：版本已齐跳过 / 标签缺失跳过 / 正常补齐 / 已刮削字段保护 / 无更新仍抬升版本。
  */
-class PlaybackLazyScanTest {
+class PlaybackLazyScanTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     private fun filenameSong() = Song(
         id = "s1",

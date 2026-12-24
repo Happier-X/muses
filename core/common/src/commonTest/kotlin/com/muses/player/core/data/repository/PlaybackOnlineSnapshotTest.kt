@@ -19,6 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PlaybackOnlineSnapshotTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private class MemoryStore : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {

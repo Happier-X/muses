@@ -1,5 +1,9 @@
 package com.muses.player.core.media.scanner
 
+import com.muses.player.core.scrape.payload
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.put
+
 import com.muses.player.core.data.db.SongTags
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.model.Song
@@ -20,6 +24,7 @@ import com.muses.player.core.model.Song
 object PlaybackLazyScan {
 
     /** 文件标签快照（平台无关输入；两端各自读取后喂入） */
+    @kotlinx.serialization.Serializable
     data class FileTags(
         val title: String? = null,
         val artist: String? = null,
@@ -44,38 +49,20 @@ object PlaybackLazyScan {
      * @return 需入库的 Song，或 null（无需回填）。调用方在 [merge] 返回 null
      *  （版本已齐/标签读取失败）时顺手调用一次即可，两者互斥不重复写库。
      */
-    fun coverBackfill(song: Song, coverUri: String?): Song? {
-        if (song.metaSources?.cover != null) return null
-        if (!song.coverUri.isNullOrBlank()) return null
-        if (coverUri.isNullOrBlank()) return null
-        return song.copy(coverUri = coverUri)
+    fun coverBackfill(song: Song, coverUri: String?): Song? = workflow("audio") {
+        put("cmd", "cover")
+        put("song", payload(song))
+        put("uri", coverUri)
     }
 
     fun merge(song: Song, tags: FileTags?): Song? {
         if (tags == null) return null
-        // 输入是成功读取的文件快照；版本只表示解析器版本，不能阻止刷新。
-        // 旧 SCRAPE 标记曾表示仅库内修改，不可永久盖住文件真实值。
-        val resolved = song.copy(
-            title = tags.title?.takeIf { it.isNotBlank() }
-                ?: song.path.substringBefore('?').substringAfterLast('/').substringBeforeLast('.').let {
-                    if (song.path.startsWith("content://") || it.isBlank()) song.title else
-                        runCatching { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }.getOrDefault(it)
-                },
-            artist = tags.artist?.takeIf { it.isNotBlank() },
-            album = tags.album?.takeIf { it.isNotBlank() },
-            lyrics = tags.lyrics?.takeIf { it.isNotBlank() },
-            lyricsFormat = if (tags.lyrics == song.lyrics) song.lyricsFormat else null,
-            lyricsSource = tags.lyrics?.takeIf { it.isNotBlank() }?.let {
-                com.muses.player.core.model.scrape.LyricsSource.EMBEDDED
-            },
-            metaSources = null,
-            coverUri = tags.coverUri,
-            durationMs = tags.durationMs.takeIf { it > 0 } ?: song.durationMs,
-            durationSec = tags.durationMs.takeIf { it > 0 }?.div(1000) ?: song.durationSec,
-            tagsVersion = SongTags.TAGS_VERSION,
-            audioQuality = tags.audioQuality ?: song.audioQuality,
-        )
-        return resolved.takeIf { it != song }
+        return workflow<Song>("audio") {
+            put("cmd", "scan")
+            put("version", SongTags.TAGS_VERSION)
+            put("song", payload(song))
+            put("tags", payload(tags))
+        }.takeIf { it != song }
     }
 }
 

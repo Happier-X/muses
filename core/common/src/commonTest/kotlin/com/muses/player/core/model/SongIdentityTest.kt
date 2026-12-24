@@ -5,6 +5,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SongIdentityTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private fun song(id: String, artist: String?, title: String = "测试歌曲") =
         Song(id, "test", "/$id", title, artist)
 

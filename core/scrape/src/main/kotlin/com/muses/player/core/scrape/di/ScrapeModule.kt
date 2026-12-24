@@ -1,36 +1,21 @@
 package com.muses.player.core.scrape.di
+import com.muses.player.core.scrape.editmeta.ScrapeChains
+import com.muses.player.core.scrape.writeback.SourceTagWriter
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.tag.AudioTagReader
-import com.muses.player.core.lyrics.amll.AmllTtmlDbClient
-import com.muses.player.core.lyrics.http.LyricsHttp
-import com.muses.player.core.lyrics.lrclib.LrclibProvider
-import com.muses.player.core.lyrics.provider.PlatformLyricsProvider
-import com.muses.player.core.scrape.cover.CoverMatcher
-import com.muses.player.core.scrape.editmeta.AmllLyricsPort
-import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
-import com.muses.player.core.scrape.editmeta.ProviderLyricsPort
 import com.muses.player.core.scrape.international.*
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.gdstudio.*
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.scrape.queue.ScrapeHistoryStore
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
-import com.muses.player.core.scrape.text.NegativeCache
-import com.muses.player.core.scrape.text.TextMetaMatcher
-import com.muses.player.core.scrape.text.provider.KgProvider
-import com.muses.player.core.scrape.text.provider.KwProvider
-import com.muses.player.core.scrape.text.provider.MgProvider
-import com.muses.player.core.scrape.text.provider.TxProvider
-import com.muses.player.core.scrape.text.provider.WyProvider
-import com.muses.player.core.model.SourceType
 import com.muses.player.core.scrape.writeback.AudioTagFileWriter
 import com.muses.player.core.scrape.writeback.CoverBytesFetcher
 import com.muses.player.core.scrape.writeback.HttpCoverBytesFetcher
-import com.muses.player.core.scrape.writeback.LocalAudioTagFileWriter
 import com.muses.player.core.scrape.writeback.RollbackJournalStore
 import com.muses.player.core.scrape.writeback.WebDavAudioTagFileWriter
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
@@ -65,69 +50,10 @@ val scrapeModule = module {
     single { MusicBrainzClient(get()) }
     single { LrcApiSettingsStore(get<DataStore<Preferences>>()) }
 
-    /** 默认文本五源链 kw→tx→wy→kg→mg（metadata/match.ts defaultProviders） */
-    single {
-        val http: ScrapeHttp = get()
-        TextMetaMatcher(
-            providers = listOf(
-                KwProvider(http),
-                TxProvider(http),
-                WyProvider(http),
-                KgProvider(http),
-                MgProvider(http),
-                GdTextProvider(get()),
-                ItunesTextProvider(http),
-                MusicBrainzTextProvider(get()),
-            ),
-            negativeCache = NegativeCache(),
-        )
-    }
-
-    /** 默认封面六源链 iTunes→kw→tx→wy→kg→mg（cover/match.ts） */
-    single {
-        val http: ScrapeHttp = get()
-        CoverMatcher(CoverMatcher.defaultProviders(http) + listOf(GdCoverProvider(get()), MusicBrainzCoverProvider(get()), LrcApiCoverProvider(http, get<LrcApiSettingsStore>()::readBaseUrl)))
-    }
-
-    // ── editMeta 歌词维度端口（L3 接线）───────────────────
-
-    single {
-        val http: ScrapeHttp = get()
-        val lyricsHttp: LyricsHttp = get()
-        val amllClient: AmllTtmlDbClient = get()
-        val lrclibProvider: LrclibProvider = get()
-        // 文本五源链（metadata/match.ts defaultProviders）
-        val textProviders = listOf(
-            KwProvider(http),
-            TxProvider(http),
-            WyProvider(http),
-            KgProvider(http),
-            MgProvider(http),
-            GdTextProvider(get()),
-            ItunesTextProvider(http),
-            MusicBrainzTextProvider(get()),
-        )
-        // 封面六源链（cover/match.ts defaultProviders）
-        val coverProviders = CoverMatcher.defaultProviders(http) + listOf(GdCoverProvider(get()), MusicBrainzCoverProvider(get()), LrcApiCoverProvider(http, get<LrcApiSettingsStore>()::readBaseUrl))
-        // 歌词端口：AMLL 始终参与 + 平台五源 + LRCLIB（match.ts 组合顺序）
-        val lyricsPorts = buildList {
-            add(AmllLyricsPort(amllClient))
-            PlatformLyricsProvider.defaultChain(lyricsHttp).forEach { p ->
-                add(ProviderLyricsPort(p))
-            }
-            add(ProviderLyricsPort(lrclibProvider))
-            add(GdLyricsPort(get()))
-            add(LrcApiLyricsPort(http, get<LrcApiSettingsStore>()::readBaseUrl))
-        }
-        EditCloudMetaSearch(
-            diagnosticCoverProbe = { http.verifyImage(it) },
-            textProviders = textProviders,
-            coverProviders = coverProviders,
-            lyricsPorts = lyricsPorts,
-        )
-    }
-
-    // ── 存储 ──────────────────────────────────────────────
+    single { ScrapeChains(get(), get(), get(), get(), get(), get(), get(), desktop = false) }
+    single { get<ScrapeChains>().textMatcher }
+    single { get<ScrapeChains>().coverMatcher }
+    single { get<ScrapeChains>().search }
 
     single { RollbackJournalStore(dataStore = get<DataStore<Preferences>>()) }
 
@@ -165,26 +91,7 @@ val scrapeModule = module {
             tempDir = File(androidContext().cacheDir, "scrape-writeback").apply { mkdirs() },
         )
         val localWriter = com.muses.player.core.scrape.writeback.AndroidLocalAudioTagFileWriter(androidContext(), tagPort)
-        object : AudioTagFileWriter {
-            override suspend fun captureSnapshot(song: com.muses.player.core.model.Song) =
-                if (song.sourceType == SourceType.LOCAL) localWriter.captureSnapshot(song) else null
-            override suspend fun writeReviewed(song: com.muses.player.core.model.Song, changes: com.muses.player.core.model.scrape.ScrapeChanges,
-                coverBytes: ByteArray?, expectedRevision: String): com.muses.player.core.model.scrape.FileWriteResult =
-                localWriter.writeReviewed(song, changes, coverBytes, expectedRevision)
-
-            override suspend fun write(song: com.muses.player.core.model.Song, changes: com.muses.player.core.model.scrape.ScrapeChanges,
-                coverBytes: ByteArray?): com.muses.player.core.model.scrape.FileWriteResult =
-            when (song.sourceType) {
-                SourceType.WEBDAV -> webdavWriter.write(song, changes, coverBytes)
-                // 在线音源曲目无本地文件，不支持标签写回（返回失败而非误走本地写入）
-                SourceType.ONLINE -> com.muses.player.core.model.scrape.FileWriteResult(
-                    ok = false,
-                    code = "online_unsupported",
-                    message = "在线音源曲目不支持标签写回。",
-                )
-                SourceType.LOCAL -> localWriter.write(song, changes, coverBytes)
-            }
-        }
+        SourceTagWriter(localWriter, webdavWriter)
     }
 
     single {

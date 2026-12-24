@@ -11,7 +11,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.*
 
-class BuiltinLxSourceUpdaterTest {
+class BuiltinLxSourceUpdaterTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private fun script(version: String) = """
         /**
          * @name 稳定版音源 v$version

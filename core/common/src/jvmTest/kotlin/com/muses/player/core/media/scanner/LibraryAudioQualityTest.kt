@@ -8,7 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class LibraryAudioQualityTest {
+class LibraryAudioQualityTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test fun `已读标签的歌曲仍以文件最新标签为准`() {
         val song = Song("1", "source", "/歌.flac", "已刮削歌名", artist = "已刮削歌手", tagsVersion = SongTags.TAGS_VERSION)
         val result = PlaybackLazyScan.merge(song, PlaybackLazyScan.FileTags(title = "文件旧标题", artist = "文件旧歌手", audioQuality = "SQ"))!!

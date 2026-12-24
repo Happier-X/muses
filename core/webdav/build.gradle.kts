@@ -45,6 +45,7 @@ kotlin {
         // U11：AGP9 把 androidUnitTest 更名 androidHostTest 且默认关闭（withHostTest 显式开启）；
         // 源集由 withHostTest 创建，此处 getByName 挂依赖
         val androidHostTest = getByName("androidHostTest").apply {
+            kotlin.srcDir("../common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
             dependencies {
                 implementation(libs.junit)
                 // Ktor MockEngine（WebDavClient 429 单测，不再走真实 socket）

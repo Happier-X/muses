@@ -355,3 +355,16 @@ class WebDavAudioTagFileWriter(
         }
     }
 }
+
+class SourceTagWriter(private val local: AudioTagFileWriter, private val remote: AudioTagFileWriter) :
+    AudioTagFileWriter by local {
+    override suspend fun captureSnapshot(song: Song) =
+        if (song.sourceType == SourceType.LOCAL) local.captureSnapshot(song) else null
+
+    override suspend fun write(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult =
+        when (song.sourceType) {
+            SourceType.LOCAL -> local.write(song, changes, coverBytes)
+            SourceType.WEBDAV -> remote.write(song, changes, coverBytes)
+            SourceType.ONLINE -> FileWriteResult(false, "online_unsupported", "在线音源曲目不支持标签写回。")
+        }
+}

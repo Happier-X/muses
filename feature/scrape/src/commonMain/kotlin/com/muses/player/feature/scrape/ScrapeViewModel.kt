@@ -1,4 +1,6 @@
 package com.muses.player.feature.scrape
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
@@ -195,38 +197,23 @@ class ScrapeViewModel(
                     val coverUrl = (cover as? OnlineCoverMatchResult.Ok)?.remoteUrl
                     val textNetwork = text is OnlineTextMatchResult.Fail && text.reason == OnlineTextMatchFailReason.NETWORK
                     val coverNetwork = cover is OnlineCoverMatchResult.Fail && cover.reason == OnlineCoverMatchFailReason.NETWORK
-                    val failedRequests = buildSet {
-                        if (textNetwork) add("text")
-                        if (coverNetwork) add("cover")
-                    }
                     noMatch.remove(songId)
                     networkFailed.remove(songId)
-                    if (failedRequests.isNotEmpty()) networkFailed.add(songId)
+                    if (textNetwork || coverNetwork) networkFailed.add(songId)
                     if (hit == null && coverUrl == null) {
-                        if (failedRequests.isEmpty()) noMatch.add(songId)
+                        if (!textNetwork && !coverNetwork) noMatch.add(songId)
                     } else {
-                        val candidate = PreviewCandidate(
-                            songId = song.id, songTitle = song.title, currentTitle = song.title,
-                            currentArtist = song.artist, currentAlbum = song.album, currentLyrics = song.lyrics,
-                            matchedTitle = hit?.title, matchedArtist = hit?.artist, matchedAlbum = hit?.album,
-                            confidence = (text as? OnlineTextMatchResult.Ok)?.confidence?.name,
-                            coverUrl = coverUrl, currentCoverUri = song.coverUri, failedRequests = failedRequests,
-                        )
-                        val previousIndex = items.indexOfFirst { it.songId == songId }
-                        if (previousIndex >= 0) {
-                            val previous = items[previousIndex]
-                            val merged = candidate.copy(
-                                matchedTitle = if (textNetwork) previous.matchedTitle else candidate.matchedTitle,
-                                matchedArtist = if (textNetwork) previous.matchedArtist else candidate.matchedArtist,
-                                matchedAlbum = if (textNetwork) previous.matchedAlbum else candidate.matchedAlbum,
-                                coverUrl = if (coverNetwork) previous.coverUrl else candidate.coverUrl,
-                                confidence = if (textNetwork) previous.confidence else candidate.confidence,
-                                editTitle = previous.editTitle, editArtist = previous.editArtist,
-                                editAlbum = previous.editAlbum, editLyrics = previous.editLyrics,
-                            )
-                            val selected = previous.checkedFields.intersect(merged.availableFields())
-                            items[previousIndex] = merged.copy(checked = selected.isNotEmpty(), checkedFields = selected)
-                        } else items.add(candidate)
+                        val indexOfSong = items.indexOfFirst { it.songId == songId }
+                        val merged = workflow<PreviewCandidate>("mergeCandidate") {
+                            put("song", payload(song))
+                            put("hit", payload(hit))
+                            put("confidence", (text as? OnlineTextMatchResult.Ok)?.confidence?.name)
+                            put("coverUrl", coverUrl)
+                            put("textFailed", textNetwork)
+                            put("coverFailed", coverNetwork)
+                            put("previous", payload(items.getOrNull(indexOfSong)))
+                        }
+                        if (indexOfSong < 0) items.add(merged) else items[indexOfSong] = merged
                     }
                     retainProgress()
                 }
@@ -254,10 +241,7 @@ class ScrapeViewModel(
     fun selectFields(fields: Set<String>) = updatePreview { it.copy(items = it.items.selectFields(fields)) }
 
     fun setWritebackSelection(fieldsBySong: Map<String, Set<String>>) = updatePreview { state ->
-        state.copy(items = state.items.map { item ->
-            val fields = fieldsBySong[item.songId].orEmpty().intersect(item.availableFields())
-            item.copy(checked = fields.isNotEmpty(), checkedFields = fields)
-        })
+        state.copy(items = state.items.batch("byId") { put("selection", payload(fieldsBySong)) })
     }
 
     fun updatePreviewItem(songId: String, title: String?, artist: String?, album: String?, lyrics: String? = null) =
@@ -279,23 +263,16 @@ class ScrapeViewModel(
 
     fun confirmWriteback(reviewedCovers: Map<String, ByteArray>) {
         val state = _pageState.value as? ScrapePageState.Preview ?: return
-        val selected = state.items.map { it.copy(checkedFields = it.checkedFields.intersect(it.availableFields())) }
-            .filter { it.checkedFields.isNotEmpty() }
+        val selected = buildMap {
+            for (part in state.items.chunked(64)) putAll(part.batchPart<Map<String, ScrapeChanges>>("changes"))
+        }
         if (selected.isEmpty()) return
         _errorMessage.value = null
         _pageState.value = ScrapePageState.Writing(selected.size)
         writebackJob = workflowScope.launch {
             try {
-                val songs = songRepository.getSongs(selected.map { it.songId })
-                val changes = selected.filter { it.songId in songs }.associate { item ->
-                    item.songId to ScrapeChanges(
-                        title = item.resolvedTitle().takeIf { "title" in item.checkedFields },
-                        artist = item.resolvedArtist().takeIf { "artist" in item.checkedFields },
-                        album = item.resolvedAlbum().takeIf { "album" in item.checkedFields },
-                        coverRemoteUrl = item.coverUrl.takeIf { "cover" in item.checkedFields },
-                        lyrics = item.resolvedLyrics().takeIf { "lyrics" in item.checkedFields },
-                    )
-                }
+                val songs = songRepository.getSongs(selected.keys.toList())
+                val changes = selected.filterKeys { it in songs }
                 if (changes.isEmpty()) {
                     _errorMessage.value = "所选歌曲已不在曲库中，请返回队列刷新"
                     _pageState.value = state

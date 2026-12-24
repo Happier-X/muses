@@ -14,7 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** 规格 = src/features/lyrics/match.ts matchOnlineLyrics 主流程 */
-class LyricsMatcherTest {
+class LyricsMatcherTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     @Test fun `已知平台优先使用该平台歌曲歌词`() = runTest {
         val wrong = FakeProvider(OnlineLyricsSource.KW) {

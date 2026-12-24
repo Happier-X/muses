@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 
 /** 规格 = src/features/scrape/failure-copy.ts 逐条规则 */
 class FailureCopyTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     @Test
     fun `已知code映射原因分组`() {

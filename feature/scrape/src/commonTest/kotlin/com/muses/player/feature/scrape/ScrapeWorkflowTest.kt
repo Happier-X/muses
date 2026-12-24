@@ -305,4 +305,20 @@ class ScrapeWorkflowTest : com.muses.player.core.lyrics.fixture.GoLyricFixture()
         assertTrue(listOf(candidate).toggleField("a", "title").single().checkedFields.isEmpty())
         assertEquals(setOf("album"), listOf(candidate).toggleChecked("a").single().checkedFields)
     }
+
+    @Test
+    fun `跨分组更新只改变指定歌曲并保留顺序与手改内容`() {
+        val rows = List(129) { index ->
+            PreviewCandidate(
+                songId = index.toString(), songTitle = "原名", currentArtist = "歌手",
+                matchedTitle = "候选", matchedArtist = null, matchedAlbum = null,
+                confidence = null, coverUrl = null, editTitle = "手改 $index",
+            )
+        }
+        val updated = rows.setAllChecked(true).toggleChecked("64")
+        assertEquals(rows.map { it.songId }, updated.map { it.songId })
+        assertEquals(rows.map { it.editTitle }, updated.map { it.editTitle })
+        assertEquals(listOf("64"), updated.filterNot { it.checked }.map { it.songId })
+        assertEquals(rows, updated.setAllChecked(false))
+    }
 }

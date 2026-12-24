@@ -1,4 +1,6 @@
 package com.muses.player.core.scrape.http
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.store.platformNowMs
 import com.muses.player.core.webdav.WebDavRateLimiter
@@ -212,56 +214,9 @@ class ScrapeHttp(
             }
         }
 
-        private val HTTP_DATE_PATTERN =
-            // 日允许 1-2 位（java.time RFC_1123 输出天数不补零，如 "Fri, 4 Sep 2026"）
-            Regex("""^[A-Za-z]{3}, (\d{1,2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) (GMT|UTC|[+-]\d{4})$""")
-
-        private val MONTHS = mapOf(
-            "Jan" to 1, "Feb" to 2, "Mar" to 3, "Apr" to 4, "May" to 5, "Jun" to 6,
-            "Jul" to 7, "Aug" to 8, "Sep" to 9, "Oct" to 10, "Nov" to 11, "Dec" to 12,
-        )
-
-        /** RFC1123 HTTP-date → epoch 毫秒；格式不符返回 null（调用方回退默认延迟）。
-         * P2c 注：与 WebDavClient.parseHttpDateToEpochMs 逐字节一致（copy，避免 scrape↔webdav 成环）；单边改动须同步另一边。 */
-        fun parseHttpDateToEpochMs(value: String): Long? {
-            val match = HTTP_DATE_PATTERN.matchEntire(value.trim()) ?: return null
-            val day = match.groupValues[1].toIntOrNull() ?: return null
-            val month = MONTHS[match.groupValues[2]] ?: return null
-            val year = match.groupValues[3].toIntOrNull() ?: return null
-            val hour = match.groupValues[4].toIntOrNull() ?: return null
-            val minute = match.groupValues[5].toIntOrNull() ?: return null
-            val second = match.groupValues[6].toIntOrNull() ?: return null
-            if (day !in 1..31 || hour > 23 || minute > 59 || second > 60) return null
-            val days = daysSinceEpoch(year, month, day) ?: return null
-            val zoneMs = parseZoneOffsetMs(match.groupValues[7]) ?: return null
-            return days * 86_400_000L + hour * 3_600_000L + minute * 60_000L + second * 1000L - zoneMs
-        }
-
-        /** GMT/UTC → 0；±HHMM → 对应毫秒偏移（java.time ZoneOffset 语义的纯算术版）。 */
-        private fun parseZoneOffsetMs(zone: String): Long? {
-            if (zone == "GMT" || zone == "UTC") return 0L
-            if (zone.length != 5) return null
-            val sign = when (zone[0]) {
-                '+' -> 1L
-                '-' -> -1L
-                else -> return null
-            }
-            val hh = zone.substring(1, 3).toIntOrNull() ?: return null
-            val mm = zone.substring(3, 5).toIntOrNull() ?: return null
-            if (hh > 23 || mm > 59) return null
-            return sign * (hh * 3_600_000L + mm * 60_000L)
-        }
-
-        /** Howard Hinnant days_from_civil（纯算术，无平台库依赖）。 */
-        private fun daysSinceEpoch(y: Int, m: Int, d: Int): Long? {
-            if (m !in 1..12 || y < 1970 || y > 2100) return null
-            val yAdj = if (m <= 2) y - 1 else y
-            val era = (if (yAdj >= 0) yAdj else yAdj - 399) / 400
-            val yoe = yAdj - era * 400
-            val mp = (m + 9) % 12
-            val doy = (153 * mp + 2) / 5 + d - 1
-            val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-            return era * 146097L + doe - 719468L
+        fun parseHttpDateToEpochMs(value: String): Long? = workflow("playback") {
+            put("cmd", "date")
+            put("path", value)
         }
     }
 }

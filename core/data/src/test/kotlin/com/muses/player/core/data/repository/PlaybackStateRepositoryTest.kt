@@ -19,7 +19,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /** 规格 = src/features/player/queue.ts + session.ts 持久化语义 */
-class PlaybackStateRepositoryTest {
+class PlaybackStateRepositoryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     @get:Rule
     val tmp: TemporaryFolder = TemporaryFolder()

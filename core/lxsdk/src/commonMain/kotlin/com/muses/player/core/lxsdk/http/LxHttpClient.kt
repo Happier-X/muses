@@ -1,4 +1,6 @@
 package com.muses.player.core.lxsdk.http
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -19,12 +21,6 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.Parameters
 import io.ktor.http.contentType
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -120,36 +116,11 @@ class LxHttpClient(
     }
 
     /** 松散解析 options：字段缺失/类型不符时回退默认值，不因脚本传入畸形 options 而崩 */
-    private fun parseOptions(optionsJson: String?): LxRequestOptions {
-        if (optionsJson.isNullOrBlank()) return LxRequestOptions()
-        val obj: JsonObject = try {
-            json.parseToJsonElement(optionsJson).jsonObject
-        } catch (e: Exception) {
-            return LxRequestOptions()
+    private fun parseOptions(optionsJson: String?): LxRequestOptions =
+        if (optionsJson.isNullOrBlank()) LxRequestOptions() else workflow("lx") {
+            put("cmd", "options")
+            put("raw", runCatching { json.parseToJsonElement(optionsJson).toString() }.getOrDefault("{}"))
         }
-        fun str(key: String): String? =
-            (obj[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
-
-        fun strMap(key: String): Map<String, String> =
-            (obj[key] as? JsonObject)?.mapNotNull { (k, v) ->
-                (v as? JsonPrimitive)?.contentOrNull?.let { k to it }
-            }?.toMap() ?: emptyMap()
-
-        fun anyElement(key: String): JsonElement? = obj[key]
-
-        return LxRequestOptions(
-            method = str("method") ?: "GET",
-            headers = strMap("headers"),
-            body = anyElement("body")?.let { if (it is JsonPrimitive) it.contentOrNull else it.toString() },
-            form = (anyElement("form") as? JsonObject)?.let { fo ->
-                fo.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }.toMap()
-            },
-            formData = (anyElement("formData") as? JsonObject)?.let { fo ->
-                fo.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }.toMap()
-            },
-            timeout = str("timeout")?.toLongOrNull(),
-        )
-    }
 
     companion object {
         /** 洛雪源广泛依赖桌面 UA，默认值与之对齐 */
@@ -169,6 +140,7 @@ class LxHttpClient(
 }
 
 /** `lx.request` 的 options 解析结果 */
+@kotlinx.serialization.Serializable
 internal data class LxRequestOptions(
     val method: String = "GET",
     val headers: Map<String, String> = emptyMap(),

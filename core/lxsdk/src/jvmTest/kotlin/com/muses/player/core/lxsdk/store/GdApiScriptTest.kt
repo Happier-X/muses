@@ -17,7 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class GdApiScriptTest {
+class GdApiScriptTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private suspend fun withEngine(
         response: (HttpRequestData) -> String,
         block: suspend (LxScriptEngine) -> Unit,

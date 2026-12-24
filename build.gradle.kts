@@ -30,5 +30,5 @@ fun registerGoTestHost(name: String, directory: String, modules: Set<String>) {
         }
     }
 }
-registerGoTestHost("lyrics", "lyric", setOf(":core:common", ":core:media", ":feature:scrape"))
+registerGoTestHost("lyrics", "lyric", setOf(":core:common", ":core:media", ":feature:scrape", ":core:data", ":core:webdav", ":core:lxsdk", ":feature:shell"))
 registerGoTestHost("transfer", "transfer", setOf(":feature:shell"))

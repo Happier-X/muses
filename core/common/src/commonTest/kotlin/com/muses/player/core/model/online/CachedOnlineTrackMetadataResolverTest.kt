@@ -7,6 +7,7 @@ import kotlin.test.assertNull
 
 /** [CachedOnlineTrackMetadataResolver] 测试：命中/不缓存失败/有界 LRU 三条语义 */
 class CachedOnlineTrackMetadataResolverTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     @Test fun `跨平台回退后不用原平台已缓存的歌词`() = runTest {
         OnlineTrackSession.clear()

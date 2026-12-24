@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class WebDavAudioCacheTest {
+class WebDavAudioCacheTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     private lateinit var context: Context
     private lateinit var cache: DiskWebDavAudioCache

@@ -306,6 +306,11 @@ func (r request) parse() any {
 }
 
 func Dispatch(data []byte) []byte {
+	var header struct{ Action, Stage string }
+	if decode(data, &header) && header.Action == "workflow" {
+		raw, _ := json.Marshal(workflow(data, header.Stage))
+		return raw
+	}
 	var r request
 	if !decode(data, &r) {
 		return []byte("null")

@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
  * - 并发请求槽位隔离；
  * - 错误路径（未注册源、脚本抛错、初始化失败）。
  */
-class LxScriptEngineTest {
+class LxScriptEngineTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun `多个引擎同时初始化仍可独立解析`() = runBlocking {
         coroutineScope {

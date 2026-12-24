@@ -1,4 +1,6 @@
 package com.muses.player.core.lxsdk
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 /**
  * 洛雪脚本头部元信息解析。
@@ -16,35 +18,8 @@ package com.muses.player.core.lxsdk
 object LxScriptMetaParser {
 
     /** 匹配首个块注释（非贪婪，跨行），捕获起始符之后的注释体 */
-    private val BLOCK_COMMENT = Regex("""/\*[!*]?([\s\S]*?)\*/""")
-
-    /** 单行标签：`@tag value`（要求有非空值，故 `@preserve` 这类裸标签不会命中） */
-    private val LINE_TAG = Regex("""^@(\w+)\s+(.+)$""")
-
-    /**
-     * 解析脚本元信息。找不到块注释时返回全空 [LxScriptMeta]（不抛错——
-     * 洛雪允许元信息缺失，此时以文件名为准，由上层决定是否拒绝导入）。
-     */
-    fun parse(source: String): LxScriptMeta {
-        val block = BLOCK_COMMENT.find(source)?.groupValues?.getOrNull(1) ?: return LxScriptMeta()
-
-        val tags = mutableMapOf<String, String>()
-        for (rawLine in block.lines()) {
-            // 剥掉块注释每行开头的 `*` 装饰与空白
-            val line = rawLine.trim().removePrefix("*").trim()
-            val match = LINE_TAG.find(line) ?: continue
-            val tag = match.groupValues[1].lowercase()
-            val value = match.groupValues[2].trim()
-            // 同名标签取首个（洛雪同口径）
-            if (value.isNotEmpty() && tag !in tags) tags[tag] = value
-        }
-
-        return LxScriptMeta(
-            name = tags["name"],
-            description = tags["description"],
-            version = tags["version"],
-            author = tags["author"],
-            homepage = tags["homepage"],
-        )
+    fun parse(source: String): LxScriptMeta = workflow("lx") {
+        put("cmd", "meta")
+        put("raw", source)
     }
 }

@@ -15,7 +15,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class MyGoPersonalTest {
+class MyGoPersonalTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test fun 收藏变更校验版本与曲目() = runTest {
         val store = object : DataStore<Preferences> {
             override val data = MutableStateFlow(emptyPreferences())

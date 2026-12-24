@@ -40,6 +40,7 @@ sealed interface ScrapePageState {
 }
 
 /** 预览行：歌曲 + 匹配到的变更 + 封面候选 + 勾选态（09-03 可编辑：保留原值供对比，edit* 为用户覆写副本） */
+@kotlinx.serialization.Serializable
 data class PreviewCandidate(
     val songId: String,
     val songTitle: String,

@@ -1,8 +1,9 @@
 package com.muses.player.feature.scrape
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
-import com.muses.player.core.model.scrape.LyricsFormat
 import com.muses.player.core.model.scrape.ScrapeCandidate
 import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.model.scrape.TextMetaHit
@@ -55,6 +56,7 @@ sealed interface ScrapeReviewState {
      * @param keyword 本次搜索使用的搜索词快照（输入框草稿在 VM 级 [ScrapeReviewViewModel.keyword]）
      * @param nextSongId 批量模式：队列中下一首 songId（S3「应用并下一首」接线备用；单曲模式 null）
      */
+    @kotlinx.serialization.Serializable
     data class Review(
         val song: Song,
         val text: EditDimResult<TextMetaHit>,
@@ -122,6 +124,7 @@ sealed interface ScrapeReviewState {
 }
 
 /** 搜索词（title/artist/album 三输入，默认预填本地值） */
+@kotlinx.serialization.Serializable
 data class ReviewKeyword(
     val title: String = "",
     val artist: String = "",
@@ -170,7 +173,7 @@ class ScrapeReviewViewModel constructor(
         }
 
     private fun saveDraft() {
-        lastReview?.let { draftStore?.save(reviewDraft(it, _keyword.value, _searchSources.value, draftFileRevision).copy(baseline = draftSongBaseline ?: draftBaseline(it.song))) }
+        lastReview?.let { draftStore?.save(reviewDraft(it, _keyword.value, _searchSources.value, draftFileRevision, draftSongBaseline ?: draftBaseline(it.song))) }
     }
 
     private val _aiState = MutableStateFlow<ScrapeAiState>(ScrapeAiState.Idle)
@@ -488,133 +491,28 @@ class ScrapeReviewViewModel constructor(
             return if (networkFailure) ScrapeReviewState.Empty("部分来源请求失败，请检查网络后重试", result)
             else ScrapeReviewState.Empty("暂无匹配")
         }
-        val review = ScrapeReviewState.Review(
-            song = song,
-            text = text,
-            cover = cover,
-            lyrics = lyrics,
-            selectedTextIndex = if (text.items.isEmpty()) 0 else text.defaultIndex.coerceIn(0, text.items.size - 1),
-            selectedCoverIndex = cover.items.indices.firstOrNull(),
-            selectedLyricsIndex = lyrics.items.indices.firstOrNull(),
-            checkedFields = defaultCheckedFields(song, text, cover, lyrics, kw),
-            keyword = kw.copy(title = kw.title.trim(), artist = kw.artist.trim(), album = kw.album.trim()),
-            nextSongId = nextSongId,
-            sources = sources,
-        )
-        return review
+        return ScrapeReviewState.Review(song, text, cover, lyrics,
+            keyword = ReviewKeyword(kw.title.trim(), kw.artist.trim(), kw.album.trim()),
+            nextSongId = nextSongId, sources = sources).select("init")
     }
 
-    /** 默认勾选：文本先检查匹配疑点，封面和歌词沿用候选差异规则。 */
-    private fun defaultCheckedFields(
-        song: Song,
-        text: EditDimResult<TextMetaHit>,
-        cover: EditDimResult<EditCoverCandidate>,
-        lyrics: EditDimResult<EditLyricsCandidate>,
-        keyword: ReviewKeyword,
-    ): Set<String> {
-        val hit = text.items.getOrNull(text.defaultIndex)
-        val lyric = lyrics.items.getOrNull(lyrics.defaultIndex)
-        return buildSet {
-            addAll(defaultTextCheckedFields(song, hit, keyword))
-            if (cover.items.isNotEmpty()) add("cover")
-            lyric?.text?.takeIf { it.isNotBlank() && it != song.lyrics }?.let { add("lyrics") }
-        }
-    }
-
-    // ── 候选切换 / 勾选 / 覆写 ──────────────────────────────
-
-    /**
-     * 文本候选整体切换（Tagger 语义：候选即一条匹配记录）：三个文本字段跟随该候选，
-     * edit* 覆写清空，文本字段按匹配疑点及差异重算勾选；封面/歌词勾选保持。
-     */
-    fun selectTextCandidate(index: Int) {
-        val s = _state.value as? ScrapeReviewState.Review ?: return
-        if (index !in s.text.items.indices) return
+    private fun select(command: String, index: Int = -1, field: String = "", input: String = "") {
+        val current = _state.value as? ScrapeReviewState.Review ?: return
+        val next = current.select(command, index, field, input)
+        if (next === current || (command == "field" && next == current)) return
         cancelAiMatching()
-        val hit = s.text.items[index]
-        val song = s.song
-        val textChecked = defaultTextCheckedFields(song, hit, s.keyword)
-        reviewState = s.copy(
-            selectedTextIndex = index,
-            editTitle = null,
-            editArtist = null,
-            editAlbum = null,
-            textFieldIndices = emptyMap(),
-            checkedFields = (s.checkedFields - "title" - "artist" - "album") + textChecked,
-        )
+        reviewState = next
     }
 
-    /** 用户明确选择单个字段来源时，只更新该字段。 */
-    fun selectTextFieldCandidate(field: ReviewTextField, index: Int) {
-        val s = _state.value as? ScrapeReviewState.Review ?: return
-        val updated = s.withTextFieldCandidate(field, index)
-        if (updated == s) return
-        cancelAiMatching()
-        reviewState = updated
-    }
+    fun selectTextCandidate(index: Int) = select("text", index)
+    fun selectTextFieldCandidate(field: ReviewTextField, index: Int) = select("field", index, field.key)
+    fun selectCover(index: Int) = select("cover", index)
+    fun selectLyrics(index: Int) = select("lyrics", index)
+    fun toggleField(field: String) = select("toggle", field = field)
+    fun updateEditTitle(v: String) = select("edit", field = "title", input = v)
+    fun updateEditArtist(v: String) = select("edit", field = "artist", input = v)
+    fun updateEditAlbum(v: String) = select("edit", field = "album", input = v)
 
-    /** 封面候选切换（独立于文本候选） */
-    fun selectCover(index: Int) {
-        val s = _state.value as? ScrapeReviewState.Review ?: return
-        if (index !in s.cover.items.indices) return
-        cancelAiMatching()
-        reviewState = s.copy(selectedCoverIndex = index)
-    }
-
-    /** 歌词候选切换（独立于文本候选） */
-    fun selectLyrics(index: Int) {
-        val s = _state.value as? ScrapeReviewState.Review ?: return
-        if (index !in s.lyrics.items.indices) return
-        cancelAiMatching()
-        reviewState = s.copy(selectedLyricsIndex = index)
-    }
-
-    /** 字段勾选切换（仅候选/覆写有值的字段可勾，由 UI enabled 保证） */
-    fun toggleField(field: String) {
-        val s = _state.value as? ScrapeReviewState.Review ?: return
-        if (field !in s.checkedFields && field !in selectableFields(s)) return
-        cancelAiMatching()
-        val newChecked = s.checkedFields.toMutableSet()
-        if (field in newChecked) newChecked.remove(field) else newChecked.add(field)
-        reviewState = s.copy(checkedFields = newChecked)
-    }
-
-    /** 逐字段手改覆写：标题（编辑即勾选该字段） */
-    fun updateEditTitle(v: String) {
-        val s = _state.value as? ScrapeReviewState.Review ?: return
-        cancelAiMatching()
-        reviewState = s.copy(
-            editTitle = v.trim().takeIf { it.isNotEmpty() },
-            checkedFields = s.checkedFields + "title",
-        )
-    }
-
-    /** 逐字段手改覆写：歌手（编辑即勾选该字段） */
-    fun updateEditArtist(v: String) {
-        val s = _state.value as? ScrapeReviewState.Review ?: return
-        cancelAiMatching()
-        reviewState = s.copy(
-            editArtist = v.trim().takeIf { it.isNotEmpty() },
-            checkedFields = s.checkedFields + "artist",
-        )
-    }
-
-    /** 逐字段手改覆写：专辑（编辑即勾选该字段） */
-    fun updateEditAlbum(v: String) {
-        val s = _state.value as? ScrapeReviewState.Review ?: return
-        cancelAiMatching()
-        reviewState = s.copy(
-            editAlbum = v.trim().takeIf { it.isNotEmpty() },
-            checkedFields = s.checkedFields + "album",
-        )
-    }
-
-    // ── 写回 ───────────────────────────────────────────────
-
-    /**
-     * 写回勾选字段：Empty/无勾选时不写回（安全语义）；
-     * 组装 ScrapeChanges 仅含勾选字段 → applyScrapeChanges 单曲批次（journal 可撤销）。
-     */
     fun apply() = apply(null)
 
     fun apply(reviewedCover: ByteArray?) {
@@ -632,19 +530,7 @@ class ScrapeReviewViewModel constructor(
         }
         cancelAiMatching()
         val song = s.song
-        val checked = s.checkedFields
-        val lyricCandidate = s.selectedLyrics
-        val lyrics = lyricCandidate?.text.takeIf { "lyrics" in checked && !it.isNullOrBlank() && it != song.lyrics }
-        val changes = ScrapeChanges(
-            title = s.resolvedTitle().takeIf { "title" in checked && !it.isNullOrBlank() && it != song.title },
-            artist = s.resolvedArtist().takeIf { "artist" in checked && !it.isNullOrBlank() && it != song.artist },
-            album = s.resolvedAlbum().takeIf { "album" in checked && !it.isNullOrBlank() && it != song.album },
-            coverRemoteUrl = s.selectedCover?.remoteUrl.takeIf { "cover" in checked },
-            lyrics = lyrics,
-            lyricsFormat = lyricCandidate?.format
-                ?.let { wire -> LyricsFormat.entries.firstOrNull { it.wire == wire } }
-                .takeIf { lyrics != null },
-        )
+        val changes = workflow<ScrapeChanges>("changes") { put("state", payload(s)) }
         if (changes == ScrapeChanges()) {
             reportApplyError("所选内容与现有信息一致，无需保存")
             return

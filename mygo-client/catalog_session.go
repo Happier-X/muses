@@ -3,9 +3,8 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"errors"
-	"net/url"
+	metasearch "muses/mygo-client/internal/metadata"
 	"slices"
 	"strings"
 	"sync"
@@ -40,10 +39,7 @@ type catalogSession struct {
 var currentCatalog catalogSession
 
 func catalogReference(s catalogSong, quality string) savedOnlineSong {
-	uri := "muslx://" + s.Platform + "/" + base64.RawURLEncoding.EncodeToString([]byte(s.MusicInfoJSON)) + "?src=online"
-	if quality != "" {
-		uri += "&q=" + url.QueryEscape(quality)
-	}
+	uri := metasearch.TrackURI(s.Platform, s.MusicInfoJSON, "online", quality)
 	display := s.displaySong()
 	return savedOnlineSong{ID: display.ID, SourceID: "online", Path: uri, Title: s.Name, Artist: s.Artist, Album: s.Album, CoverURI: s.CoverURL, DurationMS: display.DurationMs}
 }

@@ -8,6 +8,7 @@ import com.muses.player.core.lxsdk.LxScriptMeta
  * [id] 为稳定标识（Muses 侧音源 id），用于在线曲目引用回指脚本；
  * [source] 为脚本原始文本（洛雪 `.js`，UTF-8）。
  */
+@kotlinx.serialization.Serializable
 data class LxStoredScript(
     val id: String,
     val name: String,

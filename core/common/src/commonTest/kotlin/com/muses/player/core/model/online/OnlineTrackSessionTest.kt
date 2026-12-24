@@ -11,6 +11,7 @@ import kotlin.test.assertTrue
 
 /** [OnlineTrackSession] 测试：只登记在线曲目 + 回退查询语义 */
 class OnlineTrackSessionTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     @Test fun `跨平台播放成功后保留队列 ID 并更新歌词引用`() = runTest {
         OnlineTrackSession.clear()

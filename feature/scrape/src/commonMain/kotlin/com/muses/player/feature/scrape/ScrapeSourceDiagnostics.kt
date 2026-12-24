@@ -2,6 +2,7 @@ package com.muses.player.feature.scrape
 
 import com.muses.player.core.scrape.editmeta.*
 
+@kotlinx.serialization.Serializable
 data class SourceDiagnosticsState(
     val query: EditCloudMetaQuery? = null,
     val sources: ScrapeSearchSources = ScrapeSearchSources(),

@@ -1,0 +1,91 @@
+package metadata
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestWorkflowDispatchAndMerge(t *testing.T) {
+	// 旧接口的 cover 是布尔值，工作流的字段类型独立。
+	raw := Dispatch([]byte(`{"action":"workflow","stage":"mergeCandidate","cover":"url","song":{"id":"1","title":"原名"},"textFailed":true,"coverUrl":"new","previous":{"matchedTitle":"候选","editTitle":"手改","checkedFields":["title","artist"]}}`))
+	var row object
+	if !decode(raw, &row) || row["matchedTitle"] != "候选" || row["editTitle"] != "手改" || row["coverUrl"] != "new" || !slices.Equal(list(row, "checkedFields"), []any{"title"}) {
+		t.Fatal(string(raw))
+	}
+	if !slices.Equal(list(row, "failedRequests"), []any{"text"}) {
+		t.Fatal(row)
+	}
+}
+func TestHistoryWithoutVerifiedCover(t *testing.T) {
+	entry := object{"fileSaved": true, "coverWritten": true, "songBefore": object{"lyrics": "文字🎵"}}
+	m := object{"entry": entry, "hasRevision": true}
+	r := historyPreview(m)
+	if r["blocker"] == nil || get(r, "before", "lyricsLength") != 4 {
+		t.Fatal(r)
+	}
+	m["coverSize"] = 0
+	if historyPreview(m)["blocker"] != nil {
+		t.Fatal("已确认无图应允许恢复")
+	}
+	m["hasRevision"] = false
+	if historyPreview(m)["blocker"] == nil {
+		t.Fatal("缺少文件版本")
+	}
+}
+func TestTrackRoundTripAndDuration(t *testing.T) {
+	info := `{"interval":"01:02:03"}`
+	r := parseURI(TrackURI("kw", info, "源 +&%", "24 bit"))
+	if r["musicInfoJson"] != info || r["sourceId"] != "源 +&%" || r["quality"] != "24 bit" {
+		t.Fatal(r)
+	}
+	for input, want := range map[string]any{info: int64(3723000), `{"interval":"0:61","duration":92}`: int64(92000), `{"duration":9223372036854775807}`: nil} {
+		if got := audioFlow(object{"cmd": "duration", "info": input}); got != want {
+			t.Errorf("%s: %v", input, got)
+		}
+	}
+}
+func TestScriptDirectoryAndConcurrentEdit(t *testing.T) {
+	dir := t.TempDir()
+	send := func(cmd, id, source string) string {
+		data, _ := json.Marshal(object{"directory": dir, "cmd": cmd, "id": id, "source": source, "expected": "旧版"})
+		return string(Scripts(data, dir))
+	}
+	if !strings.Contains(send("save", "../outside", "x"), "error") {
+		t.Fatal("路径越界")
+	}
+	if strings.Contains(send("save", "local", "用户编辑"), "error") {
+		t.Fatal("保存失败")
+	}
+	if send("update", "local", "新版") != `{"value":false}` {
+		t.Fatal("错误覆盖")
+	}
+	b, e := os.ReadFile(filepath.Join(dir, "local.js"))
+	if e != nil || string(b) != "用户编辑" {
+		t.Fatal(e)
+	}
+}
+func TestAudioCacheCommitAndClear(t *testing.T) {
+	dir := t.TempDir()
+	send := func(cmd, file string) string {
+		b, _ := json.Marshal(object{"cmd": cmd, "file": file, "url": "https://example.test/a.flac", "etag": "v1"})
+		return string(AudioCache(b, dir))
+	}
+	if send("put", "../a") != "null" {
+		t.Fatal("路径越界")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dav-1.tmp"), []byte("123"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	send("put", "dav-1.tmp")
+	if send("size", "") != "3" || send("meta", "") != `["v1",""]` || send("get", "") == "null" {
+		t.Fatal("缓存提交异常")
+	}
+	send("clear", "")
+	if send("get", "") != "null" {
+		t.Fatal("清理后仍可读取")
+	}
+}

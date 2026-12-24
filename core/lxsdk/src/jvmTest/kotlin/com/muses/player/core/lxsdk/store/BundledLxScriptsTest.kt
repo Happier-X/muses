@@ -15,7 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class BundledLxScriptsTest {
+class BundledLxScriptsTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun `内置脚本在真实引擎中声明可播放平台`() = runBlocking {
         val failures = mutableListOf<String>()

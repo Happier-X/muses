@@ -31,6 +31,7 @@ kotlin {
             }
         }
         jvmMain.get().dependsOn(jvmShared)
+        jvmTest.get().kotlin.srcDir("../../core/common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
         jvmTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)

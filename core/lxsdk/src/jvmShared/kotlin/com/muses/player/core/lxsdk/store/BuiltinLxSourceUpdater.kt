@@ -1,5 +1,6 @@
 package com.muses.player.core.lxsdk.store
 
+import com.muses.player.core.scrape.workflow
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.LxScriptMetaParser
@@ -62,30 +63,30 @@ class BuiltinLxSourceUpdater(
             val success = previous?.get("success")?.jsonPrimitive?.longOrNull ?: 0L
             val attempt = previous?.get("attempt")?.jsonPrimitive?.longOrNull ?: 0L
             val now = clock()
-            if (success > 0 && now - success in 0 until WEEK_MS) return@withLock true
-            if (attempt > success && now - attempt in 0 until 24 * 60 * 60 * 1_000L) return@withLock false
+            workflow<Boolean?>("builtin") {
+                put("cmd", "wait")
+                put("now", now)
+                put("success", success)
+                put("attempt", attempt)
+            }?.let { return@withLock it }
             _status.value = "正在检查内置音源更新…"
             try {
                 val directories = Json.parseToJsonElement(get(API)).jsonArray
-                val latest = directories.mapNotNull { entry ->
-                    val item = entry.jsonObject
-                    item["name"]?.jsonPrimitive?.content?.takeIf {
-                        item["type"]?.jsonPrimitive?.content == "dir" && Regex("V\\d{6}").matches(it)
-                    }
-                }.maxOrNull() ?: error("未找到音源版本目录")
+                val latest = workflow<String?>("builtin") {
+                    put("cmd", "latest")
+                    put("items", directories)
+                } ?: error("未找到音源版本目录")
                 val entries = Json.parseToJsonElement(get("$API/$latest")).jsonArray
+                val urls = workflow<List<String>>("builtin") {
+                    put("cmd", "urls")
+                    put("items", entries)
+                }
                 val known = BundledLxScripts.load().associateBy { identity(LxScriptMetaParser.parse(it.source).name.orEmpty()) }
                 var updated = 0
                 var matched = 0
                 var failed = false
-                for (entry in entries) {
+                for (url in urls) {
                     if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
-                    val item = entry.jsonObject
-                    if (item["type"]?.jsonPrimitive?.content != "file" ||
-                        item["name"]?.jsonPrimitive?.content?.endsWith(".js") != true) continue
-                    val url = item["download_url"]?.jsonPrimitive?.contentOrNull ?: continue
-                    // 固定可信仓库地址，不能由清单重定向至任意来源。
-                    if (!url.startsWith("https://raw.githubusercontent.com/guoyue2010/lxmusic-/")) continue
                     try {
                         val raw = get(url)
                         require(raw.length in 1..1_000_000) { "音源脚本大小异常" }
@@ -127,22 +128,14 @@ class BuiltinLxSourceUpdater(
         file.writeText(buildJsonObject { put("attempt", attempt); put("success", success) }.toString())
     }
 
-    private fun identity(name: String): String = name.lowercase()
-        .replace(Regex("(?i)\\s*v?\\d+(?:\\.\\d+)*"), "")
-        .replace(Regex("[^\\p{L}\\p{N}]"), "")
-
-    internal fun sanitize(id: String, source: String): String {
-        if (id != "builtin-xigua") {
-            require(!source.contains("卡密")) { "音源需要卡密，保留旧版" }
-            return source
-        }
-        require(source.contains("var HYW_ENABLE =") && source.contains("var HYW_CARD_KEY =")) { "卡密通道配置已变化，保留旧版" }
-        return source.lineSequence().joinToString("\n") { line ->
-            when {
-                line.trimStart().startsWith("var HYW_ENABLE =") -> "var HYW_ENABLE = false;"
-                line.trimStart().startsWith("var HYW_CARD_KEY =") -> "var HYW_CARD_KEY = '';"
-                else -> line
-            }
-        }
+    private fun identity(name: String): String = workflow("builtin") {
+        put("cmd", "identity")
+        put("name", name)
     }
+
+    internal fun sanitize(id: String, source: String): String = requireNotNull(workflow<String?>("builtin") {
+        put("cmd", "sanitize")
+        put("id", id)
+        put("source", source)
+    }) { if (id == "builtin-xigua") "卡密通道配置已变化，保留旧版" else "音源需要卡密，保留旧版" }
 }

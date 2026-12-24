@@ -1,0 +1,130 @@
+package metadata
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+func audioFlow(m object) any {
+	switch m["cmd"] {
+	case "duration":
+		var info object
+		if !decode([]byte(val(m, "info")), &info) {
+			return nil
+		}
+		for _, key := range []string{"interval", "duration"} {
+			parts := strings.Split(val(info, key), ":")
+			if len(parts) > 3 {
+				continue
+			}
+			var total int64
+			for i, v := range parts {
+				n, e := strconv.ParseInt(v, 10, 64)
+				if e != nil || n < 0 || len(parts) > 1 && (n > 999 || i > 0 && n >= 60) {
+					total = 0
+					break
+				}
+				total = total*60 + n
+			}
+			if total > 0 {
+				if total > 9223372036854775 {
+					return nil
+				}
+				return total * 1000
+			}
+		}
+	case "cover":
+		s := obj(m, "song")
+		if get(s, "metaSources", "cover") == nil && str(s, "coverUri") == "" && str(m, "uri") != "" {
+			s["coverUri"] = m["uri"]
+			return s
+		}
+	case "scan":
+		s, t := obj(m, "song"), obj(m, "tags")
+		if t == nil || s == nil {
+			return nil
+		}
+		if str(t, "title") != "" {
+			s["title"] = t["title"]
+		} else if path := val(s, "path"); !strings.HasPrefix(path, "content://") {
+			name, _, _ := strings.Cut(path, "?")
+			name = name[strings.LastIndex(name, "/")+1:]
+			if dot := strings.LastIndex(name, "."); dot >= 0 {
+				name = name[:dot]
+			}
+			if strings.TrimSpace(name) != "" {
+				if decoded, e := url.PathUnescape(name); e == nil {
+					name = decoded
+				}
+				s["title"] = name
+			}
+		}
+		if s["lyrics"] != t["lyrics"] {
+			s["lyricsFormat"] = nil
+		}
+		s["lyricsSource"] = nil
+		for _, k := range []string{"artist", "album", "lyrics"} {
+			s[k] = nil
+			if str(t, k) != "" {
+				s[k] = t[k]
+			}
+		}
+		if s["lyrics"] != nil {
+			s["lyricsSource"] = "EMBEDDED"
+		}
+		s["metaSources"], s["coverUri"], s["tagsVersion"] = nil, t["coverUri"], m["version"]
+		if t["audioQuality"] != nil {
+			s["audioQuality"] = t["audioQuality"]
+		}
+		if ms, e := strconv.ParseInt(val(t, "durationMs"), 10, 64); e == nil && ms > 0 {
+			s["durationMs"], s["durationSec"] = ms, ms/1000
+		}
+		return s
+	case "higher":
+		return higherQuality(obj(m, "actual"), obj(m, "other"))
+	case "report":
+		return qualityReport(m)
+	}
+	return nil
+}
+
+func higherQuality(a, b object) bool {
+	if a["lossless"] != b["lossless"] {
+		return a["lossless"] == true
+	}
+	if a["lossless"] == true {
+		ad, ar, bd, br := integer(a["bitDepth"]), integer(a["sampleRate"]), integer(b["bitDepth"]), integer(b["sampleRate"])
+		return bd > 0 && br > 0 && ad >= bd && ar >= br && (ad > bd || ar > br)
+	}
+	return str(a, "codec") != "" && a["codec"] == b["codec"] && integer(b["bitrate"]) > 0 && integer(a["bitrate"]) > integer(b["bitrate"])
+}
+func qualityReport(m object) object {
+	a := obj(m, "actual")
+	format, label := strings.ToUpper(val(m, "format")), val(m, "label")
+	if a == nil {
+		return object{"label": format + "（音质未核实）", "warning": "实际文件为 " + format + "，无法核实音质，不能确认已达到所选「" + label + "」"}
+	}
+	lossless := a["lossless"] == true
+	desc := "有损 · " + val(a, "bitrate") + " kbps"
+	if lossless {
+		desc = fmt.Sprintf("无损 · %s bit / %s Hz", val(a, "bitDepth"), val(a, "sampleRate"))
+	}
+	result := format + " · " + desc
+	var warn any
+	var mismatch bool
+	switch m["selected"] {
+	case "FLAC":
+		mismatch = !lossless
+	case "FLAC_24BIT", "HIRES":
+		mismatch = !lossless || integer(a["bitDepth"]) < 24
+	case "Q_128K", "Q_192K", "Q_320K":
+		rate, _ := strconv.Atoi(strings.TrimSuffix(val(m, "key"), "k"))
+		mismatch = !lossless && integer(a["bitrate"])*10 < rate*9
+	}
+	if mismatch {
+		warn = "音质未达到所选「" + label + "」，实际下载为 " + result
+	}
+	return object{"label": result, "warning": warn}
+}

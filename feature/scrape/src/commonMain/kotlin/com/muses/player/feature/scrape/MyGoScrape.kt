@@ -1,4 +1,6 @@
 package com.muses.player.feature.scrape
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.dao.SongDao
 import com.muses.player.core.data.repository.SettingsRepository
@@ -210,7 +212,7 @@ class MyGoScrape(
                 val bytes = requireNotNull(orchestrator.readHistoricalCover(review.preview)) { "没有可查看的主封面快照" }
                 return@withLock buildJsonObject { put("image", Base64.Default.encode(bytes)) }
             }
-            check(historyRestoreBlocker(review.preview) == null) { "此历史版本无法完整恢复，请重新核对" }
+            check(historyPreviewSnapshot(review)["blocker"] == JsonNull) { "此历史版本无法完整恢复，请重新核对" }
             historyReview = null
             historyMessage = null
             historyRestoring = true
@@ -240,41 +242,13 @@ class MyGoScrape(
         put("message", historyMessage)
     }
 
-    private fun historyRestoreBlocker(preview: WritebackOrchestrator.HistoryPreview): String? {
-        val entry = preview.entry
-        return when {
-            !entry.fileSaved -> "该条文件写入尚未确认"
-            preview.revision == null -> "当前文件无法核对版本，暂不支持从历史恢复。"
-            (entry.changedFields?.contains("cover") != false) && entry.coverWritten && entry.coverSnapshot == null ->
-                "没有可靠的主封面快照，暂不能完整恢复"
-            else -> null
-        }
-    }
-
-    private fun historyPreviewSnapshot(review: HistoryReview): JsonObject = buildJsonObject {
+    private fun historyPreviewSnapshot(review: HistoryReview): JsonObject = workflow("historyPreview") {
         val preview = review.preview
-        val entry = preview.entry
-        val target = entry.songBefore
-        val current = preview.currentValues
-        val fields = entry.changedFields ?: writeableFields
         put("token", review.token)
-        put("date", entry.createdAt)
-        put("fileSnapshotKnown", entry.fileSnapshotKnown)
-        put("blocker", historyRestoreBlocker(preview))
-        putJsonArray("changedFields") { fields.forEach { add(it) } }
-        for ((key, values) in listOf("current" to current, "before" to target)) {
-            putJsonObject(key) {
-                put("title", values.title)
-                put("artist", values.artist)
-                put("album", values.album)
-                put("lyricsLength", values.lyrics.orEmpty().length)
-            }
-        }
-        if ("lyrics" in fields) put("historicalLyrics", target.lyrics?.take(300))
-        if ("cover" in fields) {
-            put("coverWritten", entry.coverWritten)
-            put("coverSize", entry.coverSnapshot?.length)
-        }
+        put("entry", payload(preview.entry.copy(coverSnapshot = null)))
+        put("coverSize", preview.entry.coverSnapshot?.length)
+        put("hasRevision", preview.revision != null)
+        put("current", payload(preview.currentValues))
     }
 
     suspend fun refreshAfterSingleWriteback(songId: String) = withContext(dispatcher) {
@@ -330,27 +304,7 @@ class MyGoScrape(
                 is ScrapePageState.Preview -> {
                     put("stage", "preview")
                     put("revision", revisionOf(state))
-                    putJsonArray("candidates") {
-                        for (item in state.items) add(buildJsonObject {
-                            put("id", item.songId)
-                            put("title", item.songTitle)
-                            put("currentTitle", item.currentTitle)
-                            put("artist", item.currentArtist)
-                            put("album", item.currentAlbum)
-                            put("resolvedTitle", item.resolvedTitle())
-                            put("resolvedArtist", item.resolvedArtist())
-                            put("resolvedAlbum", item.resolvedAlbum())
-                            put("hasCurrentLyrics", !item.currentLyrics.isNullOrBlank())
-                            put("coverUrl", item.coverUrl)
-                            put("confidence", item.confidence)
-                            putJsonArray("checkedFields") { item.checkedFields.forEach { add(it) } }
-                            putJsonArray("failedRequests") { item.failedRequests.forEach { add(it) } }
-                            put("hasCurrentCover", !item.currentCoverUri.isNullOrBlank())
-                            putJsonArray("fields") {
-                                for (field in item.availableFields().intersect(writeableFields)) add(field)
-                            }
-                        })
-                    }
+                    put("candidates", JsonArray(state.items.chunked(64).flatMap { it.batchPart<JsonArray>("summary") }))
                     for ((key, missing) in listOf("unmatched" to state.noMatchIds, "networkFailed" to viewModel.throttledIds.value)) {
                         putJsonArray(key) {
                             for (id in missing) add(buildJsonObject {

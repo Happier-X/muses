@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	metasearch "muses/mygo-client/internal/metadata"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,40 +14,8 @@ import (
 
 // 只解析首个块注释，忽略脚本正文的同名字符串。重复字段沿用首个非空值。
 func parseLxMetadata(source string) lxScript {
-	_, block, found := strings.Cut(source, "/*")
-	if !found {
-		return lxScript{}
-	}
-	block, _, found = strings.Cut(block, "*/")
-	if !found {
-		return lxScript{}
-	}
-	block = strings.TrimPrefix(block, "!")
-	var result lxScript
-	for _, raw := range strings.Split(strings.ReplaceAll(block, "\r", "\n"), "\n") {
-		line := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "*"))
-		index := strings.IndexAny(line, " \t")
-		if index < 1 {
-			continue
-		}
-		var dst *string
-		switch strings.ToLower(line[:index]) {
-		case "@name":
-			dst = &result.Name
-		case "@author":
-			dst = &result.Author
-		case "@version":
-			dst = &result.Version
-		case "@description":
-			dst = &result.Description
-		default:
-			continue
-		}
-		if *dst == "" {
-			*dst = strings.TrimSpace(line[index:])
-		}
-	}
-	return result
+	tags := metasearch.LXMeta(source)
+	return lxScript{Name: tags["name"], Version: tags["version"], Author: tags["author"], Description: tags["description"]}
 }
 
 func lxDirectory(ctx context.Context) (string, error) {

@@ -22,7 +22,7 @@ import okhttp3.mockwebserver.*
 import okio.Buffer
 import kotlin.test.*
 
-class DownloadManagerTest {
+class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test fun `不断变化的试听签名地址不会让下载无限重试`() = runBlocking {
         for (crossPlatform in listOf(false, true)) {
             Harness(useDefaultResolver = true,
@@ -381,9 +381,9 @@ class DownloadManagerTest {
                 tagPort = tagPort, candidateProvider = candidateProvider)
         fun song(id: String = "online:kw:1") = Song(id, "online", OnlineTrackRef("kw", "{}", "online").encode(),
             "测试歌曲", "测试歌手", "测试专辑", 1000, 1, lyrics = "[00:00.00]测试歌词", sourceType = SourceType.ONLINE)
-        suspend fun await(status: DownloadStatus): DownloadTask = withTimeout(15_000) {
+        suspend fun await(status: DownloadStatus): DownloadTask = kotlinx.coroutines.withTimeoutOrNull(15_000) {
             manager.tasks.first { list -> list.any { it.status == status } }.first { it.status == status }
-        }
+        } ?: error("等待 $status 超时，当前任务为 " + store.load().map { Triple(it.status, it.failureStage, it.error) })
         override fun close() {
             scope.cancel()
             if (host.isInitialized()) {

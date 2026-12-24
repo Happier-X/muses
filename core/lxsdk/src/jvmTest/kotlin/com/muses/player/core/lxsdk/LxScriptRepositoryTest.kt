@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 /**
  * [LxScriptRepository] 集成测试：多脚本管理、按 platform 路由、音质回退、懒加载。
  */
-class LxScriptRepositoryTest {
+class LxScriptRepositoryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test fun `试听地址被拒绝后携带原曲时长继续跨平台解析`() = kotlinx.coroutines.runBlocking {
         val repo = repository()
         repo.register("both", scriptFor("wy", "kw"))

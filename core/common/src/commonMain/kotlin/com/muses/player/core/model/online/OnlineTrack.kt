@@ -1,7 +1,7 @@
 package com.muses.player.core.model.online
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
-import com.muses.player.core.model.Song
-import com.muses.player.core.model.SourceType
 
 /**
  * 在线曲目引用（[SourceType.ONLINE] 曲目的 [Song.path] 编码）。
@@ -23,6 +23,7 @@ import com.muses.player.core.model.SourceType
  * 设计取舍：`musicInfoJson` 用 base64url 编码，避免 JSON 里的 `/`、`?`、`#`
  * 等字符破坏 URI 结构；base64url 无填充且不含 `+`/`/`，可安全内嵌。
  */
+@kotlinx.serialization.Serializable
 data class OnlineTrackRef(
     /** 洛雪源 key（kw/kg/tx/wy/mg/local） */
     val platform: String,
@@ -35,52 +36,19 @@ data class OnlineTrackRef(
 ) {
 
     /** 编码为 `Song.path` 可存的 URI 字符串 */
-    fun encode(): String {
-        val encoded = Base64Url.encode(musicInfoJson.toByteArray(Charsets.UTF_8))
-        val query = buildString {
-            append("?src=").append(encodeComponent(sourceId))
-            if (!quality.isNullOrBlank()) append("&q=").append(encodeComponent(quality))
-        }
-        return "$SCHEME://$platform/$encoded$query"
+    fun encode(): String = workflow("playback") {
+        put("cmd", "uri")
+        put("doc", payload(this@OnlineTrackRef))
     }
 
     companion object {
         const val SCHEME = "muslx"
-
-        /** 快速判定：字符串是否为在线曲目引用 */
-        fun isOnlineUri(path: String?): Boolean =
-            path != null && path.startsWith("$SCHEME://")
-
-        /**
-         * 解析 `Song.path` 为在线曲目引用；非在线 URI 或格式损坏时返回 null。
-         * 宽松解析：缺 `src`/`q` 仍可还原（sourceId 由调用方从 Song 补齐）。
-         */
-        fun parse(path: String?): OnlineTrackRef? {
-            if (!isOnlineUri(path)) return null
-            val raw = path!!.removePrefix("$SCHEME://")
-            val platform = raw.substringBefore('/').takeIf { it.isNotBlank() } ?: return null
-            val rest = raw.substringAfter('/', "")
-            val encodedPayload = rest.substringBefore('?').takeIf { it.isNotBlank() } ?: return null
-            val query = rest.substringAfter('?', "")
-
-            val musicInfoJson = runCatching {
-                Base64Url.decode(encodedPayload).toString(Charsets.UTF_8)
-            }.getOrNull() ?: return null
-
-            fun param(key: String): String? = query
-                .split('&')
-                .firstOrNull { it.startsWith("$key=") }
-                ?.substringAfter('=')
-                ?.let { decodeComponent(it) }
-                ?.takeIf { it.isNotBlank() }
-
-            return OnlineTrackRef(
-                platform = platform,
-                musicInfoJson = musicInfoJson,
-                sourceId = param("src") ?: "",
-                quality = param("q"),
-            )
-        }
+        fun isOnlineUri(path: String?): Boolean = path?.startsWith("$SCHEME://") == true
+        fun parse(path: String?): OnlineTrackRef? =
+            if (!isOnlineUri(path)) null else workflow<OnlineTrackRef?>("playback") {
+                put("cmd", "parse")
+                put("path", path)
+            }
     }
 }
 
@@ -118,98 +86,3 @@ class OnlineResolveException(
     message: String,
     cause: Throwable? = null,
 ) : Exception(message, cause)
-
-// ── 内部：base64url 与 URI 组件编解码（commonMain 无 java.net，自行实现） ──
-
-private object Base64Url {
-    private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-
-    fun encode(input: ByteArray): String {
-        val sb = StringBuilder()
-        var i = 0
-        while (i + 2 < input.size) {
-            val b0 = input[i].toInt() and 0xFF
-            val b1 = input[i + 1].toInt() and 0xFF
-            val b2 = input[i + 2].toInt() and 0xFF
-            sb.append(ALPHABET[b0 shr 2])
-            sb.append(ALPHABET[((b0 and 0x03) shl 4) or (b1 shr 4)])
-            sb.append(ALPHABET[((b1 and 0x0F) shl 2) or (b2 shr 6)])
-            sb.append(ALPHABET[b2 and 0x3F])
-            i += 3
-        }
-        when (input.size - i) {
-            1 -> {
-                val b0 = input[i].toInt() and 0xFF
-                sb.append(ALPHABET[b0 shr 2])
-                sb.append(ALPHABET[(b0 and 0x03) shl 4])
-            }
-            2 -> {
-                val b0 = input[i].toInt() and 0xFF
-                val b1 = input[i + 1].toInt() and 0xFF
-                sb.append(ALPHABET[b0 shr 2])
-                sb.append(ALPHABET[((b0 and 0x03) shl 4) or (b1 shr 4)])
-                sb.append(ALPHABET[(b1 and 0x0F) shl 2])
-            }
-        }
-        return sb.toString()
-    }
-
-    fun decode(input: String): ByteArray {
-        val clean = input.trim().trimEnd('=')
-        val out = ByteArray(clean.length * 3 / 4)
-        var outIdx = 0
-        var buffer = 0
-        var bits = 0
-        for (c in clean) {
-            val v = ALPHABET.indexOf(c)
-            if (v < 0) continue
-            buffer = (buffer shl 6) or v
-            bits += 6
-            if (bits >= 8) {
-                bits -= 8
-                out[outIdx++] = ((buffer shr bits) and 0xFF).toByte()
-            }
-        }
-        return if (outIdx == out.size) out else out.copyOf(outIdx)
-    }
-}
-
-/** URI 查询参数的最小转义（仅处理会破坏结构或需还原的字符） */
-private fun encodeComponent(value: String): String = buildString {
-    for (c in value) {
-        when {
-            c.isLetterOrDigit() || c == '-' || c == '_' || c == '.' || c == '~' -> append(c)
-            else -> {
-                val bytes = c.toString().toByteArray(Charsets.UTF_8)
-                bytes.forEach { b ->
-                    append('%')
-                    append(HEX[(b.toInt() shr 4) and 0x0F])
-                    append(HEX[b.toInt() and 0x0F])
-                }
-            }
-        }
-    }
-}
-
-private fun decodeComponent(value: String): String {
-    if (!value.contains('%')) return value
-    val bytes = ArrayList<Byte>(value.length)
-    var i = 0
-    while (i < value.length) {
-        val c = value[i]
-        if (c == '%' && i + 2 < value.length) {
-            val hex = value.substring(i + 1, i + 3)
-            val v = hex.toIntOrNull(16)
-            if (v != null) {
-                bytes.add(v.toByte())
-                i += 3
-                continue
-            }
-        }
-        bytes.addAll(c.toString().toByteArray(Charsets.UTF_8).toList())
-        i++
-    }
-    return bytes.toByteArray().toString(Charsets.UTF_8)
-}
-
-private const val HEX = "0123456789ABCDEF"

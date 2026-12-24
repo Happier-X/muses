@@ -14,7 +14,9 @@ object GoMetadata {
 
     fun call(action: String, body: JsonObjectBuilder.() -> Unit): String {
         val input = buildJsonObject { put("op", "metadata"); put("action", action); body() }
-        return request(input.toString().encodeToByteArray()).decodeToString()
+        val bytes = input.toString().encodeToByteArray()
+        require(bytes.size <= 16 * 1024 * 1024) { "歌曲数据过大，请减少批量处理数量" }
+        return request(bytes).decodeToString()
     }
 }
 
@@ -71,3 +73,9 @@ open class GoCoverProvider(private val http: ScrapeHttp, override val id: Online
     override suspend fun searchCoverUrl(query: OnlineCoverQuery) =
         http.searchSource(id.wire, query.title, query.artist, query.album, true, false).cover
 }
+
+val workflowJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+
+inline fun <reified T> payload(value: T) = workflowJson.encodeToJsonElement(value)
+inline fun <reified T> workflow(stage: String, crossinline body: JsonObjectBuilder.() -> Unit): T =
+    workflowJson.decodeFromString(GoMetadata.call("workflow") { put("stage", stage); body() })

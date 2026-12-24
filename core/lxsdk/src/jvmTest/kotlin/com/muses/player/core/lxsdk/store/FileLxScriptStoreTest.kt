@@ -11,7 +11,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** [FileLxScriptStore] 测试：脚本落盘、启禁用、删除、元信息解析 */
-class FileLxScriptStoreTest {
+class FileLxScriptStoreTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     private val tempDir: File = Files.createTempDirectory("muses-lxstore-test").toFile()
     private val store = FileLxScriptStore(rootDir = tempDir)

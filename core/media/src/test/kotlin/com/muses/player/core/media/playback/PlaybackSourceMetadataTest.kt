@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
-class PlaybackSourceMetadataTest {
+class PlaybackSourceMetadataTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun `媒体会话序列化和歌词替换保留音源类型`() {
         for (type in SourceType.entries) {

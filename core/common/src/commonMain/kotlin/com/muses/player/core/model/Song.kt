@@ -9,6 +9,7 @@ import com.muses.player.core.model.scrape.MetaSources
  * id 为稳定 ID（sourceId + 路径哈希），供队列/播放列表引用；
  * sourceType 标记来源；tagsVersion 记录标签解析器版本，扫描器升级后可增量重扫。
  */
+@kotlinx.serialization.Serializable
 data class Song(
     val id: String,
     val sourceId: String,

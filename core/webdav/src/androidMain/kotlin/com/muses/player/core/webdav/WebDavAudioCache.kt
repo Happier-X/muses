@@ -1,18 +1,10 @@
 package com.muses.player.core.webdav
 
 import android.content.Context
-import android.net.Uri
+import com.muses.player.core.scrape.GoMetadata
 import java.io.File
-import java.security.MessageDigest
+import kotlinx.serialization.json.*
 
-/**
- * WebDAV 音频磁盘缓存抽象。
- *
- * 播放流播命中判断与库扫描下载预热共用；测试可注入内存 fake（无需 Android 环境）。
- *
- * P2c 说明：本文件历史遗留的 okhttp3/未使用 import 已清理；本体留守 Android
- * （Context/Uri/Media3 链路），不随 WebDavClient 进 commonMain。
- */
 interface WebDavAudioCache {
     /** 返回完整缓存文件；.partial / .tmp / 空文件一律视为未命中 */
     fun getCachedFile(url: String): File?
@@ -32,159 +24,45 @@ interface WebDavAudioCache {
 class DiskWebDavAudioCache constructor(
     private val context: Context,
 ) : WebDavAudioCache {
-    private val cacheDir: File
-        get() = File(context.cacheDir, CACHE_DIR).apply { mkdirs() }
+    private val directory get() = File(context.cacheDir, "webdav-cache").apply { mkdirs() }
 
-    /**
-     * 返回完整缓存文件；.partial / .tmp / 空文件一律视为未命中。
-     */
-    override fun getCachedFile(url: String): File? {
-        val file = cacheFile(url)
-        if (!file.exists() || file.length() <= 0L) return null
-        if (file.name.endsWith(".partial") || file.name.endsWith(".tmp")) return null
-        touchAccessTime(url)
-        return file
+    private fun cache(cmd: String, url: String = "", body: JsonObjectBuilder.() -> Unit = {}): JsonElement {
+        val input = buildJsonObject {
+            put("op", "audioCache")
+            put("directory", directory.absolutePath)
+            put("cmd", cmd)
+            put("url", url)
+            body()
+        }
+        return Json.parseToJsonElement(GoMetadata.request(input.toString().encodeToByteArray()).decodeToString())
     }
 
-    /**
-     * 获取缓存元信息（ETag / Last-Modified），用于条件请求。
-     */
+    override fun getCachedFile(url: String) =
+        cache("get", url).jsonPrimitive.contentOrNull?.let { File(directory, it) }
+
     fun getCachedMeta(url: String): CacheMeta? {
-        val metaFile = metaFile(url)
-        if (!metaFile.exists()) return null
-        return runCatching {
-            val lines = metaFile.readLines()
-            CacheMeta(
-                eTag = lines.getOrNull(0)?.takeIf { it.isNotEmpty() },
-                lastModified = lines.getOrNull(1)?.takeIf { it.isNotEmpty() },
-            )
-        }.getOrNull()
+        val lines = cache("meta", url) as? JsonArray ?: return null
+        return CacheMeta(lines[0].jsonPrimitive.content.ifEmpty { null }, lines[1].jsonPrimitive.content.ifEmpty { null })
     }
 
-    /**
-     * 写入缓存（从已下载的本地文件搬过来）。
-     * 调用方需自行删除临时文件。
-     */
     override fun putToCache(url: String, file: File, eTag: String?, lastModified: String?) {
-        if (!file.exists() || file.length() <= 0L) return
-        val target = cacheFile(url)
-        target.parentFile?.mkdirs()
-        if (target.exists()) target.delete()
-        file.copyTo(target, overwrite = true)
-        target.setLastModified(System.currentTimeMillis())
-        writeMeta(url, eTag, lastModified)
-        trimToLimit()
-    }
-
-    /**
-     * 获取缓存文件大小上限（字节）。
-     */
-    fun maxCacheBytes(): Long = MAX_CACHE_BYTES
-
-    /**
-     * 当前缓存已用字节数。
-     */
-    fun currentCacheSize(): Long {
-        return cacheDir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".meta") }
-            ?.sumOf { it.length() }
-            ?: 0L
-    }
-
-    /**
-     * 清空全部缓存。
-     */
-    fun clear() {
-        cacheDir.listFiles()?.forEach { it.delete() }
-    }
-
-    // ── LRU 淘汰 ──────────────────────────────────────────
-
-    private fun trimToLimit() {
-        val files = cacheDir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".meta") && !it.name.endsWith(".tmp") && !it.name.endsWith(".partial") }
-            ?: return
-
-        var totalSize = files.sumOf { it.length() }
-        if (totalSize <= MAX_CACHE_BYTES) return
-
-        // 按 lastAccess（meta 文件中记录的时间）升序排列，最久未访问的先删。
-        // 注意：meta 与 cache 共享同一文件名前缀（sha256），直接同名 + .meta 后缀关联，
-        // 严禁再经 metaFile(urlFromCacheFile(...)) 二次哈希（会指向不存在的文件，LRU 退化为任意序）
-        val sorted = files.sortedBy { file ->
-            runCatching {
-                File(cacheDir, file.nameWithoutExtension + ".meta").readLines().getOrNull(2)?.toLongOrNull() ?: 0L
-            }.getOrDefault(0L)
-        }
-
-        for (file in sorted) {
-            if (totalSize <= MAX_CACHE_BYTES) break
-            val fileSize = file.length()
-            if (file.delete()) {
-                totalSize -= fileSize
-            }
-            // 同步删除 meta 文件
-            // 同步清理对应 meta（同名前缀 + .meta 后缀）
-            File(cacheDir, file.nameWithoutExtension + ".meta").delete()
+        if (!file.isFile || file.length() == 0L) return
+        val staged = File.createTempFile("dav-", ".tmp", directory)
+        try {
+            file.copyTo(staged, overwrite = true)
+            check(cache("put", url) {
+                put("file", staged.name)
+                put("eTag", eTag)
+                put("modified", lastModified)
+            } != JsonNull) { "保存音频缓存失败" }
+        } finally {
+            staged.delete()
         }
     }
 
-    // ── 文件命名 ──────────────────────────────────────────
+    fun maxCacheBytes() = cache("limit").jsonPrimitive.long
+    fun currentCacheSize() = cache("size").jsonPrimitive.long
+    fun clear() { cache("clear") }
 
-    private fun cacheFile(url: String): File {
-        val extension = Uri.parse(url).lastPathSegment
-            ?.substringAfterLast('.', "")
-            ?.lowercase()
-            ?.takeIf { it.matches(Regex("[a-z0-9]{1,8}")) }
-            ?: "audio"
-        return File(cacheDir, "${sha256(url)}.$extension")
-    }
-
-    private fun metaFile(url: String): File {
-        return File(cacheDir, "${sha256(url)}.meta")
-    }
-
-    private fun sha256(value: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }
-    }
-
-
-    // ── Meta 文件读写 ──────────────────────────────────────────
-
-    private fun touchAccessTime(url: String) {
-        val metaFile = metaFile(url)
-        if (!metaFile.exists()) {
-            writeMeta(url, null, null)
-            return
-        }
-        runCatching {
-            val lines = metaFile.readLines().toMutableList()
-            // 确保至少 3 行
-            while (lines.size < 3) lines.add("")
-            lines[2] = System.currentTimeMillis().toString()
-            metaFile.writeText(lines.joinToString("\n"))
-        }
-    }
-
-    private fun writeMeta(url: String, eTag: String?, lastModified: String?) {
-        val metaFile = metaFile(url)
-        metaFile.writeText(
-            listOf(
-                eTag ?: "",
-                lastModified ?: "",
-                System.currentTimeMillis().toString(),
-            ).joinToString("\n"),
-        )
-    }
-
-    data class CacheMeta(
-        val eTag: String?,
-        val lastModified: String?,
-    )
-
-    companion object {
-        private const val CACHE_DIR = "webdav-cache"
-        private const val MAX_CACHE_BYTES = 500L * 1024L * 1024L // 500 MB
-    }
+    data class CacheMeta(val eTag: String?, val lastModified: String?)
 }

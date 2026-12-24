@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-class LxHttpClientTest {
+class LxHttpClientTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun `脚本超时生效且超时后可再次请求`() = runBlocking {
         val mock = MockEngine { request ->

@@ -9,14 +9,20 @@ import (
 	"time"
 )
 
-type command struct{ Action, ID, Task, URL, Validator, Directory string }
+type command struct {
+	Action, ID, Task, URL, Validator, Directory string
+	Upload                                      *uploadOptions
+	Higher                                      bool
+}
 type snapshot struct {
+	uploadState
 	Ready, Done, Unavailable    bool
 	Bytes                       int64
 	Total                       *int64
 	Validator, Error, Extension string
 }
 type job struct {
+	answer chan bool
 	mu     sync.Mutex
 	state  snapshot
 	done   chan struct{}
@@ -73,14 +79,19 @@ func (m *Manager) open(r command, base string) *job {
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	j := &job{task: r.Task, done: make(chan struct{}), cancel: cancel}
+	j := &job{answer: make(chan bool, 1), task: r.Task, done: make(chan struct{}), cancel: cancel}
 	m.jobs[r.ID] = j
 	// 平台进程丢失后，终止无人接收的下载并回收状态。
 	j.expiry = time.AfterFunc(time.Minute, func() { j.cancel(); <-j.done; m.remove(r.ID, j) })
 	go func() {
 		defer close(j.done)
 		defer cancel()
-		err := j.download(ctx, base, r)
+		var err error
+		if r.Upload != nil {
+			err = j.upload(ctx, base, r)
+		} else {
+			err = j.download(ctx, base, r)
+		}
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		j.state.Done = true
@@ -99,6 +110,14 @@ func (m *Manager) Dispatch(data []byte, base string) []byte {
 	j := m.open(r, base)
 	if j == nil {
 		return failure()
+	}
+	if r.Action == "quality" {
+		j.mu.Lock()
+		if j.state.Probe != "" && j.state.Probe == r.Validator {
+			j.state.Probe = ""
+			j.answer <- r.Higher
+		}
+		j.mu.Unlock()
 	}
 	if r.Action == "cancel" {
 		j.cancel()

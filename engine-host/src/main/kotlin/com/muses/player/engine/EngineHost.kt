@@ -66,6 +66,9 @@ fun main() {
             server.stop()
         },
     )
-    updates.launch { koin.get<BuiltinLxSourceUpdater>().runPeriodicChecks() }
+    updates.launch {
+        CatalogClient.connected.await()
+        koin.get<BuiltinLxSourceUpdater>().runPeriodicChecks()
+    }
     Thread.currentThread().join()
 }

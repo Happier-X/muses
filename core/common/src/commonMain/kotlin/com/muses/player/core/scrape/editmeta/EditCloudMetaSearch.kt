@@ -1,4 +1,6 @@
 package com.muses.player.core.scrape.editmeta
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.model.scrape.TextMetaHit
@@ -41,6 +43,7 @@ enum class CloudLyricsPlatformId(val wire: String) {
 enum class EditDimKey { TEXT, COVER, LYRICS }
 
 /** 编辑页云端查询：以当前表单/种子字段为关键词，强制搜索 */
+@kotlinx.serialization.Serializable
 data class EditCloudMetaQuery(
     val songId: String,
     val title: String,
@@ -55,6 +58,7 @@ enum class EditDimStatus(val wire: String) {
 }
 
 /** 单维候选结果 */
+@kotlinx.serialization.Serializable
 data class EditDimResult<T>(
     val status: EditDimStatus,
     val items: List<T>,
@@ -65,17 +69,20 @@ data class EditDimResult<T>(
     val sourceFailures: List<EditSourceFailure> = emptyList(),
 )
 
+@kotlinx.serialization.Serializable
 data class EditSourceFailure(val source: String, val kind: ProviderFailureKind, val httpStatus: Int? = null)
 
 private fun sourceFailure(source: String, error: Exception) =
     EditSourceFailure(source, providerFailureKind(error), (error as? ProviderHttpException)?.status)
 
+@kotlinx.serialization.Serializable
 data class EditCoverCandidate(
     val remoteUrl: String,
     val source: com.muses.player.core.scrape.cover.OnlineCoverSource,
 )
 
 /** 歌词候选格式与来源 wire 值（features/lyrics/providers/types.ts 对齐） */
+@kotlinx.serialization.Serializable
 data class EditLyricsCandidate(
     val text: String,
     val format: String,
@@ -83,12 +90,14 @@ data class EditLyricsCandidate(
     val translationText: String? = null,
 )
 
+@kotlinx.serialization.Serializable
 data class EditCloudMetaResult(
     val text: EditDimResult<TextMetaHit>,
     val cover: EditDimResult<EditCoverCandidate>,
     val lyrics: EditDimResult<EditLyricsCandidate>,
 )
 
+@kotlinx.serialization.Serializable
 data class SearchOptions(
     /** 每维最多保留候选数，默认 50，覆盖五个文本平台各自返回的前 10 条。 */
     val maxCandidates: Int? = null,
@@ -144,61 +153,16 @@ class EditCloudMetaSearch(
         const val AMLL_PORT_ID: String = "amll"
     }
 
-    // ── 平台映射表 ────────────────────────────────────────
+    fun diagnosticTargets(options: SearchOptions = SearchOptions()): List<SourceDiagnosticTarget> =
+        workflow<List<String>>("sources") {
+            put("options", payload(options))
+            putJsonObject("ports") {
+                put("TEXT", payload(textProviders.map { it.id.wire }))
+                put("COVER", payload(coverProviders.map { it.id.wire }))
+                put("LYRICS", payload(lyricsPorts.map { it.id }))
+            }
+        }.distinct().map { SourceDiagnosticTarget(it.substringAfter(':'), EditDimKey.valueOf(it.substringBefore(':'))) }
 
-    /** 平台 → 文本 provider id（itunes 无文本） */
-    private val platformTextIds: Map<CloudPlatformId, List<String>> = mapOf(
-        CloudPlatformId.WY to listOf("wy"),
-        CloudPlatformId.TX to listOf("tx"),
-        CloudPlatformId.KG to listOf("kg"),
-        CloudPlatformId.KW to listOf("kw"),
-        CloudPlatformId.MG to listOf("mg"),
-        CloudPlatformId.ITUNES to listOf("itunes"),
-        CloudPlatformId.MUSICBRAINZ to listOf("musicbrainz"),
-        CloudPlatformId.LRCAPI to emptyList(),
-        CloudPlatformId.GD to listOf("gdstudio"),
-    )
-
-    /** 平台 → 封面 provider id */
-    private val platformCoverIds: Map<CloudPlatformId, List<String>> = mapOf(
-        CloudPlatformId.WY to listOf("wy"),
-        CloudPlatformId.TX to listOf("tx"),
-        CloudPlatformId.KG to listOf("kg"),
-        CloudPlatformId.KW to listOf("kw"),
-        CloudPlatformId.MG to listOf("mg"),
-        CloudPlatformId.ITUNES to listOf("itunes"),
-        CloudPlatformId.MUSICBRAINZ to listOf("musicbrainz"),
-        CloudPlatformId.LRCAPI to listOf("lrcapi"),
-        CloudPlatformId.GD to listOf("gdstudio"),
-    )
-
-    /** 平台 → 歌词 provider id（tx 含 qrc；lrclib 独立） */
-    private val platformLyricsIds: Map<CloudLyricsPlatformId, List<String>> = mapOf(
-        CloudLyricsPlatformId.WY to listOf("wy"),
-        CloudLyricsPlatformId.TX to listOf("tx", "qrc"),
-        CloudLyricsPlatformId.KG to listOf("kg"),
-        CloudLyricsPlatformId.KW to listOf("kw"),
-        CloudLyricsPlatformId.MG to listOf("mg"),
-        CloudLyricsPlatformId.LRCLIB to listOf("lrclib"),
-        CloudLyricsPlatformId.LRCAPI to listOf("lrcapi"),
-        CloudLyricsPlatformId.GD to listOf("gdstudio"),
-    )
-
-    /** 仅列出实际装配的能力，缺失的维度不作为来源故障。 */
-    fun diagnosticTargets(options: SearchOptions = SearchOptions()): List<SourceDiagnosticTarget> = buildList {
-        if (EditDimKey.TEXT in options.dimensions) textProviders.filter {
-            options.platform == CloudPlatformId.ALL || it.id.wire in platformTextIds[options.platform].orEmpty()
-        }.forEach { add(SourceDiagnosticTarget(it.id.wire, EditDimKey.TEXT)) }
-        if (EditDimKey.COVER in options.dimensions) coverProviders.filter {
-            options.platform == CloudPlatformId.ALL || it.id.wire in platformCoverIds[options.platform].orEmpty()
-        }.forEach { add(SourceDiagnosticTarget(it.id.wire, EditDimKey.COVER)) }
-        if (EditDimKey.LYRICS in options.dimensions) lyricsPorts.filter {
-            it.id == AMLL_PORT_ID || options.lyricsPlatform == CloudLyricsPlatformId.ALL ||
-                it.id in platformLyricsIds[options.lyricsPlatform].orEmpty()
-        }.forEach { add(SourceDiagnosticTarget(it.id, EditDimKey.LYRICS)) }
-    }.distinct()
-
-    /** 独立查询诊断，不更新审核候选；逐行执行，取消会阻止尚未开始的请求。 */
     suspend fun diagnose(
         query: EditCloudMetaQuery,
         options: SearchOptions = SearchOptions(),
@@ -249,12 +213,6 @@ class EditCloudMetaSearch(
         }
     }
 
-    private fun throwIfAborted(signal: AbortSignal?) {
-        if (signal != null && signal.isAborted()) {
-            throw EditSearchAbortedException()
-        }
-    }
-
     private class SourceResponse<T>(val value: T)
 
     /** 只折叠本次来源请求的超时，外层重搜取消仍正常传播。 */
@@ -266,190 +224,46 @@ class EditCloudMetaSearch(
 
     private fun <T> emptyDim(): EditDimResult<T> = EditDimResult(EditDimStatus.NO_MATCH, emptyList())
 
-    private fun <T> finalizeDim(items: List<T>, sawNetwork: Boolean, aborted: Boolean, failures: List<EditSourceFailure>): EditDimResult<T> =
-        when {
-            aborted && items.isEmpty() -> EditDimResult(EditDimStatus.ABORTED, emptyList())
-            items.isNotEmpty() -> EditDimResult(EditDimStatus.OK, items)
-            aborted -> EditDimResult(EditDimStatus.ABORTED, emptyList())
-            sawNetwork -> EditDimResult(EditDimStatus.NETWORK, emptyList())
-            else -> EditDimResult(EditDimStatus.NO_MATCH, emptyList())
-        }.copy(failedSources = failures.map { it.source }.distinct(), sourceFailures = failures.distinct())
-
-    // ── 文本维度 ──────────────────────────────────────────
-
-    private suspend fun searchTextDimension(
-        query: OnlineTextQuery,
-        max: Int,
-        providers: List<com.muses.player.core.scrape.text.TextMetaProvider>,
-        signal: AbortSignal?,
-    ): EditDimResult<TextMetaHit> {
-        val collected = mutableListOf<TextMetaHit>()
-        var sawNetwork = false
+    private suspend fun <P, T> collect(
+        providers: List<P>, limit: Int, signal: AbortSignal?, id: (P) -> String,
+        finish: (List<T>) -> List<T> = { it }, fetch: suspend (P) -> List<T>,
+    ): EditDimResult<T> {
+        val items = linkedSetOf<T>()
+        val urls = mutableSetOf<String>()
+        val errors = mutableListOf<EditSourceFailure>()
         var aborted = false
-        val failedSources = mutableListOf<EditSourceFailure>()
-
-        loop@ for (provider in providers) {
+        for (p in providers) {
+            if (items.size >= limit) break
             try {
-                throwIfAborted(signal)
-                val hits = requestSource { provider.searchCandidates(query) }
-                throwIfAborted(signal)
-                for (hit in hits) if ((!hit.title?.trim().isNullOrEmpty() ||
-                        !hit.artist?.trim().isNullOrEmpty() || !hit.album?.trim().isNullOrEmpty())
-                ) {
-                    collected.add(hit.copy(source = provider.id))
-                }
+                if (signal?.isAborted() == true) throw EditSearchAbortedException()
+                val hits = fetch(p)
+                if (signal?.isAborted() == true) throw EditSearchAbortedException()
+                hits.filterTo(items) { it !is EditCoverCandidate || urls.add(it.remoteUrl.lowercase()) }
             } catch (e: EditSearchAbortedException) {
                 aborted = true
-                break@loop
+                break
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                sawNetwork = true
-                failedSources += sourceFailure(provider.id.wire, e)
+                errors += sourceFailure(id(p), e)
             }
         }
-
-        return finalizeDim(rankTextHits(collected, query, max), sawNetwork, aborted, failedSources)
+        val rows = finish(items.toList())
+        val status = when {
+            rows.isNotEmpty() -> EditDimStatus.OK
+            aborted -> EditDimStatus.ABORTED
+            errors.isNotEmpty() -> EditDimStatus.NETWORK
+            else -> EditDimStatus.NO_MATCH
+        }
+        return EditDimResult(status, rows, failedSources = errors.map { it.source }.distinct(), sourceFailures = errors.distinct())
     }
 
-    // ── 封面维度 ──────────────────────────────────────────
+    private inline fun <reified T> candidate(dimension: EditDimKey, hit: T?): List<T> =
+        if (hit == null) emptyList() else listOfNotNull(workflow<T?>("candidate") {
+            put("dimension", dimension.name)
+            put("hit", payload(hit))
+        })
 
-    private suspend fun searchCoverDimension(
-        query: EditCloudMetaQuery,
-        max: Int,
-        providers: List<CoverProvider>,
-        signal: AbortSignal?,
-    ): EditDimResult<EditCoverCandidate> {
-        val coverQuery = com.muses.player.core.scrape.cover.OnlineCoverQuery(
-            songId = query.songId,
-            title = query.title,
-            artist = query.artist,
-            album = query.album,
-        )
-        val collected = mutableListOf<EditCoverCandidate>()
-        val seenUrls = mutableSetOf<String>()
-        var sawNetwork = false
-        var aborted = false
-        val failedSources = mutableListOf<EditSourceFailure>()
-
-        loop@ for (provider in providers) {
-            if (collected.size >= max) break@loop
-            try {
-                throwIfAborted(signal)
-                val remoteUrl = requestSource {
-                    provider.searchCoverUrl(coverQuery)?.takeIf { it.isNotBlank() }
-                        ?: if (!coverQuery.album.isNullOrBlank()) provider.searchCoverUrl(coverQuery.copy(album = null)) else null
-                }
-                throwIfAborted(signal)
-                val url = remoteUrl?.trim()
-                if (url.isNullOrEmpty() || !Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
-                    continue@loop
-                }
-                val key = url.lowercase()
-                if (!seenUrls.add(key)) continue@loop
-                collected.add(EditCoverCandidate(remoteUrl = url, source = provider.id))
-            } catch (e: EditSearchAbortedException) {
-                aborted = true
-                break@loop
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                sawNetwork = true
-                failedSources += sourceFailure(provider.id.wire, e)
-            }
-        }
-
-        return finalizeDim(collected.take(max), sawNetwork, aborted, failedSources)
-    }
-
-    // ── 歌词维度 ──────────────────────────────────────────
-
-    private suspend fun searchLyricsDimension(
-        query: EditCloudMetaQuery,
-        max: Int,
-        ports: List<LyricsSearchPort>,
-        amllPort: LyricsSearchPort?,
-        signal: AbortSignal?,
-    ): EditDimResult<EditLyricsCandidate> {
-        val collected = mutableListOf<EditLyricsCandidate>()
-        val seen = mutableSetOf<String>()
-        var sawNetwork = false
-        var aborted = false
-        val failedSources = mutableListOf<EditSourceFailure>()
-
-        fun pushHit(item: LyricsHit, source: String) {
-            val text = item.text.trim()
-            if (text.isEmpty()) return
-            val key = "$source\u0001${item.format}\u0001$text\u0001${item.translationText.orEmpty().trim()}"
-            if (!seen.add(key)) return
-            collected.add(
-                EditLyricsCandidate(
-                    text = text,
-                    format = item.format,
-                    source = source,
-                    translationText = item.translationText?.trim()?.ifEmpty { null },
-                ),
-            )
-        }
-
-        // amll 聚合库（TTML）始终参与：独立高质量来源，不随平台过滤
-        if (amllPort != null) {
-            try {
-                throwIfAborted(signal)
-                val hit = requestSource { amllPort.searchLyrics(query) }
-                throwIfAborted(signal)
-                if (hit != null) {
-                    pushHit(hit, source = amllPort.id.ifEmpty { AMLL_PORT_ID })
-                }
-            } catch (e: EditSearchAbortedException) {
-                aborted = true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                sawNetwork = true
-                failedSources += sourceFailure(amllPort.id, e)
-            }
-        }
-
-        if (!aborted) {
-            loop@ for (port in ports) {
-                if (collected.size >= max) break@loop
-                try {
-                    throwIfAborted(signal)
-                    val hit = requestSource {
-                        port.searchLyrics(query)?.takeIf { it.text.isNotBlank() }
-                            ?: if (!query.album.isNullOrBlank()) port.searchLyrics(query.copy(album = null)) else null
-                    }
-                    throwIfAborted(signal)
-                    if (hit != null && !hit.text.trim().isEmpty()) {
-                        pushHit(hit, source = port.id)
-                    }
-                } catch (e: EditSearchAbortedException) {
-                    aborted = true
-                    break@loop
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    sawNetwork = true
-                    failedSources += sourceFailure(port.id, e)
-                }
-            }
-        }
-
-        // 质量粗排：ttml/yrc/qrc 优先于 lrc，同级保持收集顺序（stable sort）
-        fun formatRank(format: String): Int = when (format) {
-            "ttml", "yrc", "qrc" -> 2
-            "lrc" -> 1
-            else -> 0
-        }
-        val sorted = collected.sortedByDescending { formatRank(it.format) }
-
-        return finalizeDim(sorted.take(max), sawNetwork, aborted, failedSources)
-    }
-
-    // ── 公开入口 ──────────────────────────────────────────
-
-    /** 只重查失败的来源与维度，成功候选按原顺序保留，避免审核选择的下标变化。 */
     suspend fun retryFailed(
         query: EditCloudMetaQuery,
         previous: EditCloudMetaResult,
@@ -488,51 +302,40 @@ class EditCloudMetaSearch(
         val title = query.title.trim()
         val songId = query.songId.trim()
         val max = maxOf(1, options.maxCandidates ?: DEFAULT_MAX_CANDIDATES)
-        val platform = options.platform
-        val lyricsPlatform = options.lyricsPlatform
-        val dims = options.dimensions
-
-        if (title.isEmpty() || songId.isEmpty()) {
-            return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
-        }
-
-        val textQuery = OnlineTextQuery(
-            songId = songId,
-            title = title,
-            artist = query.artist?.trim()?.ifEmpty { null },
-            album = query.album?.trim()?.ifEmpty { null },
-            durationSec = query.durationSec,
-        )
-        val editQuery = query.copy(
-            songId = songId,
-            title = title,
-            artist = query.artist?.trim()?.ifEmpty { null },
-            album = query.album?.trim()?.ifEmpty { null },
-        )
-
-        // 平台过滤：选具体平台时只用该平台 provider；
-        // AMLL 聚合库始终参与，不随平台过滤（由调用方注入为 id=amll 的端口）
-        val selectedText = if (platform == CloudPlatformId.ALL) {
-            textProviders
-        } else {
-            textProviders.filter { it.id.wire in platformTextIds.getValue(platform) }
-        }
-        val selectedCover = if (platform == CloudPlatformId.ALL) {
-            coverProviders
-        } else {
-            coverProviders.filter { it.id.wire in platformCoverIds.getValue(platform) }
-        }
-        val amllPort = lyricsPorts.firstOrNull { it.id == AMLL_PORT_ID }
-        val selectedLyrics = if (lyricsPlatform == CloudLyricsPlatformId.ALL) {
-            lyricsPorts.filter { it.id != AMLL_PORT_ID }
-        } else {
-            lyricsPorts.filter { it.id != AMLL_PORT_ID && it.id in platformLyricsIds.getValue(lyricsPlatform) }
-        }
-
+        if (title.isEmpty() || songId.isEmpty()) return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
+        val q = query.copy(songId = songId, title = title, artist = query.artist?.trim()?.ifEmpty { null },
+            album = query.album?.trim()?.ifEmpty { null })
+        val tq = OnlineTextQuery(songId, title, artist = q.artist, album = q.album, durationSec = q.durationSec)
+        val cq = com.muses.player.core.scrape.cover.OnlineCoverQuery(songId, title, q.artist, q.album)
+        val targets = diagnosticTargets(options).toSet()
+        fun selected(id: String, dim: EditDimKey) = SourceDiagnosticTarget(id, dim) in targets
         return coroutineScope {
-            val text = async { if (EditDimKey.TEXT in dims) searchTextDimension(textQuery, max, selectedText, signal) else emptyDim() }
-            val cover = async { if (EditDimKey.COVER in dims) searchCoverDimension(editQuery, max, selectedCover, signal) else emptyDim() }
-            val lyrics = async { if (EditDimKey.LYRICS in dims) searchLyricsDimension(editQuery, max, selectedLyrics, amllPort, signal) else emptyDim() }
+            val text = async {
+                collect(textProviders.filter { selected(it.id.wire, EditDimKey.TEXT) }, Int.MAX_VALUE, signal,
+                    { it.id.wire }, { hits: List<TextMetaHit> -> rankTextHits(hits, tq, max) }) { provider ->
+                    requestSource { provider.searchCandidates(tq) }
+                        .filter { !it.title.isNullOrBlank() || !it.artist.isNullOrBlank() || !it.album.isNullOrBlank() }
+                        .map { it.copy(source = provider.id) }
+                }
+            }
+            val cover = async {
+                collect(coverProviders.filter { selected(it.id.wire, EditDimKey.COVER) }, max, signal, { it.id.wire }) { provider ->
+                    val url = requestSource { provider.searchCoverUrl(cq)?.takeIf(String::isNotBlank)
+                        ?: q.album?.let { provider.searchCoverUrl(cq.copy(album = null)) } }
+                    candidate(EditDimKey.COVER, url?.let { EditCoverCandidate(it, provider.id) })
+                }
+            }
+            val lyrics = async {
+                val ports = lyricsPorts.filter { selected(it.id, EditDimKey.LYRICS) }
+                val ordered = ports.filter { it.id == AMLL_PORT_ID }.take(1) + ports.filter { it.id != AMLL_PORT_ID }
+                collect(ordered, max, signal, { it.id }, { hits: List<EditLyricsCandidate> ->
+                    hits.sortedByDescending { when (it.format) { "ttml", "yrc", "qrc" -> 2; "lrc" -> 1; else -> 0 } }
+                }) { port ->
+                    val hit = requestSource { port.searchLyrics(q)?.takeIf { it.text.isNotBlank() }
+                        ?: q.album?.takeUnless { port.id == AMLL_PORT_ID }?.let { port.searchLyrics(q.copy(album = null)) } }
+                    candidate(EditDimKey.LYRICS, hit?.let { EditLyricsCandidate(it.text, it.format, port.id, it.translationText) })
+                }
+            }
             EditCloudMetaResult(
                 text = markAborted(text.await(), signal),
                 cover = markAborted(cover.await(), signal),

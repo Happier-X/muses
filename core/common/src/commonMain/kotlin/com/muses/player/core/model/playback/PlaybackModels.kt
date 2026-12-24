@@ -16,12 +16,14 @@ enum class RepeatMode(val wire: String) {
  * 播放器配置（queue.ts PlayerConfig）。
  * 默认值对齐 defaultConfig()：all / false。
  */
+@kotlinx.serialization.Serializable
 data class PlayerConfig(
     val repeatMode: RepeatMode = RepeatMode.ALL,
     val shuffleEnabled: Boolean = false,
 )
 
 /** 队列条目：仅存 songId，恢复时按曲库解析完整歌曲（queue.ts QueueItem） */
+@kotlinx.serialization.Serializable
 data class QueueItem(val songId: String)
 
 /**

@@ -1,9 +1,9 @@
 package com.muses.player.feature.scrape
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.SourceType
-import com.muses.player.core.model.scrape.OnlineTextQuery
-import com.muses.player.core.scrape.text.evaluateTextMatch
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
 import com.muses.player.core.scrape.editmeta.EditLyricsCandidate
 import com.muses.player.core.scrape.editmeta.CloudPlatformId
@@ -22,8 +22,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
-import com.muses.player.core.scrape.editmeta.EditCloudMetaResult
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
@@ -145,7 +143,7 @@ class MyGoSingleReview(
                     check(body["revision"]?.jsonPrimitive?.longOrNull == session.revision) { "候选已经变更，请重新确认" }
                     when (action) {
                         "matchAi" -> {
-                            val input = review.matchInput()
+                            val input = workflow<JsonObject>("aiInput") { put("state", payload(review)) }
                             val seq = vm.beginAiMatching() ?: return@withLock snapshot(session)
                             return@withLock JsonObject(snapshot(session) + ("matchInput" to
                                 JsonObject(input + ("seq" to kotlinx.serialization.json.JsonPrimitive(seq)))))
@@ -250,36 +248,22 @@ class MyGoSingleReview(
                     }
                 }
             }
-            putJsonObject("diagnostics") {
-                put("running", diagnostics.running)
-                put("error", diagnostics.error)
-                val query = diagnostics.query
-                if (query != null) {
-                    put("query", listOf(query.title, query.artist.orEmpty(), query.album.orEmpty()).joinToString(" · "))
-                }
-                put("completed", diagnostics.rows.size)
-                val byTarget = diagnostics.rows.associateBy { it.target }
-                putJsonArray("rows") {
-                    for (target in diagnostics.targets) add(buildJsonObject {
-                        put("source", target.source)
-                        put("dimension", target.dimension.name)
-                        byTarget[target]?.let { result ->
-                            put("status", result.status.name)
-                            put("imageChecked", result.imageChecked)
-                            put("candidateCount", result.candidateCount)
-                            put("elapsedMs", result.elapsedMs)
-                            put("failure", result.failure?.kind?.message)
-                            put("httpStatus", result.failure?.httpStatus)
-                        }
-                    })
-                }
+            val details = workflow<JsonObject>("single") {
+                put("diagnostics", payload(diagnostics))
+                put("sources", payload(sources))
+                put("messages", payload(com.muses.player.core.network.ProviderFailureKind.entries.associate { it.name to it.message }))
+                put("state", when (state) {
+                    is ScrapeReviewState.Review -> payload(state)
+                    is ScrapeReviewState.Empty -> payload(state.failures)
+                    else -> JsonNull
+                })
             }
+            details.forEach { (k, v) -> put(k, v) }
             when (state) {
                 ScrapeReviewState.Searching -> put("stage", "searching")
                 ScrapeReviewState.Writing -> put("stage", "writing")
                 is ScrapeReviewState.Empty -> {
                     put("stage", "empty")
-                    state.failures?.let { putFailures(it) }
                     if (state.reason == "暂无匹配") put("emptyReason", "未找到候选") else put("error", state.reason)
                 }
                 is ScrapeReviewState.Success -> {
@@ -290,69 +274,6 @@ class MyGoSingleReview(
                 }
                 is ScrapeReviewState.Review -> {
                     put("stage", "review")
-                    put("title", state.song.title)
-                    put("artist", state.song.artist)
-                    put("album", state.song.album)
-                    put("resolvedTitle", state.resolvedTitle())
-                    put("resolvedArtist", state.resolvedArtist())
-                    put("resolvedAlbum", state.resolvedAlbum())
-                    put("hasCurrentCover", !state.song.coverUri.isNullOrBlank())
-                    put("restoredDraft", state.restoredDraft)
-                    put("draftBaselineChanged", state.draftBaselineChanged)
-                    put("sourcesChanged", state.sources != sources)
-                    put("candidateMetadata", state.sources.metadata.wire)
-                    put("candidateLyrics", state.sources.lyrics.wire)
-                    put("retryingSources", state.retryingFailures)
-                    putFailures(EditCloudMetaResult(state.text, state.cover, state.lyrics))
-                    put("selectedText", state.selectedTextIndex)
-                    put("selectedCover", state.selectedCoverIndex ?: -1)
-                    put("selectedLyrics", state.selectedLyricsIndex ?: -1)
-                    putJsonArray("checked") { state.checkedFields.forEach { add(it) } }
-                    putJsonArray("available") { selectableFields(state).forEach { add(it) } }
-                    put("defaultText", state.text.defaultIndex)
-                    val query = OnlineTextQuery(state.song.id, state.keyword.title,
-                        artist = state.keyword.artist, album = state.keyword.album, durationSec = state.song.reviewDurationSec())
-                    val selected = state.selectedHit?.copy(title = state.resolvedTitle(), artist = state.resolvedArtist(), album = state.resolvedAlbum())
-                    if (selected != null) {
-                        val evidence = evaluateTextMatch(selected, query)
-                        val sourceWarnings = ReviewTextField.entries.flatMap { field ->
-                            if (state.editedValue(field) != null) emptyList() else state.fieldHit(field)?.let { hit ->
-                                evaluateTextMatch(hit, query).warnings.filter { "版本" in it || field in state.textFieldIndices }
-                                    .map { field.label + "来源：" + it }
-                            }.orEmpty()
-                        }
-                        putJsonArray("reasons") { evidence.reasons.forEach { add(it) } }
-                        putJsonArray("warnings") { (evidence.warnings + sourceWarnings).distinct().forEach { add(it) } }
-                        put("requiresReview", evidence.requiresReview)
-                    }
-                    putJsonArray("fieldSources") {
-                        for (field in ReviewTextField.entries) add(buildJsonObject {
-                            val edited = state.editedValue(field) != null
-                            put("index", if (edited) -1 else state.textFieldIndices[field] ?: state.selectedTextIndex)
-                            put("source", if (edited) "手动编辑" else state.fieldHit(field)
-                                ?.takeIf { !field.value(it).isNullOrBlank() }?.let { it.source.wire })
-                        })
-                    }
-                    put("wholeTextSelected", state.textFieldIndices.isEmpty() && ReviewTextField.entries.all { state.editedValue(it) == null })
-                    putJsonArray("text") {
-                        for (hit in state.text.items) add(buildJsonObject {
-                            put("title", hit.title)
-                            put("artist", hit.artist)
-                            put("album", hit.album)
-                            put("versionInfo", hit.versionInfo)
-                            put("durationSec", hit.durationSec?.takeIf { it.isFinite() })
-                            put("recordingId", hit.recordingId)
-                            put("releaseId", hit.releaseId)
-                            put("source", hit.source.wire)
-                            putJsonArray("warnings") { evaluateTextMatch(hit, query).warnings.forEach { add(it) } }
-                        })
-                    }
-                    putJsonArray("covers") {
-                        for (candidate in state.cover.items) add(buildJsonObject {
-                            put("url", candidate.remoteUrl)
-                            put("source", candidate.source.wire)
-                        })
-                    }
                     if (session.lyrics !== state.lyrics.items) {
                         session.lyrics = state.lyrics.items
                         session.lyricPreviews = state.lyrics.items.map(::lyricsCandidatePreview)
@@ -372,60 +293,3 @@ class MyGoSingleReview(
 }
 
 private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
-
-// 桥接当前候选的有限字段，文件路径、音源地址和凭据均不跨出审核会话。
-private fun ScrapeReviewState.Review.matchInput(): JsonObject = buildJsonObject {
-    put("original", buildJsonObject {
-        put("title", song.title.take(200))
-        put("artist", song.artist.orEmpty().take(200))
-        put("album", song.album.orEmpty().take(200))
-        put("durationSec", song.durationMs.takeIf { it > 0 }?.div(1000.0) ?: song.durationSec.toDouble())
-        put("titleSource", song.metaSources?.title?.wire ?: "unknown")
-        put("artistSource", song.metaSources?.artist?.wire ?: "unknown")
-        put("albumSource", song.metaSources?.album?.wire ?: "unknown")
-        put("lyricsExcerpt", lyricsExcerpt(song.lyrics.orEmpty()))
-    })
-    put("search", buildJsonObject {
-        put("title", keyword.title.take(200))
-        put("artist", keyword.artist.take(200))
-        put("album", keyword.album.take(200))
-    })
-    putJsonArray("textCandidates") {
-        text.items.take(12).forEach { hit ->
-            add(buildJsonObject {
-                put("title", hit.title.orEmpty().take(200))
-                put("artist", hit.artist.orEmpty().take(200))
-                put("album", hit.album.orEmpty().take(200))
-                put("source", hit.source.wire)
-                com.muses.player.core.scrape.text.validTextDuration(hit.durationSec)?.let { put("durationSec", it) }
-                hit.recordingId?.let { put("recordingId", it.take(200)) }
-                hit.releaseId?.let { put("releaseId", it.take(200)) }
-                hit.versionInfo?.let { put("versionInfo", it.take(200)) }
-            })
-        }
-    }
-    putJsonArray("lyricsCandidates") {
-        lyrics.items.take(12).forEach { hit ->
-            add(buildJsonObject {
-                put("source", hit.source.take(40))
-                put("format", hit.format.take(40))
-                put("excerpt", lyricsExcerpt(hit.text))
-            })
-        }
-    }
-}
-
-private fun lyricsExcerpt(text: String): String =
-    if (text.length <= 1400) text else text.take(1000) + "\n（中间内容已省略）\n" + text.takeLast(400)
-
-private fun JsonObjectBuilder.putFailures(state: EditCloudMetaResult) {
-    val dimensions = listOf(state.text, state.cover, state.lyrics)
-    putJsonArray("failedSources") { dimensions.flatMap { it.failedSources }.distinct().forEach { add(it) } }
-    putJsonArray("failures") {
-        for (failure in dimensions.flatMap { it.sourceFailures }.distinct()) add(buildJsonObject {
-            put("source", failure.source)
-            put("reason", failure.kind.message)
-            put("httpStatus", failure.httpStatus)
-        })
-    }
-}

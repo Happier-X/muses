@@ -9,6 +9,7 @@ import kotlin.test.assertTrue
 
 /** [OnlineTrackRef] 编解码测试：确保 JSON 与音源 id 能无损往返 */
 class OnlineTrackRefTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     @Test
     fun `基础往返编码解码`() {

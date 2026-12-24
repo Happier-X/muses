@@ -1,4 +1,6 @@
 package com.muses.player.core.lxsdk
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
 
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
@@ -14,13 +16,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.math.abs
 
@@ -92,10 +87,11 @@ class LxScriptEngine(
         js = instance
         try {
             installBindings(instance)
-            instance.evaluate<Any?>(LxBridge.BOOTSTRAP)
-            instance.evaluate<Any?>(LxBridge.currentScriptInfoScript(metaToJson()))
+            instance.evaluate<Any?>(workflow<String>("lx") {
+                put("cmd", "boot")
+                put("raw", scriptSource)
+            })
             withTimeout(requestTimeoutMs) {
-                // 脚本本体为全局作用域执行；兼容延迟或网络配置后初始化。
                 instance.evaluate<Any?>(scriptSource, filename = "lx-source.js")
                 initialized.await()
             }
@@ -142,38 +138,18 @@ class LxScriptEngine(
         quality: LxQuality?,
         musicInfoJson: String,
     ): LxMusicUrl {
-        val info = buildJsonObject {
-            put("type", quality?.key?.let { JsonPrimitive(it) } ?: JsonNull)
-            put("musicInfo", parseMusicInfo(musicInfoJson))
-        }
-        val result = request("musicUrl", platform, info, resultKeyHint = "musicUrl")
-        val url = extractUrl(result)
+        val url = request<String>("musicUrl", platform, musicInfoJson, quality)
             ?: throw LxException.ScriptRuntimeError("musicUrl 未返回有效地址（脚本返回空）")
-        return LxMusicUrl(url = url, quality = quality)
+        return LxMusicUrl(url, quality)
     }
 
-    /** 获取歌词（local 源支持；其它源按脚本声明） */
-    suspend fun getLyric(platform: String, musicInfoJson: String): LxLyric {
-        val info = buildJsonObject { put("musicInfo", parseMusicInfo(musicInfoJson)) }
-        val result = request("lyric", platform, info, resultKeyHint = "lyric")?.jsonObject
+    suspend fun getLyric(platform: String, musicInfoJson: String): LxLyric =
+        request<LxLyric>("lyric", platform, musicInfoJson)
             ?: throw LxException.ScriptRuntimeError("lyric 未返回有效结果")
-        fun field(key: String): String? = (result[key] as? JsonPrimitive)?.contentOrNull
-        return LxLyric(
-            lyric = field("lyric"),
-            tlyric = field("tlyric"),
-            rlyric = field("rlyric"),
-            lxlyric = field("lxlyric"),
-        )
-    }
 
-    /** 获取封面地址（local 源支持；其它源按脚本声明） */
-    suspend fun getPic(platform: String, musicInfoJson: String): LxPic {
-        val info = buildJsonObject { put("musicInfo", parseMusicInfo(musicInfoJson)) }
-        val result = request("pic", platform, info, resultKeyHint = "pic")
-        val url = extractUrl(result)
-            ?: throw LxException.ScriptRuntimeError("pic 未返回有效地址")
-        return LxPic(url)
-    }
+    suspend fun getPic(platform: String, musicInfoJson: String): LxPic =
+        LxPic(request<String>("pic", platform, musicInfoJson)
+            ?: throw LxException.ScriptRuntimeError("pic 未返回有效地址"))
 
     fun close() {
         if (closed) return
@@ -190,12 +166,9 @@ class LxScriptEngine(
      * 关键（spike §4.3）：`evaluate()` 不会 await 脚本的 async IIFE，
      * 故用「JS 侧完成后回调 binding + Kotlin CompletableDeferred」取回结果。
      */
-    private suspend fun request(
-        action: String,
-        platform: String,
-        info: JsonObject,
-        resultKeyHint: String,
-    ): kotlinx.serialization.json.JsonElement? {
+    private suspend inline fun <reified T> request(
+        action: String, platform: String, rawInfo: String, quality: LxQuality? = null,
+    ): T? {
         checkNotClosed()
         val desc = descriptor ?: throw LxException.ScriptInitFailed("脚本尚未加载，请先调用 load()")
 
@@ -205,21 +178,22 @@ class LxScriptEngine(
             throw LxException.UnsupportedRequest("源 '$platform' 不支持 action '$action'")
         }
 
-        val payload = buildJsonObject {
-            put("source", platform)
-            put("action", action)
-            put("info", info)
-        }.toString()
-
-        // 并发安全的唯一槽位：同一实例可同时处理多个请求
-        val slotKey = "$resultKeyHint-${nextSlotId()}"
+        val slotKey = "$action-${nextSlotId()}"
+        val script = workflow<String?>("lx") {
+            put("cmd", "request")
+            put("method", action)
+            put("platform", platform)
+            put("raw", rawInfo)
+            put("quality", quality?.key)
+            put("slot", slotKey)
+        } ?: throw LxException.UnsupportedRequest("musicInfo 不是合法 JSON 对象")
         val deferred = CompletableDeferred<String?>()
         pendingResultsLock.withLock { pendingResults[slotKey] = deferred }
 
         try {
             val instance = js ?: throw LxException.Closed()
             evalMutex.withLock {
-                instance.evaluate<Any?>(LxBridge.requestScript(payload, slotKey))
+                instance.evaluate<Any?>(script)
             }
             // 超时兜底：脚本挂死时不能无限等待
             val raw = try {
@@ -230,7 +204,11 @@ class LxScriptEngine(
                 )
             }
             if (raw.isNullOrBlank()) return null
-            return runCatching { json.parseToJsonElement(raw) }.getOrNull()
+            return workflow<T?>("lx") {
+                put("cmd", "response")
+                put("method", action)
+                put("raw", raw)
+            }
         } finally {
             pendingResultsLock.withLock { pendingResults.remove(slotKey) }
         }
@@ -325,53 +303,16 @@ class LxScriptEngine(
     }
 
     /** 解析 inited 事件负载为领域模型 */
-    private fun parseInited(payloadJson: String?): LxScriptDescriptor {
-        if (payloadJson.isNullOrBlank()) return LxScriptDescriptor(meta = meta)
-        val root = runCatching { json.parseToJsonElement(payloadJson).jsonObject }.getOrNull()
-            ?: return LxScriptDescriptor(meta = meta)
-        val sourcesObj = root["sources"] as? JsonObject ?: return LxScriptDescriptor(meta = meta)
-        val sources = sourcesObj.mapNotNull { (key, value) ->
-            val obj = value as? JsonObject ?: return@mapNotNull null
-            fun str(k: String) = (obj[k] as? JsonPrimitive)?.contentOrNull
-            fun list(k: String) = (obj[k] as? kotlinx.serialization.json.JsonArray)
-                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                ?: emptyList()
-            key to LxSourceDeclaration(
-                platform = key,
-                name = str("name"),
-                type = str("type") ?: "music",
-                actions = list("actions"),
-                qualitys = list("qualitys"),
-            )
-        }.toMap()
-        return LxScriptDescriptor(meta = meta, sources = sources)
-    }
-
-    private fun parseMusicInfo(musicInfoJson: String): JsonObject =
-        runCatching { json.parseToJsonElement(musicInfoJson).jsonObject }.getOrElse {
-            throw LxException.UnsupportedRequest("musicInfo 不是合法 JSON 对象：$musicInfoJson")
-        }
-
-    /** 元信息 → JSON 字符串（注入 lx.currentScriptInfo） */
-    private fun metaToJson(): String = buildJsonObject {
-        json.encodeToJsonElement(LxScriptMeta.serializer(), meta).jsonObject.forEach { (key, value) ->
-            put(key, value)
-        }
-        put("rawScript", scriptSource)
-    }.toString()
+    private fun parseInited(payloadJson: String?) = LxScriptDescriptor(meta, workflow("lx") {
+        put("cmd", "descriptor")
+        put("raw", payloadJson)
+    })
 
     private fun checkNotClosed() {
         if (closed) throw LxException.Closed()
     }
 
     /** 直链提取：兼容「纯字符串」与「{ url: "..." } 对象」两种脚本返回风格 */
-    private fun extractUrl(element: kotlinx.serialization.json.JsonElement?): String? = when (element) {
-        null -> null
-        is JsonPrimitive -> element.contentOrNull?.takeIf { it.isNotBlank() }
-        is JsonObject -> (element["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-        else -> null
-    }
-
     private var slotCounter = 0
     private val slotLock = Any()
     private fun nextSlotId(): Int = synchronized(slotLock) { abs(++slotCounter) }

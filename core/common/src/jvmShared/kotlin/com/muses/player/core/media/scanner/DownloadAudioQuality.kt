@@ -1,9 +1,14 @@
 package com.muses.player.core.media.scanner
 
+import com.muses.player.core.scrape.payload
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.put
+
 import java.io.File
 import org.jaudiotagger.audio.AudioFileIO
 
 /** 下载替换只比较实际音频头；未知、不同有损编码或指标交叉升降均不自动替换。 */
+@kotlinx.serialization.Serializable
 data class DownloadAudioQuality(
     val lossless: Boolean,
     val bitDepth: Int,
@@ -11,12 +16,10 @@ data class DownloadAudioQuality(
     val bitrate: Long,
     val codec: String,
 ) {
-    fun higherThan(other: DownloadAudioQuality): Boolean = when {
-        lossless != other.lossless -> lossless
-        lossless -> bitDepth > 0 && sampleRate > 0 && other.bitDepth > 0 && other.sampleRate > 0 &&
-            bitDepth >= other.bitDepth && sampleRate >= other.sampleRate &&
-            (bitDepth > other.bitDepth || sampleRate > other.sampleRate)
-        else -> codec.isNotBlank() && codec == other.codec && bitrate > 0 && other.bitrate > 0 && bitrate > other.bitrate
+    fun higherThan(other: DownloadAudioQuality): Boolean = workflow("audio") {
+        put("cmd", "higher")
+        put("actual", payload(this@DownloadAudioQuality))
+        put("other", payload(other))
     }
 
     companion object {

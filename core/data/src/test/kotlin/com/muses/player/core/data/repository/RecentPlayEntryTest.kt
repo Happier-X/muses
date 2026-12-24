@@ -7,7 +7,7 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class RecentPlayEntryTest {
+class RecentPlayEntryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private fun entry(id: String, playedAt: Long = System.currentTimeMillis()) = RecentPlayEntry(
         songId = id,
         title = "T-$id",

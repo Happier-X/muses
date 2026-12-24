@@ -1,0 +1,122 @@
+package metadata
+
+import (
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+func obj(v any, keys ...string) object { m, _ := get(v, keys...).(object); return m }
+func val(v any, keys ...string) string { s, _ := scalar(get(v, keys...)); return s }
+func integer(v any) int {
+	if n, ok := v.(int); ok {
+		return n
+	}
+	i, _ := strconv.Atoi(val(v))
+	return i
+}
+func at(v any, i int, keys ...string) any {
+	a := list(v, keys...)
+	if i >= 0 && i < len(a) {
+		return a[i]
+	}
+	return nil
+}
+func uniq(a []any, v any) []any {
+	if !slices.Contains(a, v) {
+		a = append(a, v)
+	}
+	return a
+}
+func include(a []any, v string, yes bool) []any {
+	if yes {
+		return uniq(a, v)
+	}
+	return slices.DeleteFunc(a, func(x any) bool { return x == v })
+}
+func as[T any](v any) T { var t T; b, _ := json.Marshal(v); json.Unmarshal(b, &t); return t }
+func wire(v any) string {
+	if v == "GD" {
+		return "gdstudio"
+	}
+	return strings.ToLower(val(v))
+}
+func workflow(data []byte, stage string) any {
+	var m object
+	if !decode(data, &m) {
+		return nil
+	}
+	switch stage {
+	case "builtin":
+		return builtin(m)
+	case "audio":
+		return audioFlow(m)
+	case "mergeCandidate":
+		return mergeCandidate(m)
+	case "historyPreview":
+		return historyPreview(m)
+	case "duplicates":
+		return duplicates(m)
+	case "chains":
+		text := []string{"KW", "TX", "WY", "KG", "MG", "GD", "ITUNES", "MUSICBRAINZ"}
+		if m["desktop"] == true {
+			text[5], text[6] = text[6], text[5]
+		}
+		return object{"text": text, "cover": []string{"ITUNES", "KW", "TX", "WY", "KG", "MG", "GD", "MUSICBRAINZ", "LRCAPI"}}
+	case "lx":
+		return lx(m)
+	case "records":
+		return records(m)
+	case "playback":
+		return playback(m)
+	case "draft":
+		return draft(m)
+	case "batch":
+		return batch(m)
+	case "sources":
+		var ids []string
+		for _, d := range list(m, "options", "dimensions") {
+			key := "platform"
+			if d == "LYRICS" {
+				key = "lyricsPlatform"
+			}
+			id := wire(get(m, "options", key))
+			for _, raw := range list(m, "ports", val(d)) {
+				source := val(raw)
+				if id == "all" || id == source && !(d == "TEXT" && id == "lrcapi") || d == "LYRICS" && (source == "amll" || id == "tx" && source == "qrc") {
+					ids = append(ids, val(d)+":"+source)
+				}
+			}
+		}
+		return append([]string{}, ids...)
+	case "candidate":
+		hit := obj(m, "hit")
+		if len(hit) == 0 {
+			return nil
+		}
+		switch m["dimension"] {
+		case "COVER":
+			u := str(hit, "remoteUrl")
+			if !strings.HasPrefix(strings.ToLower(u), "http://") && !strings.HasPrefix(strings.ToLower(u), "https://") {
+				return nil
+			}
+			hit["remoteUrl"] = u
+		case "LYRICS":
+			if str(hit, "text") == "" {
+				return nil
+			}
+			hit["text"] = str(hit, "text")
+			t := str(hit, "translationText")
+			if t == "" {
+				hit["translationText"] = nil
+			} else {
+				hit["translationText"] = t
+			}
+		}
+		return hit
+	case "review", "available", "changes", "default", "single", "aiInput":
+		return reviewFlow(m, stage)
+	}
+	return nil
+}
