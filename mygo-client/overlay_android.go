@@ -35,8 +35,46 @@ import (
 var overlayHandles sync.Map
 var overlayID atomic.Int64
 
+var overlayTimelines sync.Map
+
+type activeOverlayFrame struct {
+	frame    *overlayFrame
+	timeline *overlayTimeline
+}
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_open
+func Java_com_muses_player_core_media_playback_OverlayNative_open(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) C.jlong {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	n := C.overlaySize(env, payload)
+	if n <= 0 || n > 32<<20 {
+		return 0
+	}
+	data := make([]byte, n)
+	C.overlayRead(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), n)
+	var input struct {
+		SongID        string
+		Page, Service overlayDocument
+	}
+	if json.Unmarshal(data, &input) != nil {
+		return 0
+	}
+	id := overlayID.Add(1)
+	overlayTimelines.Store(id, &overlayTimeline{doc: chooseOverlayDocument(input.SongID, input.Page, input.Service), line: -1})
+	return C.jlong(id)
+}
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_tick
+func Java_com_muses_player_core_media_playback_OverlayNative_tick(env *C.JNIEnv, receiver C.jobject, id, position, now C.jlong, playing, translation C.jboolean) C.jlong {
+	value, ok := overlayTimelines.Load(int64(id))
+	if !ok {
+		return 0
+	}
+	return C.jlong(value.(*overlayTimeline).tick(int64(position), int64(now), playing != 0, translation != 0))
+}
+
 //export Java_com_muses_player_core_media_playback_OverlayNative_prepare
-func Java_com_muses_player_core_media_playback_OverlayNative_prepare(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) C.jbyteArray {
+func Java_com_muses_player_core_media_playback_OverlayNative_prepare(env *C.JNIEnv, receiver C.jobject, session C.jlong, payload C.jbyteArray) C.jbyteArray {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	n := C.overlaySize(env, payload)
@@ -49,6 +87,12 @@ func Java_com_muses_player_core_media_playback_OverlayNative_prepare(env *C.JNIE
 	if json.Unmarshal(data, &spec) != nil {
 		return C.overlayBytes(env, nil, 0)
 	}
+	value, ok := overlayTimelines.Load(int64(session))
+	if !ok {
+		return C.overlayBytes(env, nil, 0)
+	}
+	timeline := value.(*overlayTimeline)
+	timeline.apply(&spec)
 	frame := newOverlayFrame(spec)
 	if frame == nil {
 		return C.overlayBytes(env, nil, 0)
@@ -58,31 +102,34 @@ func Java_com_muses_player_core_media_playback_OverlayNative_prepare(env *C.JNIE
 		ID int64
 		*overlayFrame
 	}{id, frame})
-	overlayHandles.Store(id, frame)
+	overlayHandles.Store(id, activeOverlayFrame{frame, timeline})
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(&result[0])), C.jint(len(result)))
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_paint
-func Java_com_muses_player_core_media_playback_OverlayNative_paint(env *C.JNIEnv, receiver C.jobject, id C.jlong, buf C.jobject, position, elapsed C.jlong) {
+func Java_com_muses_player_core_media_playback_OverlayNative_paint(env *C.JNIEnv, receiver C.jobject, id C.jlong, buf C.jobject, now C.jlong) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	value, ok := overlayHandles.Load(int64(id))
 	if !ok {
 		return
 	}
-	f := value.(*overlayFrame)
+	active := value.(activeOverlayFrame)
+	f := active.frame
 	size := 4 * f.Width * f.Height
 	ptr := C.overlayBuffer(env, buf, C.jint(size))
 	if ptr == nil {
 		return
 	}
 	dst := image.RGBA{Pix: unsafe.Slice((*byte)(ptr), size), Stride: f.Width * 4, Rect: image.Rect(0, 0, f.Width, f.Height)}
-	f.draw(&dst, int64(position), int64(elapsed))
+	position, elapsed := active.timeline.clock(int64(now))
+	f.draw(&dst, position, elapsed)
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_release
 func Java_com_muses_player_core_media_playback_OverlayNative_release(env *C.JNIEnv, receiver C.jobject, id C.jlong) {
 	overlayHandles.Delete(int64(id))
+	overlayTimelines.Delete(int64(id))
 }
 
 // 调用者固定在进入 JNI 时的线程，系统解码只处理内容 URI、超大图及特殊格式。
@@ -117,4 +164,25 @@ func Java_com_muses_player_core_media_playback_OverlayNative_accent(env *C.JNIEn
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	return C.jint(nativePreview(env, receiver, uri).accent)
+}
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_lineIndex
+func Java_com_muses_player_core_media_playback_OverlayNative_lineIndex(env *C.JNIEnv, receiver C.jobject, id, position C.jlong) C.jint {
+	value, ok := overlayTimelines.Load(int64(id))
+	if !ok {
+		return -1
+	}
+	return C.jint(value.(*overlayTimeline).doc.indexAt(int64(position)))
+}
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_sessionLrc
+func Java_com_muses_player_core_media_playback_OverlayNative_sessionLrc(env *C.JNIEnv, receiver C.jobject, id C.jlong) C.jbyteArray {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	value, ok := overlayTimelines.Load(int64(id))
+	if !ok {
+		return C.overlayBytes(env, nil, 0)
+	}
+	raw := []byte(value.(*overlayTimeline).doc.sessionLRC())
+	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(raw))), C.jint(len(raw)))
 }

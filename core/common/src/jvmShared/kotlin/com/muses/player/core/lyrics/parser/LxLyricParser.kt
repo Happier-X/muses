@@ -7,7 +7,7 @@ import com.muses.player.core.lyrics.model.LyricSource
 import com.muses.player.core.lyrics.model.LyricTimingKind
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.model.NeteaseLyricParser
-import com.muses.player.feature.player.lyric.LyricsParser
+import com.muses.player.core.lyrics.model.storedLyricDocument
 
 /**
  * 洛雪自定义音源（在线音源）歌词解析：脚本 `lyric` 动作的四字段 → [LyricsDocument]。
@@ -124,7 +124,7 @@ object LxLyricParser {
     /**
      * 平台原始格式兜底：按逐字 timing 的括号形态先定源，再交通用解析链。
      *
-     * 为何不直接 `LyricsParser.parseDocument`：通用链的 YRC 分支会**抢在 KRC 之前**
+     * 为何不直接 `storedLyricDocument`：通用链的 YRC 分支会**抢在 KRC 之前**
      * 误食 `<a,b,c>` 正文（两者行头 `[start,duration]` 同形），产出带 timing 标记的脏文本。
      * 故先按形态分流，再给 TTML/LRC 留通用链兜底。
      *
@@ -137,7 +137,7 @@ object LxLyricParser {
             krcWordTiming.containsMatchIn(raw) -> KugouKrcLyricsParser.parse(raw)
             parenWordTiming.containsMatchIn(raw) ->
                 runCatching { QQMusicQrcLyricsParser.parse(raw) }.getOrNull()
-            else -> LyricsParser.parseDocument(raw)
+            else -> storedLyricDocument(raw)
         } ?: return null
         if (document.lines.isEmpty()) return null
         // 质量标注统一：有逐字音节的源（KRC/QRC/YRC）抬到 WordSynchronized；

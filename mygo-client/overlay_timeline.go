@@ -1,0 +1,113 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// 页面和后台服务可能先后完成解析，只有当前曲目的真实逐字歌词优先。
+type overlayDocument struct {
+	SongID, Title, Artist string
+	Lines                 []lyricLine
+}
+
+func (d overlayDocument) precise() bool {
+	for _, line := range d.Lines {
+		if len(line.Syllables) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func chooseOverlayDocument(id string, page, service overlayDocument) overlayDocument {
+	if service.SongID != id {
+		service = overlayDocument{SongID: id}
+	}
+	if page.SongID != id || len(page.Lines) == 0 || service.precise() && !page.precise() {
+		return service
+	}
+	return page
+}
+
+// 文档只在切歌或歌词更新时传递。进度采样不重新排版，暂停和回退直接使用播放器时间。
+type overlayTimeline struct {
+	mu                                   sync.Mutex
+	doc                                  overlayDocument
+	line                                 int
+	playing, translation                 bool
+	position, sampled, started, revision int64
+}
+
+func (t *overlayTimeline) tick(position, now int64, playing, translation bool) int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	index := t.doc.indexAt(position)
+	if t.revision == 0 || t.line != index || t.translation != translation || t.playing != playing {
+		if t.revision == 0 || t.line != index || t.translation != translation {
+			t.started = now
+		}
+		t.revision++
+	}
+	t.line, t.position, t.sampled, t.playing, t.translation = index, position, now, playing, translation
+	return t.revision
+}
+
+func (t *overlayTimeline) apply(spec *overlaySpec) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	spec.Title = t.doc.Title
+	spec.Playing = t.playing
+	spec.Words = nil
+	spec.Secondary = ""
+	if t.line >= 0 && t.line < len(t.doc.Lines) {
+		line := t.doc.Lines[t.line]
+		if strings.TrimSpace(line.Text) != "" {
+			spec.Primary = line.Text
+			spec.Words = line.Syllables
+			if t.translation && strings.TrimSpace(line.Translation) != "" {
+				spec.Secondary = line.Translation
+			}
+			return
+		}
+	}
+	spec.Primary = t.doc.Title
+	if strings.TrimSpace(spec.Primary) == "" {
+		spec.Primary = "Muses"
+	}
+	if strings.TrimSpace(t.doc.Artist) != "" {
+		spec.Secondary = t.doc.Artist
+	}
+}
+
+func (t *overlayTimeline) clock(now int64) (int64, int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	pos := t.position
+	if t.playing {
+		pos += max(0, now-t.sampled)
+	}
+	return pos, max(0, now-t.started)
+}
+
+func (d overlayDocument) indexAt(position int64) int {
+	return sort.Search(len(d.Lines), func(i int) bool { return d.Lines[i].MS > position }) - 1
+}
+
+// 车机全文使用标准行级 LRC，原有本地歌词由宿主原样传递。
+func (d overlayDocument) sessionLRC() string {
+	var text strings.Builder
+	for _, line := range d.Lines {
+		ms := line.MS
+		if ms < 0 {
+			continue
+		}
+		if text.Len() > 0 {
+			text.WriteByte('\n')
+		}
+		fmt.Fprintf(&text, "[%02d:%02d.%03d]%s", ms/60000, ms/1000%60, ms%1000, line.Text)
+	}
+	return text.String()
+}

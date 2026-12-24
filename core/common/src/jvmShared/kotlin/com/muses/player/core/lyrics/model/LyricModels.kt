@@ -63,22 +63,7 @@ data class LyricsDocument(
     val quality: LyricQuality = LyricQuality.Fallback,
     /** Whether line-timed lyrics may be expanded into synthetic per-grapheme timing. */
     val pseudoTimingAllowed: Boolean = true,
-) {
-    fun highlightedIndex(positionMs: Long): Int? {
-        if (lines.isEmpty()) return null
-        var low = 0
-        var high = lines.size
-        while (low < high) {
-            val mid = (low + high) ushr 1
-            if (lines[mid].timeMs <= positionMs) {
-                low = mid + 1
-            } else {
-                high = mid
-            }
-        }
-        return (low - 1).takeIf { it >= 0 }
-    }
-}
+)
 
 object NeteaseLyricParser {
     // Translation LRCs from different providers are often authored against a

@@ -58,11 +58,3 @@ internal class OnlineSessionLyricsLoader(
         }
     }
 }
-
-/** 车机全文字段使用标准行级 LRC；当前行仍按原文档时间轴定位。 */
-internal fun LyricsDocument.sessionLrc(): String = lines.filter { it.timeMs >= 0 }.joinToString("\n") {
-    val minutes = (it.timeMs / 60000).toString().padStart(2, '0')
-    val seconds = (it.timeMs / 1000 % 60).toString().padStart(2, '0')
-    val millis = (it.timeMs % 1000).toString().padStart(3, '0')
-    "[$minutes:$seconds.$millis]${it.text}"
-}

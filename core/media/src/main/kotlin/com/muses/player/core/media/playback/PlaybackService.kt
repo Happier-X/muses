@@ -98,6 +98,7 @@ class PlaybackService : MediaSessionService() {
     /** 标记当前 MediaItem 是否已被歌词模式修改过（防重复 replaceMediaItem 触发持久化循环） */
     private var metadataModified = false
     /** 当前曲歌词行缓存（解析一次，position 轮询只做二分查找） */
+    private var notificationSession = 0L
     private var lyricsLines: List<com.muses.player.core.lyrics.model.LyricLine>? = null
     /** 当前曲歌词 LRC 全文原样（随 [SessionLyricsBridge] 注入平台会话 LYRICS key） */
     private var lyricsRaw: String? = null
@@ -447,7 +448,6 @@ class PlaybackService : MediaSessionService() {
                             }
                         }
                     }
-                    val snapshot = com.muses.player.core.lyrics.desktopLyricsSnapshot(id, shared, fallback)
                     if (!enabled || player.currentMediaItem?.mediaId != id) continue
                     val artwork = if (coverAccentEnabled) coverUri?.takeIf { it.isNotBlank() }
                         ?: player.mediaMetadata.artworkUri?.toString()?.takeIf { allowArtworkFallback } else null
@@ -472,8 +472,9 @@ class PlaybackService : MediaSessionService() {
                             }
                         } }
                     }
-                    overlay.setTitle(snapshot.title)
-                    overlay.update(com.muses.player.core.lyrics.desktopLyricsText(snapshot, player.currentPosition, translation, player.isPlaying))
+                    overlay.update(id, shared, fallback, player.currentPosition, translation, player.isPlaying) {
+                        enabled && player.currentMediaItem?.mediaId == id
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -520,9 +521,7 @@ class PlaybackService : MediaSessionService() {
                         onlineNotificationLyricsJob?.cancel()
                         onlineNotificationLyricsJob = null
                         notificationLyricsSongId = null
-                        onlineNotificationDocument = null
-                        lyricsLines = null
-                        lyricsRaw = null
+                        clearNotificationLyrics()
                         SessionLyricsBridge.push(mediaSession, null)
                         metadataModified = false
                         appliedLyricMetadata = null
@@ -546,7 +545,7 @@ class PlaybackService : MediaSessionService() {
                             document !== onlineNotificationDocument
                         ) {
                             onlineNotificationLyricsJob?.cancel()
-                            applyOnlineNotificationLyrics(document)
+                            installNotificationLyrics(document, null) { enabled && player.currentMediaItem?.mediaId == currentId }
                         }
                     }
                     if (!enabled || player.currentMediaItem?.mediaId != currentId) continue
@@ -581,8 +580,7 @@ class PlaybackService : MediaSessionService() {
     /** 曲库只读已有歌词；在线曲目接入会话文档，并由独立任务加载，避免阻塞进度推送。 */
     private suspend fun parseCurrentSongLyrics(player: Player, enabled: () -> Boolean) {
         val songId = player.currentMediaItem?.mediaId ?: run {
-            lyricsLines = null
-            lyricsRaw = null
+            clearNotificationLyrics()
             return
         }
         val song = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -605,7 +603,7 @@ class PlaybackService : MediaSessionService() {
                 try {
                     loader.load(song) { document ->
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                        if (enabled() && player.currentMediaItem?.mediaId == songId) applyOnlineNotificationLyrics(document)
+                        installNotificationLyrics(document, null) { enabled() && player.currentMediaItem?.mediaId == songId }
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
@@ -614,9 +612,11 @@ class PlaybackService : MediaSessionService() {
             }
             return
         }
-        lyricsRaw = song?.lyrics
-        lyricsLines = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            com.muses.player.feature.player.lyric.LyricsParser.parseDocument(song?.lyrics)?.lines
+        val document = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            storedLyricDocument(song?.lyrics)
+        }
+        if (document != null) installNotificationLyrics(document, song?.lyrics) {
+            enabled() && player.currentMediaItem?.mediaId == songId
         }
     }
 
@@ -624,16 +624,12 @@ class PlaybackService : MediaSessionService() {
     private fun updateNotificationMetadataWithLyric(player: Player) {
         val session = mediaSession ?: return
         val lines = lyricsLines
-        val lyricLine = lines?.takeIf { it.isNotEmpty() }?.let { list ->
-            val index = com.muses.player.core.lyrics.model.LyricsDocument(
-                lines = list,
-            ).highlightedIndex(player.currentPosition)
-            index?.let { list.getOrNull(it)?.text?.trim() }?.takeIf { it.isNotEmpty() }
-        }
         if (lines.isNullOrEmpty()) {
             if (metadataModified) restoreNotificationMetadata(player)
             return
         }
+        val index = OverlayNative.lineIndex(notificationSession, player.currentPosition)
+        val lyricLine = lines.getOrNull(index)?.text?.trim()?.takeIf { it.isNotEmpty() }
         val origTitle = originalTitle?.toString() ?: ""
         val origArtist = originalArtist?.toString() ?: ""
         val originalTrackLabel = listOf(origTitle, origArtist)
@@ -677,6 +673,7 @@ class PlaybackService : MediaSessionService() {
 
     /** 恢复原始 MediaMetadata（关闭歌词模式或切歌时） */
     private fun restoreNotificationMetadata(player: Player) {
+        clearNotificationLyrics()
         val origTitle = originalTitle ?: return
         val origArtist = originalArtist
         val metadata = PlaybackMetadataUpdates.notificationText(player.mediaMetadata, origTitle, origArtist)
@@ -687,8 +684,6 @@ class PlaybackService : MediaSessionService() {
         )
         metadataModified = false
         appliedLyricMetadata = null
-        lyricsLines = null
-        lyricsRaw = null
         // 关歌词模式/切歌走此恢复：清掉平台会话里的歌词 key（media3 若已重建 metadata 则幂等跳过）
         SessionLyricsBridge.push(mediaSession, null)
     }
@@ -910,10 +905,33 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun applyOnlineNotificationLyrics(document: com.muses.player.core.lyrics.model.LyricsDocument) {
-        onlineNotificationDocument = document
-        lyricsLines = document.lines
-        lyricsRaw = document.sessionLrc()
+    private fun clearNotificationLyrics() {
+        if (notificationSession != 0L) OverlayNative.release(notificationSession)
+        notificationSession = 0L
+        onlineNotificationDocument = null
+        lyricsLines = null
+        lyricsRaw = null
+    }
+
+    private suspend fun installNotificationLyrics(document: LyricsDocument, raw: String?, current: () -> Boolean) {
+        if (document.lines.isEmpty() || !current()) return
+        var pending = 0L
+        try {
+            val full = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                pending = OverlayNative.open(com.muses.player.core.lyrics.notificationPayload(document))
+                check(pending != 0L) { "无法读取通知歌词文档" }
+                raw ?: OverlayNative.sessionLrc(pending).decodeToString()
+            }
+            if (!current()) return
+            clearNotificationLyrics()
+            notificationSession = pending
+            pending = 0L
+            onlineNotificationDocument = document.takeIf { raw == null }
+            lyricsLines = document.lines
+            lyricsRaw = full
+        } finally {
+            if (pending != 0L) OverlayNative.release(pending)
+        }
     }
 
     /**
@@ -961,6 +979,7 @@ class PlaybackService : MediaSessionService() {
         desktopLyricsOverlay = null
         volumeBoost.release()
         serviceScope.cancel()
+        clearNotificationLyrics()
         mediaSession?.run {
             player.release()
             release()

@@ -130,7 +130,6 @@ class OnlineSessionLyricsLoaderTest {
         val received = mutableListOf<LyricsDocument>()
         loader.load(song()) { received += it }
         assertEquals("在线歌词", received.last().lines.single().text)
-        assertEquals("[00:01.250]在线歌词", received.last().sessionLrc())
     }
 
     @Test
@@ -179,6 +178,5 @@ class OnlineSessionLyricsLoaderTest {
         val received = mutableListOf<LyricsDocument>()
         loader.load(song()) { received += it }
         assertEquals(matched, received.last())
-        assertEquals("[01:01.234]匹配歌词", received.last().sessionLrc())
     }
 }

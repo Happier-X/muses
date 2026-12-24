@@ -7,7 +7,7 @@ import com.muses.player.core.lyrics.parser.QQMusicQrcLyricsParser
 import com.muses.player.core.model.lyrics.OnlineLyricsMatchResult
 import com.muses.player.core.model.lyrics.OnlineLyricsFormat
 import com.muses.player.core.model.lyrics.OnlineLyricsQuery
-import com.muses.player.feature.player.lyric.LyricsParser
+import com.muses.player.core.lyrics.model.storedLyricDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -52,7 +52,7 @@ suspend fun LyricsMatcher.matchDocument(
     return withContext(Dispatchers.Default) {
         val translation = result.translationText
         if (translation.isNullOrBlank()) {
-            LyricsParser.parseDocument(result.text)
+            storedLyricDocument(result.text)
         } else {
             when (result.format) {
                 OnlineLyricsFormat.YRC -> NeteaseLyricParser.parse(yrc = result.text, lrc = "", translatedLrc = translation)

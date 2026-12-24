@@ -1,6 +1,6 @@
 package com.muses.player.core.lyrics.parser
 
-import com.muses.player.feature.player.lyric.LyricsParser
+import com.muses.player.core.lyrics.model.storedLyricDocument
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -8,7 +8,7 @@ import org.junit.Test
 class LrcLyricsParserTest {
     @Test
     fun 同时间戳双语歌词合并为原文与译文() {
-        val document = LyricsParser.parseDocument(
+        val document = storedLyricDocument(
             """
             [00:00.00]bad guy - Billie Eilish
             [00:00.00]QQ音乐享有本翻译作品的著作权

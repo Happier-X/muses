@@ -1,0 +1,88 @@
+package main
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestOverlayTimelineSelection(t *testing.T) {
+	var precise overlayDocument
+	if err := json.Unmarshal([]byte(`{"songId":"s","title":"原曲","artist":"歌手","lines":[{"timeMs":1000,"text":"你好","translation":"译文","syllables":[{"text":"你","startTimeMs":1000,"endTimeMs":2000},{"text":"好","startTimeMs":2500,"endTimeMs":3500}]},{"timeMs":4000,"text":"下一句","syllables":[{"text":"下一句","startTimeMs":4000,"endTimeMs":6000}]}]}`), &precise); err != nil {
+		t.Fatal(err)
+	}
+	plain := overlayDocument{SongID: "s", Lines: []lyricLine{{MS: 1000, Text: "普通"}}}
+	for _, pair := range [][2]overlayDocument{{plain, precise}, {precise, plain}, {{SongID: "s"}, precise}} {
+		if !chooseOverlayDocument("s", pair[0], pair[1]).precise() {
+			t.Fatal("普通行或空文档覆盖了逐字歌词")
+		}
+	}
+	wrong := precise
+	wrong.SongID = "other"
+	if chooseOverlayDocument("s", plain, wrong).precise() {
+		t.Fatal("显示了上一首歌的歌词")
+	}
+	clock := overlayTimeline{doc: precise}
+	var spec overlaySpec
+	clock.tick(999, 0, true, true)
+	clock.apply(&spec)
+	if spec.Primary != "原曲" || spec.Secondary != "歌手" || len(spec.Words) != 0 || !spec.Playing {
+		t.Fatal(spec)
+	}
+	rev := clock.tick(1000, 100, true, true)
+	clock.apply(&spec)
+	if spec.Primary != "你好" || spec.Secondary != "译文" || len(spec.Words) != 2 || spec.Words[1].StartTimeMS != 2500 {
+		t.Fatal(spec)
+	}
+	if clock.tick(1300, 400, true, true) != rev {
+		t.Fatal("同一行重复排版")
+	}
+	if pos, elapsed := clock.clock(500); pos != 1400 || elapsed != 400 {
+		t.Fatal(pos, elapsed)
+	}
+	clock.tick(1600, 700, false, true)
+	if pos, _ := clock.clock(1800); pos != 1600 {
+		t.Fatal("暂停后进度变化", pos)
+	}
+	clock.tick(4500, 1900, true, true)
+	clock.apply(&spec)
+	if spec.Primary != "下一句" || len(spec.Words) != 1 || spec.Words[0].Text != "下一句" {
+		t.Fatal(spec)
+	}
+	clock.tick(1200, 2000, true, false)
+	clock.apply(&spec)
+	if spec.Primary != "你好" || spec.Secondary != "" {
+		t.Fatal(spec)
+	}
+	if pos, elapsed := clock.clock(2000); pos != 1200 || elapsed != 0 {
+		t.Fatal(pos, elapsed)
+	}
+}
+
+func TestOverlayTimelineNewSongAndPlainLines(t *testing.T) {
+	var spec overlaySpec
+	for _, doc := range []overlayDocument{
+		chooseOverlayDocument("new", overlayDocument{SongID: "old", Lines: []lyricLine{{Text: "旧歌"}}}, overlayDocument{SongID: "new", Title: "新歌"}),
+		{SongID: "new", Lines: []lyricLine{{Text: "新歌"}}},
+	} {
+		timeline := overlayTimeline{doc: doc}
+		for _, playing := range []bool{true, false} {
+			timeline.tick(1500, 0, playing, true)
+			timeline.apply(&spec)
+			if spec.Primary != "新歌" || spec.Playing != playing || len(spec.Words) != 0 {
+				t.Fatal(spec)
+			}
+		}
+	}
+}
+
+func TestNotificationTimeline(t *testing.T) {
+	doc := overlayDocument{Lines: []lyricLine{{MS: -10, Text: "忽略"}, {MS: 1250, Text: "在线歌词"}, {MS: 61234, Text: "匹配歌词"}}}
+	if got := doc.sessionLRC(); got != "[00:01.250]在线歌词\n[01:01.234]匹配歌词" {
+		t.Fatal(got)
+	}
+	for ms, want := range map[int64]int{-11: -1, 1249: 0, 1250: 1, 61233: 1, 61234: 2, 90000: 2} {
+		if got := doc.indexAt(ms); got != want {
+			t.Fatal(ms, got)
+		}
+	}
+}

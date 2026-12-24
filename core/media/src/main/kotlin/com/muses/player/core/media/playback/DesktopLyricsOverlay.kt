@@ -10,17 +10,21 @@ import android.provider.Settings
 import android.view.*
 import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
-import com.muses.player.core.lyrics.DesktopLyricsText
+import com.muses.player.core.lyrics.DesktopLyricsSnapshot
+import com.muses.player.core.lyrics.overlayPayload
 import java.nio.ByteBuffer
 import kotlinx.coroutines.*
-import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
 object OverlayNative {
     init { System.loadLibrary("mygoapp") }
-    external fun prepare(data: ByteArray): ByteArray
-    external fun paint(frameId: Long, pixels: ByteBuffer, position: Long, elapsed: Long)
+    external fun open(data: ByteArray): Long
+    external fun lineIndex(session: Long, position: Long): Int
+    external fun sessionLrc(session: Long): ByteArray
+    external fun tick(session: Long, position: Long, now: Long, playing: Boolean, translation: Boolean): Long
+    external fun prepare(session: Long, data: ByteArray): ByteArray
+    external fun paint(frameId: Long, pixels: ByteBuffer, now: Long)
     external fun release(frameId: Long)
     external fun accent(uri: ByteArray): Int
 
@@ -71,10 +75,11 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
     private var accent = 0
     private var color = 0L
     private var size = 22
-    private var title = "Muses"
-    private var text: DesktopLyricsText? = null
-    private var sampleTime = 0L
-    private var started = 0L
+    private var page: DesktopLyricsSnapshot? = null
+    private var service: DesktopLyricsSnapshot? = null
+    private var session = 0L
+    private var revision = 0L
+    private var generation = 0L
     private var lastSpec = ""
     private val hideControls = Runnable {
         controlsVisible = false
@@ -88,7 +93,6 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         this.color = color
         refresh()
     }
-    fun setTitle(value: String) { title = value }
     fun setLocked(value: Boolean) {
         if (locked == value) return
         locked = value
@@ -113,40 +117,55 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         else 8000
         handler.postDelayed(hideControls, timeout.toLong())
     }
-    fun update(value: DesktopLyricsText) {
+
+    suspend fun update(id: String, shared: DesktopLyricsSnapshot, fallback: DesktopLyricsSnapshot,
+        position: Long, translation: Boolean, playing: Boolean, current: () -> Boolean) {
         if (!Settings.canDrawOverlays(context)) { hide(); return }
-        sampleTime = SystemClock.uptimeMillis()
-        val previous = text
-        text = value
-        if (previous?.primary != value.primary || previous.secondary != value.secondary) started = sampleTime
+        val now = SystemClock.uptimeMillis()
+        if (page != shared || service != fallback || session == 0L) {
+            val token = generation
+            var pending = 0L
+            try {
+                withContext(Dispatchers.Default) {
+                    pending = OverlayNative.open(overlayPayload(id, shared, fallback))
+                }
+                if (token != generation || !current()) return
+                check(pending != 0L) { "无法读取悬浮歌词文档" }
+                if (session != 0L) OverlayNative.release(session)
+                session = pending
+                pending = 0L
+                page = shared
+                service = fallback
+                revision = 0
+            } finally {
+                if (pending != 0L) OverlayNative.release(pending)
+            }
+        }
+        val next = OverlayNative.tick(session, position, now, playing, translation)
         val metrics = context.resources.displayMetrics
-        val width = minOf(metrics.widthPixels - (24 * metrics.density).toInt(), (520 * metrics.density).toInt())
-        if (previous == null || previous.copy(positionMs = value.positionMs) != value ||
-            params?.width != width || (controlsVisible && previousTitle != title)) refresh()
-        else if (!value.isPlaying && previous.positionMs != value.positionMs) view?.invalidate()
+        if (revision != next || params?.width != windowWidth(metrics)) {
+            revision = next
+            refresh()
+        } else if (!playing) view?.invalidate()
     }
 
-    private var previousTitle = ""
+    private fun windowWidth(m: android.util.DisplayMetrics) =
+        minOf(m.widthPixels - (24 * m.density).toInt(), (520 * m.density).toInt())
+
     private fun refresh() {
-        val value = text ?: return
+        val handle = session.takeIf { it != 0L } ?: return
         val m = context.resources.displayMetrics
-        val width = minOf(m.widthPixels - (24 * m.density).toInt(), (520 * m.density).toInt())
-        previousTitle = title
-        val spec = JSONObject().put("Width", width).put("Density", m.density).put("Scaled", m.scaledDensity)
+        val spec = JSONObject().put("Width", windowWidth(m)).put("Density", m.density).put("Scaled", m.scaledDensity)
             .put("Size", size).put("Color", color).put("Accent", accent.toLong() and 0xffffffffL)
-            .put("Primary", value.primary).put("Secondary", value.secondary).put("Title", title)
-            .put("Controls", controlsVisible).put("Editing", editingStyle).put("Playing", value.isPlaying)
-            .put("Words", JSONArray().apply {
-                value.words.forEach { put(JSONObject().put("Text", it.text)
-                    .put("StartTimeMS", it.startTimeMs).put("EndTimeMS", it.endTimeMs)) }
-            }).toString()
+            .put("Controls", controlsVisible).put("Editing", editingStyle)
+            .put("Session", handle).put("Revision", revision).toString()
         if (lastSpec == spec) return
         lastSpec = spec
         preparation?.cancel()
         preparation = renderer.launch {
             var frameId = 0L
             try {
-                val bytes = OverlayNative.prepare(spec.encodeToByteArray())
+                val bytes = OverlayNative.prepare(handle, spec.encodeToByteArray())
                 if (bytes.isEmpty()) return@launch
                 val frame = JSONObject(bytes.decodeToString())
                 frameId = frame.getLong("ID")
@@ -250,10 +269,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
 
         override fun onDraw(canvas: Canvas) {
             if (frameId == 0L) return
-            val line = text ?: return
-            val now = SystemClock.uptimeMillis()
-            val position = line.positionMs + if (line.isPlaying) now - sampleTime else 0L
-            OverlayNative.paint(frameId, pixels, position, now - started)
+            OverlayNative.paint(frameId, pixels, SystemClock.uptimeMillis())
             pixels.rewind()
             bitmap.copyPixelsFromBuffer(pixels)
             canvas.drawBitmap(bitmap, 0f, 0f, null)
@@ -308,7 +324,11 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         }
         view = null
         params = null
-        text = null
+        generation++
+        if (session != 0L) OverlayNative.release(session)
+        session = 0L
+        page = null
+        service = null
         lastSpec = ""
         controlsVisible = false
         editingStyle = false

@@ -70,7 +70,7 @@ class TagReaderTest {
         }
         val actual = fields(tag)["lyrics"]
         assertEquals(lyrics, actual)
-        val document = com.muses.player.feature.player.lyric.LyricsParser.parseDocument(actual)
+        val document = com.muses.player.core.lyrics.model.storedLyricDocument(actual)
         assertEquals("测试歌词", document?.lines?.single()?.text)
     }
 
