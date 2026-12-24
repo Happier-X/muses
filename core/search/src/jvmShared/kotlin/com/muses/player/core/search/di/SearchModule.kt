@@ -1,36 +1,41 @@
 package com.muses.player.core.search.di
 
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.search.CrossPlatformTrackMatcher
 import com.muses.player.core.model.online.OnlineTrackCandidateProvider
 import com.muses.player.core.model.online.OnlinePlayableUrlProbe
-import com.muses.player.core.search.OnlineSearchService
 import com.muses.player.core.search.OnlineSearchSession
-import com.muses.player.core.search.OnlineSongVersionService
 import com.muses.player.core.search.http.SearchHttp
-import com.muses.player.core.search.provider.KgSearchProvider
-import com.muses.player.core.search.provider.KwSearchProvider
-import com.muses.player.core.search.provider.MgSearchProvider
-import com.muses.player.core.search.provider.TxSearchProvider
-import com.muses.player.core.search.provider.WySearchProvider
 import org.koin.dsl.module
 
-fun searchModule() = module {
-    single { SearchHttp() }
-    single { OnlineSongVersionService(get()) }
-    single { KwSearchProvider(get()) }
-    single { TxSearchProvider(get()) }
-    single { WySearchProvider(get()) }
-    single { KgSearchProvider(get()) }
-    single { MgSearchProvider(get()) }
-    single {
-        OnlineSearchService(
-            providers = listOf(get<KwSearchProvider>(), get<TxSearchProvider>(), get<WySearchProvider>(), get<KgSearchProvider>(), get<MgSearchProvider>()),
-        )
-    }
+import com.muses.player.core.search.OnlineSearchResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.add
 
-    single<OnlineTrackCandidateProvider> { CrossPlatformTrackMatcher(get()) }
-    single { OnlineSearchSession(get(), get<SettingsRepository>().onlinePreferredQuality) }
+fun searchModule(lookup: suspend (ByteArray) -> ByteArray) = module {
+    single { SearchHttp() }
+    single<OnlineTrackCandidateProvider> {
+        OnlineTrackCandidateProvider { ref, platforms ->
+            val request = buildJsonObject {
+                put("platform", ref.platform)
+                put("musicInfoJson", ref.musicInfoJson)
+                putJsonArray("platforms") { platforms.forEach { add(it) } }
+            }
+            try {
+                val data = lookup(request.toString().encodeToByteArray())
+                Json.decodeFromString<List<OnlineSearchResult>>(data.decodeToString())
+                    .map { it.toTrackRef(ref.sourceId, ref.quality) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+    single { OnlineSearchSession(get<SettingsRepository>().onlinePreferredQuality) }
     single<OnlinePlayableUrlProbe> {
         val http: SearchHttp = get()
         object : OnlinePlayableUrlProbe {

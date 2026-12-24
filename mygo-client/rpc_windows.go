@@ -115,6 +115,9 @@ func (e endpoint) request(ctx context.Context, c *http.Client, path string, body
 	}
 	if *e.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+*e.Token)
+		if callback := catalogCallback(); callback != "" {
+			req.Header.Set("X-Muses-Catalog", callback)
+		}
 	}
 	res, err := c.Do(req)
 	if err != nil {

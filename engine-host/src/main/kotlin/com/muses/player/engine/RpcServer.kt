@@ -168,7 +168,6 @@ class RpcServer(
                 body["songIds"]?.jsonArray?.map { it.jsonPrimitive.content },
             )
         }
-        route("/explore/platforms") { _, _ -> engine.search.platforms() }
         route("/explore/recommendations-store") { ex, body ->
             require(ex.requestMethod == "POST")
             recommendations.store(requireNotNull(body.stringOrNull("previous")), requireNotNull(body.stringOrNull("snapshot")))
@@ -187,7 +186,6 @@ class RpcServer(
         route("/explore/favorite-candidates") { _, body ->
             engine.searchFavorites(body["pageIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
         }
-        route("/explore/provider") { _, body -> engine.search.providerPage(body) }
         route("/settings/sync-storage") { ex, body ->
             if (ex.requestMethod == "POST") sync().request(body) else sync().request(buildJsonObject {})
         }
@@ -253,6 +251,7 @@ class RpcServer(
     private fun route(path: String, handler: suspend (HttpExchange, JsonObject) -> JsonObject) {
         server.createContext(path) { ex ->
             if (!authorized(ex)) return@createContext reply(ex, 401, "unauthorized")
+            if (token.isNotEmpty()) ex.requestHeaders.getFirst("X-Muses-Catalog")?.let(CatalogClient::register)
             val body = ex.requestBody.use { it.readBytes() }
             val json = if (body.isEmpty()) {
                 emptyJson()

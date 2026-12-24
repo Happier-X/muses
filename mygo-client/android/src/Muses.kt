@@ -428,14 +428,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     !host.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     return@launch reply.failure(PluginFailure("Inactive", "等待返回前台"))
                 }
-                if (method == "/explore/platforms") {
-                    reply.success(JSONObject(search.platforms().toString()))
-                    return@launch
-                }
-                if (method == "/explore/publish" || method == "/explore/provider") {
+                if (method == "/explore/publish") {
                     val result = withContext(Dispatchers.IO) {
                         val body = Json.parseToJsonElement(args.toString()).jsonObject
-                        if (method == "/explore/provider") search.providerPage(body) else search.publishCollection(body)
+                        search.publishCollection(body)
                     }
                     reply.success(JSONObject(result.toString()))
                     return@launch
@@ -645,4 +641,9 @@ private suspend fun authorizeDownloadTarget(host: MyGoActivity, directory: Strin
         target == root || target.startsWith("$root/")
     }
     return alreadyWritable || withContext(Dispatchers.Main) { pickWritableDownloadDirectory(host, target) != null }
+}
+
+internal object MusesCatalog {
+    init { System.loadLibrary("mygoapp") }
+    external fun candidates(data: ByteArray): ByteArray
 }

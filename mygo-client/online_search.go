@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
+
 	"strings"
 	"sync"
 )
@@ -67,9 +67,22 @@ type providerRequest struct {
 type providerLookup func(context.Context, providerRequest) (providerPage, error)
 
 func fetchProviderPage(ctx context.Context, request providerRequest) (providerPage, error) {
-	var result providerPage
-	err := call(ctx, "/explore/provider", request, &result)
-	return result, err
+	page, err := queryCatalog(ctx, request)
+	if err != nil {
+		return providerPage{}, err
+	}
+	return publishSearchPage(ctx, request, page)
+}
+
+func publishSearchPage(ctx context.Context, request providerRequest, page providerPage) (providerPage, error) {
+	var registration struct{ PageID string }
+	err := call(ctx, "/explore/publish", map[string]any{"platform": request.Platform, "appendTo": request.AppendTo, "songs": page.Songs}, &registration)
+	page.PageID = registration.PageID
+	return page, err
+}
+
+func catalogPlatforms() []searchPlatform {
+	return []searchPlatform{{ID: "kw", Name: "酷我音乐"}, {ID: "tx", Name: "QQ音乐"}, {ID: "wy", Name: "网易云音乐"}, {ID: "kg", Name: "酷狗音乐"}, {ID: "mg", Name: "咪咕音乐"}}
 }
 
 func searchNextPage(ctx context.Context, lookup providerLookup, keyword string, current searchPlatform) (searchPage, error) {
@@ -156,27 +169,4 @@ func searchProviders(ctx context.Context, keyword string, providers []searchPlat
 		return nil, err
 	}
 	return groups, nil
-}
-
-// 只缓存平台目录，不缓存失败结果或用户查询。
-type searchDirectory struct {
-	mu        sync.Mutex
-	platforms []searchPlatform
-}
-
-func (d *searchDirectory) load(ctx context.Context) ([]searchPlatform, error) {
-	d.mu.Lock()
-	cached := slices.Clone(d.platforms)
-	d.mu.Unlock()
-	if len(cached) != 0 {
-		return cached, nil
-	}
-	var data struct{ Platforms []searchPlatform }
-	if err := call(ctx, "/explore/platforms", nil, &data); err != nil {
-		return nil, err
-	}
-	d.mu.Lock()
-	d.platforms = slices.Clone(data.Platforms)
-	d.mu.Unlock()
-	return data.Platforms, nil
 }

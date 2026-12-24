@@ -51,18 +51,34 @@ func TestExploreEngine(t *testing.T) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	var directory searchDirectory
-	providers, err := directory.load(ctx)
-	if err != nil || len(providers) != 5 {
-		t.Fatal(providers, err)
+	providers := catalogPlatforms()
+	if len(providers) != 5 {
+		t.Fatal(providers)
 	}
 	for i, id := range []string{"kw", "tx", "wy", "kg", "mg"} {
 		if providers[i].ID != id || providers[i].Name == "" {
 			t.Fatal(providers)
 		}
 	}
-	if _, err := fetchProviderPage(ctx, providerRequest{Keyword: "测试", Platform: "wy", Page: 2, PageSize: onlinePageSize, AppendTo: "expired"}); err == nil || !strings.Contains(err.Error(), "搜索结果已失效") {
+	if _, err := publishSearchPage(ctx, providerRequest{Platform: "wy", AppendTo: "expired"}, providerPage{Songs: []catalogSong{}}); err == nil || !strings.Contains(err.Error(), "搜索结果已失效") {
 		t.Fatal("失效的翻页引用未被拒绝", err)
+	}
+	first, err := publishSearchPage(ctx, providerRequest{Platform: "wy"}, providerPage{Songs: songs[:1]})
+	if err != nil || first.PageID == "" {
+		t.Fatal(first, err)
+	}
+	if _, err := publishSearchPage(ctx, providerRequest{Platform: "tx", AppendTo: first.PageID}, providerPage{Songs: []catalogSong{}}); err == nil {
+		t.Fatal("跨平台翻页未被拒绝")
+	}
+	second, err := publishSearchPage(ctx, providerRequest{Platform: "wy", AppendTo: first.PageID}, providerPage{Songs: songs})
+	if err != nil || second.PageID == first.PageID {
+		t.Fatal(second, err)
+	}
+	for pageID, want := range map[string]int{first.PageID: 1, second.PageID: 2} {
+		var result struct{ Queue []string }
+		if err := call(ctx, "/library/playback-queue", map[string]string{"scope": "search", "pageId": pageID, "songId": "online:wy:23"}, &result); err != nil || len(result.Queue) != want {
+			t.Fatal(result, err)
+		}
 	}
 	var page searchPage
 	if err = fetchCollection(ctx, "7", false, &page); err != nil {

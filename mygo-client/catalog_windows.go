@@ -1,0 +1,50 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// 引擎的下载和播放任务可独立换源。回调密钥只在本进程有效，与引擎密钥分离。
+var catalogCallback = sync.OnceValue(func() string {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return ""
+	}
+	var secret [32]byte
+	rand.Read(secret[:])
+	token := hex.EncodeToString(secret[:])
+	server := &http.Server{Handler: catalogHandler(token, queryCatalog), ReadTimeout: 3 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}
+	go server.Serve(listener)
+	return strconv.Itoa(listener.Addr().(*net.TCPAddr).Port) + ":" + token
+})
+
+func catalogHandler(token string, lookup providerLookup) http.Handler {
+	slots := make(chan struct{}, 8)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/candidates" || r.Header.Get("Authorization") != "Bearer "+token {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(catalogCandidates(r.Context(), data, lookup))
+	})
+}

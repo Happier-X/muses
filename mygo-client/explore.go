@@ -119,10 +119,9 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			refreshRevision.Set(0)
 			refreshing.Set(false)
 		}
-		var directory searchDirectory
+
 		platformCatalog := loadExploreSection(func() int { return 0 }, "", func(ctx context.Context, _ bool) ([]searchPlatform, string, error) {
-			items, err := directory.load(ctx)
-			return items, "", err
+			return catalogPlatforms(), "", nil
 		})
 		qualityOptions := ui.NewSignalFunc(searchQualityOptions{}, nil)
 		qualityRevision := ui.NewSignal(0)
@@ -315,10 +314,8 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 					data.page = page
 				}
 			} else {
-				providers, err := directory.load(request)
-				if err == nil {
-					data.groups, err = searchProviders(request, params.Keyword, providers, fetchProviderPage)
-				}
+				var err error
+				data.groups, err = searchProviders(request, params.Keyword, catalogPlatforms(), fetchProviderPage)
 				data.err = message(err)
 			}
 			return data, nil

@@ -1,0 +1,36 @@
+package main
+
+/*
+#include <jni.h>
+static jint payloadSize(JNIEnv *env,jbyteArray data){
+ return (*env)->GetArrayLength(env,data);
+}
+static void readPayload(JNIEnv *env,jbyteArray data,jbyte *dst,jint size){
+ (*env)->GetByteArrayRegion(env,data,0,size,dst);
+}
+static jbyteArray writePayload(JNIEnv *env,jbyte *src,jint size){
+ jbyteArray result=(*env)->NewByteArray(env,size);
+ if(result) (*env)->SetByteArrayRegion(env,result,0,size,src);
+ return result;
+}
+*/
+import "C"
+import (
+	"context"
+	"runtime"
+	"unsafe"
+)
+
+//export Java_dev_mygo_MusesCatalog_candidates
+func Java_dev_mygo_MusesCatalog_candidates(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) C.jbyteArray {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	size := C.payloadSize(env, payload)
+	result := []byte("[]")
+	if size > 0 && size <= 1<<20 {
+		data := make([]byte, size)
+		C.readPayload(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), size)
+		result = catalogCandidates(context.Background(), data, queryCatalog)
+	}
+	return C.writePayload(env, (*C.jbyte)(unsafe.Pointer(&result[0])), C.jint(len(result)))
+}

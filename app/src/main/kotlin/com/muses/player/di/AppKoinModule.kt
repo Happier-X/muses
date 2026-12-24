@@ -24,9 +24,11 @@ val appModules = listOf(
     playbackModule,
     // 洛雪自定义音源（在线音源）引擎与端口装配
     lxSdkModule(),
-    // 在线搜索（5 平台 provider + 聚合服务）
-    searchModule(),
-    // AI 推荐（曲库画像 → LLM → 平台匹配，首页「猜你喜欢」）
+    searchModule { data ->
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            dev.mygo.MusesCatalog.candidates(data)
+        }
+    },
     scrapeModule,
     webdavModule,
     webdavCoreModule,

@@ -11,7 +11,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -21,7 +20,6 @@ import kotlinx.serialization.json.putJsonArray
 
 /** 保留近期搜索和榜单结果，按用户看到的顺序建立队列。 */
 class OnlineSearchSession(
-    private val service: OnlineSearchService,
     private val preferredQuality: Flow<String>,
 ) {
     private data class Page(val platform: String?, val songs: List<Song>)
@@ -30,42 +28,17 @@ class OnlineSearchSession(
     private val sessionId = kotlin.random.Random.nextLong()
     private var nextPageId = 0L
 
-    fun platforms(): JsonObject = buildJsonObject {
-        putJsonArray("platforms") {
-            for (platform in service.platforms) add(buildJsonObject {
-                put("id", platform)
-                put("name", service.platformNames.getValue(platform))
-            })
+    suspend fun publishCollection(body: JsonObject): JsonObject {
+        val platform = if (body["preview"]?.jsonPrimitive?.content == "true") "preview"
+            else body["platform"]?.jsonPrimitive?.content
+        val parent = body["appendTo"]?.jsonPrimitive?.content.orEmpty()
+        val previous = if (parent.isEmpty()) emptyList() else mutex.withLock {
+            requireNotNull(pages[parent]?.takeIf { platform != null && it.platform == platform }) {
+                "搜索结果已失效，请重新搜索"
+            }.songs
         }
-    }
-
-    /** 单平台适配器只返回本次新增的目录条目。翻页时旧队列仍可使用。 */
-    suspend fun providerPage(body: JsonObject): JsonObject {
-        fun text(key: String) = body[key]?.jsonPrimitive?.content.orEmpty()
-        val platform = text("platform")
-        val page = text("page").toInt()
-        val size = text("pageSize").toInt()
-        require(page > 0 && size in 1..100)
-        val parent = text("appendTo")
-        require((page == 1) == parent.isEmpty()) { "搜索结果已失效，请重新搜索" }
-        val previous = if (page == 1) emptyList() else mutex.withLock {
-            requireNotNull(pages[parent]?.takeIf { it.platform == platform }) { "搜索结果已失效，请重新搜索" }.songs
-        }
-        val result = service.search(platform, text("keyword"), page, size)
-        if (text("candidatesOnly") == "true") return buildJsonObject {
-            put("songs", Json.encodeToJsonElement(result.results))
-        }
-        return publish(result.results, platform, previous, result.hasMore)
-    }
-
-    suspend fun publishCollection(body: JsonObject): JsonObject =
-        publish(Json.decodeFromJsonElement<List<OnlineSearchResult>>(body.getValue("songs")),
-            platform = if (body["preview"]?.jsonPrimitive?.content == "true") "preview" else null, echo = false)
-
-    private suspend fun publish(
-        results: List<OnlineSearchResult>, platform: String? = null,
-        previous: List<Song> = emptyList(), hasMore: Boolean? = null, echo: Boolean = true,
-    ): JsonObject {
+        val results = Json.decodeFromJsonElement<List<OnlineSearchResult>>(body.getValue("songs"))
+        require(platform == null || platform == "preview" || results.all { it.platform == platform })
         val quality = preferredQuality.first().takeIf { it.isNotBlank() }
         val songs = (previous + results.map { it.toSong("online", quality) }).distinctBy { it.id }
         val pageId = mutex.withLock {
@@ -77,8 +50,6 @@ class OnlineSearchSession(
         }
         return buildJsonObject {
             put("pageId", pageId)
-            if (hasMore != null) put("hasMore", hasMore)
-            if (echo) put("songs", Json.encodeToJsonElement(results))
         }
     }
 

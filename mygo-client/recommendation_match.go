@@ -61,8 +61,7 @@ func parseSuggestions(text string) []suggestion {
 type recLookup func(context.Context, string, string) ([]catalogSong, error)
 
 func recCandidates(ctx context.Context, platform, term string) ([]catalogSong, error) {
-	var page providerPage
-	err := call(ctx, "/explore/provider", map[string]any{"platform": platform, "keyword": term, "page": 1, "pageSize": 10, "candidatesOnly": true}, &page)
+	page, err := queryCatalog(ctx, providerRequest{Keyword: term, Platform: platform, Page: 1, PageSize: 10})
 	return page.Songs, err
 }
 func matchRecommendation(ctx context.Context, lookup recLookup, platforms []string, item suggestion) (catalogSong, bool) {
@@ -276,11 +275,7 @@ func fillRecommendations(ctx context.Context, lookup recLookup) (string, error) 
 	if profile.count == 0 {
 		return "曲库还没有歌曲，请先扫描本地或 WebDAV 音源", nil
 	}
-	var dir searchDirectory
-	providers, err := dir.load(ctx)
-	if err != nil {
-		return "", err
-	}
+	providers := catalogPlatforms()
 	var platforms []string
 	for _, provider := range providers {
 		platforms = append(platforms, provider.ID)
