@@ -1,12 +1,12 @@
 # Muses 双端 MyGo 客户端
 
-首批迁移曲库列表、曲名 / 歌手 / 专辑搜索、选曲播放、上一首、暂停或继续、下一首和播放进度。两端都由 `main.go` 中的 MyGo 原生控件绘制，共用 `model.go`。锁定 [MyGo v1.0.0-beta.8](https://github.com/egoist/mygo/tree/v1.0.0-beta.8)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
+首批迁移曲库列表、曲名 / 歌手 / 专辑搜索、选曲播放、上一首、暂停或继续、下一首和播放进度。两端都由 `main.go` 中的 MyGo 原生控件绘制，共用 `model.go`。锁定 [MyGo v1.0.0-beta.15](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.15)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
 
 ## 探索页
 
 双端由 Go 获取网易云推荐歌单、榜单目录、封面和整份歌曲列表。首次读取时兼容旧版设置中的缓存，之后在设置文件旁的 `explore-v1` 目录中保存独立快照。推荐歌单缓存六小时，榜单目录缓存七天，最多保留二十份歌曲列表。刷新失败时可继续查看已有结果。歌曲列表仍需经 `/explore/publish` 注册到现有在线会话，供收藏、下载和播放使用。QQ 音乐和酷狗的榜单接口保留在 Go 中，页面沿用原有的平台范围。
 
-运行 `./mygo-client/check-mygo.ps1` 检查原生界面。需要实测外部接口时，在设置 `MUSES_ONLINE_SMOKE=1` 后运行 `go -C mygo-client test -count=1 -run TestLiveChartCatalogs .`。
+运行 `./mygo-client/check-mygo.ps1` 检查原生界面。脚本从当前 `go.mod` 锁定的 MyGo 模块运行同版本 CLI，无需全局安装。需要实测外部接口时，在设置 `MUSES_ONLINE_SMOKE=1` 后运行 `go -C mygo-client test -count=1 -run TestLiveChartCatalogs .`。
 
 ## 曲库读写
 
