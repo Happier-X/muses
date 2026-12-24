@@ -80,10 +80,23 @@ func TestExploreEngine(t *testing.T) {
 		t.Fatalf("读取宿主写入的下载队列失败 %+v %v", downloads.Tasks, err)
 	}
 	taskID := downloads.Tasks[0].ID
-	changeDownload := func(action, value string) downloadQueue {
+	liveQueue, err := readLiveDownloads(ctx)
+	if err != nil || liveQueue.ScheduledScrapeIDs == nil {
+		t.Fatal("下载批次协议未启用", err)
+	}
+	if _, err := changeDownload(ctx, "retryUploads", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changeDownload(ctx, "startBatch", "", `{"`+taskID+`":"PENDING_UPLOAD"}`); err != nil {
+		t.Fatal(err)
+	}
+	liveQueue, err = readLiveDownloads(ctx)
+	if err != nil || len(liveQueue.Tasks) != 1 || liveQueue.Tasks[0].Active || liveQueue.Tasks[0].Status != "WAITING" {
+		t.Fatal(liveQueue, err)
+	}
+	changeTask := func(action, value string) downloadQueue {
 		t.Helper()
-		body := map[string]string{"action": action, "id": taskID, "value": value}
-		if err := call(ctx, downloadsPath, body, &struct{}{}); err != nil {
+		if _, err := changeDownload(ctx, action, taskID, value); err != nil {
 			t.Fatal(action, err)
 		}
 		current, err := loadDownloadQueue(ctx)
@@ -92,13 +105,13 @@ func TestExploreEngine(t *testing.T) {
 		}
 		return current
 	}
-	if q := changeDownload("quality", "320k"); len(q.Tasks) != 1 || q.Tasks[0].QualityKey != "320k" {
+	if q := changeTask("quality", "320k"); len(q.Tasks) != 1 || q.Tasks[0].QualityKey != "320k" {
 		t.Fatal(q.Tasks)
 	}
-	if q := changeDownload("target", "DEVICE::"); len(q.Tasks) != 1 || q.Tasks[0].TargetKey != "DEVICE::" {
+	if q := changeTask("target", "DEVICE::"); len(q.Tasks) != 1 || q.Tasks[0].TargetKey != "DEVICE::" {
 		t.Fatal(q.Tasks)
 	}
-	if q := changeDownload("remove", ""); len(q.Tasks) != 0 {
+	if q := changeTask("remove", ""); len(q.Tasks) != 0 {
 		t.Fatal(q.Tasks)
 	}
 	providers := catalogPlatforms()

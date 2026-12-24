@@ -413,9 +413,7 @@ class DownloadManagerTest {
             val favorites = FavoriteSongsStore(h.dataStore, h.songs, h.scope)
             val duplicate = MyGoDownloads(h.manager, favorites, h.settings).pendingDuplicate()
             assertEquals("flac", duplicate.getValue("quality").jsonPrimitive.content)
-            val version = duplicate.getValue("versions").jsonArray.single().jsonObject
-            assertEquals("mp3", version.getValue("extension").jsonPrimitive.content)
-            assertEquals("HQ", version.getValue("audioQuality").jsonPrimitive.content)
+            assertEquals("local:mp3", duplicate.getValue("songIds").jsonArray.single().jsonPrimitive.content)
             h.manager.respondToLibraryDuplicate(prompt.id, false)
             h.await(DownloadStatus.PAUSED)
             assertEquals(1, h.store.load().size)
@@ -536,6 +534,18 @@ class DownloadManagerTest {
             h.server.takeRequest(2, TimeUnit.SECONDS)
             val resumed = h.server.takeRequest(2, TimeUnit.SECONDS)!!
             assertNotNull(resumed.getHeader("Range")); assertEquals("\"test-audio\"", resumed.getHeader("If-Range"))
+        }
+    }
+
+    @Test fun staleBatchCannotStartChangedTask() = runBlocking {
+        Harness().use { h ->
+            h.manager.enqueueSong(h.song())
+            val task = h.store.load().single()
+            val bridge = MyGoDownloads(h.manager, FavoriteSongsStore(h.dataStore, h.songs, h.scope), h.settings)
+            bridge.act("startBatch", null, """{"${task.id}":"PENDING_UPLOAD"}""")
+            assertTrue(h.manager.scheduledTaskIds().isEmpty())
+            assertEquals(task, h.store.load().single())
+            assertEquals(0, h.server.requestCount)
         }
     }
 

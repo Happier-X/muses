@@ -7,9 +7,9 @@ import com.muses.player.core.model.Song
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.decodeWebDavSourcePaths
 import com.muses.player.core.model.download.DownloadTargetKind
-import com.muses.player.core.model.download.DownloadStatus
 import com.muses.player.core.model.download.DownloadTarget
 import java.io.File
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -71,22 +71,14 @@ class MyGoDownloads(
         error("保存位置已变更，请重新选择")
     }
 
-    suspend fun pendingDuplicate(): JsonObject {
-        val duplicate = manager.libraryDuplicatePrompt.value ?: return buildJsonObject { }
-        val sources = manager.currentSources().associate { it.id to it.name }
+    fun pendingDuplicate(): JsonObject {
+        val prompt = manager.libraryDuplicatePrompt.value ?: return buildJsonObject { }
         return buildJsonObject {
-            put("id", duplicate.id)
-            put("title", duplicate.song.title)
-            put("quality", duplicate.quality)
-            put("count", duplicate.existing.size)
-            putJsonArray("versions") {
-                for (old in duplicate.existing.take(5)) add(buildJsonObject {
-                    put("extension", old.path.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "").take(8))
-                    put("audioQuality", old.audioQuality)
-                    put("source", sources[old.sourceId])
-                    put("sourceType", old.sourceType.name)
-                })
-            }
+            put("id", prompt.id)
+            put("title", prompt.song.title)
+            put("quality", prompt.quality)
+            put("count", prompt.existing.size)
+            putJsonArray("songIds") { prompt.existing.take(5).forEach { add(it.id) } }
         }
     }
 
@@ -94,12 +86,11 @@ class MyGoDownloads(
         manager.awaitReady()
         val scheduled = manager.scheduledTaskIds()
         val pendingScrape = manager.pendingScrapeUploads.value
-        val scheduledScrape = manager.scheduledScrapeUploadIds()
         val uploadingScrape = manager.uploadingScrapeId.value
         return buildJsonObject {
             putJsonArray("scheduledTaskIds") { scheduled.forEach { add(it) } }
             put("preparingFavorites", manager.preparingFavoriteDownloads.value)
-            put("scrapeScheduled", scheduledScrape.isNotEmpty())
+            putJsonArray("scheduledScrapeIds") { manager.scheduledScrapeUploadIds().forEach { add(it) } }
             put("scrapeUploading", uploadingScrape)
             putJsonArray("scrapeUploads") {
                 for (task in pendingScrape) add(buildJsonObject {
@@ -107,8 +98,6 @@ class MyGoDownloads(
                     put("title", task.title)
                     put("error", task.error)
                     put("sourceId", task.sourceId)
-                    put("queued", task.id in scheduledScrape)
-                    put("uploading", task.id == uploadingScrape)
                 })
             }
         }
@@ -123,33 +112,18 @@ class MyGoDownloads(
         var message: String? = null
         when (action) {
             "duplicate" -> return pendingDuplicate()
-            "start" -> {
-                val scheduled = manager.scheduledTaskIds()
-                val ids = manager.currentTasks().filter {
-                    (id == null || id == it.id) && it.id !in scheduled &&
-                        !it.status.active && it.status != DownloadStatus.COMPLETED
-                }.mapTo(mutableSetOf()) { it.id }
-                if (ids.isNotEmpty()) manager.startWithDefaultTarget(ids)
+            "startBatch" -> {
+                val tasks = Json.decodeFromString<Map<String, String>>(value)
+                manager.start(tasks.keys, manager.currentDefaultTarget(), tasks).join()
             }
+            "retryScrapeBatch" -> manager.retryScrapeUploads(Json.decodeFromString<List<String>>(value).toSet())
             "pause" -> manager.pause(id).join()
-            "retryUploads" -> {
-                val ids = manager.currentTasks().filter { it.status == DownloadStatus.PENDING_UPLOAD }.mapTo(mutableSetOf()) { it.id } -
-                    manager.scheduledTaskIds()
-                if (ids.isNotEmpty()) manager.startWithDefaultTarget(ids)
-                manager.retryScrapeUploads(manager.pendingScrapeUploads.value.mapTo(mutableSetOf()) { it.id })
-            }
             "retryScrapeUpload" -> manager.retryScrapeUploads(setOf(requireNotNull(id)))
-            "exportScrapeUpload" -> {
-                manager.exportScrapeUploadFile(requireNotNull(id))
-                message = "已导出到设备下载目录，待补传任务仍保留"
-            }
+            "exportScrapeUpload" -> manager.exportScrapeUploadFile(requireNotNull(id))
             "favorites" -> manager.downloadFavorites(favorites) { message = it }.join()
             "confirm", "decline" -> manager.respondToLibraryDuplicate(requireNotNull(id), action == "confirm")
             "remove" -> manager.remove(requireNotNull(id)).join()
-            "export" -> {
-                manager.exportDownloadFile(requireNotNull(id))
-                message = "已导出到设备下载目录，待上传任务仍保留"
-            }
+            "export" -> manager.exportDownloadFile(requireNotNull(id))
             "quality" -> {
                 val quality = requireNotNull(LxQuality.fromKey(value)) { "无效的下载音质" }
                 check(manager.configureTask(requireNotNull(id), quality = quality.key)) { "任务状态已变更，无法调整音质" }

@@ -315,10 +315,20 @@ class DownloadManager(
         }.getOrDefault(true)
     }
 
-    fun start(ids: Set<String>, defaultTarget: DownloadTarget) = scope.launch {
+    fun start(requested: Set<String>, defaultTarget: DownloadTarget, expected: Map<String, String>? = null) = scope.launch {
         ready.await()
-        store.update { list -> list.map { if (it.id in ids && !it.status.active && it.status != DownloadStatus.COMPLETED)
-            it.copy(target = it.target ?: defaultTarget, error = null) else it } }
+        val ids = mutableSetOf<String>()
+        store.update { list ->
+            list.map {
+                if (it.id !in requested || it.status.active || it.status == DownloadStatus.COMPLETED ||
+                    (expected != null && expected[it.id] != it.status.name)) it
+                else {
+                    ids.add(it.id)
+                    it.copy(target = it.target ?: defaultTarget, error = null)
+                }
+            }
+        }
+        if (ids.isEmpty()) return@launch
         synchronized(schedulerLock) {
             pendingStarts.addAll(ids)
             if (batch?.isActive != true) {
@@ -350,8 +360,6 @@ class DownloadManager(
             }
         }
     }
-
-    suspend fun startWithDefaultTarget(ids: Set<String>) = start(ids, store.defaultTarget.first()).join()
 
     fun pause(id: String? = null) = scope.launch {
         ready.await()

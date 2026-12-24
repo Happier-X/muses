@@ -150,15 +150,7 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 					request, stop = context.WithTimeout(ctx, 15*time.Second)
 					defer stop()
 				}
-				body := map[string]string{"action": action}
-				if id != "" {
-					body["id"] = id
-				}
-				if value != "" {
-					body["value"] = value
-				}
-				var data downloadQueue
-				err := call(request, downloadsPath, body, &data)
+				data, err := changeDownload(request, action, id, value)
 				view.Post(func() {
 					if ctx.Err() == nil {
 						if err != nil {

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -18,6 +20,31 @@ type downloadDuplicate struct {
 	ID, Title, Quality, Message string
 	Count                       int
 	Versions                    []downloadVersion
+	SongIDs                     []string
+}
+
+func (d *downloadDuplicate) loadVersions(ctx context.Context) error {
+	if len(d.SongIDs) == 0 {
+		return nil
+	}
+	return withLibrary(ctx, false, func(tx *sql.Tx) error {
+		for _, id := range d.SongIDs[:min(len(d.SongIDs), 5)] {
+			var v downloadVersion
+			var file string
+			err := tx.QueryRowContext(ctx, `SELECT s.path,coalesce(s.audioQuality,''),coalesce(src.name,''),s.sourceType FROM songs s LEFT JOIN sources src ON src.id=s.sourceId WHERE s.id=?`, id).Scan(&file, &v.AudioQuality, &v.Source, &v.SourceType)
+			if err == sql.ErrNoRows {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			file, _, _ = strings.Cut(file, "?")
+			file, _, _ = strings.Cut(file, "#")
+			v.Extension = strings.TrimPrefix(path.Ext(file), ".")
+			d.Versions = append(d.Versions, v)
+		}
+		return nil
+	})
 }
 
 func (v downloadVersion) label() string {
@@ -96,6 +123,9 @@ func downloadDuplicateDialog() {
 			defer stop()
 			var next downloadDuplicate
 			err := call(request, downloadsPath, map[string]string{"action": "duplicate"}, &next)
+			if err == nil {
+				_ = next.loadVersions(request)
+			}
 			view.Post(func() {
 				if ctx.Err() != nil {
 					return
