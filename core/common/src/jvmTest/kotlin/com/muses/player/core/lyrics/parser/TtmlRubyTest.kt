@@ -4,10 +4,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-class TtmlRubyTest {
+class TtmlRubyTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun 注音容器保留主字且按注音推导词时间() {
-        val document = TtmlLyricsParser.parse("""
+        val document = GoLyrics.parse("ttml", """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
               <body><div><p begin="1.000" end="4.000"><span begin="1.000" end="1.500">你</span><span tts:ruby="container"><span tts:ruby="base">好</span><span tts:ruby="textContainer"><span tts:ruby="text" begin="1.600" end="2.000">ha</span><span tts:ruby="text" begin="2.500" end="3.000">o</span></span></span></p></div></body>
             </tt>
@@ -25,7 +25,7 @@ class TtmlRubyTest {
 
     @Test
     fun 无时间注音不能混入正文() {
-        val document = TtmlLyricsParser.parse("""
+        val document = GoLyrics.parse("ttml", """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
               <body><div><p begin="1.000" end="4.000"><span tts:ruby="container"><span tts:ruby="base">好</span><span tts:ruby="textContainer"><span tts:ruby="text">hao</span></span></span></p></div></body>
             </tt>
@@ -36,7 +36,7 @@ class TtmlRubyTest {
 
     @Test
     fun 附加翻译和纯文本音译按行标识关联() {
-        val document = TtmlLyricsParser.parse("""
+        val document = GoLyrics.parse("ttml", """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://itunes.apple.com/lyric-ttml-internal">
               <head><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
                 <translations>
@@ -56,7 +56,7 @@ class TtmlRubyTest {
 
     @Test
     fun 逐词音译不混入正文且无时间注音继承词时间() {
-        val document = TtmlLyricsParser.parse("""
+        val document = GoLyrics.parse("ttml", """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling"
                 xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body><div><p begin="1.000" end="3.000">
@@ -77,7 +77,7 @@ class TtmlRubyTest {
 
     @Test
     fun 附加逐词音译沿用原词时间且行内翻译不混入正文() {
-        val document = TtmlLyricsParser.parse("""
+        val document = GoLyrics.parse("ttml", """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://itunes.apple.com/lyric-ttml-internal"
                 xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <head><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">

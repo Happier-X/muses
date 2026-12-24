@@ -107,11 +107,15 @@ internal object CatalogClient {
     }
 
     suspend fun request(data: ByteArray): ByteArray = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val address = endpoint ?: return@withContext "[]".encodeToByteArray()
+        exchange(data)
+    }
+
+    fun exchange(data: ByteArray): ByteArray {
+        val address = endpoint ?: return "[]".encodeToByteArray()
         val port = address.substringBefore(':')
         val url = java.net.URI("http://127.0.0.1:$port/catalog").toURL()
         val connection = url.openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
-        try {
+        return try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 1000
             connection.readTimeout = 17000

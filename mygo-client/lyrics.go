@@ -2,29 +2,16 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"muses/mygo-client/internal/lyric"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-type lyricLine struct {
-	MS, DurationMS                  int64
-	Text, Translation, Romanization string
-	AgentID                         string
-	Flipped                         bool
-	Syllables                       []lyricWord
-	RomanizationSyllables           []lyricWord
-	Accompaniment                   []lyricLine
-}
-
-type lyricWord struct {
-	Text                   string
-	StartTimeMS, EndTimeMS int64
-	Ruby                   []lyricWord
-}
+type lyricLine = lyric.Line
+type lyricWord = lyric.Word
 
 type lyricInterlude struct {
 	startMS, countdownEndMS, nextMS int64
@@ -110,31 +97,6 @@ func activeLyricInterlude(gaps []lyricInterlude, position int64) int {
 		return index
 	}
 	return -1
-}
-
-func (l *lyricLine) UnmarshalJSON(data []byte) error {
-	type lineFields lyricLine
-	wire := struct {
-		*lineFields
-		TimeMS *int64
-	}{lineFields: (*lineFields)(l)}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return err
-	}
-	if wire.TimeMS != nil {
-		l.MS = *wire.TimeMS
-	}
-	return nil
-}
-
-func (w lyricWord) progress(ms int64) float32 {
-	if ms < w.StartTimeMS {
-		return 0
-	}
-	if ms >= w.EndTimeMS {
-		return 1
-	}
-	return float32(ms-w.StartTimeMS) / float32(w.EndTimeMS-w.StartTimeMS)
 }
 
 type lyrics struct {

@@ -23,7 +23,7 @@ import org.junit.Test
  *
  * 覆盖 AMLL 命中（TTML 走通用解析链）与平台源命中（LRC + timed 译文走合并链）两条路径。
  */
-class OnlineLyricsMatchExtTest {
+class OnlineLyricsMatchExtTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun 逐字歌词合并平台译文时保留逐字时间() = runTest {
         val matcher = LyricsMatcher(

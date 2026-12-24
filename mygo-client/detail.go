@@ -791,7 +791,7 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 		bright := ctx.Theme().Resolve(tint.Get())
 		dim := bright.Alpha(.60)
 		if word != nil && playing.Get() {
-			return dim.Mix(bright, word.progress(now.Get()))
+			return dim.Mix(bright, word.Progress(now.Get()))
 		}
 		return dim
 	}

@@ -8,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** 标签解析测试：内存构造 ID3v2.4 / VorbisComment（FLAC/OGG 用）两种标签，不依赖二进制 fixture */
-class TagReaderTest {
+class TagReaderTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private fun fields(tag: org.jaudiotagger.tag.Tag) = scanTextFields(tag, setOf("albumartist", "uslt", "description"))
 
     @Test

@@ -313,7 +313,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 		}
 		reduced := p.Preferences().ReduceMotion
 		for i := range words {
-			words[i].progress = words[i].word.progress(ms)
+			words[i].progress = words[i].word.Progress(ms)
 		}
 		colorAt := func(runeIndex int) (s.Color, bool) {
 			if runeIndex < 0 || runeIndex >= len(wordAt) {

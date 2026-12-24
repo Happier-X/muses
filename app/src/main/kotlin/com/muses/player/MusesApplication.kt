@@ -20,6 +20,7 @@ open class MusesApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        com.muses.player.core.lyrics.parser.GoLyrics.request = { dev.mygo.MusesCatalog.request(it) }
         // 平台目录初始化：必须在任何可能访问平台目录的功能之前。
         // 修正既有缺陷——PlatformDirs.android.kt 的文档声称「DatabaseModule 装配处调用」，
         // 但全仓从未有调用点（Android 侧此前无消费者）。lxsdk 的音源脚本目录是首个消费者，

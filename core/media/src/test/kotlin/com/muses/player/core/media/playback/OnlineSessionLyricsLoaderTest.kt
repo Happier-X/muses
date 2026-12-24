@@ -23,7 +23,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class OnlineSessionLyricsLoaderTest {
+class OnlineSessionLyricsLoaderTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun 服务不等待逐字匹配就发布已有行歌词() = runBlocking {
         val matchReady = CompletableDeferred<Unit>()

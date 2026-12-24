@@ -7,7 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class ScrapeCandidateCopyTest {
+class ScrapeCandidateCopyTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     private fun preview(text: String, format: String = "lrc") =
         lyricsCandidatePreview(EditLyricsCandidate(text, format, "测试来源", translationText = "另一份译文"))
 

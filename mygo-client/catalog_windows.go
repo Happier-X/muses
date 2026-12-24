@@ -40,14 +40,14 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
 		if err != nil {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		var cmd catalogCommand
-		if json.Unmarshal(data, &cmd) != nil {
+		if json.Unmarshal(data, &cmd) != nil || len(data) > 1<<20 && cmd.Op != "parseLyrics" {
 			w.Write([]byte("[]"))
 			return
 		}

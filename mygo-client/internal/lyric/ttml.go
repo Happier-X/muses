@@ -1,4 +1,4 @@
-package main
+package lyric
 
 import (
 	"cmp"
@@ -76,7 +76,7 @@ func (n *ttmlNode) content(primary bool) string {
 	var b strings.Builder
 	var collect func(*ttmlNode)
 	collect = func(p *ttmlNode) {
-		if primary {
+		if primary && p != n {
 			switch p.role() {
 			case "x-translation", "x-roman", "x-bg":
 				return
@@ -91,12 +91,13 @@ func (n *ttmlNode) content(primary bool) string {
 		}
 		b.WriteString(p.text)
 		for _, c := range p.children {
+			if primary && p.attr("ruby") == "container" && c.attr("ruby") != "base" {
+				continue
+			}
 			collect(c)
 		}
 	}
-	for _, c := range n.children {
-		collect(c)
-	}
+	collect(n)
 	return b.String()
 }
 func ttmlTime(s string) (int64, bool) {
@@ -132,15 +133,15 @@ func ttmlTime(s string) (int64, bool) {
 	return int64(math.Round(ms)), true
 }
 
-func ttmlWords(n *ttmlNode) []lyricWord {
-	var words []lyricWord
+func ttmlWords(n *ttmlNode) []Word {
+	var words []Word
 	for i, s := range n.children {
 		if s.tag != "span" || s.role() == "x-translation" || s.role() == "x-roman" || s.role() == "x-bg" {
 			continue
 		}
 		start, hasStart := ttmlTime(s.attr("begin"))
 		end, hasEnd := ttmlTime(s.attr("end"))
-		var ruby []lyricWord
+		var ruby []Word
 		if s.attr("ruby") == "container" {
 			s.walk(func(c *ttmlNode) {
 				if c.attr("ruby") != "text" {
@@ -161,7 +162,7 @@ func ttmlWords(n *ttmlNode) []lyricWord {
 					b = end
 				}
 				if text := strings.TrimSpace(c.content(false)); text != "" {
-					ruby = append(ruby, lyricWord{Text: text, StartTimeMS: a, EndTimeMS: max(a, b)})
+					ruby = append(ruby, Word{Text: text, StartTimeMS: a, EndTimeMS: max(a, b)})
 				}
 			})
 			if len(ruby) > 0 {
@@ -184,7 +185,7 @@ func ttmlWords(n *ttmlNode) []lyricWord {
 			}
 		}
 		if text != "" {
-			words = append(words, lyricWord{Text: text, StartTimeMS: start, EndTimeMS: max(start+1, end), Ruby: ruby})
+			words = append(words, Word{Text: text, StartTimeMS: start, EndTimeMS: max(start+1, end), Ruby: ruby})
 		}
 	}
 	if len(words) > 0 {
@@ -200,7 +201,7 @@ type ttmlMeta struct {
 	roman       map[string][]string
 }
 
-func parseStoredTTML(raw string) []lyricLine {
+func parseStoredTTML(raw string) []Line {
 	root := readTTML(raw)
 	if root == nil || root.tag != "tt" {
 		return nil
@@ -246,19 +247,19 @@ func parseStoredTTML(raw string) []lyricLine {
 			})
 		}
 	})
-	var lines []lyricLine
+	var lines []Line
 	for _, p := range paragraphs {
 		line, ok := meta.line(p, "", false)
 		if ok {
 			lines = append(lines, line)
 		}
 	}
-	slices.SortStableFunc(lines, func(a, b lyricLine) int { return cmp.Compare(a.MS, b.MS) })
+	slices.SortStableFunc(lines, func(a, b Line) int { return cmp.Compare(a.MS, b.MS) })
 	return lines
 }
 
-func (m ttmlMeta) line(n *ttmlNode, key string, bg bool) (lyricLine, bool) {
-	var l lyricLine
+func (m ttmlMeta) line(n *ttmlNode, key string, bg bool) (Line, bool) {
+	var l Line
 	start, hasStart := ttmlTime(n.attr("begin"))
 	end, hasEnd := ttmlTime(n.attr("end"))
 	if !bg && !hasStart {

@@ -1,5 +1,6 @@
 package com.muses.player.core.lyrics.model
 
+@kotlinx.serialization.Serializable
 data class LyricSyllable(
     val text: String,
     val startTimeMs: Long,
@@ -9,16 +10,20 @@ data class LyricSyllable(
 )
 
 /** Authored word timing and LRC-inferred display durations must not be conflated. */
+@kotlinx.serialization.Serializable
 enum class LyricTimingKind { Precise, LineSynchronized }
 
+@kotlinx.serialization.Serializable
 data class LyricAgent(
     val id: String,
     val name: String,
     val alignment: LyricAgentAlignment = LyricAgentAlignment.Normal,
 )
 
+@kotlinx.serialization.Serializable
 enum class LyricAgentAlignment { Normal, Flipped }
 
+@kotlinx.serialization.Serializable
 data class LyricAccompaniment(
     val timeMs: Long,
     val durationMs: Long? = null,
@@ -30,6 +35,7 @@ data class LyricAccompaniment(
     val timingKind: LyricTimingKind = LyricTimingKind.Precise,
 )
 
+@kotlinx.serialization.Serializable
 enum class LyricSource {
     Netease,
     QQMusic,
@@ -42,8 +48,10 @@ enum class LyricSource {
     LxMusic,
 }
 
+@kotlinx.serialization.Serializable
 enum class LyricQuality { Fallback, LineSynchronized, WordSynchronized, Authored }
 
+@kotlinx.serialization.Serializable
 data class LyricLine(
     val timeMs: Long,
     val durationMs: Long? = null,
@@ -57,6 +65,7 @@ data class LyricLine(
     val accompaniment: List<LyricAccompaniment> = emptyList(),
 )
 
+@kotlinx.serialization.Serializable
 data class LyricsDocument(
     val lines: List<LyricLine>,
     val source: LyricSource = LyricSource.Local,
@@ -64,258 +73,3 @@ data class LyricsDocument(
     /** Whether line-timed lyrics may be expanded into synthetic per-grapheme timing. */
     val pseudoTimingAllowed: Boolean = true,
 )
-
-object NeteaseLyricParser {
-    // Translation LRCs from different providers are often authored against a
-    // slightly different vocal onset than the primary YRC.  A 750ms window
-    // drops otherwise valid foreign-language annotations line by line.
-    private const val ANNOTATION_TOLERANCE_MS = 1_500L
-    private val lrcTimestamp = Regex("\\[(\\d+):(\\d+(?:[.:]\\d+)?)\\]")
-    private val yrcSyllableTiming = Regex("\\((\\d+),(\\d+),(\\d+)\\)")
-
-    fun parse(
-        yrc: String,
-        lrc: String,
-        translatedYrc: String = "",
-        translatedLrc: String = "",
-        romanizedYrc: String = "",
-        romanizedLrc: String = "",
-    ): LyricsDocument {
-        val yrcLines = parseYrc(yrc)
-        val lrcLines = parseLrc(lrc)
-        val primary = if (yrcLines.isNotEmpty()) yrcLines else lrcLines
-        if (primary.isEmpty()) return LyricsDocument(emptyList())
-
-        val translated = selectSecondary(translatedYrc, translatedLrc)
-        val romanized = selectSecondary(romanizedYrc, romanizedLrc)
-        val alignedTranslations = alignSecondary(primary, translated)
-        val alignedRomanizations = alignSecondary(primary, romanized)
-
-        return LyricsDocument(
-            primary.mapIndexed { index, line ->
-                val translationLine = alignedTranslations.getOrNull(index)
-                val romanizationLine = alignedRomanizations.getOrNull(index)
-                line.copy(
-                    translation = annotationText(line, translationLine),
-                    romanization = annotationText(line, romanizationLine),
-                    romanizationSyllables = romanizationLine?.syllables.orEmpty(),
-                )
-            },
-        )
-    }
-
-    fun parseLrc(source: String): List<LyricLine> {
-        val result = mutableListOf<LyricLine>()
-        for (raw in source.lineSequence()) {
-            val matches = lrcTimestamp.findAll(raw).toList()
-            if (matches.isEmpty()) continue
-            val text = raw.substring(matches.last().range.last + 1).trim()
-            if (text.isBlank()) continue
-
-            for (match in matches) {
-                val minutes = match.groupValues[1].toLongOrNull() ?: continue
-                val seconds = match.groupValues[2]
-                    .replace(':', '.')
-                    .toDoubleOrNull() ?: continue
-                result += LyricLine(
-                    timeMs = ((minutes * 60.0 + seconds) * 1_000.0).toLong(),
-                    timingKind = LyricTimingKind.LineSynchronized,
-                    text = text,
-                )
-            }
-        }
-        return inferDurations(result.sortedBy { it.timeMs })
-    }
-
-    fun parseYrc(source: String): List<LyricLine> {
-        val result = mutableListOf<LyricLine>()
-        for (raw in source.lineSequence()) {
-            val line = raw.trim()
-            if (line.startsWith("[bg:", ignoreCase = true)) {
-                val close = line.indexOf(']')
-                if (close > 4 && result.isNotEmpty()) {
-                    val timing = line.substring(4, close).split(',')
-                    val start = timing.getOrNull(0)?.toLongOrNull() ?: continue
-                    val duration = timing.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(1L) ?: continue
-                    val content = line.substring(close + 1)
-                    val parsed = parseYrc("[$start,$duration]$content").firstOrNull() ?: continue
-                    val parent = result.last()
-                    result[result.lastIndex] = parent.copy(
-                        accompaniment = parent.accompaniment + LyricAccompaniment(
-                            timeMs = parsed.timeMs,
-                            durationMs = parsed.durationMs,
-                            text = parsed.text,
-                            syllables = parsed.syllables,
-                            agent = parent.agent,
-                            timingKind = parsed.timingKind,
-                        ),
-                    )
-                }
-                continue
-            }
-            if (!line.startsWith('[')) {
-                // 无行头形态：整行是纯 `(timing)字` 序列（如网易 YRC 解密后每字一行），也组行；
-                // 行时间取首个 timing，时长取首 timing 到末 timing 结束（至少 1ms）
-                val bareMatches = yrcSyllableTiming.findAll(line).toList()
-                if (bareMatches.isNotEmpty()) {
-                    val bareSyllables = parseYrcSyllables(line, bareMatches)
-                    val bareText = bareSyllables.joinToString("") { it.text }.trim()
-                    if (bareText.isNotBlank()) {
-                        val first = bareSyllables.first()
-                        val last = bareSyllables.last()
-                        result += LyricLine(
-                            timeMs = first.startTimeMs,
-                            durationMs = (last.endTimeMs - first.startTimeMs).coerceAtLeast(1L),
-                            timingKind = LyricTimingKind.Precise,
-                            text = bareText,
-                            syllables = bareSyllables,
-                        )
-                    }
-                }
-                continue
-            }
-            val close = line.indexOf(']')
-            if (close <= 1) continue
-
-            val timing = line.substring(1, close).split(',')
-            val startMs = timing.getOrNull(0)?.toLongOrNull() ?: continue
-            val durationMs = timing.getOrNull(1)?.toLongOrNull()
-            val content = line.substring(close + 1)
-            val matches = yrcSyllableTiming.findAll(content).toList()
-
-            if (matches.isEmpty()) {
-                val text = content.trim()
-                if (text.isBlank()) continue
-                result += LyricLine(
-                    timeMs = startMs,
-                    durationMs = durationMs,
-                    timingKind = LyricTimingKind.LineSynchronized,
-                    text = text,
-                )
-                continue
-            }
-
-            val syllables = parseYrcSyllables(content, matches)
-
-            val text = syllables.joinToString("") { it.text }.trim()
-            if (text.isBlank()) continue
-            result += LyricLine(
-                timeMs = startMs,
-                durationMs = durationMs,
-                timingKind = LyricTimingKind.Precise,
-                text = text,
-                syllables = syllables,
-            )
-        }
-        return result.sortedBy { it.timeMs }
-    }
-
-    /** YRC 内容逐字切分：每个 timing 之后、下一个 timing 之前的文本归属该 timing，末 timing 收到 content 尾 */
-    private fun parseYrcSyllables(content: String, matches: List<MatchResult>): List<LyricSyllable> = buildList {
-        for ((index, match) in matches.withIndex()) {
-            val syllableStartMs = match.groupValues[1].toLongOrNull() ?: continue
-            val syllableDurationMs = match.groupValues[2].toLongOrNull() ?: continue
-            val textStart = match.range.last + 1
-            val textEnd = matches.getOrNull(index + 1)?.range?.first ?: content.length
-            if (textEnd < textStart) continue
-            val syllableText = content.substring(textStart, textEnd)
-            if (syllableText.isEmpty()) continue
-            add(
-                LyricSyllable(
-                    text = syllableText,
-                    startTimeMs = syllableStartMs,
-                    endTimeMs = syllableStartMs + syllableDurationMs.coerceAtLeast(1L),
-                ),
-            )
-        }
-    }
-
-    private fun selectSecondary(yrc: String, lrc: String): List<LyricLine> {
-        val synchronized = parseYrc(yrc)
-        return if (synchronized.isNotEmpty()) synchronized else parseLrc(lrc)
-    }
-
-    internal fun alignSecondary(
-        primary: List<LyricLine>,
-        candidates: List<LyricLine>,
-    ): List<LyricLine?> {
-        if (primary.isEmpty() || candidates.isEmpty()) return List(primary.size) { null }
-        val offset = estimateSecondaryOffset(primary, candidates)
-        val adjusted = candidates.map { it.shiftBy(-offset) }
-        val result = MutableList<LyricLine?>(primary.size) { null }
-        var cursor = 0
-        for ((index, target) in primary.withIndex()) {
-            // 跳过已经早于当前行的注释；未来的译文不能被署名、前奏或缺译文行消耗。
-            while (cursor < adjusted.size && adjusted[cursor].timeMs < target.timeMs - ANNOTATION_TOLERANCE_MS) {
-                cursor++
-            }
-            if (cursor >= adjusted.size) break
-            while (cursor + 1 < adjusted.size &&
-                kotlin.math.abs(adjusted[cursor + 1].timeMs - target.timeMs) <
-                kotlin.math.abs(adjusted[cursor].timeMs - target.timeMs)
-            ) {
-                cursor++
-            }
-            val candidate = adjusted[cursor]
-            if (kotlin.math.abs(candidate.timeMs - target.timeMs) <= ANNOTATION_TOLERANCE_MS) {
-                result[index] = candidate
-                cursor++
-            }
-        }
-        return result
-    }
-
-    private fun estimateSecondaryOffset(
-        primary: List<LyricLine>,
-        candidates: List<LyricLine>,
-    ): Long {
-        val differences = if (primary.size == candidates.size) {
-            primary.indices.map { candidates[it].timeMs - primary[it].timeMs }
-        } else {
-            primary.mapNotNull { target ->
-                candidates.minByOrNull { kotlin.math.abs(it.timeMs - target.timeMs) }
-                    ?.let { candidate ->
-                        (candidate.timeMs - target.timeMs).takeIf { kotlin.math.abs(it) <= 5_000L }
-                    }
-            }
-        }.sorted()
-        return differences.getOrNull(differences.size / 2) ?: 0L
-    }
-
-    private fun LyricLine.shiftBy(deltaMs: Long): LyricLine = copy(
-        timeMs = timeMs + deltaMs,
-        syllables = syllables.map { it.shiftBy(deltaMs) },
-        romanizationSyllables = romanizationSyllables.map {
-            it.shiftBy(deltaMs)
-        },
-        accompaniment = accompaniment.map { accompaniment ->
-            accompaniment.copy(
-                timeMs = accompaniment.timeMs + deltaMs,
-                syllables = accompaniment.syllables.map {
-                    it.shiftBy(deltaMs)
-                },
-            )
-        },
-    )
-
-    private fun annotationText(target: LyricLine, candidate: LyricLine?): String? {
-        val text = candidate?.text?.trim().orEmpty()
-        return text.takeIf { it.isNotBlank() && it != target.text.trim() }
-    }
-
-    private fun LyricSyllable.shiftBy(deltaMs: Long): LyricSyllable = copy(
-        startTimeMs = startTimeMs + deltaMs,
-        endTimeMs = endTimeMs + deltaMs,
-        ruby = ruby.map { it.shiftBy(deltaMs) },
-    )
-
-    private fun inferDurations(lines: List<LyricLine>): List<LyricLine> =
-        lines.mapIndexed { index, line ->
-            if (line.durationMs != null) return@mapIndexed line
-            val next = lines.getOrNull(index + 1)?.timeMs
-            val duration = next
-                ?.let { (it - line.timeMs).coerceAtLeast(100L) }
-                ?: (line.text.length * 320L).coerceIn(2_000L, 8_000L)
-            line.copy(durationMs = duration)
-        }
-}

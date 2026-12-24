@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -69,8 +70,19 @@ func TestStoredTTML(t *testing.T) {
 
 func TestStoredTTMLInvalid(t *testing.T) {
 	for _, s := range []string{"<tt>", "<tt><p begin='NaN'>错误</p></tt>", "<!DOCTYPE tt><tt><p begin='0'>错误</p></tt>", strings.Repeat("<tt>", 80) + strings.Repeat("</tt>", 80)} {
-		if lines := parseStoredTTML(s); len(lines) != 0 {
+		if lines := storedLyrics(s, "ttml"); len(lines) != 0 {
 			t.Fatal(lines)
 		}
+	}
+}
+
+func TestCatalogLyricDocument(t *testing.T) {
+	data := []byte(`{"op":"parseLyrics","format":"yrc","raw":"[1000,600](1000,200,0)甲(1200,400,0)乙","translation":"[00:01]AB"}`)
+	var doc lyrics
+	if err := json.Unmarshal(catalogDispatch(t.Context(), data, nil), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Lines) != 1 || doc.Lines[0].MS != 1000 || doc.Lines[0].Translation != "AB" || len(doc.Lines[0].Syllables) != 2 {
+		t.Fatal(doc)
 	}
 }

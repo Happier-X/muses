@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-class LrcLyricsParserTest {
+class LrcLyricsParserTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun 同时间戳双语歌词合并为原文与译文() {
         val document = storedLyricDocument(
@@ -32,7 +32,7 @@ class LrcLyricsParserTest {
 
     @Test
     fun 同时间戳同语言歌词保留为两行() {
-        val document = LrcLyricsParser.parse(
+        val document = GoLyrics.parse("lrc",
             "[00:01.00]First singer\n[00:01.00]Second singer\n[00:03.00]Next line",
         )
 
@@ -43,7 +43,7 @@ class LrcLyricsParserTest {
 
     @Test
     fun 中文原文与拉丁字母注音不误判为译文() {
-        val document = LrcLyricsParser.parse(
+        val document = GoLyrics.parse("lrc",
             "[00:01.00]你好世界\n[00:01.00]ni hao shi jie",
         )
 
@@ -53,8 +53,8 @@ class LrcLyricsParserTest {
 
     @Test
     fun 分开提供的译文仍按原有时间轴解析() {
-        val document = LrcLyricsParser.parse(
-            lrc = "[00:01.00]Hello\n[00:03.00]World",
+        val document = GoLyrics.parse("lrc",
+            raw = "[00:01.00]Hello\n[00:03.00]World",
             translation = "[00:01.00]你好\n[00:03.00]世界",
         )
 

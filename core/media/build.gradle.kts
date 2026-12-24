@@ -3,6 +3,7 @@ plugins {
 }
 
 android {
+    sourceSets["test"].kotlin.srcDir("../common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
     namespace = "com.muses.player.core.media"
     compileSdk = libs.versions.compileSdk.get().toInt()
 

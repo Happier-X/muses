@@ -1,9 +1,5 @@
 package com.muses.player.core.lyrics.model
 
-import com.muses.player.core.lyrics.parser.KugouKrcLyricsParser
-import com.muses.player.core.lyrics.parser.LrcLyricsParser
-import com.muses.player.core.lyrics.parser.QQMusicQrcLyricsParser
-import com.muses.player.core.lyrics.parser.TtmlLyricsParser
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
@@ -14,33 +10,8 @@ import kotlinx.serialization.json.putJsonArray
 
 fun storedLyricDocument(raw: String?, format: String? = null): LyricsDocument? {
     if (raw.isNullOrBlank()) return null
-    val document = when (format?.lowercase()) {
-        "ttml" -> TtmlLyricsParser.parse(raw)
-        "qrc" -> QQMusicQrcLyricsParser.parse(raw)
-        "yrc" -> LyricsDocument(NeteaseLyricParser.parseYrc(raw), quality = LyricQuality.WordSynchronized)
-        "krc" -> KugouKrcLyricsParser.parse(raw)
-        "lrc" -> LrcLyricsParser.parse(raw)
-        else -> null
-    }
-    return document?.takeIf { it.lines.isNotEmpty() } ?: detectLyricDocument(raw)
-}
-
-// YRC 和 KRC 的行头相同，先检查逐字时间，避免把 YRC 当成 KRC。
-private fun detectLyricDocument(raw: String): LyricsDocument? {
-    return try {
-        TtmlLyricsParser.parse(raw).takeIf { it.lines.isNotEmpty() }?.let { return it }
-        val words = NeteaseLyricParser.parseYrc(raw)
-        if (words.isNotEmpty()) return LyricsDocument(words, quality = LyricQuality.WordSynchronized)
-        KugouKrcLyricsParser.parse(raw).takeIf { it.lines.isNotEmpty() }?.let { return it }
-        try {
-            QQMusicQrcLyricsParser.parse(raw).takeIf { it.lines.isNotEmpty() }?.let { return it }
-        } catch (_: Exception) {
-            // 继续尝试普通行歌词。
-        }
-        LrcLyricsParser.parse(raw).takeIf { it.lines.isNotEmpty() }
-    } catch (_: Exception) {
-        null
-    }
+    return com.muses.player.core.lyrics.parser.GoLyrics.parse(format.orEmpty().lowercase(), raw)
+        .takeIf { it.lines.isNotEmpty() }
 }
 
 /** 原始逐字时间统一为绝对毫秒，普通 LRC 仍按行显示。 */

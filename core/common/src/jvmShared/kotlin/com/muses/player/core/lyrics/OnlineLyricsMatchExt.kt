@@ -1,13 +1,9 @@
 package com.muses.player.core.lyrics
 
 import com.muses.player.core.lyrics.model.LyricsDocument
-import com.muses.player.core.lyrics.model.NeteaseLyricParser
-import com.muses.player.core.lyrics.parser.LrcLyricsParser
-import com.muses.player.core.lyrics.parser.QQMusicQrcLyricsParser
+import com.muses.player.core.lyrics.parser.GoLyrics
 import com.muses.player.core.model.lyrics.OnlineLyricsMatchResult
-import com.muses.player.core.model.lyrics.OnlineLyricsFormat
 import com.muses.player.core.model.lyrics.OnlineLyricsQuery
-import com.muses.player.core.lyrics.model.storedLyricDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -50,15 +46,7 @@ suspend fun LyricsMatcher.matchDocument(
     )
     if (result !is OnlineLyricsMatchResult.Ok) return null
     return withContext(Dispatchers.Default) {
-        val translation = result.translationText
-        if (translation.isNullOrBlank()) {
-            storedLyricDocument(result.text)
-        } else {
-            when (result.format) {
-                OnlineLyricsFormat.YRC -> NeteaseLyricParser.parse(yrc = result.text, lrc = "", translatedLrc = translation)
-                OnlineLyricsFormat.QRC -> QQMusicQrcLyricsParser.parse(primary = result.text, translation = translation)
-                else -> LrcLyricsParser.parse(result.text, translation = translation)
-            }
-        }
+        GoLyrics.parse(result.format.wire, result.text, result.translationText)
+            .takeIf { it.lines.isNotEmpty() }
     }
 }

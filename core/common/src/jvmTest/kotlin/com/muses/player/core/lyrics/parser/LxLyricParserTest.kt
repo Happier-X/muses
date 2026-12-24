@@ -16,7 +16,7 @@ import org.junit.Test
  * 覆盖真实各源的两种逐字时间基准（绝对 / 相对行首）、翻译与罗马音对齐、
  * 行级 LRC 回退、以及逐字时间回退的单调修正。
  */
-class LxLyricParserTest {
+class LxLyricParserTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test
     fun `开头署名和缺译文行不消耗之后的译文`() {
         val doc = LxLyricParser.parse(

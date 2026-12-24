@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"muses/mygo-client/internal/lyric"
 	"net/http"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ type catalogCommand struct {
 
 func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []byte {
 	var command catalogCommand
-	if json.Unmarshal(data, &command) != nil {
+	if json.Unmarshal(data, &command) != nil || len(data) > 1<<20 && command.Op != "parseLyrics" {
 		return []byte("[]")
 	}
 	return dispatchCatalogCommand(ctx, command, data, lookup)
@@ -25,6 +26,8 @@ func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []
 
 func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []byte, lookup providerLookup) []byte {
 	switch command.Op {
+	case "parseLyrics":
+		return lyric.Dispatch(data)
 	case "tracks":
 		tracks := currentCatalog.selectTracks(command.Pages, command.IDs)
 		b, err := json.Marshal(tracks)

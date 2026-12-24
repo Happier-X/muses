@@ -14,6 +14,7 @@ kotlin {
     }
 
     sourceSets {
+        commonTest.get().kotlin.srcDir("../../core/common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
         commonMain.dependencies {
             implementation(project(":core:common"))
             implementation(libs.kotlinx.coroutines.core)

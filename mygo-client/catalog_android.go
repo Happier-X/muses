@@ -27,7 +27,7 @@ func Java_dev_mygo_MusesCatalog_request(env *C.JNIEnv, receiver C.jobject, paylo
 	defer runtime.UnlockOSThread()
 	size := C.payloadSize(env, payload)
 	result := []byte("[]")
-	if size > 0 && size <= 1<<20 {
+	if size > 0 && size <= 16<<20 {
 		data := make([]byte, size)
 		C.readPayload(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), size)
 		result = catalogDispatch(context.Background(), data, queryCatalog)

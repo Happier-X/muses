@@ -121,7 +121,7 @@ func TestTimedLyricsWireAndClock(t *testing.T) {
 		t.Fatal("原文没有音节时间时，沉浸页应按首个注音音节切换")
 	}
 	lines[1].Syllables, lines[1].RomanizationSyllables = lines[1].RomanizationSyllables, nil
-	if word := lines[1].Syllables[0]; word.progress(1100) != 0 || word.progress(1300) != 0.5 || word.progress(1400) != 1 {
+	if word := lines[1].Syllables[0]; word.Progress(1100) != 0 || word.Progress(1300) != 0.5 || word.Progress(1400) != 1 {
 		t.Fatal(word)
 	}
 	now := time.Now()
@@ -207,7 +207,7 @@ func TestTimedRomanizationKeepsIndependentWordTimes(t *testing.T) {
 	var progress []float32
 	visitLyricFragments(annotation, func(_ string, word *lyricWord) {
 		if word != nil {
-			progress = append(progress, word.progress(1450))
+			progress = append(progress, word.Progress(1450))
 		}
 	})
 	if !reflect.DeepEqual(progress, []float32{1, 0}) {
