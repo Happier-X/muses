@@ -150,11 +150,16 @@ type testDevice struct {
 	patch map[string]any
 }
 
-func (d *testDevice) call(_ context.Context, in map[string]any, response any) error {
-	if in["action"] == "capture" {
-		raw, _ := json.Marshal(d.syncCapture)
-		return json.Unmarshal(raw, response)
+func (d *testDevice) capture(context.Context, string, webdavSyncSelection) (syncCapture, error) {
+	raw, err := json.Marshal(d.syncCapture)
+	if err != nil {
+		return syncCapture{}, err
 	}
+	var snapshot syncCapture
+	err = json.Unmarshal(raw, &snapshot)
+	return snapshot, err
+}
+func (d *testDevice) apply(_ context.Context, in map[string]any) error {
 	d.patch = in
 	out := in["snapshot"].(syncSnapshot)
 	d.Baseline = &out
@@ -190,7 +195,7 @@ func TestSyncTwoDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(id string, device *testDevice, sel webdavSyncSelection) error {
-		return runDataSync(t.Context(), d, id, sel, device.call, func(string) {})
+		return runDataSync(t.Context(), d, id, sel, device, func(string) {})
 	}
 	cloud.onPut = func() {
 		if _, err := db.Exec("UPDATE sources SET name='新编辑',updatedAt=100 WHERE id='w'"); err != nil {
@@ -263,7 +268,7 @@ func TestSyncInvalidRemoteStopsBeforePublishing(t *testing.T) {
 	cloud.docs["device-"+nextDevice+".json"] = []byte(fmt.Sprintf(`{"version":1,"deviceId":"%s","updatedAt":4102444800000}`, nextDevice))
 	cloud.Unlock()
 	device := &testDevice{}
-	err := runDataSync(t.Context(), d, firstDevice, webdavSyncSelection{History: true}, device.call, func(string) {})
+	err := runDataSync(t.Context(), d, firstDevice, webdavSyncSelection{History: true}, device, func(string) {})
 	cloud.Lock()
 	defer cloud.Unlock()
 	if err == nil || cloud.puts != 0 || device.patch != nil {

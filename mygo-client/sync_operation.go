@@ -11,18 +11,18 @@ import (
 	"time"
 )
 
-type syncStorageCall func(context.Context, map[string]any, any) error
-
-func syncStorage(ctx context.Context, body map[string]any, out any) error {
-	return call(ctx, "/settings/sync-storage", body, out)
+type syncStorage interface {
+	capture(context.Context, string, webdavSyncSelection) (syncCapture, error)
+	apply(context.Context, map[string]any) error
 }
 
 type syncCapture struct {
-	Baseline    *syncSnapshot
-	Preferences map[string]any
-	Scripts     map[string]syncScript
-	History     []syncHistory
-	Stats       syncStats
+	expiredHistory bool
+	Baseline       *syncSnapshot
+	Preferences    map[string]any
+	Scripts        map[string]syncScript
+	History        []syncHistory
+	Stats          syncStats
 }
 
 func (d syncDAV) download(ctx context.Context, device string) ([]syncSnapshot, *syncDocument, error) {
@@ -74,7 +74,7 @@ func (d syncDAV) download(ctx context.Context, device string) ([]syncSnapshot, *
 }
 
 // 先下载并验证全部快照。仅在上传内容回读一致后，才更新曲库、个人数据和同步基线。
-func runDataSync(ctx context.Context, d syncDAV, device string, sel webdavSyncSelection, store syncStorageCall, status func(string)) error {
+func runDataSync(ctx context.Context, d syncDAV, device string, sel webdavSyncSelection, store syncStorage, status func(string)) error {
 	if sel == (webdavSyncSelection{}) {
 		return errors.New("请先选择要同步的内容")
 	}
@@ -95,8 +95,8 @@ func runDataSync(ctx context.Context, d syncDAV, device string, sel webdavSyncSe
 		}
 	}
 	status("正在合并应用数据…")
-	var data syncCapture
-	if err := store(ctx, map[string]any{"action": "capture", "baseline": key, "selection": sel}, &data); err != nil {
+	data, err := store.capture(ctx, key, sel)
+	if err != nil {
 		return err
 	}
 	if data.Baseline != nil {
@@ -121,7 +121,7 @@ func runDataSync(ctx context.Context, d syncDAV, device string, sel webdavSyncSe
 	restore := false
 	if sel.Stats {
 		local.Stats = data.Stats
-		if data.Baseline == nil && old != nil && data.Stats.TotalListenMs == 0 && data.Stats.TotalPlayCount == 0 && len(data.Stats.Days) == 0 && len(data.Stats.Songs) == 0 {
+		if data.Baseline == nil && old != nil && data.Stats.empty() {
 			local.Stats = own.Stats
 			restore = true
 		}
@@ -187,7 +187,7 @@ func runDataSync(ctx context.Context, d syncDAV, device string, sel webdavSyncSe
 			patch["restore"] = own.Stats.remap(ids)
 		}
 	}
-	return store(ctx, patch, &struct{}{})
+	return store.apply(ctx, patch)
 }
 
 var syncJob struct {
@@ -239,8 +239,9 @@ func requestDataSync(ctx context.Context, args map[string]any) (webdavSyncState,
 		if action != "" && busy {
 			return result, errors.New("请等待当前同步操作完成")
 		}
-		saved = syncSettings{Config: syncConfig{Directory: "MusesSync"}}
-		if err := syncStorage(ctx, map[string]any{}, &saved); err != nil {
+		var err error
+		saved, err = readSyncSettings(ctx)
+		if err != nil {
 			return result, err
 		}
 		syncJob.Lock()
@@ -274,7 +275,7 @@ func requestDataSync(ctx context.Context, args map[string]any) (webdavSyncState,
 		default:
 			return result, errors.New("未知的同步内容")
 		}
-		if err := syncStorage(ctx, map[string]any{"action": "select", "selection": sel}, &saved); err != nil {
+		if saved, err = writeSyncSettings(ctx, map[string]any{"action": "select", "selection": sel}); err != nil {
 			return result, err
 		}
 	case "test", "sync":
@@ -290,7 +291,7 @@ func requestDataSync(ctx context.Context, args map[string]any) (webdavSyncState,
 		if password == "" && (saved.Config.Username != c.Username || saved.Config.URL != c.URL) {
 			return result, errors.New("更换地址或账号后，请重新填写密码")
 		}
-		if err := syncStorage(ctx, map[string]any{"action": "save", "config": c, "password": password}, &saved); err != nil || saved.Config != c {
+		if saved, err = writeSyncSettings(ctx, map[string]any{"action": "save", "config": c, "password": password}); err != nil || saved.Config != c {
 			return result, errors.New("配置保存失败，请检查地址、账号、密码和目录")
 		}
 		secret, err := syncSecret(ctx)
@@ -312,7 +313,7 @@ func requestDataSync(ctx context.Context, args map[string]any) (webdavSyncState,
 				_, err = dav.list(request)
 				message = "连接成功，写入权限将在同步时验证"
 			} else {
-				err = runDataSync(request, dav, saved.DeviceID, sel, syncStorage, syncProgress)
+				err = runDataSync(request, dav, saved.DeviceID, sel, syncLocalStore{}, syncProgress)
 			}
 			if err != nil {
 				message = fmt.Sprintf("同步失败，请检查连接或配置。%v", err)

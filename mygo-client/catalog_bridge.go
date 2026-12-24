@@ -20,6 +20,10 @@ func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []
 	if json.Unmarshal(data, &command) != nil {
 		return []byte("[]")
 	}
+	return dispatchCatalogCommand(ctx, command, data, lookup)
+}
+
+func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []byte, lookup providerLookup) []byte {
 	switch command.Op {
 	case "tracks":
 		tracks := currentCatalog.selectTracks(command.Pages, command.IDs)

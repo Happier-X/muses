@@ -129,9 +129,6 @@ class PlayStatsRepository constructor(private val dataStore: DataStore<Preferenc
     /** 加载统计快照 */
     suspend fun load(): PlayStats = aggregate(dataStore.data.first())
 
-    /** 同步只发布本设备贡献，避免再次上传已合并的远端统计。 */
-    suspend fun loadLocalContribution(): PlayStats = decode(dataStore.data.first()[KEY])
-
     /** 本机基线丢失时恢复自己的贡献；已有新增统计时不覆盖。 */
     suspend fun restoreLocalContributionIfEmpty(contribution: PlayStats) = mutex.withLock {
         write(contribution, onlyIfEmpty = true)

@@ -181,7 +181,7 @@ func TestExploreEngine(t *testing.T) {
 	if err != nil || stats.TotalListenMS != 1777 || stats.TotalPlayCount != 1 || len(stats.TopSongs) != 1 || stats.TopSongs[0].SongID != id {
 		t.Fatal(stats, err)
 	}
-	// 放入一首不在引擎内存中的在线曲目，触发旧服务的过期清理，并与 Go 并发写入。
+	// 放入一首不在引擎内存中的在线曲目，由 Go 回调清理过期记录，同时继续写入播放时长。
 	const freshID = "online:wy:908"
 	if err := updateListening(ctx, func(data preferences.Snapshot) error {
 		data["recent_plays"] = `{"version":"1","entries":[{"songId":"online:wy:908","title":"同步曲","subtitle":"","playedAt":"` + strconv.FormatInt(time.Now().UnixMilli(), 10) + `","onlineTrack":{"sourceId":"online","path":"muslx://wy/e30?src=online"}},{"songId":"expired","title":"旧记录","subtitle":"","playedAt":"1"}]}`

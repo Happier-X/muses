@@ -14,8 +14,8 @@ import java.util.UUID
 class SyncStorage(
     private val dataStore: DataStore<Preferences>,
     private val credentials: CredentialsRepository,
-    private val history: RecentPlaysRepository,
-    private val stats: PlayStatsRepository,
+    private val history: RecentPlaysRepository?,
+    private val stats: PlayStatsRepository?,
     private val scripts: LxScriptStore,
     private val repository: LxScriptRepository,
 ) {
@@ -46,22 +46,12 @@ class SyncStorage(
         put("sourceUrl", script.sourceUrl)
     }
 
-    private suspend fun state(): JsonObject {
-        val prefs = dataStore.data.first()
-        return buildJsonObject {
-            put("config", json.parseToJsonElement(prefs[CONFIG] ?: "{}"))
-            put("selection", json.parseToJsonElement(prefs[SELECTION] ?: "{}"))
-            put("lastSync", prefs[LAST_SYNC] ?: 0L)
-            put("deviceId", prefs[DEVICE_ID].orEmpty())
-        }
-    }
-
     suspend fun request(body: JsonObject): JsonObject {
         when (body.text("action")) {
             "select" -> dataStore.edit { it[SELECTION] = body.getValue("selection").jsonObject.toString() }
             "save" -> {
                 val config = body.getValue("config").jsonObject
-                val previous = state().getValue("config").jsonObject
+                val previous = json.parseToJsonElement(dataStore.data.first()[CONFIG] ?: "{}").jsonObject
                 val password = body.text("password")
                 require(password.isNotEmpty() || (previous.text("url") == config.text("url") &&
                     previous.text("username") == config.text("username")))
@@ -73,23 +63,11 @@ class SyncStorage(
                     if (config != previous) it[LAST_SYNC] = 0L
                 }
             }
-            "capture", "apply" -> {
+            "apply" -> {
                 val hash = body.text("baseline")
                 require(Regex("[0-9a-f]{64}").matches(hash))
                 val baseline = stringPreferencesKey("webdav_sync_baseline_$hash")
                 val selection = body.getValue("selection").jsonObject
-                if (body.text("action") == "capture") {
-                    val prefs = dataStore.data.first()
-                    return buildJsonObject {
-                        prefs[baseline]?.let { put("baseline", json.parseToJsonElement(it)) }
-                        if (selection.enabled("preferences")) put("preferences", preferences(prefs))
-                        if (selection.enabled("sources")) putJsonObject("scripts") {
-                            scripts.list().filterNot { it.isBuiltin }.forEach { put(it.id, scriptData(it)) }
-                        }
-                        if (selection.enabled("history")) put("history", json.encodeToJsonElement(history.load()))
-                        if (selection.enabled("stats")) put("stats", json.encodeToJsonElement(stats.loadLocalContribution()))
-                    }
-                }
                 if (selection.enabled("sources")) {
                     val builtins = scripts.builtinIds()
                     val before = body.getValue("originalScripts").jsonObject
@@ -101,8 +79,9 @@ class SyncStorage(
                     }
                     repository.refreshFromStore()
                 }
-                if (selection.enabled("history")) history.merge(json.decodeFromJsonElement<List<RecentPlayEntry>>(body.getValue("history")))
+                if (selection.enabled("history")) requireNotNull(history).merge(json.decodeFromJsonElement<List<RecentPlayEntry>>(body.getValue("history")))
                 if (selection.enabled("stats")) {
+                    val stats = requireNotNull(stats)
                     body["restore"]?.let { stats.restoreLocalContributionIfEmpty(json.decodeFromJsonElement<PlayStats>(it)) }
                     stats.replaceRemoteContributions(json.decodeFromJsonElement<Map<String, PlayStats>>(body.getValue("remote")))
                 }
@@ -120,9 +99,8 @@ class SyncStorage(
                     prefs[LAST_SYNC] = System.currentTimeMillis()
                 }
             }
-            "" -> Unit
             else -> error("未知的同步存储操作")
         }
-        return state()
+        return buildJsonObject { }
     }
 }

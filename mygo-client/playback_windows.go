@@ -258,6 +258,9 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			if err := call(ctx, "/sources/lx-delete", body, &result); err != nil {
 				return err
 			}
+			if len(result.SongIDs) > 0 && removeListeningHistory(ctx, result.SongIDs) != nil {
+				result.Message = "删除成功，部分播放记录未能清理"
+			}
 		}
 		p.removeSourceSongs(ctx, result.SongIDs, index)
 		p.historyRevision++

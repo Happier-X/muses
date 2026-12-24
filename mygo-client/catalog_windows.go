@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -45,6 +46,20 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Write(catalogDispatch(r.Context(), data, lookup))
+		var cmd catalogCommand
+		if json.Unmarshal(data, &cmd) != nil {
+			w.Write([]byte("[]"))
+			return
+		}
+		if cmd.Op == "listeningHistory" || cmd.Op == "listeningCover" {
+			result, err := listeningCallback(r.Context(), cmd)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Write(result)
+			return
+		}
+		w.Write(dispatchCatalogCommand(r.Context(), cmd, data, lookup))
 	})
 }

@@ -2,8 +2,7 @@ package com.muses.player.engine
 
 import com.muses.player.core.data.db.SongEntity
 import com.muses.player.core.data.mapper.toDomain
-import com.muses.player.core.data.repository.PlayStatsRepository
-import com.muses.player.core.data.repository.RecentPlaysRepository
+import com.muses.player.core.model.playback.RecentPlayEntry
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.RoomSongRepository
 import com.muses.player.core.lyrics.model.storedLyricLines
@@ -46,10 +45,8 @@ import kotlinx.serialization.json.putJsonObject
 class MusicEngine(
     private val online: OnlineTrackResolver,
     val search: MyGoCatalog,
-    private val history: RecentPlaysRepository,
     val playbackPreferences: PlaybackPreferences,
     private val metadata: OnlineTrackMetadataResolver,
-    private val playStats: PlayStatsRepository,
     downloads: (FavoriteSongsStore) -> MyGoDownloads,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -91,8 +88,7 @@ class MusicEngine(
                 ?: OnlineTrackSession.find(songId)?.coverUri
                 ?: search.find(songId)?.coverUri
                 ?: favorites.state.value.savedOnlineSong(songId)?.coverUri
-                ?: history.load().firstOrNull { it.songId == songId }?.coverUri
-                ?: playStats.load().songs[songId]?.coverUri
+                ?: listening<String>("listeningCover", listOf(songId)).firstOrNull()?.takeIf { it.isNotEmpty() }
         } ?: return null
         if (cover.startsWith("https://") || cover.startsWith("http://")) {
             return try {
@@ -108,10 +104,19 @@ class MusicEngine(
     }
 
 
+    private suspend inline fun <reified T> listening(op: String, ids: List<String>): List<T> {
+        if (ids.isEmpty()) return emptyList()
+        val request = buildJsonObject {
+            put("op", op)
+            putJsonArray("ids") { ids.forEach { add(it) } }
+        }
+        return Json.decodeFromString(CatalogClient.request(request.toString().encodeToByteArray()).decodeToString())
+    }
+
     private suspend fun historyQueue(ids: List<String>): List<String> {
         val available = songDao.getPlayableInOrder(ids).mapTo(hashSetOf()) { it.id }
         val online = OnlineTrackSession.findAll(ids)
-        val entries = history.load().associateBy { it.songId }
+        val entries = listening<RecentPlayEntry>("listeningHistory", ids.filterNot { it in available || it in online }).associateBy { it.songId }
         return ids.filter { it in available || it in online || entries[it]?.onlineSong() != null }
     }
 
@@ -159,8 +164,6 @@ class MusicEngine(
 
     suspend fun queueTracks(ids: List<String>): JsonObject = search.queueTracks(ids)
 
-    suspend fun removeSourceHistory(ids: Set<String>): Boolean = runCatching { history.removeSongs(ids) }.isSuccess
-
     suspend fun removeSourceSongs(id: String): Set<String> {
         val ids = songDao.getBySource(id).map { it.id }.toSet()
         RoomSongRepository(songDao, albumDao, artistDao).deleteSourceSongs(id)
@@ -171,7 +174,7 @@ class MusicEngine(
         songDao.getById(songId)?.takeUnless { it.missing }?.toDomain()
             ?: OnlineTrackSession.find(songId)
             ?: favorites.snapshot().savedOnlineSong(songId)
-            ?: history.load().firstOrNull { it.songId == songId }?.onlineSong()
+            ?: listening<RecentPlayEntry>("listeningHistory", listOf(songId)).firstOrNull()?.onlineSong()
 
 
     suspend fun favorite(songId: String, body: JsonObject): JsonObject {

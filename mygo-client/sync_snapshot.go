@@ -111,16 +111,22 @@ func syncCover(v *string) *string {
 	return nil
 }
 
+var syncPreferenceKeys = []string{
+	"builtin_lx_sources_enabled", "mini_player_lyrics_enabled", "notification_lyrics_enabled",
+	"cover_content_color_enabled", "lyric_translation_enabled", "lyric_romanization_enabled",
+	"online_preferred_quality", "download_quality",
+}
+
 func validSyncPreference(key string, v any) bool {
-	switch key {
-	case "builtin_lx_sources_enabled", "mini_player_lyrics_enabled", "notification_lyrics_enabled", "cover_content_color_enabled", "lyric_translation_enabled", "lyric_romanization_enabled":
-		_, ok := v.(bool)
-		return ok
-	case "online_preferred_quality", "download_quality":
+	if !slices.Contains(syncPreferenceKeys, key) {
+		return false
+	}
+	if key == "online_preferred_quality" || key == "download_quality" {
 		s, ok := v.(string)
 		return ok && len(utf16.Encode([]rune(s))) < 100
 	}
-	return false
+	_, ok := v.(bool)
+	return ok
 }
 
 var syncScriptID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)

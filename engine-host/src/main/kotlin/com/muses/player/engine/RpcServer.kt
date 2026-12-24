@@ -120,10 +120,9 @@ class RpcServer(
             val result = online.delete(id)
             if (!cleanup) return@route result
             val ids = engine.removeSourceSongs(id)
-            val cleaned = ids.isEmpty() || engine.removeSourceHistory(ids)
             buildJsonObject {
                 putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
-                put("message", if (cleaned) "删除成功" else "删除成功，部分播放记录未能清理")
+                put("message", "删除成功")
             }
         }
         route("/sources/lx-import") { ex, body ->
@@ -178,7 +177,8 @@ class RpcServer(
             engine.searchFavorites(body["pageIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
         }
         route("/settings/sync-storage") { ex, body ->
-            if (ex.requestMethod == "POST") sync().request(body) else sync().request(buildJsonObject {})
+            require(ex.requestMethod == "POST") { "请提交同步操作" }
+            sync().request(body)
         }
         route("/library/scrape") { ex, body ->
             if (ex.requestMethod == "POST") {
@@ -218,6 +218,7 @@ class RpcServer(
                 return@createContext reply(ex, 401, "unauthorized")
             }
             val id = ex.queryParams["songId"].orEmpty()
+            if (token.isNotEmpty()) ex.requestHeaders.getFirst("X-Muses-Catalog")?.let(CatalogClient::register)
             val bytes = runBlocking { engine.cover(id) }
             if (bytes == null) {
                 reply(ex, 404, "no cover")

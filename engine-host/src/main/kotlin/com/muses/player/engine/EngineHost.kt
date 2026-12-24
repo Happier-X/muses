@@ -33,7 +33,7 @@ fun main() {
 
     val engine = MusicEngine(
         koin.get(), koin.get(),
-        koin.get(), koin.get(), koin.get(), koin.get(),
+        koin.get(), koin.get(),
         downloads = { favorites -> MyGoDownloads(koin.get(), favorites, koin.get()) },
     )
     val server = RpcServer(
