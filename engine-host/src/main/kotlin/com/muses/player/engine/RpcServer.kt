@@ -209,19 +209,10 @@ class RpcServer(
             recommendations.models(body.stringOrNull("baseUrl").orEmpty(), body.stringOrNull("apiKey").orEmpty())
         }
         route("/explore/publish") { _, body -> engine.search.publishCollection(body) }
-        route("/explore/search-groups") { _, body ->
-            engine.search.searchGroups(body.stringOrNull("keyword").orEmpty())
-        }
         route("/explore/favorite-candidates") { _, body ->
             engine.searchFavorites(body["pageIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
         }
-        route("/explore/search") { _, body ->
-            engine.search.search(
-                body.stringOrNull("keyword").orEmpty(), body.stringOrNull("platform").orEmpty(),
-                body["page"]?.jsonPrimitive?.intOrNull ?: 1,
-                body.stringOrNull("appendTo"),
-            )
-        }
+        route("/explore/provider") { _, body -> engine.search.providerPage(body) }
         route("/settings/sync-storage") { ex, body ->
             if (ex.requestMethod == "POST") sync().request(body) else sync().request(buildJsonObject {})
         }

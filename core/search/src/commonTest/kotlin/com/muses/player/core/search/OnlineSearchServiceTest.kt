@@ -1,11 +1,13 @@
 package com.muses.player.core.search
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.serialization.json.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** [OnlineSearchService] 聚合行为测试：并行、部分失败不阻断、并发限流 */
+/** 宿主的单平台查询与播放队列登记。 */
 class OnlineSearchServiceTest {
 
     /** 可编程假 provider：按平台返回结果或抛错 */
@@ -17,8 +19,6 @@ class OnlineSearchServiceTest {
         private val hasMore: Boolean = false,
     ) : OnlineSearchProvider {
         var calls = 0
-            private set
-        var maxConcurrent = 0
             private set
 
         override suspend fun search(keyword: String, page: Int, pageSize: Int): OnlineSearchPage {
@@ -67,51 +67,28 @@ class OnlineSearchServiceTest {
         assertTrue(ex.message!!.contains("mg"))
     }
 
-    @Test
-    fun `多平台并行搜索返回全部结局`() = runTest {
-        val svc = OnlineSearchService(
-            listOf(
-                FakeProvider("kw", "酷我音乐", listOf(result("kw", "1"))),
-                FakeProvider("tx", "QQ音乐", listOf(result("tx", "2"))),
-                FakeProvider("wy", "网易云音乐", listOf(result("wy", "3"))),
-            ),
-        )
-        val outcomes = svc.searchAll("关键词")
-        assertEquals(3, outcomes.size)
-        assertTrue(outcomes.all { it is PlatformSearchOutcome.Success })
-        assertEquals(listOf("kw", "tx", "wy"), outcomes.map { it.platform })
-    }
-
-    @Test
-    fun `单平台失败不影响其它平台`() = runTest {
-        val svc = OnlineSearchService(
-            listOf(
-                FakeProvider("kw", "酷我音乐", listOf(result("kw", "1"))),
-                FakeProvider("tx", "QQ音乐", error = "接口拒绝访问"),
-                FakeProvider("wy", "网易云音乐", listOf(result("wy", "3"))),
-            ),
-        )
-        val outcomes = svc.searchAll("关键词")
-        assertEquals(3, outcomes.size)
-
-        val tx = outcomes.first { it.platform == "tx" }
-        assertTrue(tx is PlatformSearchOutcome.Failure)
-        assertEquals("接口拒绝访问", (tx as PlatformSearchOutcome.Failure).message)
-
-        // 其余平台仍成功
-        assertTrue(outcomes.filter { it.platform != "tx" }.all { it is PlatformSearchOutcome.Success })
-    }
-
-    @Test
-    fun `可限定目标平台子集`() = runTest {
-        val kw = FakeProvider("kw", "酷我音乐", listOf(result("kw", "1")))
-        val tx = FakeProvider("tx", "QQ音乐", listOf(result("tx", "2")))
-        val svc = OnlineSearchService(listOf(kw, tx))
-
-        val outcomes = svc.searchAll("关键词", platforms = listOf("tx"))
-        assertEquals(1, outcomes.size)
-        assertEquals("tx", outcomes.first().platform)
-        assertEquals(0, kw.calls, "未选中平台不应被调用")
+    @Test fun 分页只返回增量且保留旧播放队列() = runTest {
+        val rows = mutableListOf(result("kw", "1"), result("kw", "2"))
+        val provider = FakeProvider("kw", "酷我音乐", rows, hasMore = true)
+        val session = OnlineSearchSession(OnlineSearchService(listOf(provider)), flowOf("320k"))
+        fun request(page: Int, parent: String) = buildJsonObject {
+            put("keyword", "歌手")
+            put("platform", "kw")
+            put("page", page)
+            put("pageSize", 30)
+            put("appendTo", parent)
+        }
+        val first = session.providerPage(request(1, "")).getValue("pageId").jsonPrimitive.content
+        rows.removeAt(0)
+        rows.add(result("kw", "3"))
+        val next = session.providerPage(request(2, first))
+        assertEquals(2, next.getValue("songs").jsonArray.size)
+        assertEquals(true, next.getValue("hasMore").jsonPrimitive.boolean)
+        val second = next.getValue("pageId").jsonPrimitive.content
+        assertEquals(listOf("online:kw:1", "online:kw:2", "online:kw:3"), session.queue(second, "online:kw:3").map { it.id })
+        assertEquals(2, session.queue(first, "online:kw:1").size)
+        kotlin.test.assertFailsWith<IllegalArgumentException> { session.providerPage(request(2, "expired")) }
+        assertEquals(2, provider.calls)
     }
 
     @Test

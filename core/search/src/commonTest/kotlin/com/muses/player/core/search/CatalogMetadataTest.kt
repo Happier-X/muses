@@ -25,10 +25,7 @@ class CatalogMetadataTest {
         for (platform in listOf("kw", "kg", "tx", "mg")) {
             assertNull(metadata(platform, """{"name":"原唱版","tags":["录音室版"],"copyright":1}""")["catalogPerformance"])
             val info = metadata(platform, """{"tags":["原唱"]}""")
-            val result = OnlineSearchResult(platform, "1", "歌", null, null, null, null,
-                """{"catalogPerformance":"${info["catalogPerformance"]}","catalogQuality":"SQ"}""")
-            assertEquals("原唱", result.performanceLabel)
-            assertEquals("SQ", result.qualityLabel)
+            assertEquals("original", info["catalogPerformance"])
         }
     }
 }

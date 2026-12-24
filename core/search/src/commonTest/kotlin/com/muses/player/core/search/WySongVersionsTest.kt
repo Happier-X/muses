@@ -8,6 +8,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -30,12 +31,13 @@ class WySongVersionsTest {
             val results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 enrichWySongVersions(SearchHttp(client), listOf(song("1"), song("2"), song("3", "歌曲（原唱 某歌手）")))
             }
-            assertEquals("原唱", results[0].performanceLabel)
-            assertNull(results[1].performanceLabel)
-            assertNull(results[2].performanceLabel)
-            assertEquals("SQ", results[0].qualityLabel)
-            assertEquals("Hi-Res", results[1].qualityLabel)
-            assertEquals("HQ", results[2].qualityLabel)
+            fun field(i: Int, name: String) = Json.parseToJsonElement(results[i].musicInfoJson).jsonObject[name]?.jsonPrimitive?.content
+            assertEquals("1", field(0, "originCoverType"))
+            assertEquals("2", field(1, "originCoverType"))
+            assertEquals("0", field(2, "originCoverType"))
+            assertEquals("SQ", field(0, "catalogQuality"))
+            assertEquals("Hi-Res", field(1, "catalogQuality"))
+            assertEquals("HQ", field(2, "catalogQuality"))
             assertEquals("https://example.com/old.jpg", results[0].coverUrl)
             assertEquals("https://example.com/new.jpg", results[1].coverUrl)
         } finally { client.close() }

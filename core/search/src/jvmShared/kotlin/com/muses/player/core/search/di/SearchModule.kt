@@ -1,5 +1,6 @@
 package com.muses.player.core.search.di
 
+import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.search.CrossPlatformTrackMatcher
 import com.muses.player.core.model.online.OnlineTrackCandidateProvider
 import com.muses.player.core.model.online.OnlinePlayableUrlProbe
@@ -29,7 +30,7 @@ fun searchModule() = module {
     }
 
     single<OnlineTrackCandidateProvider> { CrossPlatformTrackMatcher(get()) }
-    single { OnlineSearchSession(get(), get()) }
+    single { OnlineSearchSession(get(), get<SettingsRepository>().onlinePreferredQuality) }
     single<OnlinePlayableUrlProbe> {
         val http: SearchHttp = get()
         object : OnlinePlayableUrlProbe {

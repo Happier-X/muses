@@ -445,9 +445,10 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(search.platforms().toString()))
                     return@launch
                 }
-                if (method == "/explore/publish") {
+                if (method == "/explore/publish" || method == "/explore/provider") {
                     val result = withContext(Dispatchers.IO) {
-                        search.publishCollection(Json.parseToJsonElement(args.toString()).jsonObject)
+                        val body = Json.parseToJsonElement(args.toString()).jsonObject
+                        if (method == "/explore/provider") search.providerPage(body) else search.publishCollection(body)
                     }
                     reply.success(JSONObject(result.toString()))
                     return@launch
@@ -472,22 +473,9 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }
-                if (method == "/explore/search-groups") {
-                    val result = withContext(Dispatchers.IO) { search.searchGroups(args.getString("keyword")) }
-                    reply.success(JSONObject(result.toString()))
-                    return@launch
-                }
                 if (method == "/explore/favorite-candidates") {
                     val ids = args.getJSONArray("pageIds")
                     val result = search.favoriteCandidates(List(ids.length()) { ids.getString(it) }, favorites)
-                    reply.success(JSONObject(result.toString()))
-                    return@launch
-                }
-                if (method == "/explore/search") {
-                    val result = withContext(Dispatchers.IO) {
-                        search.search(args.getString("keyword"), args.optString("platform"), args.optInt("page", 1),
-                            args.optString("appendTo").takeIf { it.isNotBlank() })
-                    }
                     reply.success(JSONObject(result.toString()))
                     return@launch
                 }

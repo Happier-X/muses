@@ -51,16 +51,33 @@ func TestExploreEngine(t *testing.T) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	var directory searchDirectory
+	providers, err := directory.load(ctx)
+	if err != nil || len(providers) != 5 {
+		t.Fatal(providers, err)
+	}
+	for i, id := range []string{"kw", "tx", "wy", "kg", "mg"} {
+		if providers[i].ID != id || providers[i].Name == "" {
+			t.Fatal(providers)
+		}
+	}
+	if _, err := fetchProviderPage(ctx, providerRequest{Keyword: "测试", Platform: "wy", Page: 2, PageSize: onlinePageSize, AppendTo: "expired"}); err == nil || !strings.Contains(err.Error(), "搜索结果已失效") {
+		t.Fatal("失效的翻页引用未被拒绝", err)
+	}
 	var page searchPage
 	if err = fetchCollection(ctx, "7", false, &page); err != nil {
 		t.Fatal(err)
 	}
-	if page.PageID == "" || len(page.Songs) != 2 || page.Songs[0].ID != "online:wy:23" || page.Songs[0].Title != "甲" || page.Songs[1].ID != "online:wy:45" {
+	if page.PageID == "" || len(page.Songs) != 2 || page.Songs[0].ID != "online:wy:23" || page.Songs[0].Title != "甲" || page.Songs[0].QualityLabel != "SQ" || page.Songs[1].ID != "online:wy:45" {
 		t.Fatalf("队列不符 %+v", page)
 	}
 
 	// 用宿主实际写出的 AndroidX 文件校验字段、默认值、在线引用及统计。
 	id := page.Songs[0].ID
+	var queue struct{ Queue []string }
+	if err := call(ctx, "/library/playback-queue", map[string]string{"scope": "search", "pageId": page.PageID, "songId": id}, &queue); err != nil || len(queue.Queue) != 2 || queue.Queue[0] != id || queue.Queue[1] != page.Songs[1].ID {
+		t.Fatal(queue, err)
+	}
 	post := func(path string, body any) {
 		t.Helper()
 		if err := call(ctx, path, body, &struct{}{}); err != nil {

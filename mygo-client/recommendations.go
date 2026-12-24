@@ -152,8 +152,13 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 		result := ui.NewAsync(reload.Get, func(ctx context.Context, _ int) (loadResult, error) {
 			request, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
-			var data recommendedSongs
-			err := call(request, "/explore/recommendations", nil, &data)
+			var raw struct {
+				PageID  string
+				Songs   []catalogSong
+				Reasons map[string]string
+			}
+			err := call(request, "/explore/recommendations", nil, &raw)
+			data := recommendedSongs{PageID: raw.PageID, Songs: appendCatalog(nil, raw.Songs), Reasons: raw.Reasons}
 			return loadResult{data, message(err)}, nil
 		})
 		ui.WatchFunc(result.Get, func(next, _ loadResult) {

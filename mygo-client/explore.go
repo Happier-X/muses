@@ -14,6 +14,7 @@ import (
 
 type searchPlatform struct {
 	ID, Name, Error string
+	term            string
 	LoadedPage      int
 	Results         searchPage
 }
@@ -118,10 +119,10 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			refreshRevision.Set(0)
 			refreshing.Set(false)
 		}
+		var directory searchDirectory
 		platformCatalog := loadExploreSection(func() int { return 0 }, "", func(ctx context.Context, _ bool) ([]searchPlatform, string, error) {
-			var data struct{ Platforms []searchPlatform }
-			err := call(ctx, "/explore/platforms", nil, &data)
-			return data.Platforms, "", err
+			items, err := directory.load(ctx)
+			return items, "", err
 		})
 		qualityOptions := ui.NewSignalFunc(searchQualityOptions{}, nil)
 		qualityRevision := ui.NewSignal(0)
@@ -306,7 +307,6 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			request, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
 			data := searchResult{request: params}
-			args := map[string]string{"keyword": params.Keyword}
 			if params.Lyrics {
 				page, err := searchLibraryLyrics(request, params.Keyword)
 				if err != nil {
@@ -315,9 +315,11 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 					data.page = page
 				}
 			} else {
-				var grouped struct{ Platforms []searchPlatform }
-				data.err = message(call(request, "/explore/search-groups", args, &grouped))
-				data.groups = grouped.Platforms
+				providers, err := directory.load(request)
+				if err == nil {
+					data.groups, err = searchProviders(request, params.Keyword, providers, fetchProviderPage)
+				}
+				data.err = message(err)
 			}
 			return data, nil
 		})
@@ -346,10 +348,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			go func() {
 				request, cancel := context.WithTimeout(parent, 25*time.Second)
 				defer cancel()
-				var data searchPage
-				err := call(request, "/explore/search", map[string]any{
-					"keyword": keyword, "platform": group.ID, "page": group.LoadedPage + 1, "appendTo": group.Results.PageID,
-				}, &data)
+				data, err := searchNextPage(request, fetchProviderPage, keyword, group)
 				view.Post(func() {
 					if parent.Err() != nil {
 						return

@@ -224,7 +224,18 @@ func fetchCollection(ctx context.Context, id string, force bool, out *searchPage
 	if err != nil {
 		return err
 	}
-	return call(ctx, "/explore/publish", map[string]any{"songs": songs, "message": msg}, out)
+	var registration struct{ PageID string }
+	if err := call(ctx, "/explore/publish", map[string]any{"songs": songs}, &registration); err != nil {
+		return err
+	}
+	if registration.PageID == "" {
+		return errors.New("歌单登记失败，请刷新后重试")
+	}
+	*out = searchPage{PageID: registration.PageID, Songs: appendCatalog(nil, songs)}
+	if strings.TrimSpace(msg) != "" {
+		out.Messages = append(out.Messages, struct{ Text string }{msg})
+	}
+	return nil
 }
 
 const catalogPrefix = "catalog-cover:"

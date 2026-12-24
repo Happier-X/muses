@@ -67,18 +67,3 @@ internal fun wyCatalogQualityLabel(song: JsonObject): String? {
         else -> null
     }
 }
-
-val OnlineSearchResult.qualityLabel: String?
-    get() = runCatching {
-        Json.parseToJsonElement(musicInfoJson).jsonObject.str("catalogQuality")
-            ?.takeIf { it in setOf("Hi-Res", "SQ", "HQ", "标准") }
-    }.getOrNull()
-
-/** 仅标记平台确认的原唱，翻唱和未知不展示，不从歌名文字推断。 */
-val OnlineSearchResult.performanceLabel: String?
-    get() = runCatching {
-        val info = Json.parseToJsonElement(musicInfoJson).jsonObject
-        if ((platform == "wy" && info.long("originCoverType") == 1L) ||
-            info.str("catalogPerformance") == "original"
-        ) "原唱" else null
-    }.getOrNull()
