@@ -19,7 +19,7 @@ import org.junit.Test
  * MockEngine 不走真实 socket：多跳按队列顺序应答；requestCount 改计数器；
  * 去 Robolectric（纯 JVM 即可，File 用真实临时文件）。
  */
-class KtorWebDavClientTest {
+class KtorWebDavClientTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     private data class MockResp(
         val status: Int,

@@ -1,5 +1,9 @@
 package com.muses.player.core.webdav
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.model.SourceType
@@ -42,19 +46,28 @@ class WebDavAuthRegistry constructor(
         require(id.isNotBlank() && token.isNotBlank())
         if (action == "prepare") {
             val source = sourceRepository.getSource(id)
-            if (source == null) require(java.util.UUID.fromString(id).toString() == id)
-            else require(source.type == SourceType.WEBDAV)
             val old = credentialsRepository.getPassword(id)
-            require(source != null || old == null)
+            require(workflow<Boolean>("dav") {
+                put("cmd", "authorize")
+                put("operation", action)
+                put("id", id)
+                put("type", source?.type?.name)
+                put("hasOld", old != null)
+            })
             pending = Pending(id, token, old, source != null)
             return@withLock
         }
         val previous = pending
-        require(previous != null && previous.token == token && previous.id == id) { "音源更新已失效" }
+        require(previous != null && workflow<Boolean>("dav") {
+            put("cmd", "authorize")
+            put("operation", action)
+            put("valid", previous.token == token && previous.id == id)
+            put("existing", previous.existing)
+            put("password", password.isNotEmpty())
+        }) { "音源更新已失效" }
         withContext(NonCancellable) {
             when (action) {
                 "save", "clear" -> {
-                    require(if (action == "save") password.isNotEmpty() else previous.existing)
                     previous.applied = true
                     if (action == "save") credentialsRepository.savePassword(id, password)
                     else credentialsRepository.clearPassword(id)
@@ -97,7 +110,7 @@ class WebDavAuthRegistry constructor(
             val password = runCatching { credentialsRepository.getPassword(source.id) }
                 .getOrNull() ?: return@mapNotNull null
             RegisteredSource(
-                baseUrl = normalizeBaseUrl(requireNotNull(source.url)),
+                baseUrl = requireNotNull(source.url),
                 username = source.username,
                 password = password,
             )
@@ -120,33 +133,20 @@ class WebDavAuthRegistry constructor(
         if (!loaded) {
             runBlocking { refresh() }
         }
-        val normalized = normalizeBaseUrl(url)
-        val match = registered
-            .filter { matchesPrefix(normalized, it.baseUrl) }
-            .maxByOrNull { it.baseUrl.length } ?: return null
-        // user 缺失按空 user 处理（Basic 冒号前置空）；显式 UTF-8 兼容非 ASCII 用户名
-        // P2c 去 okhttp3：纯函数拼 Basic 头（与 KtorWebDavClient.basicHeader 同一语义）
-        return KtorWebDavClient.basicHeader(match.username ?: "", match.password)
+        val snapshot = registered
+        val index = workflow<Int?>("dav") {
+            put("cmd", "account")
+            put("url", url)
+            put("servers", payload(snapshot.map { it.baseUrl }))
+        } ?: return null
+        val match = snapshot[index]
+        return KtorWebDavClient.basicHeader(match.username.orEmpty(), match.password)
     }
 
-    /** 前缀匹配需落在 '/' 边界，避免 `/dav` 误命中 `/davious` */
-    private fun matchesPrefix(url: String, baseUrl: String): Boolean =
-        url == baseUrl || url.startsWith("$baseUrl/")
-
     companion object {
-        /**
-         * baseUrl 归一化：trim 尾部 '/'，scheme+host 小写；path 部分保留原始大小写
-         * （NAS 目录路径大小写敏感，host 不敏感）。
-         */
-        internal fun normalizeBaseUrl(url: String): String {
-            val trimmed = url.trim().trimEnd('/')
-            val schemeSeparator = trimmed.indexOf("://")
-            if (schemeSeparator <= 0) return trimmed
-            val scheme = trimmed.substring(0, schemeSeparator).lowercase()
-            val rest = trimmed.substring(schemeSeparator + 3)
-            val host = rest.substringBefore('/').lowercase()
-            val path = rest.substringAfter('/', "")
-            return if (path.isEmpty()) "$scheme://$host" else "$scheme://$host/$path"
+        internal fun normalizeBaseUrl(url: String): String = workflow("dav") {
+            put("cmd", "base")
+            put("url", url)
         }
     }
 }

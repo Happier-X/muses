@@ -187,18 +187,18 @@ class EditCloudMetaSearch(
                         EditDimKey.COVER -> all.cover
                         EditDimKey.LYRICS -> all.lyrics
                     }
-                    var status = when (dim.status) {
-                        EditDimStatus.OK -> SourceDiagnosticStatus.OK
-                        EditDimStatus.NO_MATCH -> SourceDiagnosticStatus.NO_MATCH
-                        else -> SourceDiagnosticStatus.FAILED
-                    }
                     if (target.dimension == EditDimKey.COVER && all.cover.items.isNotEmpty()) {
-                        val probe = diagnosticCoverProbe
-                        if (probe == null) status = SourceDiagnosticStatus.UNVERIFIED
-                        else {
+                        diagnosticCoverProbe?.let { probe ->
                             checkingImage = true
                             all.cover.items.forEach { probe(it.remoteUrl) }
                         }
+                    }
+                    val status = workflow<SourceDiagnosticStatus>("discover") {
+                        put("cmd", "diagnostic")
+                        put("dimension", target.dimension.name)
+                        put("status", dim.status.name)
+                        put("count", dim.items.size)
+                        put("checked", checkingImage)
                     }
                     SourceDiagnosticResult(target, status, 0, dim.items.size, dim.sourceFailures.firstOrNull(), checkingImage)
                 }
@@ -224,8 +224,8 @@ class EditCloudMetaSearch(
 
     private fun <T> emptyDim(): EditDimResult<T> = EditDimResult(EditDimStatus.NO_MATCH, emptyList())
 
-    private suspend fun <P, T> collect(
-        providers: List<P>, limit: Int, signal: AbortSignal?, id: (P) -> String,
+    private suspend inline fun <P, reified T> collect(
+        dimension: EditDimKey, providers: List<P>, limit: Int, signal: AbortSignal?, id: (P) -> String,
         finish: (List<T>) -> List<T> = { it }, fetch: suspend (P) -> List<T>,
     ): EditDimResult<T> {
         val items = linkedSetOf<T>()
@@ -249,13 +249,13 @@ class EditCloudMetaSearch(
             }
         }
         val rows = finish(items.toList())
-        val status = when {
-            rows.isNotEmpty() -> EditDimStatus.OK
-            aborted -> EditDimStatus.ABORTED
-            errors.isNotEmpty() -> EditDimStatus.NETWORK
-            else -> EditDimStatus.NO_MATCH
+        return workflow("discover") {
+            put("cmd", "dimension")
+            put("dimension", dimension.name)
+            put("items", payload(rows))
+            put("failures", payload(errors))
+            put("aborted", aborted)
         }
-        return EditDimResult(status, rows, failedSources = errors.map { it.source }.distinct(), sourceFailures = errors.distinct())
     }
 
     private inline fun <reified T> candidate(dimension: EditDimKey, hit: T?): List<T> =
@@ -274,44 +274,30 @@ class EditCloudMetaSearch(
             coverProviders.filter { it.id.wire in previous.cover.failedSources },
             lyricsPorts.filter { it.id in previous.lyrics.failedSources },
         ).search(query, signal = signal)
-        return EditCloudMetaResult(
-            appendRetryResults(previous.text, retry.text),
-            appendRetryResults(previous.cover, retry.cover),
-            appendRetryResults(previous.lyrics, retry.lyrics),
-        )
+        return workflow("discover") {
+            put("cmd", "merge")
+            put("previous", payload(previous))
+            put("result", payload(retry))
+        }
     }
 
-    private fun <T> appendRetryResults(previous: EditDimResult<T>, retry: EditDimResult<T>): EditDimResult<T> {
-        if (previous.failedSources.isEmpty()) return previous
-        val items = (previous.items + retry.items).distinct()
-        return retry.copy(
-            status = if (items.isNotEmpty()) EditDimStatus.OK else retry.status,
-            items = items,
-            defaultIndex = if (previous.items.isNotEmpty()) previous.defaultIndex else retry.defaultIndex,
-        )
-    }
-
-    /**
-     * 并行拉取文本 / 封面 / 歌词多候选（编辑强制搜）。
-     */
     suspend fun search(
         query: EditCloudMetaQuery,
         options: SearchOptions = SearchOptions(),
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
-        val title = query.title.trim()
-        val songId = query.songId.trim()
+        val q = workflow<EditCloudMetaQuery?>("discover") {
+            put("cmd", "query")
+            put("query", payload(query))
+        } ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
         val max = maxOf(1, options.maxCandidates ?: DEFAULT_MAX_CANDIDATES)
-        if (title.isEmpty() || songId.isEmpty()) return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
-        val q = query.copy(songId = songId, title = title, artist = query.artist?.trim()?.ifEmpty { null },
-            album = query.album?.trim()?.ifEmpty { null })
-        val tq = OnlineTextQuery(songId, title, artist = q.artist, album = q.album, durationSec = q.durationSec)
-        val cq = com.muses.player.core.scrape.cover.OnlineCoverQuery(songId, title, q.artist, q.album)
+        val tq = OnlineTextQuery(q.songId, q.title, artist = q.artist, album = q.album, durationSec = q.durationSec)
+        val cq = com.muses.player.core.scrape.cover.OnlineCoverQuery(q.songId, q.title, q.artist, q.album)
         val targets = diagnosticTargets(options).toSet()
         fun selected(id: String, dim: EditDimKey) = SourceDiagnosticTarget(id, dim) in targets
         return coroutineScope {
             val text = async {
-                collect(textProviders.filter { selected(it.id.wire, EditDimKey.TEXT) }, Int.MAX_VALUE, signal,
+                collect(EditDimKey.TEXT, textProviders.filter { selected(it.id.wire, EditDimKey.TEXT) }, Int.MAX_VALUE, signal,
                     { it.id.wire }, { hits: List<TextMetaHit> -> rankTextHits(hits, tq, max) }) { provider ->
                     requestSource { provider.searchCandidates(tq) }
                         .filter { !it.title.isNullOrBlank() || !it.artist.isNullOrBlank() || !it.album.isNullOrBlank() }
@@ -319,7 +305,7 @@ class EditCloudMetaSearch(
                 }
             }
             val cover = async {
-                collect(coverProviders.filter { selected(it.id.wire, EditDimKey.COVER) }, max, signal, { it.id.wire }) { provider ->
+                collect(EditDimKey.COVER, coverProviders.filter { selected(it.id.wire, EditDimKey.COVER) }, max, signal, { it.id.wire }) { provider ->
                     val url = requestSource { provider.searchCoverUrl(cq)?.takeIf(String::isNotBlank)
                         ?: q.album?.let { provider.searchCoverUrl(cq.copy(album = null)) } }
                     candidate(EditDimKey.COVER, url?.let { EditCoverCandidate(it, provider.id) })
@@ -328,26 +314,18 @@ class EditCloudMetaSearch(
             val lyrics = async {
                 val ports = lyricsPorts.filter { selected(it.id, EditDimKey.LYRICS) }
                 val ordered = ports.filter { it.id == AMLL_PORT_ID }.take(1) + ports.filter { it.id != AMLL_PORT_ID }
-                collect(ordered, max, signal, { it.id }, { hits: List<EditLyricsCandidate> ->
-                    hits.sortedByDescending { when (it.format) { "ttml", "yrc", "qrc" -> 2; "lrc" -> 1; else -> 0 } }
-                }) { port ->
+                collect(EditDimKey.LYRICS, ordered, max, signal, { it.id }) { port ->
                     val hit = requestSource { port.searchLyrics(q)?.takeIf { it.text.isNotBlank() }
                         ?: q.album?.takeUnless { port.id == AMLL_PORT_ID }?.let { port.searchLyrics(q.copy(album = null)) } }
                     candidate(EditDimKey.LYRICS, hit?.let { EditLyricsCandidate(it.text, it.format, port.id, it.translationText) })
                 }
             }
-            EditCloudMetaResult(
-                text = markAborted(text.await(), signal),
-                cover = markAborted(cover.await(), signal),
-                lyrics = markAborted(lyrics.await(), signal),
-            )
+            val result = EditCloudMetaResult(text.await(), cover.await(), lyrics.await())
+            if (signal?.isAborted() != true) result else workflow<EditCloudMetaResult>("discover") {
+                put("cmd", "merge")
+                put("result", payload(result))
+                put("aborted", true)
+            }
         }
-    }
-
-    private fun <T> markAborted(dim: EditDimResult<T>, signal: AbortSignal?): EditDimResult<T> {
-        if (signal != null && signal.isAborted() && dim.items.isEmpty() && dim.status == EditDimStatus.NO_MATCH) {
-            return dim.copy(status = EditDimStatus.ABORTED)
-        }
-        return dim
     }
 }

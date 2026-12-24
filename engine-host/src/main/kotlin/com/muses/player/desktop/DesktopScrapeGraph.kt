@@ -20,7 +20,7 @@ import com.muses.player.core.lyrics.provider.PlatformLyricsProvider
 import com.muses.player.core.scrape.international.*
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.gdstudio.*
-import com.muses.player.core.data.repository.DataStoreSettingsRepository
+import com.muses.player.core.data.repository.SettingsRepository
 import kotlinx.coroutines.flow.first
 import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import com.muses.player.core.scrape.ports.TagPort
@@ -84,7 +84,7 @@ internal object DesktopScrapeGraph : KoinComponent {
 
     private val http: ScrapeHttp by lazy { ScrapeHttp(rateLimiter = rateLimiter) }
     private val gdClient by lazy {
-        val settings = DataStoreSettingsRepository(engineSettings)
+        val settings = SettingsRepository(engineSettings)
         GdScrapeClient(http, enabled = { settings.builtinLxSourcesEnabled.first() })
     }
 

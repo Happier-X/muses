@@ -1,7 +1,9 @@
 package com.muses.player.core.model.download
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.model.Song
-import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
 import kotlinx.serialization.Serializable
 
@@ -63,22 +65,8 @@ data class DownloadTask(
     val localLyrics: String? = null,
 )
 
-/**
- * 保存位置对应的音源是否还在。
- *
- * 设备下载目录永远可用；本地/WebDAV 保存位置依赖音源本身，音源被删除（或 id 对应的类型变了）后就失效，
- * 队列里存下来的旧保存位置需要回退到当前可用的位置。
- */
-fun downloadTargetAvailable(target: DownloadTarget, sources: List<Source>): Boolean = when (target.kind) {
-    DownloadTargetKind.DEVICE -> true
-    DownloadTargetKind.LOCAL -> sources.any { it.id == target.sourceId && it.type == SourceType.LOCAL }
-    DownloadTargetKind.WEBDAV -> sources.any { it.id == target.sourceId && it.type == SourceType.WEBDAV }
-}
-
-/** 仅形成文件名，不允许音源歌曲元数据成为目录路径。 */
-fun downloadBaseName(track: DownloadTrack): String {
-    val raw = listOfNotNull(track.artist?.takeIf { it.isNotBlank() }, track.title).joinToString(" - ")
-    val safe = raw.map { if (it < ' ' || it in "<>:\"/\\|?*") '_' else it }.joinToString("")
-        .trim().trim('.').take(120).ifBlank { "歌曲" }
-    return if (safe.substringBefore('.').uppercase() in setOf("CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9")) "_$safe" else safe
+fun downloadBaseName(track: DownloadTrack): String = workflow("destination") {
+    put("cmd", "name")
+    put("title", track.title)
+    put("artist", track.artist)
 }

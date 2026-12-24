@@ -1,5 +1,8 @@
 package com.muses.player.core.scrape.writeback
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.webdav.WebDavClient
 import java.io.File
@@ -121,10 +124,13 @@ class PendingScrapeUploads(private val directory: File) {
         metadata: PendingScrapeMetadata = PendingScrapeMetadata()): PendingScrapeUpload = withContext(Dispatchers.IO) {
         mutex.withLock {
             check(forSong(songId) == null) { "这首歌曲已有待上传的刮削文件，请先补传" }
+            val name = workflow<String>("dav") {
+                put("cmd", "prepare")
+                put("title", title)
+                put("extension", audio.extension)
+            }
             val task = PendingScrapeUpload(UUID.randomUUID().toString(), songId, sourceId, sourceUrl,
-                url, title, com.muses.player.core.model.download.downloadBaseName(
-                    com.muses.player.core.model.download.DownloadTrack(songId, sourceId, url, title)) + "." + audio.extension,
-                originalHash, audioFileHash(audio), metadata = metadata)
+                url, title, name, originalHash, audioFileHash(audio), metadata = metadata)
             val destination = file(task)
             check(destination.parentFile.isDirectory || destination.parentFile.mkdirs()) { "无法创建本地待上传目录" }
             java.io.FileOutputStream(destination).use { output ->
@@ -150,13 +156,23 @@ class PendingScrapeUploads(private val directory: File) {
                 check(audio.isFile && audioFileHash(audio) == task.preparedHash) { "本地音频完整性核验失败" }
                 val eTag = withTimeout(90_000) { client.strongETag(task.url) }
                 withTimeout(90_000) { client.get(task.url, probe) }
-                val remoteHash = audioFileHash(probe)
-                if (remoteHash != task.preparedHash) {
-                    check(remoteHash == task.originalHash) { "远端文件已经变化，已停止补传，请重新核对；本地文件仍已保留" }
-                    check(eTag != null) { "服务器未提供可靠的文件版本，已保留本地文件，请导出后自行上传" }
-                    withTimeout(120_000) { client.putIfMatch(task.url, audio, eTag) }
-                    withTimeout(90_000) { client.get(task.url, probe) }
-                    check(audioFileHash(probe) == task.preparedHash) { "尚未确认网盘保存完整，本地文件已保留，请稍后补传" }
+                fun decision(verify: Boolean) = workflow<String>("dav") {
+                    put("cmd", "upload")
+                    put("hash", audioFileHash(probe))
+                    put("original", task.originalHash)
+                    put("prepared", task.preparedHash)
+                    put("tag", eTag)
+                    put("verify", verify)
+                }
+                when (val next = decision(false)) {
+                    "done" -> Unit
+                    "write" -> {
+                        withTimeout(120_000) { client.putIfMatch(task.url, audio, requireNotNull(eTag)) }
+                        withTimeout(90_000) { client.get(task.url, probe) }
+                        val result = decision(true)
+                        check(result == "done") { result }
+                    }
+                    else -> error(next)
                 }
                 withContext(NonCancellable) {
                     onUploaded(task)

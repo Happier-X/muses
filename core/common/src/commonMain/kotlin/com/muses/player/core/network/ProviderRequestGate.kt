@@ -1,5 +1,8 @@
 package com.muses.player.core.network
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.data.store.platformNowMs
 import io.ktor.http.Url
 import kotlinx.coroutines.delay
@@ -38,19 +41,7 @@ class ProviderRequestGate(
     }
 }
 
-internal fun providerRequestKey(url: String): String {
-    val host = Url(url).host.lowercase()
-    fun belongs(domain: String) = host == domain || host.endsWith(".$domain")
-    return when {
-        belongs("gdstudio.xyz") -> "gdstudio"
-        belongs("163.com") || belongs("126.net") -> "wy"
-        belongs("qq.com") || belongs("gtimg.cn") -> "tx"
-        belongs("kuwo.cn") -> "kw"
-        belongs("kugou.com") || belongs("kugou.net") -> "kg"
-        belongs("migu.cn") -> "mg"
-        belongs("apple.com") || belongs("mzstatic.com") -> "itunes"
-        belongs("lrclib.net") -> "lrclib"
-        belongs("musicbrainz.org") -> "musicbrainz"
-        else -> host
-    }
+internal fun providerRequestKey(url: String): String = workflow("transport") {
+    put("cmd", "provider")
+    put("host", Url(url).host)
 }

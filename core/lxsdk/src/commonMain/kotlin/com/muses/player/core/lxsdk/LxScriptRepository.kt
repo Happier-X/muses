@@ -1,5 +1,9 @@
 package com.muses.player.core.lxsdk
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.lxsdk.http.LxHttpClient
 import com.muses.player.core.lxsdk.crypto.LxCrypto
 import kotlinx.coroutines.sync.Mutex
@@ -236,39 +240,37 @@ class LxScriptRepository(
 
         val failures = mutableListOf<String>()
         val failuresMutex = Mutex()
-        val downloadAttempts = mutableListOf<Triple<LxQuality, LxScriptEngine, String>>()
-        val availability = coroutineScope {
+        val loaded = coroutineScope {
             candidates.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()
         }
-        for ((script, loaded) in candidates.zip(availability)) {
-            // 懒加载：加载失败的脚本跳过并记录（不阻断其它脚本）
-            if (!loaded) {
-                failures += "${script.meta.name ?: script.scriptId}: ${script.loadError}"
+        val engines = candidates.mapIndexed { index, script ->
+            if (!loaded[index]) failures += "${script.meta.name ?: script.scriptId}: ${script.loadError}"
+            script.engine.takeIf { loaded[index] }
+        }
+        val levels = LxQuality.ordered()
+        val groups = workflow<List<List<Int>>>("routing") {
+            put("cmd", "engines")
+            put("keys", payload(levels.map { it.key }))
+            put("requested", (quality ?: LxQuality.DEFAULT).key)
+            put("platform", platform)
+            put("exact", exactQuality)
+            put("declarations", payload(engines.map { it?.sources?.get(platform) }))
+        }
+        for (group in groups) {
+            val effectiveQuality = levels.getOrNull(group.first())
+            val attempts = group.drop(1)
+            if (effectiveQuality == null) {
+                for (i in attempts) {
+                    val result = requireNotNull(engines[i]).getMusicUrl(platform, null, musicInfoJson)
+                    if (acceptUrl(result.url)) return result
+                }
                 continue
             }
-            val engine = script.engine ?: continue
-            val declared = engine.sources?.get(platform) ?: continue
-            if (!declared.supports(LxAction.MUSIC_URL)) continue
-
-            val requested = quality ?: LxQuality.DEFAULT
-            LxQuality.ordered().filter {
-                (if (exactQuality) it == requested else it.rank <= requested.rank) && declared.supports(it)
-            }
-                .forEach { effectiveQuality ->
-                    downloadAttempts += Triple(effectiveQuality, engine, script.meta.name ?: script.scriptId)
-                }
-            // local 源不声明音质，保留原有无档位解析能力。
-            if (platform == "local" && declared.qualitys.isEmpty()) {
-                val result = engine.getMusicUrl(platform, null, musicInfoJson)
-                if (acceptUrl(result.url)) return result
-            }
-        }
-
-        // 同档位并行解析并探测；赢家确定后取消其余候选，避免继续消耗接口与流量。
-        for ((_, attempts) in downloadAttempts.groupBy { it.first }.toList().sortedByDescending { it.first.rank }) {
             val winner = coroutineScope {
                 val results = Channel<LxMusicUrl?>(Channel.UNLIMITED)
-                val jobs = attempts.map { (effectiveQuality, engine, name) ->
+                val jobs = attempts.map { i ->
+                    val engine = requireNotNull(engines[i])
+                    val name = candidates[i].meta.name ?: candidates[i].scriptId
                     launch(Dispatchers.Default) {
                         var result: LxMusicUrl? = null
                         try {
@@ -298,15 +300,7 @@ class LxScriptRepository(
             if (winner != null) return winner
         }
 
-        throw LxResolveException(
-            buildString {
-                append("无法为源 '$platform' 解析播放地址。")
-                if (failures.isNotEmpty()) {
-                    append("已尝试：")
-                    append(failures.joinToString("；"))
-                }
-            },
-        )
+        throw resolutionError(platform, "解析播放地址", failures)
     }
 
     /**
@@ -360,20 +354,13 @@ class LxScriptRepository(
             if (!declared.supports(action)) continue
             try {
                 return call(engine)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
                 failures += "${script.meta.name ?: script.scriptId}: ${e.message}"
             }
         }
 
-        throw LxResolveException(
-            buildString {
-                append("无法为源 '$platform' 获取$what。")
-                if (failures.isNotEmpty()) {
-                    append("已尝试：")
-                    append(failures.joinToString("；"))
-                }
-            },
-        )
+        throw resolutionError(platform, "获取$what", failures)
     }
 
     fun close() {
@@ -384,3 +371,26 @@ class LxScriptRepository(
 
 /** 解析失败（上层转用户可读文案，不直接透出） */
 class LxResolveException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+private fun resolutionError(platform: String, action: String, failures: List<String>) =
+    LxResolveException(workflow("routing") {
+        put("cmd", "resolution")
+        put("platform", platform)
+        put("operation", action)
+        put("failures", payload(failures))
+    })
+
+suspend fun LxScriptRepository.musicPlatforms(): List<String> {
+    val loaded = loadAll().filter { it.loadError == null }
+    return workflow("routing") {
+        put("cmd", "platforms")
+        putJsonArray("scripts") {
+            for (script in loaded) addJsonArray {
+                for ((key, source) in script.sources) addJsonObject {
+                    put("key", key)
+                    put("actions", payload(source.actions))
+                }
+            }
+        }
+    }
+}

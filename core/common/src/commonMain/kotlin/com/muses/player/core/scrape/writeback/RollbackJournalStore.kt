@@ -1,5 +1,8 @@
 package com.muses.player.core.scrape.writeback
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -33,14 +36,19 @@ class RollbackJournalStore(private val dataStore: DataStore<Preferences>) {
             val old = WritebackJson.decodeJournal(prefs[KEY])
             if (old != null && old.journalId != journal.journalId) {
                 val confirmed = old.copy(entries = old.entries.filter { it.fileSaved })
-                val history = (listOf(confirmed) + decodeHistory(prefs[HISTORY]))
-                    .filter { it.entries.isNotEmpty() }.distinctBy { it.journalId }.take(20)
-                var total = 0
-                val bounded = history.map { WritebackJson.encodeJournal(it) }.takeWhile {
-                    total += it.toByteArray(Charsets.UTF_8).size
-                    total <= 8 * 1024 * 1024
+                val rows = listOf(confirmed) + decodeHistory(prefs[HISTORY])
+                val encoded = rows.map(WritebackJson::encodeJournal)
+                val keep = workflow<List<Int>>("dav") {
+                    put("cmd", "journal")
+                    putJsonArray("journals") {
+                        rows.forEachIndexed { i, row -> addJsonObject {
+                            put("id", row.journalId)
+                            put("empty", row.entries.isEmpty())
+                            put("size", encoded[i].encodeToByteArray().size)
+                        } }
+                    }
                 }
-                prefs[HISTORY] = Json.encodeToString(bounded)
+                prefs[HISTORY] = Json.encodeToString(keep.map(encoded::get))
             }
             prefs[KEY] = WritebackJson.encodeJournal(journal)
         }

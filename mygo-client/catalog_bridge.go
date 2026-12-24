@@ -36,6 +36,11 @@ func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []
 		return listeningRequest(ctx, data)
 	case "transferAudio":
 		return audioTransfers.Dispatch(data, transferDirectory())
+	case "tagCache":
+		if runtime.GOOS != "android" || appDataDirectory() == "" {
+			return []byte("null")
+		}
+		return metasearch.TagCache(data, filepath.Join(filepath.Dir(appDataDirectory()), "cache", "audio_tags"))
 	case "audioCache":
 		if runtime.GOOS != "android" || appDataDirectory() == "" {
 			return []byte("null")

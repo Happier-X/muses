@@ -10,7 +10,6 @@ import com.muses.player.core.model.playback.PlayerConfig
 import com.muses.player.core.model.playback.QueueItem
 import com.muses.player.core.model.playback.SavedOnlineSong
 import com.muses.player.core.model.playback.RecentPlayEntry
-import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.model.Song
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
@@ -47,9 +46,12 @@ class PlaybackStateRepository constructor(private val dataStore: DataStore<Prefe
     ) {
         /** 新快照优先；旧版仅 ID 快照从播放历史补救已播放过的在线歌曲。 */
         fun restoreOnlineSongs(recent: List<RecentPlayEntry> = emptyList()): List<Song> {
-            val queued = items.map { it.songId }.toSet()
-            return (onlineSongs.mapNotNull { it.toSong() } + recent.mapNotNull { it.onlineSong() })
-                .filter { it.id in queued }.distinctBy { it.id }
+            return workflow("listeningFlow") {
+                put("cmd", "restore")
+                put("queued", payload(items.map { it.songId }))
+                put("saved", payload(onlineSongs))
+                put("recent", payload(recent))
+            }
         }
     }
 

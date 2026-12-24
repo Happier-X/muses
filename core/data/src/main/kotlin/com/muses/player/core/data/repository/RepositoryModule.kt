@@ -13,8 +13,7 @@ val repositoryModule = module {
     singleOf(::RoomSourceRepository)
     single<SourceRepository> { get<RoomSourceRepository>() }
 
-    singleOf(::DataStoreSettingsRepository)
-    single<SettingsRepository> { get<DataStoreSettingsRepository>() }
+    singleOf(::SettingsRepository)
 
     single<CredentialsRepository> { PlatformCredentials(get()) }
 

@@ -48,6 +48,46 @@ func workflow(data []byte, stage string) any {
 		return nil
 	}
 	switch stage {
+	case "syncPlan":
+		return syncPlan(m)
+	case "reviewSnapshot":
+		return reviewSnapshot(m)
+	case "scrapePage":
+		return scrapePage(m)
+	case "listeningFlow":
+		return listeningFlow(m)
+	case "taskFlow":
+		return taskFlow(m)
+	case "sessionPlan":
+		return sessionPlan(m)
+	case "sourcePlan":
+		return sourcePlan(m)
+	case "requestPlan":
+		return requestPlan(m)
+	case "lyricPlan":
+		return lyricPlan(m)
+	case "memo":
+		return memo(m)
+	case "canApply":
+		return canApply(m)
+	case "checkSelection":
+		return checkSelection(m)
+	case "reviewCommand":
+		return reviewCommand(m)
+	case "dav":
+		return dav(m)
+	case "discover":
+		return discover(m)
+	case "settings":
+		return settings(m)
+	case "routing":
+		return routing(m)
+	case "transport":
+		return transport(m)
+	case "queue":
+		return queueFlow(m)
+	case "destination":
+		return destination(m)
 	case "builtin":
 		return builtin(m)
 	case "audio":

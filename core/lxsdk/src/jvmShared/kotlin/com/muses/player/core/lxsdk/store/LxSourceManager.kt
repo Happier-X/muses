@@ -1,9 +1,13 @@
 package com.muses.player.core.lxsdk.store
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.workflowJson
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.lxsdk.LxScriptRepository
-import com.muses.player.core.model.Source
 import com.muses.player.core.model.SourceType
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
@@ -41,16 +45,19 @@ class LxSourceManager(
 
     suspend fun runtimeState(includeBuiltins: Boolean): JsonObject {
         val loaded = runtime.loadAll(if (includeBuiltins) emptySet() else scripts.builtinIds())
-        return buildJsonObject {
-            putJsonArray("scripts") {
-                for (script in loaded) add(buildJsonObject {
+        return workflow("sourcePlan") {
+            put("cmd", "runtime")
+            putJsonArray("rows") {
+                loaded.forEach { script -> addJsonObject {
                     put("id", script.scriptId)
-                    putJsonArray("platforms") { script.sources.keys.forEach { add(it) } }
-                    putJsonArray("qualityKeys") {
-                        for (source in script.sources.values) source.qualitys.forEach { add(it) }
+                    put("error", script.loadError)
+                    putJsonArray("sources") {
+                        script.sources.forEach { (key, source) -> addJsonArray {
+                            add(key)
+                            add(payload(source.qualitys))
+                        } }
                     }
-                    put("loadError", script.loadError)
-                })
+                } }
             }
         }
     }
@@ -69,42 +76,51 @@ class LxSourceManager(
         require(script.isNotBlank()) { "脚本内容为空" }
         require(script.encodeToByteArray().size <= 2 * 1024 * 1024) { "脚本超过 2 MiB" }
         val descriptor = runtime.validate(script)
-        require(descriptor.sources.isNotEmpty()) { "脚本未声明可用的在线音源" }
-        val name = previous?.let { sources.getSource(it.id)?.name ?: it.name }
-            ?: descriptor.meta.name?.trim()?.takeIf { it.isNotEmpty() } ?: "自定义音源"
+        val oldName = previous?.let { sources.getSource(it.id)?.name ?: it.name }
         val token = UUID.randomUUID().toString()
-        pending = PendingImport(token, script, name, TimeSource.Monotonic.markNow() + 10.minutes, sourceUrl, previous)
-        buildJsonObject {
+        val plan = workflow<JsonObject>("sourcePlan") {
+            put("cmd", "stage")
             put("token", token)
-            put("name", name)
-            putJsonArray("platforms") { descriptor.sources.keys.forEach { add(it) } }
+            put("previous", oldName)
+            put("name", descriptor.meta.name)
+            put("platforms", payload(descriptor.sources.keys.toList()))
         }
+        plan["error"]?.let { error(it.jsonPrimitive.content) }
+        pending = PendingImport(token, script, plan.getValue("name").jsonPrimitive.content,
+            TimeSource.Monotonic.markNow() + 10.minutes, sourceUrl, previous)
+        plan
+    }
+
+    private suspend fun sourcePlan(id: String, name: String, staged: PendingImport? = null, current: LxStoredScript? = null): JsonObject {
+        val old = sources.getSource(id)
+        val plan = workflow<JsonObject>("sourcePlan") {
+            put("cmd", if (staged == null) "rename" else "save")
+            put("id", id)
+            put("name", name)
+            put("now", System.currentTimeMillis())
+            put("old", payload(old))
+            put("default", staged?.name)
+            put("new", staged != null && staged.previous == null)
+            put("conflict", staged?.previous?.let { it.source != current?.source || it.sourceUrl != current?.sourceUrl } ?: false)
+        }
+        plan["error"]?.let { error(it.jsonPrimitive.content) }
+        return plan
     }
 
     suspend fun confirmImport(token: String, displayName: String): JsonObject = changes.withLock {
         val staged = requireNotNull(pending?.takeIf { it.token == token && it.deadline.hasNotPassedNow() }) {
             "脚本校验已失效，请重新校验"
         }
-        val name = displayName.trim().ifBlank { staged.name }
-        val previous = staged.previous?.let {
-            customScript(it.id).also { current ->
-                require(current.source == it.source && current.sourceUrl == it.sourceUrl) {
-                    "该脚本已发生变化，请重新检查更新"
-                }
-            }
-        }
+        val previous = staged.previous?.let { customScript(it.id) }
         val id = previous?.id ?: UUID.randomUUID().toString()
-        val oldSource = previous?.let { sources.getSource(it.id) }
-        require(oldSource == null || oldSource.type == SourceType.ONLINE) { "该音源无法更新" }
-        val now = System.currentTimeMillis()
+        val plan = sourcePlan(id, displayName, staged, previous)
         val scriptChanged = previous == null || previous.source != staged.script || previous.sourceUrl != staged.sourceUrl
         withContext(NonCancellable) {
             try {
                 if (scriptChanged) {
                     scripts.save(id, staged.script, enabled = previous?.enabled ?: true, sourceUrl = staged.sourceUrl)
                 }
-                sources.upsert(oldSource?.copy(name = name, updatedAt = now)
-                    ?: Source(id, name, SourceType.ONLINE, path = id, createdAt = now, updatedAt = now))
+                sources.upsert(workflowJson.decodeFromJsonElement(plan.getValue("source")))
             } catch (failure: Exception) {
                 try {
                     if (previous == null) scripts.delete(id)
@@ -117,20 +133,15 @@ class LxSourceManager(
             pending = null
             runtime.refreshFromStore()
         }
-        buildJsonObject { put("message", if (previous == null) "已导入「$name」" else "已更新「$name」") }
+        JsonObject(plan - "source")
     }
 
     suspend fun rename(id: String, displayName: String): JsonObject = changes.withLock {
         customScript(id)
-        val name = displayName.trim()
-        require(name.isNotEmpty()) { "请输入音源名称" }
-        val source = sources.getSource(id)
-        require(source == null || source.type == SourceType.ONLINE) { "该音源无法编辑" }
-        val now = System.currentTimeMillis()
-        sources.upsert(source?.copy(name = name, updatedAt = now)
-            ?: Source(id, name, SourceType.ONLINE, path = id, createdAt = now, updatedAt = now))
+        val plan = sourcePlan(id, displayName)
+        sources.upsert(workflowJson.decodeFromJsonElement(plan.getValue("source")))
         if (pending?.previous?.id == id) pending = null
-        buildJsonObject { put("message", "已更新「$name」") }
+        JsonObject(plan - "source")
     }
 
     suspend fun delete(id: String): JsonObject = changes.withLock {

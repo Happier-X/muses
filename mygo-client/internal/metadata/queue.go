@@ -1,0 +1,204 @@
+package metadata
+
+import (
+	"slices"
+	"strconv"
+)
+
+func queueFlow(m object) any {
+	rows := list(m, "queue")
+	cmd := val(m, "cmd")
+	switch cmd {
+	case "duplicate":
+		ids := list(m, "existing")
+		return object{"id": m["id"], "title": m["title"], "quality": m["quality"], "count": len(ids), "songIds": ids[:min(len(ids), 5)]}
+	case "downloadPreference":
+		switch m["setting"] {
+		case nil, "target":
+			return ""
+		case "quality":
+			if !slices.Contains(list(m, "qualities"), m["value"]) {
+				return "无效的下载音质"
+			}
+		case "directory":
+			if m["value"] != "" && m["absolute"] != true {
+				return "请选择有效的下载目录"
+			}
+		default:
+			return "未知的下载设置"
+		}
+		return ""
+	case "onlineFavorites":
+		result := []int{}
+		for i, v := range list(m, "references") {
+			if parseURI(val(v)) != nil {
+				result = append(result, i)
+			}
+		}
+		return result
+	case "favoriteSelection":
+		saved := []object{}
+		for _, v := range list(m, "saved") {
+			row := obj(v, "track")
+			if row == nil {
+				return nil
+			}
+			row["liked"] = get(v, "liked")
+			saved = append(saved, row)
+		}
+		out := object{"targets": m["targets"], "saved": saved}
+		if len(list(m, "targets")) == 1 {
+			out["revision"] = m["revision"]
+		}
+		return out
+	case "commitFavorite":
+		body := obj(m, "request")
+		if m["revision"] != body["revision"] {
+			return object{"committed": false}
+		}
+		liked, ok := body["liked"].(bool)
+		if !ok || list(body, "replace") == nil {
+			return nil
+		}
+		keep := queueFlow(object{"cmd": "replace", "count": m["count"], "replace": body["replace"]})
+		if keep == nil {
+			return nil
+		}
+		return object{"committed": true, "keep": keep, "liked": liked}
+	case "favorites":
+		return favoritePlan(m, rows)
+	case "replace":
+		drop := map[int]bool{}
+		n := integer(m["count"])
+		for _, v := range list(m, "replace") {
+			i, e := strconv.Atoi(val(v))
+			if e != nil || i < 0 || i >= n {
+				return nil
+			}
+			drop[i] = true
+		}
+		keep := []int{}
+		for i := range n {
+			if !drop[i] {
+				keep = append(keep, i)
+			}
+		}
+		return keep
+	case "enqueue":
+		if m["status"] != nil {
+			if m["status"] != "COMPLETED" {
+				return "歌曲已在下载队列中"
+			}
+			if m["exists"] == true && integer(m["rank"]) <= integer(m["previous"]) {
+				return "这首歌已经下载过了"
+			}
+		}
+		return nil
+	}
+	ids := map[string]bool{}
+	for _, v := range list(m, "ids") {
+		ids[val(v)] = true
+	}
+	patches := object{}
+	for _, item := range rows {
+		id, status := val(item, "id"), val(item, "status")
+		active := get(item, "active") == true
+		switch cmd {
+		case "start":
+			if ids[id] && !active && status != "COMPLETED" && (m["expected"] == nil || get(m, "expected", id) == status) {
+				patches[id] = object{}
+			}
+		case "pause":
+			if (m["id"] == nil || id == m["id"]) && status != "COMPLETED" && status != "FAILED" && status != "PENDING_UPLOAD" {
+				patches[id] = object{"status": "PAUSED"}
+			}
+		case "recover":
+			if !active {
+				continue
+			}
+			state, message := "PAUSED", "上次下载已中断，点击继续"
+			if get(item, "local") == true {
+				message = "本地文件已保留，点击继续"
+				if get(item, "webdav") == true {
+					state = "PENDING_UPLOAD"
+				}
+			}
+			patches[id] = object{"status": state, "error": message}
+		case "configure":
+			if m["id"] == id && !ids[id] && !active && status != "COMPLETED" && (m["quality"] == nil || get(item, "local") != true) {
+				patches[id] = object{}
+			}
+		}
+	}
+	return patches
+}
+
+// 返回索引，音频引用和歌词留在原事务中，避免整库经过桥接。
+func favoritePlan(m object, rows []any) any {
+	plan := obj(m, "plan")
+	expected := list(plan, "queue")
+	if len(expected) != len(rows) {
+		return nil
+	}
+	tasks := map[string]any{}
+	for i, r := range rows {
+		id := val(r, "id")
+		if expected[i] != id {
+			return nil
+		}
+		tasks[id] = r
+	}
+	saved := map[string]int{}
+	favorites := list(m, "favorites")
+	for i, t := range favorites {
+		saved[val(t, "id")] = i
+	}
+	chosen := map[string]bool{}
+	for _, k := range list(plan, "selected") {
+		id := val(k)
+		if _, ok := saved[id]; !ok {
+			return nil
+		}
+		chosen[id] = true
+	}
+	matches := func(id string) bool {
+		track := get(tasks[id], "track")
+		if chosen[val(track, "id")] {
+			return true
+		}
+		for key := range chosen {
+			if sameTrack(track, favorites[saved[key]]) {
+				return true
+			}
+		}
+		return false
+	}
+	for id, status := range obj(plan, "resume") {
+		if tasks[id] == nil || get(tasks[id], "status") != status || !matches(id) {
+			return nil
+		}
+	}
+	remove := list(plan, "remove")
+	for _, k := range remove {
+		if get(tasks[val(k)], "status") != "COMPLETED" || !matches(val(k)) {
+			return nil
+		}
+	}
+	keep := map[string]bool{}
+	for id, r := range tasks {
+		if !slices.Contains(remove, any(id)) {
+			keep[val(r, "track", "id")] = true
+		}
+	}
+	indices := []int{}
+	for _, key := range list(plan, "add") {
+		id := val(key)
+		if !chosen[id] || keep[id] {
+			return nil
+		}
+		if !slices.Contains(indices, saved[id]) {
+			indices = append(indices, saved[id])
+		}
+	}
+	return indices
+}

@@ -1,9 +1,11 @@
 package com.muses.player.core.scrape.writeback
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SourceRepository
 import com.muses.player.core.model.Song
-import com.muses.player.core.model.buildWebDavUrl
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.scrape.FileWriteResult
 import com.muses.player.core.model.scrape.ScrapeChanges
@@ -236,102 +238,41 @@ class WebDavAudioTagFileWriter(
         pendingUploads.forSong(song.id)?.let {
             error("这首歌曲已有待上传的刮削文件，请到下载页补传后再进行新的刮削。")
         }
-        safeLogW("WebDavWrite", "write start songId=${song.id} path=${song.path} sourceId=${song.sourceId} title=${song.title}")
-        // 确保临时目录存在（系统可能清理 cache）
-        if (!tempDir.exists()) tempDir.mkdirs()
-        // 1. 按歌曲所属音源精确查找
         val source = sourceRepository.getSource(song.sourceId)
-        val serverUrl = source?.url
-        if (source == null || source.type != SourceType.WEBDAV || serverUrl.isNullOrBlank()) {
-            safeLogW("WebDavWrite", "no_password: source missing id=${song.sourceId} found=$source")
-            return FileWriteResult(
-                ok = false,
-                code = "no_password",
-                message = "未找到歌曲所属的 WebDAV 音源，请重新扫描后重试。",
-            )
+        val server = source?.url
+        if (source?.type != SourceType.WEBDAV || server.isNullOrBlank()) {
+            return FileWriteResult(false, "no_password", "未找到歌曲所属的 WebDAV 音源，请重新扫描后重试。")
         }
-
-        // 2. 密码
+        val plan = workflow<JsonObject?>("dav") {
+            put("cmd", "target")
+            put("server", server)
+            put("path", song.path)
+        } ?: return FileWriteResult(false, "download_failed", "文件地址与当前网盘不匹配，请重新扫描后重试。")
+        val url = plan.getValue("url").jsonPrimitive.content
         val password = credentialsRepository.getPassword(source.id)
-            ?: run {
-                safeLogW("WebDavWrite", "no_password: missing credentials for source ${source.id}")
-                return FileWriteResult(ok = false, code = "no_password", message = "WebDAV 密码未配置，请到音源设置补全后重试。")
-            }
-
+            ?: return FileWriteResult(false, "no_password", "WebDAV 密码未配置，请到音源设置补全后重试。")
         val client = webDavClientFactory().newSession()
-        client.authenticate(username = source.username ?: "", password = password)
-
-        // 3. 完整文件地址：历史数据中 song.path 可能为完整 URL（扫描时保存的服务器地址）或相对路径，需兼容
-        val url = when {
-            song.path.startsWith(serverUrl) -> {
-                // 完整 URL 且与当前音源一致：抽取相对路径后重新编码，避免双重前缀与未编码中文/空格
-                val suffix = song.path.removePrefix(serverUrl)
-                buildWebDavUrl(serverUrl = serverUrl, path = suffix.ifEmpty { "/" })
-            }
-            song.path.startsWith("http://") || song.path.startsWith("https://") -> {
-                // 完整 URL 但与当前音源不一致（换源或历史）：尝试按自身 host 重建编码，若失败则直接使用
-                // 优先用 java.net.URI（JVM 单测友好）；解析失败回退纯字符串解析
-                // （原 android.net.Uri 兜底分支改手动拆分，取值语义对齐 scheme/authority/path）
-                try {
-                    val parsed = try {
-                        java.net.URI(song.path)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (parsed != null && parsed.scheme != null && parsed.host != null) {
-                        val authority = parsed.authority ?: parsed.host
-                        val schemeHost = "${parsed.scheme}://$authority"
-                        val pathPart = parsed.path ?: "/"
-                        buildWebDavUrl(serverUrl = schemeHost, path = pathPart)
-                    } else {
-                        val uri = parseUrlParts(song.path)
-                        val schemeHost = "${uri.first}://${uri.second}"
-                        val pathPart = uri.third
-                        buildWebDavUrl(serverUrl = schemeHost, path = pathPart)
-                    }
-                } catch (_: Exception) {
-                    song.path
-                }
-            }
-            else -> buildWebDavUrl(serverUrl = serverUrl, path = song.path)
-        }
-        safeLogW("WebDavWrite", "url=$url serverUrl=$serverUrl rawPath=${song.path}")
-
-        // 4. 下载 → 写标签 → 上传：临时文件需保留原扩展名，否则 jaudiotagger 报 No Reader for .tmp
-        // 先剥离 query/fragment，再取最后路径段的扩展名，避免 host/query 中含 . 导致误判（如 ?token=1.2）
-        val ext = song.path.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "").let { clean ->
-            if (clean.isNotEmpty() && clean.length <= 5 && clean.all { it.isLetterOrDigit() }) ".$clean" else ".tmp"
-        }
+        client.authenticate(source.username.orEmpty(), password)
         val tempFile = try {
-            File.createTempFile("muses-scrape-", ext, tempDir)
+            tempDir.mkdirs()
+            File.createTempFile("muses-scrape-", plan.getValue("extension").jsonPrimitive.content, tempDir)
         } catch (e: Exception) {
-            safeLogE("WebDavWrite", "createTempFile failed dir=$tempDir exists=${tempDir.exists()} ext=$ext", e)
-            return FileWriteResult(ok = false, code = "download_failed", message = "创建临时文件失败: ${e.message}")
+            return FileWriteResult(false, "download_failed", "创建临时文件失败: ${e.message}")
         }
-        safeLogW("WebDavWrite", "tempFile=${tempFile.absolutePath} size will download")
         try {
             try {
                 client.get(url, tempFile)
-                safeLogW("WebDavWrite", "download ok size=${tempFile.length()}")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                safeLogE("WebDavWrite", "download_failed url=$url", e)
-                return FileWriteResult(
-                    ok = false,
-                    code = "download_failed",
-                    message = e.message ?: "下载 WebDAV 音频失败。",
-                )
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                return FileWriteResult(false, "download_failed", e.message ?: "下载 WebDAV 音频失败。")
             }
-
             val originalHash = withContext(Dispatchers.IO) { audioFileHash(tempFile) }
             val tagResult = withContext(Dispatchers.IO) { tagPort.writeAndVerify(tempFile, changes, coverBytes) }
-            safeLogW("WebDavWrite", "tagWrite ok=${tagResult.ok} code=${tagResult.code} msg=${tagResult.message} changes=$changes")
             if (!tagResult.ok) {
                 return FileWriteResult(ok = false, code = tagResult.code, message = tagResult.message)
             }
 
-            val pending = pendingUploads.prepare(song.id, source.id, serverUrl, url,
+            val pending = pendingUploads.prepare(song.id, source.id, server, url,
                 changes.title ?: song.title, tempFile, originalHash,
                 PendingScrapeMetadata(changes.title, changes.artist, changes.album,
                     changes.coverUri ?: changes.coverRemoteUrl, changes.lyrics, changes.lyricsFormat?.wire))
@@ -343,17 +284,6 @@ class WebDavAudioTagFileWriter(
         }
     }
 
-    /** 纯字符串 URL 拆分：scheme / authority / path（android.net.Uri.parse 取值语义的 common 版） */
-    private fun parseUrlParts(raw: String): Triple<String, String, String> {
-        val withoutScheme = raw.substringAfter("://")
-        val scheme = raw.substringBefore("://")
-        val slashIndex = withoutScheme.indexOf('/')
-        return if (slashIndex == -1) {
-            Triple(scheme, withoutScheme, "/")
-        } else {
-            Triple(scheme, withoutScheme.take(slashIndex), withoutScheme.substring(slashIndex))
-        }
-    }
 }
 
 class SourceTagWriter(private val local: AudioTagFileWriter, private val remote: AudioTagFileWriter) :

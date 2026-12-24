@@ -1,5 +1,8 @@
 package com.muses.player.core.network
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,12 +28,9 @@ class ProviderResponseException : IOException("来源响应内容无效")
 class ProviderTimeoutException : IOException("来源请求超时")
 
 fun providerFailureKind(error: Exception): ProviderFailureKind = when (error) {
-    is ProviderHttpException -> when (error.status) {
-        429 -> ProviderFailureKind.RATE_LIMITED
-        401, 403 -> ProviderFailureKind.AUTH
-        408, 504 -> ProviderFailureKind.TIMEOUT
-        in 500..599 -> ProviderFailureKind.SERVER
-        else -> ProviderFailureKind.RESPONSE
+    is ProviderHttpException -> workflow("transport") {
+        put("cmd", "failure")
+        put("status", error.status)
     }
     is ProviderTimeoutException, is HttpRequestTimeoutException -> ProviderFailureKind.TIMEOUT
     is ProviderResponseException, is SerializationException -> ProviderFailureKind.RESPONSE

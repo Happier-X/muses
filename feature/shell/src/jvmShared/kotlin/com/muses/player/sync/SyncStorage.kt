@@ -1,5 +1,8 @@
 package com.muses.player.sync
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import com.muses.player.core.data.repository.*
@@ -22,19 +25,11 @@ class SyncStorage(
         val DEVICE_ID = stringPreferencesKey("webdav_sync_device_id")
         val LAST_SYNC = longPreferencesKey("webdav_sync_last_success")
         val SELECTION = stringPreferencesKey("webdav_sync_selection")
-        val BOOLEAN_KEYS = setOf("builtin_lx_sources_enabled", "mini_player_lyrics_enabled", "notification_lyrics_enabled",
-            "cover_content_color_enabled", "lyric_translation_enabled", "lyric_romanization_enabled")
-        val STRING_KEYS = setOf("online_preferred_quality", "download_quality")
     }
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
     private fun JsonObject.enabled(key: String) = get(key)?.jsonPrimitive?.booleanOrNull == true
-
-    private fun preferences(prefs: Preferences) = buildJsonObject {
-        BOOLEAN_KEYS.forEach { key -> prefs[booleanPreferencesKey(key)]?.let { put(key, it) } }
-        STRING_KEYS.forEach { key -> prefs[stringPreferencesKey(key)]?.let { put(key, it) } }
-    }
 
     private fun scriptData(script: com.muses.player.core.lxsdk.store.LxStoredScript) = buildJsonObject {
         put("id", script.id)
@@ -50,43 +45,61 @@ class SyncStorage(
                 val config = body.getValue("config").jsonObject
                 val previous = json.parseToJsonElement(dataStore.data.first()[CONFIG] ?: "{}").jsonObject
                 val password = body.text("password")
-                require(password.isNotEmpty() || (previous.text("url") == config.text("url") &&
-                    previous.text("username") == config.text("username")))
+                val plan = requireNotNull(workflow<JsonObject?>("syncPlan") {
+                    put("cmd", "save")
+                    put("config", config)
+                    put("previous", previous)
+                    put("hasPassword", password.isNotEmpty())
+                }) { "更换同步账户需要重新输入密码" }
                 if (password.isNotEmpty()) credentials.savePassword(CREDENTIAL_ID, password)
                 require(!credentials.getPassword(CREDENTIAL_ID).isNullOrEmpty())
                 dataStore.edit {
                     it[CONFIG] = config.toString()
                     if (it[DEVICE_ID] == null) it[DEVICE_ID] = UUID.randomUUID().toString()
-                    if (config != previous) it[LAST_SYNC] = 0L
+                    if (plan.enabled("reset")) it[LAST_SYNC] = 0L
                 }
             }
             "apply" -> {
-                val hash = body.text("baseline")
-                require(Regex("[0-9a-f]{64}").matches(hash))
-                val baseline = stringPreferencesKey("webdav_sync_baseline_$hash")
-                val selection = body.getValue("selection").jsonObject
-                if (selection.enabled("sources")) {
-                    val builtins = scripts.builtinIds()
+                val entries = body["scripts"]?.jsonObject
+                val builtins = if (body.getValue("selection").jsonObject.enabled("sources")) scripts.builtinIds().toList() else emptyList()
+                val plan = requireNotNull(workflow<JsonObject?>("syncPlan") {
+                    put("cmd", "apply")
+                    put("baseline", body.getValue("baseline"))
+                    put("selection", body.getValue("selection"))
+                    put("scripts", payload(entries?.keys.orEmpty().toList()))
+                    put("builtins", payload(builtins.toList()))
+                }) { "同步数据无效" }
+                plan["scripts"]?.jsonArray?.let { ids ->
                     val before = body.getValue("originalScripts").jsonObject
-                    for ((id, entry) in body.getValue("scripts").jsonObject) {
-                        require(Regex("[A-Za-z0-9_-]{1,128}").matches(id))
-                        if (id in builtins || scripts.get(id)?.let(::scriptData) != before[id]) continue
-                        val value = entry.jsonObject
+                    for (id in ids.map { it.jsonPrimitive.content }) {
+                        if (scripts.get(id)?.let(::scriptData) != before[id]) continue
+                        val value = requireNotNull(entries).getValue(id).jsonObject
                         scripts.save(id, value.text("source"), value.enabled("enabled"), value["sourceUrl"]?.jsonPrimitive?.contentOrNull)
                     }
                     repository.refreshFromStore()
                 }
                 dataStore.edit { prefs ->
-                    if (selection.enabled("preferences")) {
-                        val before = body.getValue("originalPreferences").jsonObject
-                        val current = preferences(prefs)
-                        for ((key, entry) in body.getValue("preferences").jsonObject) {
-                            if (current[key] != before[key]) continue
-                            if (key in BOOLEAN_KEYS) prefs[booleanPreferencesKey(key)] = entry.jsonPrimitive.boolean
-                            if (key in STRING_KEYS) prefs[stringPreferencesKey(key)] = entry.jsonPrimitive.content
+                    plan["keys"]?.jsonArray?.let { keys ->
+                        val current = buildJsonObject {
+                            for (key in keys.map { it.jsonPrimitive.content }) {
+                                when (val v = prefs.asMap()[stringPreferencesKey(key)]) {
+                                    is String -> put(key, v)
+                                    is Boolean -> put(key, v)
+                                }
+                            }
+                        }
+                        val patch = workflow<JsonObject>("syncPlan") {
+                            put("cmd", "preferences")
+                            put("before", body.getValue("originalPreferences"))
+                            put("current", current)
+                            put("values", body.getValue("preferences"))
+                        }
+                        for ((key, entry) in patch) {
+                            if (entry.jsonPrimitive.isString) prefs[stringPreferencesKey(key)] = entry.jsonPrimitive.content
+                            else prefs[booleanPreferencesKey(key)] = entry.jsonPrimitive.boolean
                         }
                     }
-                    prefs[baseline] = body.getValue("snapshot").jsonObject.toString()
+                    prefs[stringPreferencesKey(plan.text("key"))] = body.getValue("snapshot").jsonObject.toString()
                     prefs[LAST_SYNC] = System.currentTimeMillis()
                 }
             }

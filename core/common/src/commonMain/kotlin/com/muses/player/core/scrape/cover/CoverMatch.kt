@@ -1,6 +1,8 @@
 package com.muses.player.core.scrape.cover
 
-import com.muses.player.core.data.store.platformNowMs
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.scrape.cover.provider.ItunesCoverProvider
 import com.muses.player.core.scrape.cover.provider.KgCoverProvider
 import com.muses.player.core.scrape.cover.provider.KwCoverProvider
@@ -9,7 +11,6 @@ import com.muses.player.core.scrape.cover.provider.TxCoverProvider
 import com.muses.player.core.scrape.cover.provider.WyCoverProvider
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.text.NegativeCache
-import kotlinx.coroutines.CancellationException
 
 /**
  * 多源封面匹配编排（规格书 = src/features/cover/match.ts matchOnlineCoverRemote）：
@@ -42,35 +43,13 @@ class CoverMatcher(
             return OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NO_MATCH)
         }
 
-        val queryKey = NegativeCache.key(query.title, query.artist, query.album)
-        val cached = negativeCache.get(query.songId)
-        if (cached != null && cached.queryKey == queryKey && cached.expiresAt > platformNowMs()) {
-            return OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NO_MATCH)
+        return negativeCache.search(query.songId, NegativeCache.key(query.title, query.artist, query.album), providers,
+            { network -> OnlineCoverMatchResult.Fail(if (network) OnlineCoverMatchFailReason.NETWORK else OnlineCoverMatchFailReason.NO_MATCH) }
+        ) { provider ->
+            val url = provider.searchCoverUrl(query) ?: return@search null
+            if (workflow<Boolean>("memo") { put("cmd", "url"); put("url", url) })
+                OnlineCoverMatchResult.Ok(remoteUrl = url, source = provider.id) else null
         }
-
-        var sawNetworkError = false
-
-        for (provider in providers) {
-            try {
-                val remoteUrl = provider.searchCoverUrl(query)
-                if (!remoteUrl.isNullOrEmpty() && HTTPS_URL_PREFIX.containsMatchIn(remoteUrl)) {
-                    return OnlineCoverMatchResult.Ok(remoteUrl = remoteUrl, source = provider.id)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // 尝试下一源
-                sawNetworkError = true
-            }
-        }
-
-        // 仅 NO_MATCH 写入负缓存；NETWORK（含 429）不入缓存以支持限流后重试（由限流器控频）
-        val failReason = if (sawNetworkError) OnlineCoverMatchFailReason.NETWORK else OnlineCoverMatchFailReason.NO_MATCH
-        if (failReason == OnlineCoverMatchFailReason.NO_MATCH) {
-            negativeCache.miss(query.songId, queryKey, platformNowMs())
-        }
-
-        return OnlineCoverMatchResult.Fail(failReason)
     }
 
     companion object {
@@ -78,7 +57,6 @@ class CoverMatcher(
         const val NEGATIVE_CACHE_TTL_MS: Long = 45 * 60 * 1000L
 
         /** /^https?:\/\//i 命中校验 */
-        private val HTTPS_URL_PREFIX = Regex("^https?://", RegexOption.IGNORE_CASE)
 
         fun defaultProviders(http: ScrapeHttp): List<CoverProvider> = listOf(
             ItunesCoverProvider(http),

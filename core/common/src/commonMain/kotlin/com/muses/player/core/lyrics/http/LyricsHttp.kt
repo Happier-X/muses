@@ -1,16 +1,19 @@
 package com.muses.player.core.lyrics.http
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
+import io.ktor.client.request.request
+import io.ktor.http.HttpMethod
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.request.header
-import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import com.muses.player.core.network.ProviderHttpException
 import com.muses.player.core.network.ProviderRequestGate
@@ -51,37 +54,26 @@ class LyricsHttp(
         observeProviderRequest(url) { Json.parseToJsonElement(getText(url, headers, timeoutSec)) }
 
     /** POST 已序列化 body 字符串（如 form / raw json），返回文本 */
-    suspend fun postText(url: String, body: String, headers: Map<String, String> = emptyMap()): String = requestGate.withSource(url) {
-        beforeRequest()
-        val response = client.post(url) {
-            headers.forEach { (name, value) -> header(name, value) }
-            headers["Content-Type"]?.let { contentType(ContentType.parse(it)) }
-            timeout {
-                connectTimeoutMillis = connectTimeoutMs
-                socketTimeoutMillis = readTimeoutMs
-            }
-            setBody(body)
-        }
-        val text = response.bodyAsText()
-        if (!response.status.isSuccess()) throw ProviderHttpException(response.status.value)
-        text
-    }
+    suspend fun postText(url: String, body: String, headers: Map<String, String> = emptyMap()): String =
+        execText(url, headers, readTimeoutMs, body)
 
     suspend fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap()): JsonElement =
         observeProviderRequest(url) { Json.parseToJsonElement(postText(url, body, headers)) }
 
-    private suspend fun execText(url: String, headers: Map<String, String>, timeoutMs: Long): String = requestGate.withSource(url) {
-        beforeRequest()
-        val response = client.get(url) {
-            headers.forEach { (name, value) -> header(name, value) }
-            timeout {
-                connectTimeoutMillis = connectTimeoutMs
-                socketTimeoutMillis = timeoutMs
-            }
+    private suspend fun execText(
+        url: String, headers: Map<String, String>, timeoutMs: Long, body: String? = null,
+    ): String = requestGate.withSource(url) {
+        val plan = workflow<HttpPlan>("requestPlan") {
+            put("cmd", "lyrics")
+            put("headers", payload(headers))
+            put("body", body)
+            put("connect", connectTimeoutMs)
+            put("read", timeoutMs)
         }
-        val text = response.bodyAsText()
+        beforeRequest()
+        val response = plan.execute(client, url)
         if (!response.status.isSuccess()) throw ProviderHttpException(response.status.value)
-        text
+        response.bodyAsText()
     }
 
     companion object {
@@ -101,5 +93,27 @@ class LyricsHttp(
                 socketTimeoutMillis = readTimeoutMs
             }
         }
+    }
+}
+
+/** 只把 Go 的请求计划交给平台 HTTP 引擎，保留协程取消和测试传输。 */
+@kotlinx.serialization.Serializable
+data class HttpPlan(
+    val method: String,
+    val headers: Map<String, String> = emptyMap(),
+    val body: String? = null,
+    val timeout: Long? = null,
+    val connect: Long? = null,
+    val read: Long? = null,
+) {
+    suspend fun execute(client: HttpClient, url: String): HttpResponse = client.request(url) {
+        method = HttpMethod.parse(this@HttpPlan.method)
+        this@HttpPlan.headers.forEach { (key, value) -> header(key, value) }
+        if (connect != null || read != null || this@HttpPlan.timeout != null) timeout {
+            connect?.let { connectTimeoutMillis = it }
+            read?.let { socketTimeoutMillis = it }
+            this@HttpPlan.timeout?.let { requestTimeoutMillis = it }
+        }
+        this@HttpPlan.body?.let { setBody(it) }
     }
 }

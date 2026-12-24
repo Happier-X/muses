@@ -4,10 +4,8 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -665,33 +663,16 @@ class PlaybackService : MediaSessionService() {
         val resolved = snapshot.items.mapNotNull { songDao.getById(it.songId)?.toDomain() ?: onlineById[it.songId] }
         if (resolved.isEmpty()) return
 
-        val startIndex = resolved.indexOfFirst { it.id == snapshot.currentSongId }
-            .let { if (it >= 0) it else 0 }
-        val mediaItems = resolved.map { song -> buildRestoreMediaItem(song) }
+        val (index, position) = queueStart(resolved, snapshot.currentSongId, snapshot.positionMs)
+        val items = resolved.map { it.mediaItem() }
         onMain {
             if (player.mediaItemCount != 0) return@onMain
             com.muses.player.core.model.online.OnlineTrackSession.remember(online)
-            val position = if (resolved[startIndex].id == snapshot.currentSongId) snapshot.positionMs.coerceAtLeast(0) else 0L
-            player.setMediaItems(mediaItems, startIndex, position)
+            player.setMediaItems(items, index, position)
             player.prepare()
         }
     }
 
-    private fun buildRestoreMediaItem(song: com.muses.player.core.model.Song): MediaItem =
-        MediaItem.Builder()
-            .setMediaId(song.id)
-            .setUri(song.path.toUri())
-            .setRequestMetadata(PlaybackSourceMetadata.requestMetadata(song.sourceType))
-            .setMediaMetadata(
-                androidx.media3.common.MediaMetadata.Builder()
-                    .setTitle(song.title)
-                    .setArtist(song.artist)
-                    // 与 applyPlayback 同口径：不传 albumTitle，系统卡片只显示艺术家
-                    .build(),
-            )
-            .build()
-
-    /** 变更节流保存：500ms debounce，避免 seek 拖动高频写盘 */
     private fun scheduleSnapshotSave(player: Player) {
         saveJob?.cancel()
         saveJob = serviceScope.launch {

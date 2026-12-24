@@ -22,6 +22,7 @@ import kotlin.test.assertTrue
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ProviderRequestGateTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     @Test fun `文本与歌词跨域共用来源队列和间隔`() = runTest {
         val starts = mutableListOf<Long>()
         val gate = ProviderRequestGate(500) { testScheduler.currentTime }

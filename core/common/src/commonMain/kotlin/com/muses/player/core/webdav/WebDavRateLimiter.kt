@@ -33,27 +33,10 @@ class WebDavRateLimiter(
      * 首个许可立即放行（[nextAvailableMs] 初始 0）。
      */
     suspend fun acquire() {
-        if (intervalMs <= 0L) return
-        val delayMs = synchronized(lock) {
-            val now = nowMs()
-            if (now >= nextAvailableMs) {
-                nextAvailableMs = now + intervalMs
-                0L
-            } else {
-                val wait = nextAvailableMs - now
-                nextAvailableMs += intervalMs
-                wait
-            }
-        }
-        if (delayMs > 0L) {
-            delay(delayMs)
-        }
+        val wait = reserveBlockingDelayMs()
+        if (wait > 0L) delay(wait)
     }
 
-    /**
-     * 计算本次阻塞等待毫秒并预占下一许可（供 Android 侧 OkHttp 同步 Interceptor 经 Thread.sleep 消费）。
-     * 与 [acquire] 共享同一 [nextAvailableMs] 状态，互斥保证串行。
-     */
     fun reserveBlockingDelayMs(): Long {
         if (intervalMs <= 0L) return 0L
         return synchronized(lock) {

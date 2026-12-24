@@ -1,5 +1,9 @@
 package com.muses.player.core.model.playback
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 /**
  * 播放持久化领域模型（任务 08-25-native-playback-persistence / P0）。
  *
@@ -69,24 +73,13 @@ data class RecentOnlineTrack(
     val durationMs: Long = 0L,
 )
 
-fun com.muses.player.core.model.Song.toRecentPlayEntry(playedAt: Long): RecentPlayEntry = RecentPlayEntry(
-    songId = id,
-    title = title,
-    subtitle = listOfNotNull(artist, album).filter { it.isNotBlank() }.joinToString(" - "),
-    coverUri = coverUri,
-    playedAt = playedAt,
-    onlineTrack = if (sourceType == com.muses.player.core.model.SourceType.ONLINE &&
-        com.muses.player.core.model.online.OnlineTrackRef.parse(path) != null
-    ) RecentOnlineTrack(sourceId, path, artist, album, durationMs) else null,
-)
+fun com.muses.player.core.model.Song.toRecentPlayEntry(playedAt: Long): RecentPlayEntry = workflow("listeningFlow") {
+    put("cmd", "recent")
+    put("song", payload(this@toRecentPlayEntry.copy(lyrics = null)))
+    put("now", playedAt)
+}
 
-fun RecentPlayEntry.onlineSong(): com.muses.player.core.model.Song? {
-    val track = onlineTrack ?: return null
-    if (com.muses.player.core.model.online.OnlineTrackRef.parse(track.path) == null) return null
-    return com.muses.player.core.model.Song(
-        id = songId, sourceId = track.sourceId, path = track.path, title = title,
-        artist = track.artist, album = track.album, durationMs = track.durationMs,
-        durationSec = track.durationMs / 1000, coverUri = coverUri,
-        sourceType = com.muses.player.core.model.SourceType.ONLINE,
-    )
+fun RecentPlayEntry.onlineSong(): com.muses.player.core.model.Song? = workflow("listeningFlow") {
+    put("cmd", "history")
+    put("song", payload(this@onlineSong))
 }

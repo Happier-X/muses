@@ -77,5 +77,8 @@ open class GoCoverProvider(private val http: ScrapeHttp, override val id: Online
 val workflowJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
 inline fun <reified T> payload(value: T) = workflowJson.encodeToJsonElement(value)
+fun workflowRaw(stage: String, body: JsonObjectBuilder.() -> Unit): String =
+    GoMetadata.call("workflow") { put("stage", stage); body() }
+
 inline fun <reified T> workflow(stage: String, crossinline body: JsonObjectBuilder.() -> Unit): T =
-    workflowJson.decodeFromString(GoMetadata.call("workflow") { put("stage", stage); body() })
+    workflowJson.decodeFromString(workflowRaw(stage) { body() })

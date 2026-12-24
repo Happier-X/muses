@@ -380,11 +380,13 @@ class ScrapeViewModel(
         }
     }
     private fun undoFailureMessage(result: WritebackOrchestrator.RevertResult): String =
-        if (result.unconfirmed > 0) {
-            "已恢复 ${result.reverted} 首，${result.failed} 首未能恢复，其中 ${result.unconfirmed} 首写入状态未确认，请先核对文件；撤销记录已保留"
-        } else {
-            "已恢复 ${result.reverted} 首，${result.failed} 首未能恢复，已保留撤销记录，请稍后重试"
+        workflow("scrapePage") {
+            put("cmd", "undo")
+            put("reverted", result.reverted)
+            put("failed", result.failed)
+            put("unconfirmed", result.unconfirmed)
         }
+
     fun backToQueue() {
         if (_pageState.value is ScrapePageState.Writing || _undoing.value) return
         matchingJob?.cancel()
@@ -395,7 +397,12 @@ class ScrapeViewModel(
 
     fun startReviewQueue(): String? {
         val preview = _pageState.value as? ScrapePageState.Preview ?: return null
-        val ids = (preview.items.map { it.songId } + preview.noMatchIds + _throttledIds.value).distinct()
+        val ids = workflow<List<String>>("scrapePage") {
+            put("cmd", "reviewQueue")
+            put("items", payload(preview.items.map { it.songId }))
+            put("missing", payload(preview.noMatchIds))
+            put("failed", payload(_throttledIds.value))
+        }
         return if (ids.isEmpty()) null else reviewTracker.start(ids)
     }
 

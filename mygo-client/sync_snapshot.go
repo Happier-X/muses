@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"muses/mygo-client/internal/syncpolicy"
 	"net/url"
 	"regexp"
 	"slices"
@@ -111,25 +112,11 @@ func syncCover(v *string) *string {
 	return nil
 }
 
-var syncPreferenceKeys = []string{
-	"builtin_lx_sources_enabled", "mini_player_lyrics_enabled", "notification_lyrics_enabled",
-	"cover_content_color_enabled", "lyric_translation_enabled", "lyric_romanization_enabled",
-	"online_preferred_quality", "download_quality",
-}
+var syncPreferenceKeys = syncpolicy.Keys
+var syncScriptID = syncpolicy.ScriptID
 
-func validSyncPreference(key string, v any) bool {
-	if !slices.Contains(syncPreferenceKeys, key) {
-		return false
-	}
-	if key == "online_preferred_quality" || key == "download_quality" {
-		s, ok := v.(string)
-		return ok && len(utf16.Encode([]rune(s))) < 100
-	}
-	_, ok := v.(bool)
-	return ok
-}
+func validSyncPreference(key string, v any) bool { return syncpolicy.Valid(key, v) }
 
-var syncScriptID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var syncDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 func validSyncFields[T any](values syncFields[T], latest int64, check func(string, T) bool) bool {

@@ -5,6 +5,7 @@ import com.muses.player.core.model.scrape.WritebackResult
 /** 页面四态（对照 ScrapePage.vue pageState: queue/matching/preview/result） */
 
 /** 队列页的写回恢复入口信息（撤销记录已持久化，重启后仍可恢复）。 */
+@kotlinx.serialization.Serializable
 data class ScrapeUndoInfo(
     val journalId: String,
     val songCount: Int,
@@ -16,6 +17,7 @@ sealed interface ScrapePageState {
     data object Queue : ScrapePageState
 
     /** 匹配中：currentItem 为正在匹配的歌名 */
+    @kotlinx.serialization.Serializable
     data class Matching(val current: Int, val total: Int, val currentItem: String) : ScrapePageState
 
     /** 候选预览确认；默认不选择字段，用户核对后再应用。 */
@@ -29,9 +31,11 @@ sealed interface ScrapePageState {
     ) : ScrapePageState
 
     /** 写回中：点“写回选中”后、文件/DB 落盘期间的过渡态，避免无反馈 */
+    @kotlinx.serialization.Serializable
     data class Writing(val count: Int) : ScrapePageState
 
     /** 写回结果 + 可撤销 journalId */
+    @kotlinx.serialization.Serializable
     data class Result(
         val results: List<WritebackResult>,
         val journalId: String,

@@ -1,6 +1,5 @@
 package com.muses.player.core.scrape.text
 
-import com.muses.player.core.data.store.platformNowMs
 import com.muses.player.core.model.scrape.OnlineTextMatchFailReason
 import com.muses.player.core.model.scrape.OnlineTextMatchResult
 import com.muses.player.core.model.scrape.OnlineTextQuery
@@ -10,7 +9,6 @@ import com.muses.player.core.scrape.text.provider.KwProvider
 import com.muses.player.core.scrape.text.provider.MgProvider
 import com.muses.player.core.scrape.text.provider.TxProvider
 import com.muses.player.core.scrape.text.provider.WyProvider
-import kotlinx.coroutines.CancellationException
 
 /**
  * 五源文本元数据匹配编排（规格书 = src/features/metadata/match.ts matchOnlineTextMeta）：
@@ -42,40 +40,13 @@ class TextMetaMatcher(
             return OnlineTextMatchResult.Fail(OnlineTextMatchFailReason.NOT_NEEDED)
         }
 
-        val queryKey = NegativeCache.buildQueryKey(query)
-        val cached = negativeCache.get(query.songId)
-        if (cached != null && cached.queryKey == queryKey && cached.expiresAt > platformNowMs()) {
-            return OnlineTextMatchResult.Fail(OnlineTextMatchFailReason.NO_MATCH)
+        return negativeCache.search(query.songId, NegativeCache.buildQueryKey(query), providers,
+            { network -> OnlineTextMatchResult.Fail(if (network) OnlineTextMatchFailReason.NETWORK else OnlineTextMatchFailReason.NO_MATCH) }
+        ) { provider ->
+            val hit = provider.search(query)?.takeIf { hitFillsMissing(it, query.toNeedQuery()) }
+                ?.copy(source = provider.id) ?: return@search null
+            OnlineTextMatchResult.Ok(hit, classifyTextMetaConfidence(hit, query))
         }
-
-        var sawNetworkError = false
-
-        for (provider in providers) {
-            try {
-                val hit = provider.search(query)
-                val need = query.toNeedQuery()
-                if (hit != null && hitFillsMissing(hit, need)) {
-                    val finalHit = hit.copy(source = provider.id)
-                    return OnlineTextMatchResult.Ok(
-                        hit = finalHit,
-                        confidence = classifyTextMetaConfidence(finalHit, query),
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Web catch 无类型：任何 provider 异常均记为网络错误并继续下一源
-                sawNetworkError = true
-            }
-        }
-
-        // 仅 NO_MATCH 写入负缓存；NETWORK（含 429）不入缓存以支持限流后重试（由限流器控频）
-        val failReason = if (sawNetworkError) OnlineTextMatchFailReason.NETWORK else OnlineTextMatchFailReason.NO_MATCH
-        if (failReason == OnlineTextMatchFailReason.NO_MATCH) {
-            negativeCache.miss(query.songId, queryKey, platformNowMs())
-        }
-
-        return OnlineTextMatchResult.Fail(failReason)
     }
 
     companion object {

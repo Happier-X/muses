@@ -15,6 +15,7 @@ type command struct {
 	Higher                                      bool
 }
 type snapshot struct {
+	Next string
 	uploadState
 	Ready, Done, Unavailable    bool
 	Bytes                       int64
@@ -130,6 +131,12 @@ func (m *Manager) Dispatch(data []byte, base string) []byte {
 	}
 	j.mu.Lock()
 	state := j.state
+	if !state.Done {
+		state.Next = "poll"
+		if state.Probe != "" {
+			state.Next = "quality"
+		}
+	}
 	j.mu.Unlock()
 	if state.Done {
 		<-j.done

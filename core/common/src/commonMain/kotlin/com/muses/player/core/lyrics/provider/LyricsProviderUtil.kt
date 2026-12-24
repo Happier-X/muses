@@ -1,14 +1,14 @@
 package com.muses.player.core.lyrics.provider
 
-import com.muses.player.core.model.lyrics.OnlineLyricsQuery
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
 
-fun OnlineLyricsQuery.platformId(platform: String, vararg fields: String): String? {
-    val ref = trackRef?.takeIf { it.platform == platform } ?: return null
-    val json = runCatching { Json.parseToJsonElement(ref.musicInfoJson) as? JsonObject }.getOrNull() ?: return null
-    return fields.firstNotNullOfOrNull { field ->
-        (json[field] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "null" }
-    }
+import com.muses.player.core.model.lyrics.OnlineLyricsQuery
+
+fun OnlineLyricsQuery.platformId(platform: String, vararg fields: String): String? = workflow("lyricPlan") {
+    put("cmd", "id")
+    put("platform", platform)
+    put("ref", payload(trackRef))
+    put("fields", payload(fields.toList()))
 }

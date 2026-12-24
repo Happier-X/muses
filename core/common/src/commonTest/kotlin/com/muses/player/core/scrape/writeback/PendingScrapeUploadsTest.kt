@@ -11,6 +11,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.*
 
 class PendingScrapeUploadsTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private class Server(var bytes: ByteArray, var failPut: Boolean = false, var version: String? = "\"version\"") : WebDavClient {
         var puts = 0
         var conditionalPuts = 0

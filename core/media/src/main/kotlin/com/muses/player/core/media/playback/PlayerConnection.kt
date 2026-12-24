@@ -5,10 +5,11 @@ package com.muses.player.core.media.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import kotlinx.serialization.json.*
+import com.muses.player.core.scrape.workflowRaw
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -137,7 +138,7 @@ class PlayerConnection(
             OnlineTrackSession.remember(songs)
         }
         val mediaItems = songs.map(::toMediaItem)
-        val index = mediaItems.indexOfFirst { it.mediaId == songId }
+        val index = queueStart(songs, songId).first
         if (index < 0) return
 
         player.setMediaItems(mediaItems, index, C.TIME_UNSET)
@@ -160,7 +161,7 @@ class PlayerConnection(
         val player = controller ?: return
         if (songs.any { it.sourceType == SourceType.ONLINE }) OnlineTrackSession.remember(songs)
         val queued = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
-        val additions = songs.filterNot { it.id in queued }
+        val additions = queueChanges("append", songs.map { it.id }, queued).map(songs::get)
         if (additions.isEmpty()) return
         val items = additions.map(::toMediaItem)
         if (player.mediaItemCount == 0) {
@@ -173,41 +174,9 @@ class PlayerConnection(
     }
 
     /** Song → MediaItem（[applyPlayback] 与 [addToQueue] 共用同一份元数据口径） */
-    private fun toMediaItem(song: com.muses.player.core.model.Song): androidx.media3.common.MediaItem {
-        // 在线曲目与本地/WebDAV 走同一路径：MediaItem 持有稳定标识 URI，
-        // 在线直链由 PlaybackService 的 ResolvingDataSource 在**打开时才**换取。
-        // （初版在此对整队逐首预解析，20 首需等待约 30 秒才出声，见 OnlineResolvingDataSourceFactory 注释）
-        val metadata = androidx.media3.common.MediaMetadata.Builder()
-            .setTitle(song.title)
-            .setArtist(song.artist)
-        // 不传 albumTitle：小米系统卡片 / 超级岛副标题直接读此字段，
-        // 播放条与通知口径统一为「标题/艺术家」，专辑信息仅保留在数据库（蓝牙场景暂不考虑）
-
-        // 在线曲目：搜索结果自带的远程封面直接作为通知/锁屏/系统卡片封面（**零额外请求**）。
-        // 此处**不**调脚本 `pic` 预解析：入队时逐首解析会让出声迟到数十秒
-        // （见 OnlineResolvingDataSourceFactory 注释）；播放后解析的 pic 经 updateArtwork 同步到媒体会话。
-        if (song.sourceType == SourceType.ONLINE) {
-            song.coverUri
-                ?.takeIf { it.startsWith("http", ignoreCase = true) }
-                ?.let { metadata.setArtworkUri(Uri.parse(it)) }
-        }
-        return MediaItem.Builder()
-            .setMediaId(song.id)
-            .setUri(resolveUri(song))
-            .setRequestMetadata(PlaybackSourceMetadata.requestMetadata(song.sourceType))
-            .setMediaMetadata(metadata.build())
-            .build()
-    }
-
-    /**
-     * 解析播放 URI：WebDAV 曲目查缓存命中转 file://；未命中走 HTTP URL（由 OkHttp 认证
-     * interceptor 注入 Authorization）。其余源（含在线已解析直链）直接用 path。
-     *
-     * play() 在主线程调用（Media3 契约）；[WebDavAudioCache.getCachedFile] 仅做文件 stat 检查，开销可接受。
-     */
-    private fun resolveUri(song: com.muses.player.core.model.Song): Uri {
-        if (song.sourceType != SourceType.WEBDAV) return Uri.parse(song.path)
-        return webDavCache.getCachedFile(song.path)?.let { Uri.fromFile(it) } ?: Uri.parse(song.path)
+    private fun toMediaItem(song: com.muses.player.core.model.Song): MediaItem {
+        val local = if (song.sourceType == SourceType.WEBDAV) webDavCache.getCachedFile(song.path) else null
+        return if (local == null) song.mediaItem() else song.mediaItem(Uri.fromFile(local))
     }
 
     fun playPause() {
@@ -256,40 +225,30 @@ class PlayerConnection(
             return
         }
         // 倒序删除避免索引错位
-        for (index in player.mediaItemCount - 1 downTo 0) {
-            if (player.getMediaItemAt(index).mediaId in songIds) {
-                player.removeMediaItem(index)
-            }
-        }
-        // 若当前播放项被删且队列非空，ExoPlayer 会自动切到下一项；若队列空则停止
+        val queued = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+        queueChanges("remove", queued, songIds).forEach(player::removeMediaItem)
         if (player.mediaItemCount == 0) {
             player.stop()
             player.clearMediaItems()
         }
     }
 
-    fun skipToNext() {
-        controller?.let { c ->
-            resetRecovery()
-            clearPlaybackError()
-            val count = c.mediaItemCount
-            if (count <= 1) { c.seekTo(0); return@let }
-            val idx = c.currentMediaItemIndex
-            val target = c.currentTimeline.getNextWindowIndex(idx, Player.REPEAT_MODE_ALL, c.shuffleModeEnabled)
-            if (target != C.INDEX_UNSET) c.seekTo(target, 0)
-        }
-    }
+    fun skipToNext() = skip(1)
+    fun skipToPrevious() = skip(-1)
 
-    fun skipToPrevious() {
-        controller?.let { c ->
-            resetRecovery()
-            clearPlaybackError()
-            val count = c.mediaItemCount
-            if (count <= 1) { c.seekTo(0); return@let }
-            val idx = c.currentMediaItemIndex
-            val target = c.currentTimeline.getPreviousWindowIndex(idx, Player.REPEAT_MODE_ALL, c.shuffleModeEnabled)
-            if (target != C.INDEX_UNSET) c.seekTo(target, 0)
-        }
+    private fun skip(delta: Int) {
+        val player = controller ?: return
+        resetRecovery()
+        clearPlaybackError()
+        if (player.mediaItemCount <= 1) return player.seekTo(0)
+        val order = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
+        val target = workflowRaw("sessionPlan") {
+            put("cmd", "skip")
+            put("index", player.currentMediaItemIndex)
+            put("delta", delta)
+            putJsonArray("order") { order.forEach { add(it) } }
+        }.toInt()
+        if (target != C.INDEX_UNSET) player.seekTo(target, 0)
     }
 
     fun setRepeatMode(mode: RepeatMode) {

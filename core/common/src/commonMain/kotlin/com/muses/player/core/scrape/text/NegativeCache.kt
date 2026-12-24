@@ -1,5 +1,9 @@
 package com.muses.player.core.scrape.text
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.model.scrape.OnlineTextQuery
 
 /**
@@ -12,45 +16,30 @@ import com.muses.player.core.model.scrape.OnlineTextQuery
  */
 class NegativeCache {
 
+    @kotlinx.serialization.Serializable
     data class NegativeEntry(
         val queryKey: String,
         val expiresAt: Long,
     )
 
-    private val map = LinkedHashMap<String, NegativeEntry>()
-
-    /** match.ts NEGATIVE_CACHE_TTL_MS = 45 * 60 * 1000 */
-    fun ttlMs(): Long = NEGATIVE_CACHE_TTL_MS
-
-    fun get(songId: String): NegativeEntry? = synchronized(map) {
-        // 对齐 boundedCache.ts getBoundedCache：读取刷新近期使用顺序
-        val value = map[songId]
-        if (value == null) {
-            null
-        } else {
-            map.remove(songId)
-            map[songId] = value
-            value
+    private val scope = java.util.UUID.randomUUID().toString()
+    private inline fun <reified T> request(cmd: String, id: String = "", crossinline args: JsonObjectBuilder.() -> Unit = {}): T =
+        workflow("memo") {
+            put("scope", scope)
+            put("capacity", MAX_SIZE)
+            put("cmd", cmd)
+            put("id", id)
+            args()
         }
+
+    fun ttlMs() = NEGATIVE_CACHE_TTL_MS
+    fun get(songId: String): NegativeEntry? = request("get", songId)
+    fun put(songId: String, entry: NegativeEntry) {
+        request<Boolean>("put", songId) { put("value", payload(entry)) }
     }
-
-    fun put(songId: String, entry: NegativeEntry): Unit = synchronized(map) {
-        // 对齐 boundedCache.ts setBoundedCache：先删后插移到末尾，超限淘汰最旧
-        map.remove(songId)
-        map[songId] = entry
-        while (map.size > MAX_SIZE) {
-            val oldestKey = map.keys.firstOrNull() ?: break
-            map.remove(oldestKey)
-        }
-    }
-
-    fun size(): Int = synchronized(map) { map.size }
-
-    /** 移除单首缓存（用于限流后单曲重试）。 */
-    fun remove(songId: String) = synchronized(map) { map.remove(songId) }
-
-    /** match.ts resetOnlineTextMetaCache */
-    fun clear() = synchronized(map) { map.clear() }
+    fun size(): Int = request("size")
+    fun remove(songId: String): NegativeEntry? = request("remove", songId)
+    fun clear() { request<Boolean>("clear") }
 
     companion object {
         const val NEGATIVE_CACHE_TTL_MS: Long = 45 * 60 * 1000L
@@ -62,6 +51,22 @@ class NegativeCache {
             match("cacheKey", OnlineTextNeedQuery(title, artist, album))
     }
 
-    internal fun miss(songId: String, key: String, now: Long) =
-        put(songId, NegativeEntry(key, now + NEGATIVE_CACHE_TTL_MS))
+    internal suspend fun <P, T> search(
+        songId: String, query: String, providers: List<P>,
+        failed: (Boolean) -> T, lookup: suspend (P) -> T?,
+    ): T {
+        fun lookupCache(cmd: String) = request<Boolean>(cmd, songId) {
+            put("query", query)
+            put("now", com.muses.player.core.data.store.platformNowMs())
+        }
+        if (lookupCache("blocked")) return failed(false)
+        var network = false
+        for (provider in providers) {
+            try { lookup(provider)?.let { return it } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { network = true }
+        }
+        if (!network) lookupCache("miss")
+        return failed(network)
+    }
 }

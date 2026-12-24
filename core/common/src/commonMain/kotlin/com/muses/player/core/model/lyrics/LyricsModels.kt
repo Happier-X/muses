@@ -43,6 +43,7 @@ enum class OnlineLyricsSource(val wire: String) {
 }
 
 /** 可插拔歌词源命中；translationText 为 timed LRC 译文（如网易 tlyric） */
+@kotlinx.serialization.Serializable
 data class OnlineLyricsProviderHit(
     val text: String,
     val format: OnlineLyricsFormat,

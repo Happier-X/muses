@@ -19,7 +19,6 @@ import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import io.ktor.http.isSuccess
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -73,12 +72,11 @@ class ScrapeHttp(
                 if (count < 0) break
                 size += count
             }
-            fun bytes(vararg values: Int) = size >= values.size && values.indices.all { (prefix[it].toInt() and 255) == values[it] }
-            val mime = this.headers["Content-Type"]?.substringBefore(';')?.lowercase()
-            val valid = bytes(0xff, 0xd8, 0xff) || bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) ||
-                bytes(0x47, 0x49, 0x46, 0x38) || bytes(0x42, 0x4d) ||
-                (bytes(0x52, 0x49, 0x46, 0x46) && size >= 12 && prefix.copyOfRange(8, 12).decodeToString() == "WEBP")
-            if (!valid || (mime != null && !mime.startsWith("image/") && mime != "application/octet-stream")) {
+            if (!workflow<Boolean>("transport") {
+                put("cmd", "image")
+                put("mime", this@executeWithRetry.headers["Content-Type"])
+                put("prefix", kotlin.io.encoding.Base64.encode(prefix, 0, size))
+            }) {
                 throw com.muses.player.core.network.ProviderResponseException()
             }
         } finally { channel.cancel(null) }
@@ -126,13 +124,9 @@ class ScrapeHttp(
         headers: Map<String, String>,
         onSuccess: suspend io.ktor.client.statement.HttpResponse.() -> T,
     ): T = requestGate.withSource(url) {
-        try {
-            rateLimiter.acquire()
-        } catch (e: CancellationException) {
-            throw e
-        }
         var attempt = 0
         while (true) {
+            rateLimiter.acquire()
             beforeRequest()
             val outcome = client.prepareGet(url) {
                 headers.forEach { (name, value) -> header(name, value) }
@@ -140,7 +134,7 @@ class ScrapeHttp(
                 if (response.status.value == 429) {
                     // 不读取错误响应体，作用域退出时释放响应。
                     response.bodyAsChannel().cancel(null)
-                    RequestAttempt.Retry(parseRetryAfterMs(response.headers["Retry-After"], nowMs))
+                    RequestAttempt.Retry(retryDelay(response.headers["Retry-After"], attempt++, nowMs()))
                 } else {
                     if (!response.status.isSuccess()) {
                         response.bodyAsChannel().cancel(null)
@@ -150,23 +144,7 @@ class ScrapeHttp(
                 }
             }
             if (outcome is RequestAttempt.Success) return@withSource outcome.value
-            val retryAfterMs = (outcome as RequestAttempt.Retry).delayMs
-            if (attempt >= 1) {
-                throw ProviderHttpException(429)
-            }
-            val delayMs = retryAfterMs?.let { min(it, MAX_RETRY_AFTER_MS) } ?: DEFAULT_429_DELAY_MS
-            val clamped = delayMs.coerceIn(0L, MAX_RETRY_AFTER_MS)
-            try {
-                delay(clamped)
-            } catch (e: CancellationException) {
-                throw e
-            }
-            try {
-                rateLimiter.acquire()
-            } catch (e: CancellationException) {
-                throw e
-            }
-            attempt++
+            delay((outcome as RequestAttempt.Retry).delayMs ?: throw ProviderHttpException(429))
         }
         @Suppress("UNREACHABLE_CODE")
         error("请求循环意外结束")
@@ -201,17 +179,18 @@ class ScrapeHttp(
          * 日/月映射表 + GMT epoch 换算，不依赖平台时区库）。
          * public 可见性：下游 :core:scrape 单测直接断言（原同模块 internal 语义）。
          */
-        fun parseRetryAfterMs(value: String?, nowMs: () -> Long = { platformNowMs() }): Long? {
-            if (value.isNullOrBlank()) return null
-            val trimmed = value.trim()
-            // 1) 尝试秒数（整数）
-            trimmed.toLongOrNull()?.let { sec ->
-                return (sec * 1000L).coerceAtLeast(0L)
-            }
-            // 2) 尝试 HTTP-date（RFC1123，如 Wed, 21 Oct 2015 07:28:00 GMT）
-            return parseHttpDateToEpochMs(trimmed)?.let { epochMs ->
-                (epochMs - nowMs()).coerceAtLeast(0L)
-            }
+        fun retryDelay(header: String?, attempt: Int, now: Long = platformNowMs()): Long? = workflow("transport") {
+            put("cmd", "retry")
+            put("status", 429)
+            put("header", header)
+            put("attempt", attempt)
+            put("now", now)
+        }
+
+        fun parseRetryAfterMs(value: String?, nowMs: () -> Long = { platformNowMs() }): Long? = workflow("transport") {
+            put("cmd", "delay")
+            put("header", value)
+            put("now", nowMs())
         }
 
         fun parseHttpDateToEpochMs(value: String): Long? = workflow("playback") {

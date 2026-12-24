@@ -1,5 +1,9 @@
 package com.muses.player.core.download
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -33,25 +37,20 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
         var accepted: Map<String, String>? = null
         dataStore.edit { prefs ->
             val queue = decode(prefs[key])
-            if (queue.map { it.id } != plan.queue) return@edit
-            val saved = json.decodeFromString<List<FavoriteSelection>>(prefs[stringPreferencesKey("favorite_songs_v1")] ?: "[]")
-                .filter { it.liked }.associateBy { it.track.id }
-            if (!saved.keys.containsAll(plan.selected) || !plan.selected.containsAll(plan.add)) return@edit
-            val tasks = queue.associateBy { it.id }
-            if (plan.remove.any { tasks[it]?.status != DownloadStatus.COMPLETED } ||
-                plan.resume.any { (id, status) -> tasks[id]?.status?.name != status }) return@edit
-            val selected = plan.selected.map { saved.getValue(it).track.toSong() }
-            if ((plan.remove + plan.resume.keys).any { id ->
-                    val song = tasks.getValue(id).track.toSong()
-                    selected.none { com.muses.player.core.model.sameSong(it, song) }
-                }) return@edit
+            val saved = json.decodeFromString<List<FavoriteSelection>>(
+                prefs[stringPreferencesKey("favorite_songs_v1")] ?: "[]"
+            ).filter { it.liked }
+            val indices = workflow<List<Int>?>("queue") {
+                put("cmd", "favorites")
+                put("queue", payload(queue.map { it.brief() }))
+                put("plan", payload(plan))
+                put("favorites", payload(saved.map { it.track.brief() }))
+            } ?: return@edit
             val quality = prefs[stringPreferencesKey("download_quality")] ?: "320k"
-            val additions = plan.add.distinct().map {
-                DownloadTask(java.util.UUID.randomUUID().toString(), saved.getValue(it).track, quality)
+            val additions = indices.map {
+                DownloadTask(java.util.UUID.randomUUID().toString(), saved[it].track, quality)
             }
             val keep = queue.filterNot { it.id in plan.remove }
-            val addedIds = plan.add.toSet()
-            if (keep.any { it.track.id in addedIds }) return@edit
             prefs[key] = json.encodeToString(keep + additions)
             accepted = plan.resume + additions.associate { it.id to it.status.name }
         }
@@ -68,13 +67,36 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
     }
 
     /** 进程中断后保留任务；必须由用户手动继续，不自动开始待下载项。 */
-    suspend fun recoverInterrupted() = update { tasks -> tasks.map {
-        if (it.status.active) it.copy(
-            status = if (it.localAudioPath != null && it.target?.kind == com.muses.player.core.model.download.DownloadTargetKind.WEBDAV)
-                DownloadStatus.PENDING_UPLOAD else DownloadStatus.PAUSED,
-            error = if (it.localAudioPath != null) "本地文件已保留，点击继续" else "上次下载已中断，点击继续",
-        ) else it
-    } }
+    suspend fun recoverInterrupted() = transition("recover")
+    suspend fun pause(id: String?) = transition("pause", id)
+
+    suspend fun transition(
+        cmd: String, id: String? = null, ids: () -> Set<String> = { emptySet() },
+        expected: Map<String, String>? = null, target: DownloadTarget? = null, quality: String? = null,
+    ): Set<String> {
+        var accepted = emptySet<String>()
+        update { tasks ->
+            val patches = workflow<Map<String, Patch>>("queue") {
+                put("cmd", cmd)
+                put("id", id)
+                put("ids", payload(ids()))
+                put("expected", payload(expected))
+                put("quality", quality)
+                put("queue", payload(tasks.map { it.brief() }))
+            }
+            accepted = patches.keys
+            tasks.map { task ->
+                val patch = patches[task.id] ?: return@map task
+                when (cmd) {
+                    "start" -> task.copy(target = task.target ?: target, error = null)
+                    "configure" -> task.copy(target = target ?: task.target, quality = quality ?: task.quality)
+                    else -> task.copy(status = requireNotNull(patch.status), error = patch.error ?: task.error)
+                }
+            }
+        }
+        return accepted
+    }
+
 }
 
 @kotlinx.serialization.Serializable
@@ -85,3 +107,19 @@ data class FavoriteBatch(
     val remove: Set<String>,
     val resume: Map<String, String>,
 )
+
+@kotlinx.serialization.Serializable
+private data class Patch(val status: DownloadStatus? = null, val error: String? = null)
+
+@kotlinx.serialization.Serializable
+private data class TrackKey(val id: String, val title: String, val artist: String?)
+
+@kotlinx.serialization.Serializable
+private data class QueueRow(
+    val id: String, val status: DownloadStatus, val active: Boolean, val local: Boolean,
+    val webdav: Boolean, val track: TrackKey,
+)
+
+private fun com.muses.player.core.model.download.DownloadTrack.brief() = TrackKey(id, title, artist)
+private fun DownloadTask.brief() = QueueRow(id, status, status.active, localAudioPath != null,
+    target?.kind == com.muses.player.core.model.download.DownloadTargetKind.WEBDAV, track.brief())

@@ -1,5 +1,8 @@
 package com.muses.player.core.webdav
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.data.log.ErrorLogStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -20,8 +23,6 @@ import java.io.File
 import java.io.IOException
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
-import kotlin.math.min
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /** 双端共用的文件传输与条件写回。 */
@@ -39,22 +40,17 @@ internal class KtorWebDavClient constructor(
             effectiveAuthHeader(url)?.let { header("Authorization", it) }
         }
         if (response.status.value == 401 || response.status.value == 403) throw WebDavAuthException("WebDAV 认证失败")
-        return response.headers["ETag"]?.takeIf { response.status.isSuccess() && it.startsWith("\"") && it.endsWith("\"") }
-    }
-    override suspend fun putIfMatch(url: String, source: File, eTag: String?) {
-        rateLimiter.acquire()
-        val response = httpClient.request(encodeUrl(url)) {
-            method = HttpMethod.Put
-            effectiveAuthHeader(url)?.let { header("Authorization", it) }
-            eTag?.let { header("If-Match", it) }
-            setBody(ByteArrayContent(source.readBytes(), ContentType.Application.OctetStream))
+        return workflow("transport") {
+            put("cmd", "etag")
+            put("status", response.status.value)
+            put("tag", response.headers["ETag"])
         }
-        response.bodyAsText()
-        if (response.status.value == 412) throw WebDavRequestException(412, "远端文件已经变化，已停止补传")
-        if (!response.status.isSuccess()) throw WebDavRequestException(response.status.value, "上传失败（HTTP ${response.status.value}）")
     }
 
-    /** 显式认证头（authenticate 设置）；空则回落 Registry 按 URL 前缀匹配（播放/懒扫描链路） */
+    override suspend fun putIfMatch(url: String, source: File, eTag: String?) {
+        transfer(url, source = source, conditional = true, tag = eTag)
+    }
+
     @Volatile
     private var authHeader: String? = null
 
@@ -68,111 +64,55 @@ internal class KtorWebDavClient constructor(
         authHeader ?: authRegistry.authorizationHeader(url)
 
     override suspend fun get(url: String, dest: File): File {
-        var attempt = 0
-        while (true) {
-            try {
-                rateLimiter.acquire()
-            } catch (e: CancellationException) {
-                throw e
-            }
-            val response = try {
-                httpClient.get(encodeUrl(url)) {
-                    effectiveAuthHeader(url)?.let { header("Authorization", it) }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            }
-
-            if (response.status.value == 429) {
-                val retryAfterMs = parseRetryAfterMs(response.headers["Retry-After"])
-                runCatching { response.bodyAsText() }
-                if (attempt >= 1) {
-                    val ex = IOException("http 429")
-                    errorLogStore.log(ErrorLogStore.Level.WARN, "WebDavClient", "http 429 url=$url", ex)
-                    throw ex
-                }
-                errorLogStore.log(ErrorLogStore.Level.WARN, "WebDavClient", "http 429 url=$url Retry-After=${retryAfterMs ?: "null"} -> backoff", null)
-                val delayMs = (retryAfterMs ?: DEFAULT_429_DELAY_MS).coerceIn(0L, MAX_RETRY_AFTER_MS)
-                try {
-                    delay(delayMs)
-                } catch (e: CancellationException) {
-                    throw e
-                }
-                attempt++
-                continue
-            }
-
-            when (response.status.value) {
-                401, 403 -> {
-                    runCatching { response.bodyAsText() }
-                    throw WebDavAuthException("WebDAV 认证失败（HTTP ${response.status.value}）")
-                }
-                in 200..299 -> {
-                    dest.parentFile?.mkdirs()
-                    streamToFile(response, dest)
-                    return dest
-                }
-                else -> {
-                    runCatching { response.bodyAsText() }
-                    throw WebDavRequestException(response.status.value, "下载失败（HTTP ${response.status.value}）")
-                }
-            }
-        }
+        transfer(url, dest = dest)
+        return dest
     }
 
     override suspend fun put(url: String, source: File) {
+        transfer(url, source = source)
+    }
+
+    private suspend fun transfer(
+        url: String, source: File? = null, dest: File? = null,
+        conditional: Boolean = false, tag: String? = null,
+    ) {
+        val address = encodeUrl(url)
         var attempt = 0
         while (true) {
-            try {
-                rateLimiter.acquire()
-            } catch (e: CancellationException) {
-                throw e
-            }
-            val response = try {
-                httpClient.request(encodeUrl(url)) {
+            rateLimiter.acquire()
+            val response = httpClient.request(address) {
+                effectiveAuthHeader(url)?.let { header("Authorization", it) }
+                if (source != null) {
                     method = HttpMethod.Put
-                    // ByteArrayContent 自带 contentType：避免 contentType()+setBody(ByteArray)
-                    // 被 DefaultTransform 二次包裹（MockEngine 下断言体时需精确类型）
+                    tag?.let { header("If-Match", it) }
                     setBody(ByteArrayContent(source.readBytes(), ContentType.Application.OctetStream))
-                    effectiveAuthHeader(url)?.let { header("Authorization", it) }
                 }
-            } catch (e: CancellationException) {
-                throw e
             }
-
-            if (response.status.value == 429) {
-                val retryAfterMs = parseRetryAfterMs(response.headers["Retry-After"])
-                runCatching { response.bodyAsText() }
-                if (attempt >= 1) {
-                    val ex = IOException("http 429")
-                    errorLogStore.log(ErrorLogStore.Level.WARN, "WebDavClient", "http 429 url=$url", ex)
-                    throw ex
-                }
-                errorLogStore.log(ErrorLogStore.Level.WARN, "WebDavClient", "http 429 url=$url Retry-After=${retryAfterMs ?: "null"} -> backoff", null)
-                val delayMs = (retryAfterMs ?: DEFAULT_429_DELAY_MS).coerceIn(0L, MAX_RETRY_AFTER_MS)
-                try { delay(delayMs) } catch (e: CancellationException) { throw e }
-                attempt++
+            val status = response.status.value
+            if (dest != null && response.status.isSuccess()) {
+                dest.parentFile?.mkdirs()
+                streamToFile(response, dest)
+                return
+            }
+            response.bodyAsText()
+            if (!conditional && status == 429) {
+                val wait = com.muses.player.core.scrape.http.ScrapeHttp.retryDelay(response.headers["Retry-After"], attempt++)
+                val failure = if (wait == null) IOException("http 429") else null
+                errorLogStore.log(ErrorLogStore.Level.WARN, "WebDavClient", "http 429 等待毫秒=$wait", failure)
+                delay(wait ?: throw requireNotNull(failure))
                 continue
             }
-
-            when (response.status.value) {
-                401, 403 -> {
-                    runCatching { response.bodyAsText() }
-                    throw WebDavAuthException("WebDAV 认证失败（HTTP ${response.status.value}）")
-                }
-                !in 200..299 -> {
-                    runCatching { response.bodyAsText() }
-                    throw WebDavRequestException(response.status.value, "上传失败（HTTP ${response.status.value}）")
-                }
-                else -> {
-                    runCatching { response.bodyAsText() }
-                    return
-                }
-            }
+            val message = workflow<String?>("transport") {
+                put("cmd", "dav")
+                put("status", status)
+                put("conditional", conditional)
+                put("upload", source != null)
+            } ?: return
+            if (!conditional && status in listOf(401, 403)) throw WebDavAuthException(message)
+            throw WebDavRequestException(status, message)
         }
     }
 
-    /** 流式落盘（原 `byteStream.copyTo` 语义；大音频文件不全量进内存）。 */
     private suspend fun streamToFile(response: HttpResponse, dest: File) {
         val channel = response.bodyAsChannel()
         dest.outputStream().use { out ->
@@ -186,41 +126,11 @@ internal class KtorWebDavClient constructor(
     }
 
     companion object {
-        private const val HEX_DIGITS = "0123456789ABCDEF"
-
-        /**
-         * P2c-fix：OkHttp 会把 URL 中的非 ASCII 百分号编码后发送，Ktor 原样发 UTF-8
-         * 原字节（OpenList 回 400）。此处对齐 OkHttp：仅编码 >127 的码点（UTF-8 %XX 大写），
-         * 已有 %XX 原样保留防 double-encode；凭据匹配/解析仍用原始 url，不受影响。
-         */
-        internal fun encodeUrl(raw: String): String {
-            if (raw.none { it.code > 127 }) return raw
-            val out = StringBuilder(raw.length)
-            var i = 0
-            while (i < raw.length) {
-                val cp = Character.codePointAt(raw, i)
-                if (cp > 127) {
-                    for (b in String(Character.toChars(cp)).toByteArray(Charsets.UTF_8)) {
-                        out.append('%').append(HEX_DIGITS[(b.toInt() ushr 4) and 0xF])
-                            .append(HEX_DIGITS[b.toInt() and 0xF])
-                    }
-                } else {
-                    out.append(raw[i])
-                }
-                i += Character.charCount(cp)
-            }
-            return out.toString()
+        internal fun encodeUrl(raw: String): String = workflow("transport") {
+            put("cmd", "url")
+            put("raw", raw)
         }
-        /** 429 退避上限 8s（对齐 ScrapeHttp） */
-        const val MAX_RETRY_AFTER_MS: Long = 8000L
 
-        /** 无 Retry-After 时默认退避 1s */
-        const val DEFAULT_429_DELAY_MS: Long = 1000L
-
-        /**
-         * Basic 认证头（原 `Credentials.basic(user, pass, UTF_8)` 语义的纯函数版，
-         * P2c 去 okhttp3：`Basic base64(user:pass)`，显式 UTF-8）。
-         */
         @OptIn(ExperimentalEncodingApi::class)
         fun basicHeader(username: String?, password: String): String {
             val credential = "${username ?: ""}:$password".toByteArray(Charsets.UTF_8)
@@ -234,8 +144,5 @@ internal class KtorWebDavClient constructor(
                 socketTimeoutMillis = 30_000L
             }
         }
-
-        private fun parseRetryAfterMs(value: String?): Long? =
-            com.muses.player.core.scrape.http.ScrapeHttp.parseRetryAfterMs(value)
     }
 }

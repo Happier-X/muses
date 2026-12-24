@@ -1,7 +1,7 @@
 package com.muses.player.core.lxsdk.store
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import com.muses.player.core.data.repository.DataStoreSettingsRepository
+import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.LxScriptRepository
 import com.muses.player.core.lxsdk.crypto.LxCryptoJvm
 import com.muses.player.core.lxsdk.http.LxHttpClient
@@ -24,7 +24,7 @@ class BuiltinLxSourceUpdaterTest : com.muses.player.core.lyrics.fixture.GoLyricF
     private inner class Fixture : AutoCloseable {
         val root = Files.createTempDirectory("muses-weekly-test").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val settings = DataStoreSettingsRepository(PreferenceDataStoreFactory.create(scope = scope,
+        val settings = SettingsRepository(PreferenceDataStoreFactory.create(scope = scope,
             produceFile = { File(root, "settings.preferences_pb") }))
         val store = FileLxScriptStore({ File(root, "scripts") }, {
             listOf(BundledLxScript("builtin-stable", script("1.0.3"), "https://example.test/old.js"))

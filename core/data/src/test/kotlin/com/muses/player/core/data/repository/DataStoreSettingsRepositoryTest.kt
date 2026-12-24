@@ -14,12 +14,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class DataStoreSettingsRepositoryTest {
+class DataStoreSettingsRepositoryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     @get:Rule
     val tmpFolder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
 
-    private lateinit var repository: DataStoreSettingsRepository
+    private lateinit var repository: SettingsRepository
     private lateinit var dataStoreFile: File
 
     @Before
@@ -27,7 +27,7 @@ class DataStoreSettingsRepositoryTest {
         dataStoreFile = File(tmpFolder.root, "test_settings.preferences_pb")
     }
 
-    private fun TestScope.createRepository() = DataStoreSettingsRepository(
+    private fun TestScope.createRepository() = SettingsRepository(
         PreferenceDataStoreFactory.create(
             scope = this,
             produceFile = { dataStoreFile },

@@ -8,6 +8,8 @@ fun OnlineTrackRef.expectedDurationMs(): Long? = workflow("audio") {
     put("info", musicInfoJson)
 }
 
-fun isTruncatedOnlineAudio(actualMs: Long?, expectedMs: Long?): Boolean =
-    actualMs != null && actualMs > 0 && expectedMs != null && expectedMs >= 90_000 &&
-        actualMs + 20_000 < expectedMs && actualMs < expectedMs * 0.75
+fun isTruncatedOnlineAudio(actualMs: Long?, expectedMs: Long?): Boolean = workflow("sessionPlan") {
+    put("cmd", "duration")
+    put("actual", actualMs)
+    put("expected", expectedMs)
+}

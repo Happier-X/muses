@@ -17,7 +17,7 @@ import org.junit.Test
  * [WebDavAuthRegistry] 单测：fake 仓库注入，覆盖最长前缀匹配 / 无匹配 /
  * refresh 增量生效 / user 为 null 的 Basic 编码。
  */
-class WebDavAuthRegistryTest {
+class WebDavAuthRegistryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     private class FakeSourceRepository : SourceRepository {
         val sources = MutableStateFlow<List<Source>>(emptyList())

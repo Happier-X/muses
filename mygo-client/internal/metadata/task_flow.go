@@ -1,0 +1,156 @@
+package metadata
+
+import (
+	"reflect"
+	"strconv"
+	"strings"
+)
+
+func taskFlow(m object) any {
+	t := obj(m, "task")
+	local := t["localAudioPath"] != nil
+	dav := get(t, "target", "kind") == "WEBDAV"
+	switch m["cmd"] {
+	case "begin":
+		t["status"] = "PREPARING"
+		t["transferredBytes"] = 0
+		t["transferTotalBytes"] = nil
+		t["error"], t["failureStage"], t["transferMessage"] = nil, nil, nil
+		t["skippedExisting"] = false
+		if !local {
+			t["warnings"] = []string{}
+			t["qualityWarning"], t["actualQualityLabel"] = nil, nil
+		}
+	case "recover":
+		return reflect.DeepEqual(t["target"], m["target"]) && t["transferTotalBytes"] != nil && longValue(t["transferredBytes"]) >= longValue(m["total"])
+	case "transfer":
+		t["target"], t["transferTotalBytes"], t["warnings"] = m["target"], m["total"], m["warnings"]
+		t["transferredBytes"] = 0
+		t["transferMessage"] = nil
+		t["status"] = "SAVING"
+		if get(m, "target", "kind") == "WEBDAV" {
+			t["status"] = "UPLOADING"
+			t["transferMessage"] = "检查目标文件"
+		}
+	case "complete":
+		t["status"] = "COMPLETED"
+		t["savedLocation"] = m["location"]
+		t["warnings"] = m["warnings"]
+		t["transferredBytes"], t["skippedExisting"] = m["total"], m["skipped"]
+		for _, key := range []string{"resumeValidator", "transferMessage", "localAudioPath", "localAudioHash", "localLyrics"} {
+			t[key] = nil
+		}
+	case "cancel", "error":
+		if t["status"] == "COMPLETED" {
+			return t
+		}
+		t["error"] = nil
+		if m["cmd"] == "cancel" {
+			t["status"] = "PAUSED"
+		} else {
+			t["failureStage"] = t["status"]
+			t["status"] = "FAILED"
+			t["error"] = m["message"]
+		}
+		if local && dav {
+			t["status"] = "PENDING_UPLOAD"
+		}
+	case "message":
+		switch m["kind"] {
+		case "timeout":
+			if m["stageName"] == "UPLOADING" {
+				return "WebDAV 响应超时，尚未确认远端保存结果，请稍后重试"
+			}
+			return "连接超时，请重试"
+		case "host":
+			return "网络不可用，请检查连接后重试"
+		case "tls":
+			if m["stageName"] == "UPLOADING" {
+				return "WebDAV 上传连接中断，尚未确认远端文件完整，请重试"
+			}
+			return "安全连接中断，请检查网络或代理后重试"
+		case "io":
+			return "网络或文件写入失败，请检查连接和保存权限"
+		}
+		return m["message"]
+	}
+	return t
+}
+
+func onlineSong(row object) object {
+	if parseURI(val(row, "path")) == nil {
+		return nil
+	}
+	n, _ := strconv.ParseInt(val(row, "durationMs"), 10, 64)
+	row["durationSec"] = n / 1000
+	row["sourceType"] = "ONLINE"
+	return row
+}
+func savedSong(s object) object {
+	if s["sourceType"] != "ONLINE" || parseURI(val(s, "path")) == nil {
+		return nil
+	}
+	data := object{}
+	for _, key := range []string{"id", "sourceId", "title", "path", "artist", "album", "coverUri", "durationMs"} {
+		data[key] = s[key]
+	}
+	if longValue(data["durationMs"]) <= 0 {
+		data["durationMs"] = longValue(s["durationSec"]) * 1000
+	}
+	return data
+}
+func historySong(recent object) object {
+	r := obj(recent, "onlineTrack")
+	if r == nil {
+		return nil
+	}
+	r["title"], r["id"], r["coverUri"] = recent["title"], recent["songId"], recent["coverUri"]
+	return onlineSong(r)
+}
+func listeningFlow(m object) any {
+	song := obj(m, "song")
+	switch m["cmd"] {
+	case "save":
+		return savedSong(song)
+	case "read":
+		return onlineSong(song)
+	case "recent":
+		parts := []string{}
+		for _, k := range []string{"artist", "album"} {
+			if str(song, k) != "" {
+				parts = append(parts, val(song, k))
+			}
+		}
+		row := object{"songId": song["id"], "title": song["title"], "subtitle": strings.Join(parts, " - "), "coverUri": song["coverUri"], "playedAt": m["now"]}
+		if saved := savedSong(song); saved != nil {
+			saved["durationMs"] = song["durationMs"]
+			delete(saved, "title")
+			delete(saved, "id")
+			delete(saved, "coverUri")
+			row["onlineTrack"] = saved
+		}
+		return row
+	case "history":
+		return historySong(song)
+	case "restore":
+		wanted := map[string]bool{}
+		for _, id := range list(m, "queued") {
+			wanted[val(id)] = true
+		}
+		out := []object{}
+		add := func(s object) {
+			if s != nil && wanted[val(s, "id")] {
+				out = append(out, s)
+				delete(wanted, val(s, "id"))
+			}
+		}
+		for _, row := range list(m, "saved") {
+			add(onlineSong(obj(row)))
+		}
+		for _, row := range list(m, "recent") {
+			add(historySong(obj(row)))
+		}
+		return out
+	}
+	return nil
+}

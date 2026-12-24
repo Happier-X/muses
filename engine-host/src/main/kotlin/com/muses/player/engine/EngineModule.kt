@@ -5,7 +5,6 @@ import com.muses.player.core.data.db.createJvmDatabase
 import com.muses.player.core.data.repository.PlatformCredentials
 import com.muses.player.core.data.store.createDataStore
 import com.muses.player.core.data.repository.CredentialsRepository
-import com.muses.player.core.data.repository.DataStoreSettingsRepository
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.RoomSongRepository
 import com.muses.player.core.data.repository.RoomSourceRepository
@@ -60,7 +59,7 @@ private class EngineLog : ErrorLogStore {
 
 val engineModule: Module = module {
     single { engineSettings }
-    single<SettingsRepository> { DataStoreSettingsRepository(engineSettings) }
+    single<SettingsRepository> { SettingsRepository(engineSettings) }
     single<CredentialsRepository> { engineCredentials }
     single { engineDatabase.songDao() }
     single<SongRepository> {

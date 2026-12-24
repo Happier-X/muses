@@ -5,12 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
 	"io"
+	davmeta "muses/mygo-client/internal/metadata"
 	"net/http"
 	"net/url"
 	"path"
@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	webDavPathsPrefix  = "muses:webdav-paths:v1:"
+	webDavPathsPrefix  = davmeta.WebDavPathsPrefix
 	webDavPropfindBody = `<?xml version="1.0" encoding="utf-8" ?><d:propfind xmlns:d="DAV:"><d:allprop /></d:propfind>`
 )
 
@@ -51,25 +51,7 @@ var (
 	webDavXMLEncoding   = regexp.MustCompile(`(?i)<\?xml[^>]*encoding=["']([^"']+)["']`)
 )
 
-func decodeWebDavSourcePaths(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	if !strings.HasPrefix(raw, webDavPathsPrefix) {
-		return []string{raw}
-	}
-	var paths []string
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(raw, webDavPathsPrefix)), &paths); err != nil {
-		return []string{raw}
-	}
-	result := make([]string, 0, len(paths))
-	for _, item := range paths {
-		if strings.TrimSpace(item) != "" {
-			result = append(result, item)
-		}
-	}
-	return result
-}
+func decodeWebDavSourcePaths(raw string) []string { return davmeta.DecodeWebDavSourcePaths(raw) }
 
 func loadWebDavSettings(ctx context.Context, id string) (webDavSettings, error) {
 	var settings webDavSettings
@@ -96,22 +78,7 @@ func readWebDavSettings(ctx context.Context, tx *sql.Tx, id string) (webDavSetti
 	return result, nil
 }
 
-func normalizeWebDavPath(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "/"
-	}
-	if !strings.HasPrefix(value, "/") {
-		value = "/" + value
-	}
-	for strings.Contains(value, "//") {
-		value = strings.ReplaceAll(value, "//", "/")
-	}
-	if len(value) > 1 {
-		value = strings.TrimSuffix(value, "/")
-	}
-	return value
-}
+func normalizeWebDavPath(value string) string { return davmeta.NormalizeWebDavPath(value) }
 
 func checkedWebDavPath(value string) (string, error) {
 	normalized := normalizeWebDavPath(value)

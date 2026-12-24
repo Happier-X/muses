@@ -15,7 +15,6 @@ import com.muses.player.core.scrape.editmeta.EditCloudMetaResult
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
 import com.muses.player.core.scrape.editmeta.EditCoverCandidate
 import com.muses.player.core.scrape.editmeta.EditDimResult
-import com.muses.player.core.scrape.editmeta.EditDimStatus
 import com.muses.player.core.scrape.editmeta.EditLyricsCandidate
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
 import com.muses.player.core.scrape.writeback.readLocalAudioRevision
@@ -249,13 +248,11 @@ class ScrapeReviewViewModel constructor(
     private var searchAbortFlag: AtomicBoolean = AtomicBoolean(false)
 
     init {
-        val queue = queueCsv
-            ?.split(',')
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            .orEmpty()
-        reviewQueue = queue
-        nextSongId = songId?.let { id -> queue.dropWhile { it != id }.drop(1).firstOrNull() }
+        reviewQueue = workflow("discover") {
+            put("cmd", "navigation")
+            put("queue", queueCsv)
+        }
+        nextSongId = songId?.let { id -> reviewQueue.dropWhile { it != id }.drop(1).firstOrNull() }
         workflowScope.launch {
             if (songId.isNullOrBlank()) {
                 reviewState = ScrapeReviewState.Empty("缺少歌曲参数")
@@ -380,120 +377,76 @@ class ScrapeReviewViewModel constructor(
      */
     fun search() {
         stopSourceDiagnostics()
-        if (_state.value == ScrapeReviewState.Writing) return
-        val song = currentSong ?: return
-        val kw = _keyword.value
-        val sources = _searchSources.value
-        if (kw.titleBlank) return
-        _applyError.value = null
-        cancelAiMatching()
-
-        // 中止前次：abort 标志置位 + job 取消
-        searchAbortFlag.set(true)
-        searchJob?.cancel()
-        val seq = ++searchSeq
-        val abortFlag = AtomicBoolean(false)
-        searchAbortFlag = abortFlag
-        val signal = AbortSignal { abortFlag.get() }
-
-        reviewState = ScrapeReviewState.Searching
-        searchJob = workflowScope.launch {
-            try {
-                val freshSong = songRepository.getSong(song.id) ?: error("歌曲已不在曲库中")
-                val revision = readDraftFileRevision(freshSong)
-                if (seq != searchSeq) return@launch
-                val song = freshSong
-                val result = editCloudMetaSearch.search(
-                    EditCloudMetaQuery(
-                        songId = song.id,
-                        title = kw.title.trim(),
-                        artist = kw.artist.trim().ifEmpty { null },
-                        album = kw.album.trim().ifEmpty { null },
-                        durationSec = song.reviewDurationSec(),
-                    ),
-                    options = sources.searchOptions(),
-                    signal = signal,
-                )
-                if (seq != searchSeq) return@launch // 旧结果丢弃，不覆盖新结果
-                // 新候选与新基准一起提交；搜索期间保存输入不能把旧候选配上新文件版本。
-                currentSong = freshSong
-                draftFileRevision = revision
-                draftSongBaseline = draftBaseline(freshSong)
-                reviewState = buildReviewState(song, result, kw, sources)
-            } catch (e: CancellationException) {
-                // 前置 rethrow：job 取消 / VM 销毁交回结构化并发（spec 协程红线，禁止吞取消）
-                throw e
-            } catch (e: Exception) {
-                if (seq != searchSeq) return@launch
-                reviewState = ScrapeReviewState.Empty("搜索失败，请重试")
-            }
-        }
+        if (_state.value == ScrapeReviewState.Writing || _keyword.value.titleBlank) return
+        launchSearch(currentSong ?: return, null)
     }
 
-    /** 使用审核结果的搜索词重试，输入框里尚未提交的草稿不参与此次查询。 */
     fun retryFailedSources() {
         stopSourceDiagnostics()
         val review = _state.value as? ScrapeReviewState.Review ?: return
-        if (review.retryingFailures) return
-        if ((review.text.failedSources + review.cover.failedSources + review.lyrics.failedSources).isEmpty()) return
+        if (review.retryingFailures || (review.text.failedSources + review.cover.failedSources + review.lyrics.failedSources).isEmpty()) return
+        launchSearch(review.song, review)
+    }
+
+    private fun launchSearch(song: Song, previous: ScrapeReviewState.Review?) {
+        val kw = previous?.keyword ?: _keyword.value
+        val sources = previous?.sources ?: _searchSources.value
         _applyError.value = null
         cancelAiMatching()
         searchAbortFlag.set(true)
         searchJob?.cancel()
         val seq = ++searchSeq
-        val abortFlag = AtomicBoolean(false)
-        searchAbortFlag = abortFlag
-        reviewState = review.copy(retryingFailures = true)
+        val flag = AtomicBoolean(false)
+        searchAbortFlag = flag
+        val signal = AbortSignal { flag.get() }
+        reviewState = previous?.copy(retryingFailures = true) ?: ScrapeReviewState.Searching
         searchJob = workflowScope.launch {
             try {
-                val kw = review.keyword
-                val result = editCloudMetaSearch.retryFailed(
-                    EditCloudMetaQuery(
-                        songId = review.song.id, title = kw.title,
-                        artist = kw.artist.ifEmpty { null }, album = kw.album.ifEmpty { null },
-                        durationSec = review.song.reviewDurationSec(),
-                    ),
-                    EditCloudMetaResult(review.text, review.cover, review.lyrics),
-                    AbortSignal { abortFlag.get() },
-                )
+                val fresh = previous?.song ?: songRepository.getSong(song.id) ?: error("歌曲已不在曲库中")
+                val revision = if (previous == null) readDraftFileRevision(fresh) else draftFileRevision
                 if (seq != searchSeq) return@launch
-                val latest = _state.value as? ScrapeReviewState.Review ?: return@launch
-                // 重试期间仍可审核；只补充候选和失败状态，保留最新的人工操作。
-                reviewState = latest.copy(text = result.text, cover = result.cover, lyrics = result.lyrics)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                if (seq == searchSeq) reportApplyError("重试失败，已保留候选和编辑，请稍后重试")
+                val query = EditCloudMetaQuery(fresh.id, kw.title, kw.artist, kw.album, fresh.reviewDurationSec())
+                if (previous != null) {
+                    val result = editCloudMetaSearch.retryFailed(query,
+                        EditCloudMetaResult(previous.text, previous.cover, previous.lyrics), signal)
+                    if (seq != searchSeq) return@launch
+                    val latest = _state.value as? ScrapeReviewState.Review ?: return@launch
+                    reviewState = latest.copy(text = result.text, cover = result.cover, lyrics = result.lyrics, retryingFailures = false)
+                    return@launch
+                }
+                val result = editCloudMetaSearch.search(query, sources.searchOptions(), signal)
+                if (seq != searchSeq) return@launch
+                currentSong = fresh
+                draftFileRevision = revision
+                draftSongBaseline = draftBaseline(fresh)
+                reviewState = when (workflow<String>("discover") {
+                    put("cmd", "review")
+                    put("result", payload(result))
+                }) {
+                    "network" -> ScrapeReviewState.Empty("部分来源请求失败，请检查网络后重试", result)
+                    "empty" -> ScrapeReviewState.Empty("暂无匹配")
+                    else -> ScrapeReviewState.Review(fresh, result.text, result.cover, result.lyrics,
+                        keyword = ReviewKeyword(kw.title.trim(), kw.artist.trim(), kw.album.trim()),
+                        nextSongId = nextSongId, sources = sources).select("init")
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (seq != searchSeq) return@launch
+                if (previous == null) reviewState = ScrapeReviewState.Empty("搜索失败，请重试")
+                else reportApplyError("重试失败，已保留候选和编辑，请稍后重试")
             } finally {
-                if (seq == searchSeq) {
+                if (seq == searchSeq && previous != null) {
                     val latest = _state.value as? ScrapeReviewState.Review
-                    if (latest != null) reviewState = latest.copy(retryingFailures = false)
+                    if (latest?.retryingFailures == true) reviewState = latest.copy(retryingFailures = false)
                 }
             }
         }
     }
 
-    /** 三维结果 → Review / Empty（reason 区分暂无匹配与限流，FailureCopy 语义沿用现有文案） */
-    private fun buildReviewState(
-        song: Song,
-        result: EditCloudMetaResult,
-        kw: ReviewKeyword,
-        sources: ScrapeSearchSources,
-    ): ScrapeReviewState {
-        val text = result.text
-        val cover = result.cover
-        val lyrics = result.lyrics
-        val hasAny = text.items.isNotEmpty() || cover.items.isNotEmpty() || lyrics.items.isNotEmpty()
-        if (!hasAny) {
-            val networkFailure = text.status == EditDimStatus.NETWORK ||
-                cover.status == EditDimStatus.NETWORK ||
-                lyrics.status == EditDimStatus.NETWORK
-            return if (networkFailure) ScrapeReviewState.Empty("部分来源请求失败，请检查网络后重试", result)
-            else ScrapeReviewState.Empty("暂无匹配")
-        }
-        return ScrapeReviewState.Review(song, text, cover, lyrics,
-            keyword = ReviewKeyword(kw.title.trim(), kw.artist.trim(), kw.album.trim()),
-            nextSongId = nextSongId, sources = sources).select("init")
+    internal fun acceptSelection(next: ScrapeReviewState.Review) {
+        if (next == _state.value) return
+        cancelAiMatching()
+        reviewState = next
     }
 
     private fun select(command: String, index: Int = -1, field: String = "", input: String = "") {
@@ -522,8 +475,11 @@ class ScrapeReviewViewModel constructor(
         if (_aiState.value == ScrapeAiState.Matching) return
         if (s.checkedFields.isEmpty()) return
         _applyError.value = null
-        val requiresRevision = s.song.sourceType == com.muses.player.core.model.SourceType.LOCAL && !s.song.path.startsWith("content:", true)
-        if (requiresRevision && (draftFileRevision == null || s.draftBaselineChanged)) {
+        if (!workflow<Boolean>("canApply") {
+            put("song", payload(s.song))
+            put("revision", draftFileRevision)
+            put("changed", s.draftBaselineChanged)
+        }) {
             reviewState = s.copy(checkedFields = emptySet(), draftBaselineChanged = true)
             reportApplyError("无法沿用审核时的文件版本，请重新搜索并审核后保存")
             return

@@ -330,7 +330,7 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         val server = MockWebServer().apply { start() }
         val dataStore = PreferenceDataStoreFactory.create(scope = scope) { File(root, "queue.preferences_pb") }
         val store = DownloadQueueStore(dataStore)
-        val settings = DataStoreSettingsRepository(dataStore)
+        val settings = SettingsRepository(dataStore)
         val added = mutableListOf<Song>()
         val librarySongs = mutableListOf<Song>()
         val target = DownloadTarget(DownloadTargetKind.LOCAL, "local", File(root, "target").absolutePath, "测试目录")

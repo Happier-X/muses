@@ -1,5 +1,8 @@
 package com.muses.player.core.lyrics.provider
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.LyricsProvider
 import com.muses.player.core.model.lyrics.OnlineLyricsProviderHit
@@ -28,12 +31,8 @@ class PlatformLyricsProvider(
 
     companion object {
         /** platform.ts platformLyricsProviders 默认顺序 */
-        fun defaultChain(http: LyricsHttp): List<PlatformLyricsProvider> = listOf(
-            PlatformLyricsProvider(OnlineLyricsSource.KW, http),
-            PlatformLyricsProvider(OnlineLyricsSource.TX, http),
-            PlatformLyricsProvider(OnlineLyricsSource.WY, http),
-            PlatformLyricsProvider(OnlineLyricsSource.KG, http),
-            PlatformLyricsProvider(OnlineLyricsSource.MG, http),
-        )
+        fun defaultChain(http: LyricsHttp): List<PlatformLyricsProvider> =
+            workflow<List<OnlineLyricsSource>>("lyricPlan") { put("cmd", "order") }
+                .map { PlatformLyricsProvider(it, http) }
     }
 }

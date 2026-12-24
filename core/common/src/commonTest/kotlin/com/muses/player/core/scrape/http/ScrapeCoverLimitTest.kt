@@ -24,6 +24,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ScrapeCoverLimitTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private fun http(client: HttpClient) = ScrapeHttp(client,
         rateLimiter = WebDavRateLimiter.Unlimited, requestGate = ProviderRequestGate(intervalMs = 0))
 

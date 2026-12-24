@@ -36,34 +36,19 @@ class LxOnlineTrackResolver(
     }
 
     private suspend fun resolveWithFallback(ref: OnlineTrackRef): OnlinePlayableUrl {
-        val platforms = repository.loadAll().filter { it.loadError == null }
-            .flatMap { it.sources.filterValues { source -> source.supports(LxAction.MUSIC_URL) }.keys }.distinct()
+        val platforms = repository.musicPlatforms()
         if (platforms.isEmpty()) throw OnlineResolveException("没有可用的在线音源脚本，请先导入脚本")
         var failure: Exception? = null
-        if (ref.platform in platforms) {
-            try {
-                withTimeoutOrNull(12_000) { resolveDirect(ref) }?.let {
-                    OnlineTrackSession.rememberResolution(ref, ref)
-                    return it
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                failure = e
+        suspend fun attempt(candidate: OnlineTrackRef, timeout: Long): OnlinePlayableUrl? = try {
+            withTimeoutOrNull(timeout) { resolveDirect(candidate) }?.also {
+                OnlineTrackSession.rememberResolution(ref, candidate)
             }
-        }
-        val candidates = candidateProvider!!.candidates(ref, platforms)
-        for (candidate in candidates.take(4)) {
-            try {
-                withTimeoutOrNull(7_000) { resolveDirect(candidate) }?.let {
-                    OnlineTrackSession.rememberResolution(ref, candidate)
-                    return it
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                failure = e
-            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { failure = e; null }
+
+        if (ref.platform in platforms) attempt(ref, 12_000)?.let { return it }
+        for (candidate in candidateProvider!!.candidates(ref, platforms).take(4)) {
+            attempt(candidate, 7_000)?.let { return it }
         }
         throw OnlineResolveException("当前音源无法播放，其他平台也未找到可播放的同曲版本", failure)
     }

@@ -1,7 +1,9 @@
 package com.muses.player.core.model.online
 
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 
 /**
  * [OnlineTrackMetadataResolver] 的进程内缓存装饰器。
@@ -26,56 +28,40 @@ class CachedOnlineTrackMetadataResolver(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
 ) : OnlineTrackMetadataResolver {
 
-    private val mutex = Mutex()
+    private val scope = java.util.UUID.randomUUID().toString()
 
-    /** 插入序 Map + 命中时重插 → 末尾即最近使用（LinkedHashMap 在 commonMain 无访问序构造） */
-    private val lyricsCache = LinkedHashMap<String, OnlineTrackLyrics>()
-    private val coverCache = LinkedHashMap<String, String>()
-
-    override suspend fun resolveCover(ref: OnlineTrackRef): String? {
+    private suspend inline fun <reified T> resolve(
+        ref: OnlineTrackRef, kind: String, fetch: suspend (OnlineTrackRef) -> T?,
+    ): T? {
         val actual = OnlineTrackSession.resolvedReference(ref)
-        val key = keyOf(actual)
-        mutex.withLock { touch(coverCache, key) }?.let { return it }
-
-        val value = delegate.resolveCover(actual)?.takeIf { it.isNotBlank() } ?: return null
-        mutex.withLock { put(coverCache, key, value) }
+        workflow<T?>("memo") {
+            put("scope", scope + kind)
+            put("cmd", "get")
+            put("ref", payload(actual))
+        }?.let { return it }
+        val value = fetch(actual) ?: return null
+        workflow<Boolean>("memo") {
+            put("scope", scope + kind)
+            put("cmd", "put")
+            put("capacity", maxEntries)
+            put("ref", payload(actual))
+            put("value", payload(value))
+        }
         return value
     }
 
-    override suspend fun resolveLyrics(ref: OnlineTrackRef): OnlineTrackLyrics? {
-        val actual = OnlineTrackSession.resolvedReference(ref)
-        val key = keyOf(actual)
-        mutex.withLock { touch(lyricsCache, key) }?.let { return it }
+    override suspend fun resolveCover(ref: OnlineTrackRef): String? =
+        resolve(ref, "cover") { delegate.resolveCover(it)?.takeIf(String::isNotBlank) }
 
-        val value = delegate.resolveLyrics(actual)?.takeIf { !it.isEmpty } ?: return null
-        mutex.withLock { put(lyricsCache, key, value) }
-        return value
-    }
+    override suspend fun resolveLyrics(ref: OnlineTrackRef): OnlineTrackLyrics? =
+        resolve(ref, "lyrics") { actual -> delegate.resolveLyrics(actual)?.takeIf { !it.isEmpty } }
 
-    /** 清空缓存（切换音源/退出在线搜索时可调；有界 LRU 下不调也不会涨） */
-    suspend fun clear() = mutex.withLock {
-        lyricsCache.clear()
-        coverCache.clear()
-    }
-
-    /** 命中并把条目移到末尾（最近使用）；未命中返回 null */
-    private fun <T> touch(cache: LinkedHashMap<String, T>, key: String): T? {
-        val value = cache.remove(key) ?: return null
-        cache[key] = value
-        return value
-    }
-
-    /** 写入并淘汰最久未使用的条目 */
-    private fun <T> put(cache: LinkedHashMap<String, T>, key: String, value: T) {
-        cache.remove(key)
-        cache[key] = value
-        while (cache.size > maxEntries) {
-            val oldest = cache.keys.firstOrNull() ?: break
-            cache.remove(oldest)
+    suspend fun clear() {
+        for (kind in listOf("cover", "lyrics")) workflow<Boolean>("memo") {
+            put("scope", scope + kind)
+            put("cmd", "clear")
         }
     }
-
-    private fun keyOf(ref: OnlineTrackRef): String = "${ref.platform}\u0000${ref.musicInfoJson}"
 
     companion object {
         const val DEFAULT_MAX_ENTRIES: Int = 16
