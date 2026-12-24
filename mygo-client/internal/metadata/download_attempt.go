@@ -3,18 +3,13 @@ package metadata
 import (
 	"crypto/sha256"
 	"fmt"
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strings"
 )
 
 // 状态随任务往返，取消任务不需要清理跨进程的全局状态。
-type attemptState struct {
-	Levels                                 []string
-	Multi, Started, HasBackup, Save, Reset bool
-	Level, Index, Count, Retry             int
-	Best                                   object
-	Next, Reason                           string
-}
+type attemptState = contract.DownloadAttempt
 
 func downloadAttempt(m object) any {
 	state := as[attemptState](m["state"])
@@ -28,7 +23,7 @@ func downloadAttempt(m object) any {
 			state.Count = -1
 		}
 	case "alternatives":
-		state.Count = 1 + integer(m["count"])
+		state.Count = 1 + int32(integer(m["count"]))
 	case "url":
 		if state.Multi && (m["duplicate"] == true || m["actual"] != nil && m["actual"] != state.Levels[state.Level]) {
 			advance = true
@@ -43,7 +38,7 @@ func downloadAttempt(m object) any {
 			state.Next = "accept"
 			return state
 		}
-		decision := routing(object{"cmd": "result", "selected": m["selected"], "key": state.Levels[state.Level], "actual": m["actual"], "fallback": state.Best, "saved": state.HasBackup})
+		decision := routing(object{"cmd": "result", "selected": m["selected"], "key": state.Levels[state.Level], "actual": m["actual"], "fallback": get(m, "state", "Best"), "saved": state.HasBackup})
 		switch decision {
 		case "restore", "accept":
 			state.Next = val(decision)
@@ -51,7 +46,12 @@ func downloadAttempt(m object) any {
 		case "save":
 			state.HasBackup = true
 			state.Save = true
-			state.Best = obj(m, "actual")
+			if a := obj(m, "actual"); a != nil {
+				best := contract.JsonObject(a)
+				state.Best = &best
+			} else {
+				state.Best = nil
+			}
 		}
 		advance = true
 	case "unavailable":
@@ -60,7 +60,7 @@ func downloadAttempt(m object) any {
 			return state
 		}
 		if !state.Multi {
-			state.Level = max(state.Level, slices.Index(state.Levels, val(m, "actual")))
+			state.Level = max(state.Level, int32(slices.Index(state.Levels, val(m, "actual"))))
 		}
 		advance = true
 	case "timeout", "resolveError":
@@ -84,7 +84,7 @@ func downloadAttempt(m object) any {
 		state.Index = 0
 		state.Level++
 	}
-	if state.Level >= len(state.Levels) {
+	if int(state.Level) >= len(state.Levels) {
 		state.Next = "throw"
 		state.Reason = "音源没有可用的下载档位"
 		if state.Multi {

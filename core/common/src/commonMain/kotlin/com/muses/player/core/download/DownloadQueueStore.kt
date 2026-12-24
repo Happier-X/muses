@@ -8,8 +8,6 @@ import com.muses.player.core.data.repository.FavoriteSelection
 import com.muses.player.core.model.download.DownloadTarget
 import com.muses.player.core.model.download.DownloadTask
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
-import com.muses.player.core.scrape.payload
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -39,12 +37,12 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
             val saved = json.decodeFromString<List<FavoriteSelection>>(
                 prefs[stringPreferencesKey("favorite_songs_v1")] ?: "[]"
             )
-            val edit = hostResult<FavoriteEdit?>(HostApi.queueFavorites(
-                queue = payload(queue.map { it.brief() }),
-                plan = payload(plan),
-                favorites = payload(saved.map { QueueBookmark(it.track.brief(), it.liked) }),
+            val edit = HostApi.queueFavorites(
+                queue = queue.map { it.brief() },
+                plan = plan,
+                favorites = saved.map { QueueBookmark(it.track.brief(), it.liked) },
                 quality = prefs[stringPreferencesKey("download_quality")],
-            )) ?: return@edit
+            ) ?: return@edit
             prefs[key] = json.encodeToString(edit.keep.map(queue::get) + edit.add.map {
                 DownloadTask(it.id, saved[it.source].track, it.quality)
             })
@@ -57,7 +55,7 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
     private suspend fun commit(task: DownloadTask, previous: String?): DownloadCommit {
         lateinit var plan: DownloadCommit
         update { tasks ->
-            plan = hostResult(HostApi.downloadCommit(task.track.id, previous, payload(tasks.map { it.brief() })))
+            plan = HostApi.downloadCommit(task.track.id, previous, tasks.map { it.brief() })
             when (val index = plan.index) {
                 null -> tasks
                 -1 -> tasks + task
@@ -80,15 +78,15 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
     ): Set<String> {
         var accepted = emptySet<String>()
         update { tasks ->
-            val patches = hostResult<Map<String, QueuePatch>>(HostApi.queue(
+            val patches = HostApi.queue(
                 cmd = cmd,
                 id = id,
-                ids = payload(ids()),
-                expected = payload(expected),
+                ids = ids(),
+                expected = expected,
                 quality = quality,
-                queue = payload(tasks.map { it.brief() }),
-                target = payload(target),
-            ))
+                queue = tasks.map { it.brief() },
+                target = target,
+            )
             accepted = patches.keys
             tasks.map { task ->
                 val patch = patches[task.id] ?: return@map task

@@ -6,7 +6,6 @@ import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.model.scrape.TextMetaHit
 import com.muses.player.core.scrape.cover.CoverProvider
 import com.muses.player.core.scrape.text.rankTextHits
-import com.muses.player.core.network.ProviderFailureKind
 import com.muses.player.core.network.ProviderHttpException
 import com.muses.player.core.network.ProviderTimeoutException
 import com.muses.player.core.network.providerFailureKind
@@ -27,27 +26,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [LyricsSearchPort] 注入；本类只负责编排（收集/去重/粗排/截断）。
  */
 
-/** 单维候选结果 */
-@kotlinx.serialization.Serializable
-data class EditDimResult<T>(
-    val status: EditDimStatus,
-    val items: List<T>,
-    /** 最优下标；无结果为 0 */
-    val defaultIndex: Int = 0,
-    /** 成功候选仍可使用；这些来源请求失败，可以重试。 */
-    val failedSources: List<String> = emptyList(),
-    val sourceFailures: List<EditSourceFailure> = emptyList(),
-)
-
 private fun sourceFailure(source: String, error: Exception) =
     EditSourceFailure(source, providerFailureKind(error), (error as? ProviderHttpException)?.status)
 
-@kotlinx.serialization.Serializable
-data class EditCloudMetaResult(
-    val text: EditDimResult<TextMetaHit>,
-    val cover: EditDimResult<EditCoverCandidate>,
-    val lyrics: EditDimResult<EditLyricsCandidate>,
-)
+
 
 /** 歌词搜索端口：id 形如 wy/tx/qrc/lrclib/amll */
 interface LyricsSearchPort {
@@ -81,22 +63,18 @@ class EditCloudMetaSearch(
         const val AMLL_PORT_ID: String = "amll"
     }
 
-    @kotlinx.serialization.Serializable
-    private data class Ports(val targets: List<SourceDiagnosticTarget>, val limit: Int,
-        val text: List<Int>, val cover: List<Int>, val lyrics: List<Int>)
-
     private fun ports(options: SearchOptions, target: SourceDiagnosticTarget? = null, retry: EditCloudMetaResult? = null) =
-        hostResult<Ports>(HostApi.searchPorts(
-            options = payload(options), target = payload(target),
+        HostApi.searchPorts(
+            options = options, target = payload(target),
             retry = payload(retry?.let { mapOf("TEXT" to it.text.failedSources,
                 "COVER" to it.cover.failedSources, "LYRICS" to it.lyrics.failedSources) }),
             ports = payload(mapOf("TEXT" to textProviders.map { it.id.wire },
                 "COVER" to coverProviders.map { it.id.wire }, "LYRICS" to lyricsPorts.map { it.id }))
-        ))
+        )
 
     fun diagnosticTargets(options: SearchOptions = SearchOptions()) = ports(options).targets
 
-    private fun subset(plan: Ports) = EditCloudMetaSearch(plan.text.map(textProviders::get),
+    private fun subset(plan: SearchPorts) = EditCloudMetaSearch(plan.text.map(textProviders::get),
         plan.cover.map(coverProviders::get), plan.lyrics.map(lyricsPorts::get))
 
     suspend fun diagnose(
@@ -111,12 +89,12 @@ class EditCloudMetaSearch(
             val started = nowMs()
             var checkingImage = false
             fun report(result: EditCloudMetaResult? = null, error: EditSourceFailure? = null) =
-                hostResult<SourceDiagnosticResult>(HostApi.searchPlanDiagnostic(
-                    target = payload(target),
+                HostApi.searchPlanDiagnostic(
+                    target = target,
                     result = payload(result),
                     error = payload(error),
                     checked = checkingImage,
-                ))
+                )
             val row = try {
                 requestSource {
                     val engine = subset(ports(options, target))
@@ -189,7 +167,7 @@ class EditCloudMetaSearch(
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
         val retry = subset(ports(SearchOptions(), retry = previous)).search(query, signal = signal)
-        return hostResult(HostApi.discoverMergePrevious(previous = payload(previous), result = payload(retry)))
+        return HostApi.discoverMergePrevious(previous = previous, result = retry)
     }
 
     suspend fun search(
@@ -197,7 +175,7 @@ class EditCloudMetaSearch(
         options: SearchOptions = SearchOptions(),
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
-        val q = hostResult<EditCloudMetaQuery?>(HostApi.discoverQuery(query = payload(query))) ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
+        val q = HostApi.discoverQuery(query = query) ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
         val plan = ports(options)
         val tq = OnlineTextQuery(q.songId, q.title, artist = q.artist, album = q.album, durationSec = q.durationSec)
         val cq = com.muses.player.core.scrape.cover.OnlineCoverQuery(q.songId, q.title, q.artist, q.album)
@@ -223,7 +201,7 @@ class EditCloudMetaSearch(
                 }
             }
             val result = EditCloudMetaResult(text.await(), cover.await(), lyrics.await())
-            if (signal?.isAborted() != true) result else hostResult<EditCloudMetaResult>(HostApi.discoverMerge(result = payload(result), aborted = true))
+            if (signal?.isAborted() != true) result else HostApi.discoverMerge(result = result, aborted = true)
         }
     }
 }

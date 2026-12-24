@@ -1,7 +1,8 @@
 package com.muses.player.core.webdav
 
+import com.muses.player.core.scrape.NativeApi
+
 import android.content.Context
-import com.muses.player.core.scrape.GoMetadata
 import java.io.File
 import kotlinx.serialization.json.*
 
@@ -26,23 +27,11 @@ class DiskWebDavAudioCache constructor(
 ) : WebDavAudioCache {
     private val directory get() = File(context.cacheDir, "webdav-cache").apply { mkdirs() }
 
-    private fun cache(cmd: String, url: String = "", body: JsonObjectBuilder.() -> Unit = {}): JsonElement {
-        val input = buildJsonObject {
-            put("op", "audioCache")
-            put("directory", directory.absolutePath)
-            put("cmd", cmd)
-            put("url", url)
-            body()
-        }
-        return Json.parseToJsonElement(GoMetadata.request(input.toString().encodeToByteArray()).decodeToString())
-    }
-
     override fun getCachedFile(url: String) =
-        cache("get", url).jsonPrimitive.contentOrNull?.let { File(directory, it) }
+        NativeApi.audioGet(directory.absolutePath, url)?.let { File(directory, it) }
 
-    fun getCachedMeta(url: String): CacheMeta? {
-        val lines = cache("meta", url) as? JsonArray ?: return null
-        return CacheMeta(lines[0].jsonPrimitive.content.ifEmpty { null }, lines[1].jsonPrimitive.content.ifEmpty { null })
+    fun getCachedMeta(url: String) = NativeApi.audioMeta(directory.absolutePath, url)?.let {
+        CacheMeta(it[0].ifEmpty { null }, it[1].ifEmpty { null })
     }
 
     override fun putToCache(url: String, file: File, eTag: String?, lastModified: String?) {
@@ -50,19 +39,17 @@ class DiskWebDavAudioCache constructor(
         val staged = File.createTempFile("dav-", ".tmp", directory)
         try {
             file.copyTo(staged, overwrite = true)
-            check(cache("put", url) {
-                put("file", staged.name)
-                put("eTag", eTag)
-                put("modified", lastModified)
-            } != JsonNull) { "保存音频缓存失败" }
+            check(NativeApi.audioPut(directory.absolutePath, url, staged.name, eTag, lastModified) != JsonNull) {
+                "保存音频缓存失败"
+            }
         } finally {
             staged.delete()
         }
     }
 
-    fun maxCacheBytes() = cache("limit").jsonPrimitive.long
-    fun currentCacheSize() = cache("size").jsonPrimitive.long
-    fun clear() { cache("clear") }
+    fun maxCacheBytes() = NativeApi.audioLimit(directory.absolutePath)
+    fun currentCacheSize() = NativeApi.audioSize(directory.absolutePath)
+    fun clear() { NativeApi.audioClear(directory.absolutePath) }
 
     data class CacheMeta(val eTag: String?, val lastModified: String?)
 }

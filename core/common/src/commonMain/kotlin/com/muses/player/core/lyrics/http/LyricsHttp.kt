@@ -4,8 +4,6 @@ import com.muses.player.core.network.ProviderHttpException
 import com.muses.player.core.network.ProviderRequestGate
 import com.muses.player.core.network.observeProviderRequest
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
-import com.muses.player.core.scrape.payload
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -44,7 +42,7 @@ class LyricsHttp(
 
     private suspend fun execText(url: String, headers: Map<String, String>, seconds: Long?, body: String?) =
         requestGate.withSource(url) {
-            val plan = hostResult<HttpPlan>(HostApi.requestPlanLyrics(payload(headers), body, seconds))
+            val plan = HostApi.requestPlanLyrics(headers, body, seconds)
             beforeRequest()
             val response = plan.execute(client, url)
             if (!response.status.isSuccess()) throw ProviderHttpException(response.status.value)

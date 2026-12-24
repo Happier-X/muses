@@ -22,24 +22,15 @@ object GoMetadata {
 private suspend fun ScrapeHttp.searchSource(
     source: String, title: String?, artist: String?, album: String?, cover: Boolean, candidates: Boolean,
 ): ScrapeResponse {
-    fun run(action: String, raw: String? = null) = GoMetadata.call(action) {
-        put("source", source)
-        put("title", title)
-        put("artist", artist)
-        put("album", album)
-        put("cover", cover)
-        put("candidates", candidates)
-        raw?.let { put("raw", it) }
-    }
-    val plan = Json.decodeFromString<ScrapeRequestPlan?>(run("plan")) ?: return ScrapeResponse()
+    val plan = NativeApi.scrapePlan(source, title, artist, album, cover, candidates) ?: return ScrapeResponse()
     val raw = getText(plan.url, plan.headers)
     val result = observeProviderRequest(plan.url) {
-        Json.decodeFromString<ScrapeResponse?>(run("parse", raw)) ?: error("搜索返回结构无效")
+        NativeApi.scrapeParse(source, title, artist, album, cover, candidates, raw) ?: error("搜索返回结构无效")
     }
     for (url in result.details) {
         try {
             val headers = plan.headers + plan.detailHeaders
-            val pic = Json.decodeFromString<String>(run("detail", getText(url, headers)))
+            val pic = NativeApi.scrapeDetail(source, title, artist, album, cover, candidates, getText(url, headers))
             if (pic.isNotEmpty()) return ScrapeResponse(cover = pic)
         } catch (e: CancellationException) {
             throw e

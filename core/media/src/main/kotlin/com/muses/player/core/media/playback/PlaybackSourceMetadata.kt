@@ -10,7 +10,6 @@ import com.muses.player.core.model.Song
 import kotlinx.serialization.json.*
 import androidx.media3.common.MediaItem
 import com.muses.player.core.model.SourceType
-import com.muses.player.core.model.online.OnlineTrackRef
 
 /** 请求元数据随媒体会话传递，且不会被通知歌词的展示元数据替换清掉。 */
 internal object PlaybackSourceMetadata {
@@ -41,9 +40,9 @@ internal fun Song.mediaItem(uri: Uri = Uri.parse(path)): MediaItem {
 }
 
 internal fun queueStart(songs: List<Song>, id: String?, position: Long? = null): Pair<Int, Long> {
-    val result = Json.parseToJsonElement(HostApi.startQueue(JsonArray(songs.map { JsonPrimitive(it.id) }), id, position != null, position)).jsonObject
-    return result.getValue("index").jsonPrimitive.int to result.getValue("position").jsonPrimitive.long
+    val result = HostApi.startQueue(songs.map { it.id }, id, position != null, position)
+    return result.index to result.position
 }
 
 internal fun queueChanges(cmd: String, items: List<String>, known: Collection<String>): List<Int> =
-    Json.decodeFromString(HostApi.queueChanges(cmd, JsonArray(items.map(::JsonPrimitive)), JsonArray(known.map(::JsonPrimitive))))
+    HostApi.queueChanges(cmd, items, known.toList())

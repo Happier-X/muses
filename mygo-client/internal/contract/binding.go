@@ -3,10 +3,14 @@ package contract
 import (
 	"fmt"
 	"hash/fnv"
+	"reflect"
 	"strings"
 )
 
-type Method struct{ Name, Stage, Command, Fields string }
+type Method struct {
+	Name, Stage, Command, Fields string
+	Result                       reflect.Type
+}
 
 // 参数序列改变时拒绝旧宿主请求，避免错位的参数落入写操作。
 func (m Method) ID() string {

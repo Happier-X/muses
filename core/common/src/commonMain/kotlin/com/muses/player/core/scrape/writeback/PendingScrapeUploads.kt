@@ -1,8 +1,6 @@
 package com.muses.player.core.scrape.writeback
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.platform.PlatformDirs
@@ -19,10 +17,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 
-fun audioFileHash(file: File): String = hostResult<JsonObject>(HostApi.pendingAudioDigest(file = file.absolutePath))["hash"]?.jsonPrimitive?.content ?: error("本地音频完整性核验失败")
+fun audioFileHash(file: File): String = HostApi.pendingAudioDigest(file = file.absolutePath)["hash"]?.jsonPrimitive?.content ?: error("本地音频完整性核验失败")
 
 fun interface UploadedAudioInvalidator { fun invalidate(path: String) }
 
@@ -35,10 +31,9 @@ class PendingScrapeUploads(private val directory: File) {
     }
     private val mutex = Mutex()
     private val uploadMutex = Mutex()
-    private val json = Json { ignoreUnknownKeys = true }
-    private val manifest = File(directory, "tasks.json")
-    private val state = MutableStateFlow(if (manifest.isFile)
-        json.decodeFromString<List<PendingScrapeUpload>>(manifest.readText()) else emptyList())
+    private val root = directory.absolutePath
+    private val state = MutableStateFlow(
+        if (File(directory, "tasks.json").isFile) requireNotNull(HostApi.pendingList(root).tasks) else emptyList())
     val tasks = state.asStateFlow()
     private val uploadingState = MutableStateFlow<String?>(null)
     val uploading = uploadingState.asStateFlow()
@@ -46,11 +41,7 @@ class PendingScrapeUploads(private val directory: File) {
     fun file(task: PendingScrapeUpload): File = File(directory, "${task.id}/${task.fileName}")
     fun forSong(songId: String) = state.value.firstOrNull { it.songId == songId }
 
-    @Serializable
-    private data class Outcome(val tasks: List<PendingScrapeUpload>? = null, val copy: String? = null, val problem: String? = null)
-
-    private fun command(cmd: String, id: String, input: JsonObjectBuilder.() -> Unit = {}): Outcome {
-        val outcome = hostResult<Outcome>(HostApi.pendingAudio(cmd, directory.absolutePath, id, input))
+    private fun accept(outcome: UploadOutcome): UploadOutcome {
         outcome.problem?.let { error(it) }
         outcome.tasks?.let { state.value = it }
         return outcome
@@ -58,7 +49,7 @@ class PendingScrapeUploads(private val directory: File) {
 
     suspend fun exportCopy(id: String, save: suspend (File) -> Unit) = withContext(Dispatchers.IO) {
         val copy = mutex.withLock {
-            File(requireNotNull(command("export", id) { put("active", uploadingState.value) }.copy))
+            File(requireNotNull(accept(HostApi.pendingExport(root, id, uploadingState.value)).copy))
         }
         try { save(copy) } finally { copy.delete(); copy.parentFile?.delete() }
     }
@@ -69,11 +60,7 @@ class PendingScrapeUploads(private val directory: File) {
         mutex.withLock {
             val id = UUID.randomUUID().toString()
             val task = PendingScrapeUpload(id, songId, sourceId, sourceUrl, url, title, "", originalHash, "", metadata = metadata)
-            command("prepare", id) {
-                put("task", payload(task))
-                put("file", audio.absolutePath)
-                put("extension", audio.extension)
-            }
+            accept(HostApi.pendingPrepare(root, id, task, audio.absolutePath, audio.extension))
             state.value.single { it.id == id }
         }
     }
@@ -88,29 +75,25 @@ class PendingScrapeUploads(private val directory: File) {
             val probe = File(directory, "${task.id}/remote.part")
             try {
                 val audio = file(task)
-                check(audio.isFile && audioFileHash(audio) == task.preparedHash) { "本地音频完整性核验失败" }
-                val eTag = withTimeout(90_000) { client.strongETag(task.url) }
-                withTimeout(90_000) { client.get(task.url, probe) }
-                fun decision(verify: Boolean) = hostResult<String>(HostApi.davUpload(
-                    hash = audioFileHash(probe),
-                    original = task.originalHash,
-                    prepared = task.preparedHash,
-                    tag = eTag,
-                    verify = verify,
-                ))
-                when (val next = decision(false)) {
-                    "done" -> Unit
-                    "write" -> {
-                        withTimeout(120_000) { client.putIfMatch(task.url, audio, requireNotNull(eTag)) }
-                        withTimeout(90_000) { client.get(task.url, probe) }
-                        val result = decision(true)
-                        check(result == "done") { result }
+                var phase = "start"
+                var tag: String? = null
+                while (true) {
+                    val step = HostApi.pendingStep(root, task.id, phase, tag)
+                    step.problem?.let { error(it) }
+                    phase = requireNotNull(step.next)
+                    if (phase == "done") break
+                    withTimeout(step.timeout) {
+                        when (phase) {
+                            "head" -> tag = client.strongETag(task.url)
+                            "get", "verify" -> client.get(task.url, probe)
+                            "write" -> client.putIfMatch(task.url, audio, requireNotNull(tag))
+                            else -> error("补传步骤无效")
+                        }
                     }
-                    else -> error(next)
                 }
                 withContext(NonCancellable) {
                     onUploaded(task)
-                    mutex.withLock { command("done", task.id) }
+                    mutex.withLock { accept(HostApi.pendingDone(root, task.id)) }
                     audio.delete()
                 }
                 true
@@ -130,7 +113,7 @@ class PendingScrapeUploads(private val directory: File) {
     }
 
     suspend fun reportError(id: String, message: String) = withContext(Dispatchers.IO) {
-        mutex.withLock { command("error", id) { put("message", message) } }
+        mutex.withLock { accept(HostApi.pendingError(root, id, message)) }
         Unit
     }
 }

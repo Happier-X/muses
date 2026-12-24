@@ -7,7 +7,7 @@ import com.muses.player.core.lyrics.model.LyricsDocument
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class DesktopLyricsStateTest {
+class DesktopLyricsStateTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test fun 只有真实逐字文档标记为精确歌词() {
         val line = LyricLine(1000, text = "你好", syllables = listOf(LyricSyllable("你好", 1000, 2000)))
         assertEquals(true, LyricsDocument(listOf(line)).hasPreciseDesktopLyrics())

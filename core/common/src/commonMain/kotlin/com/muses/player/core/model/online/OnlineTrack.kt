@@ -3,12 +3,12 @@ package com.muses.player.core.model.online
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
-fun OnlineTrackRef.encode(): String = hostResult(HostApi.playbackUri(doc = payload(this@encode)))
+fun OnlineTrackRef.encode(): String = HostApi.playbackUri(doc = this@encode)
 
 fun isOnlineUri(path: String?) = path?.startsWith("muslx://") == true
 
 fun parseOnlineTrack(path: String?): OnlineTrackRef? =
-    if (!isOnlineUri(path)) null else hostResult<OnlineTrackRef?>(HostApi.playbackParse(path = path))
+    if (!isOnlineUri(path)) null else HostApi.playbackParse(path = path)
 
 /**
  * 在线曲目直链解析端口（双端播放器注入）。

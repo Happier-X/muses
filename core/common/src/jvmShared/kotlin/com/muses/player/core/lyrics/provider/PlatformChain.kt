@@ -1,6 +1,5 @@
 package com.muses.player.core.lyrics.provider
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.LyricsProvider
@@ -25,7 +24,7 @@ class PlatformLyricsProvider(
     companion object {
         /** platform.ts platformLyricsProviders 默认顺序 */
         fun defaultChain(http: LyricsHttp): List<PlatformLyricsProvider> =
-            hostResult<List<OnlineLyricsSource>>(HostApi.lyricPlanOrder())
+            HostApi.lyricPlanOrder()
                 .map { PlatformLyricsProvider(it, http) }
     }
 }

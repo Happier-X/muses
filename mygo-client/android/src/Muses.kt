@@ -38,6 +38,10 @@ import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.HostOperation
+import com.muses.player.core.scrape.PlayerAction
+import com.muses.player.core.scrape.PlayerTrack
+import com.muses.player.core.scrape.PlayerState
 import com.muses.player.core.webdav.WebDavAuthRegistry
 import com.muses.player.download.DownloadManager
 import com.muses.player.download.HostCommand
@@ -65,7 +69,6 @@ import kotlinx.serialization.json.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.json.JSONArray
 import org.json.JSONObject
 import org.koin.core.component.KoinComponent
@@ -160,72 +163,60 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
         ?: OnlineTrackSession.find(id) ?: search.find(id) ?: favorites.savedOnlineSongs()[id]
         ?: Listening.online(listOf(id)).firstOrNull()?.onlineSong() ?: error("曲目已失效，请刷新列表")
 
-    private suspend fun favorite(args: JSONObject): JSONObject {
-        val song = findTrack(args.getString("songId"))
-        val result = if (args.has("liked")) favorites.commitSelection(song, Json.parseToJsonElement(args.toString()).jsonObject)
-            else favorites.selectionData(listOf(song))
-        return JSONObject(result.toString())
-    }
-
-    private suspend fun playbackSongs(args: JSONObject, useSaved: Boolean): List<Song> {
-        val ids = args.getJSONArray("songIds")
-        val ordered = List(ids.length()) { ids.getString(it) }
+    private suspend fun playbackSongs(args: JSONObject, plan: PlayerAction): List<Song> {
+        val ordered = plan.ordered
         val online = args.optJSONArray("online")?.let { raw ->
             OnlineTrackSession.decodeSaved(Json.parseToJsonElement(raw.toString())).associateBy { it.id }
         }.orEmpty()
         val local = GoLibrary.queue(ordered.filterNot { it in online }).associateBy { it.id }
-        val saved = if (useSaved) favorites.savedOnlineSongs() else null
+        val saved = if (plan.saved) favorites.savedOnlineSongs() else null
         return ordered.mapNotNull { online[it] ?: local[it] ?: saved?.get(it) }
     }
 
-    private val sharedRoutes = setOf(
-        "/settings/sync-storage", "/library/scrape-review", "/library/scrape", "/library/download-enqueue",
-        "/settings/downloads", "/library/downloads", "/settings/playback", "/sources/webdav-credential",
-        "/sources/lx-runtime", "/sources/lx-stage", "/sources/lx-rename", "/sources/lx-delete", "/sources/lx-import",
-        "/sources/lx-enabled", "/sources/lx-builtins", "/explore/recommendations-store", "/explore/recommendations-editor",
-        "/explore/recommendations-settings", "/explore/favorite-candidates", "/player/online-tracks", "/library/favorite-selection",
-    )
+    private val sharedRoutes by lazy { HostApi.androidRoutes() }
+    private val playerJson = Json { explicitNulls = false }
 
-    private suspend fun dispatch(host: MyGoActivity, cmd: HostCommand, args: JSONObject): JSONObject {
+    private suspend fun dispatch(host: MyGoActivity, cmd: HostCommand): JSONObject {
         suspend fun authorize(target: com.muses.player.core.model.download.DownloadTarget) =
             target.kind != DownloadTargetKind.LOCAL || authorizeDownloadTarget(host, target.directory)
-        val result = when (cmd.name) {
-            "review" -> singleReview.request(cmd.body)
-            "scrape" -> scrape.request(cmd.body)
-            "pickDirectory" -> {
+        val result = when (val op = cmd.operation) {
+            HostOperation.Review -> singleReview.request(cmd.body)
+            HostOperation.Scrape -> scrape.request(cmd.body)
+            HostOperation.PickDirectory -> {
                 val path = pickWritableDownloadDirectory(host)
                 withContext(Dispatchers.IO) {
                     downloadQueue.preferences(path?.let { "directory" }, path.orEmpty(), ::authorize)
                 }
             }
-            "playbackSettings" -> {
+            is HostOperation.PlaybackSettings -> {
                 observeActivity(host)
-                cmd.text("key")?.let { key ->
-                    if (key == "desktopLyrics" && args.opt("value") == true) requireDesktopLyricsPermission(host)
-                    playbackPreferences.update(key, cmd.body["value"] as? JsonPrimitive, android = true)
+                op.key?.let { key ->
+                    if (key == "desktopLyrics" && op.value == JsonPrimitive(true)) requireDesktopLyricsPermission(host)
+                    playbackPreferences.update(key, op.value, android = true)
                 }
                 return JSONObject()
             }
-            "favorite" -> return withContext(Dispatchers.IO) { favorite(args) }
             else -> withContext(Dispatchers.IO) {
-                when (cmd.name) {
-                    "sync" -> dataSync.request(cmd.body)
-                    "enqueue" -> {
-                        val id = cmd.required("songId")
+                when (op) {
+                    HostOperation.Sync -> dataSync.request(cmd.body)
+                    is HostOperation.Favorite -> {
+                        val song = findTrack(op.songId)
+                        if ("liked" in cmd.body) favorites.commitSelection(song, cmd.body)
+                        else favorites.selectionData(listOf(song))
+                    }
+                    is HostOperation.Enqueue -> {
+                        val id = op.songId
                         val song = OnlineTrackSession.find(id) ?: search.find(id) ?: favorites.savedOnlineSongs()[id]
                             ?: Listening.online(listOf(id)).firstOrNull()?.onlineSong() ?: error("曲目不存在，请刷新后重试")
                         downloadQueue.enqueue(song)
                     }
-                    "downloadSettings", "downloads", "downloadSnapshot" -> cmd.downloads(downloadQueue, ::authorize)
-                    "credential" -> {
-                        webDav.credential(cmd.required("action"), cmd.required("id"), cmd.required("token"), cmd.text("password").orEmpty())
+                    is HostOperation.Credential -> {
+                        webDav.credential(op.action, op.id, op.token, op.password)
                         kotlinx.serialization.json.buildJsonObject { }
                     }
-                    "storeRecommendations", "editor", "recommendations", "readRecommendations" ->
-                        cmd.recommendations(recommendations, trusted = true)
-                    "candidates" -> search.favoriteCandidates(cmd.pageIds(), favorites)
-                    "onlineTracks" -> search.onlineTracks(cmd.body)
-                    else -> cmd.sources(onlineSources)
+                    is HostOperation.Candidates -> search.favoriteCandidates(op.pageIds, favorites)
+                    HostOperation.OnlineTracks -> search.onlineTracks(cmd.body)
+                    else -> cmd.shared(onlineSources, downloadQueue, recommendations, true, ::authorize)
                 }
             }
         }
@@ -271,7 +262,7 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                     val command = withContext(Dispatchers.IO) {
                         HostCommand(method, Json.parseToJsonElement(args.toString()).jsonObject)
                     }
-                    reply.success(dispatch(host, command, args))
+                    reply.success(dispatch(host, command))
                     return@launch
                 }
                 if (method == "/sources/lx-pick") {
@@ -380,69 +371,60 @@ private class MusesPlugin : MyGoPlugin, KoinComponent {
                 player.connect()
                 var sourceNotice = ""
                 if (method != "/player/state") {
-                    val plan = Json.decodeFromString<JsonObject>(HostApi.playerAction(
+                    val plan = HostApi.playerAction(
                         method, player.currentSongId, player.duration,
-                        Json.encodeToJsonElement(player.queueSongIds.value),
+                        player.queueSongIds.value,
                         JsonObject(Json.parseToJsonElement(args.toString()).jsonObject - "online")
-                    ))
-                    plan["error"]?.let { error(it.jsonPrimitive.content) }
-                    when (plan.getValue("cmd").jsonPrimitive.content) {
+                    )
+                    plan.error?.let { error(it) }
+                    when (plan.cmd) {
                         "source-remove" -> withContext(NonCancellable) {
-                            val id = args.getString("id")
-                            val removed = if ("online" in plan) {
+                            val id = requireNotNull(plan.source)
+                            val removed = if (plan.online) {
                                 onlineSources.delete(id)
                                 GoLibrary.removeSourceSongs(id)
-                            } else plan.getValue("removed").jsonArray.map { it.jsonPrimitive.content }.toSet()
+                            } else plan.removed.toSet()
                             player.removeFromQueue(removed)
                             val snapshot = runCatching { playbackState.removeSongs(removed) }.isSuccess
                             val history = runCatching { Listening.removeSongs(removed) }.isSuccess
-                            sourceNotice = Json.decodeFromString(HostApi.playerNotice("notice", snapshot, history))
+                            sourceNotice = HostApi.playerNotice("notice", snapshot, history)
                         }
                         "play" -> {
-                            val id = args.getString("songId")
-                            val queue = withContext(Dispatchers.IO) { playbackSongs(args, plan.getValue("saved").jsonPrimitive.boolean) }
+                            val id = requireNotNull(plan.songId)
+                            val queue = withContext(Dispatchers.IO) { playbackSongs(args, plan) }
                             require(queue.any { it.id == id }) { "歌曲已不在曲库中" }
                             player.play(id, playbackPreferences.applyQuality(queue))
                             check(player.currentSongId == id) { "正在连接播放服务，请重试" }
-                            if (args.has("shuffle")) player.setShuffleEnabled(args.getBoolean("shuffle"))
+                            plan.shuffle?.let(player::setShuffleEnabled)
                         }
                         "toggle" -> player.playPause()
                         "clear-error" -> {
                             player.clearPlaybackError()
-                            plan["index"]?.let { player.playAtIndex(it.jsonPrimitive.int) }
+                            plan.index?.let(player::playAtIndex)
                         }
                         "queue-add" -> {
-                            val id = args.getString("songId")
+                            val id = requireNotNull(plan.songId)
                             val track = withContext(Dispatchers.IO) { findTrack(id) }
                             player.addToQueue(playbackPreferences.applyQuality(listOf(track)))
                             check(withTimeoutOrNull(2_000) { player.queueSongIds.first { id in it } } != null) { "添加到播放队列失败，请重试" }
                         }
-                        "queue-play" -> player.playAtIndex(plan.getValue("index").jsonPrimitive.int)
-                        "queue-remove" -> player.removeQueueItemAt(plan.getValue("index").jsonPrimitive.int)
+                        "queue-play" -> player.playAtIndex(requireNotNull(plan.index))
+                        "queue-remove" -> player.removeQueueItemAt(requireNotNull(plan.index))
                         "queue-clear" -> player.clearQueueItems()
-                        "shuffle" -> player.setShuffleEnabled(args.getBoolean("enabled"))
-                        "repeat" -> player.setRepeatMode(RepeatMode.entries[plan.getValue("mode").jsonPrimitive.int])
-                        "seek" -> player.seekTo(plan.getValue("position").jsonPrimitive.long)
+                        "shuffle" -> player.setShuffleEnabled(requireNotNull(plan.shuffle))
+                        "repeat" -> player.setRepeatMode(RepeatMode.entries[plan.mode])
+                        "seek" -> player.seekTo(plan.position)
                         "previous" -> player.skipToPrevious()
                         "next" -> player.skipToNext()
                     }
                 }
                 val id = player.currentSongId
                 val meta = player.currentMeta
-                val track = id?.let {
-                    JSONObject().put("id", it).put("title", meta?.title).put("artist", meta?.artist)
-                        .put("album", meta?.album)
-                }
-                reply.success(JSONObject().put("songId", id).put("song", track)
-                    .put("sourceNotice", sourceNotice)
-                    .put("historyRevision", MusesCatalog.historyRevision())
-                    .put("queue", JSONArray(player.queueSongIds.value))
-                    .put("shuffleEnabled", player.shuffleEnabled)
-                    .put("repeatMode", player.repeatMode.wire)
-                    .put("isPlaying", player.isPlaying)
-                    .put("isBuffering", player.isBuffering)
-                    .put("positionMs", player.currentPosition()).put("durationMs", player.duration)
-                    .put("playbackError", player.playbackError))
+                val state = PlayerState(id, id?.let { PlayerTrack(it, meta?.title, meta?.artist, meta?.album) },
+                    sourceNotice, MusesCatalog.historyRevision(), player.queueSongIds.value, player.shuffleEnabled,
+                    player.repeatMode.wire, player.isPlaying, player.isBuffering, player.currentPosition(),
+                    player.duration, player.playbackError)
+                reply.success(JSONObject(playerJson.encodeToString(PlayerState.serializer(), state)))
             } catch (e: CancellationException) {
                 if (method == "/sources/scan-local") {
                     reply.failure(PluginFailure("Inactive", "音乐扫描已中断，请重试"))
@@ -476,7 +458,7 @@ private suspend fun authorizeDownloadTarget(host: MyGoActivity, directory: Strin
 }
 
 private fun directoryAllowed(target: String, roots: List<String>) =
-    Json.decodeFromString<Boolean>(HostApi.playerDirectory("directory", target, Json.encodeToJsonElement(roots)))
+    HostApi.playerDirectory("directory", target, roots)
 
 internal object MusesCatalog {
     init { System.loadLibrary("mygoapp") }

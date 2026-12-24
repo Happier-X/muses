@@ -1,6 +1,5 @@
 package com.muses.player.core.scrape.international
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
 import kotlinx.serialization.json.*
 
@@ -17,7 +16,7 @@ class LrcApiSettingsStore(private val dataStore: DataStore<Preferences>) {
     val baseUrl = dataStore.data.map { it[key] ?: DEFAULT_LRC_API_URL }
     suspend fun readBaseUrl() = baseUrl.first()
     suspend fun setBaseUrl(value: String) {
-        val normalized = requireNotNull(hostResult<String?>(HostApi.httpPolicyBase(raw = value, default = DEFAULT_LRC_API_URL))) { "请填写不含账号、密码和查询参数的 HTTP 或 HTTPS 服务地址" }
+        val normalized = requireNotNull(HostApi.httpPolicyBase(raw = value, default = DEFAULT_LRC_API_URL)) { "请填写不含账号、密码和查询参数的 HTTP 或 HTTPS 服务地址" }
         dataStore.edit { it[key] = normalized }
     }
 }

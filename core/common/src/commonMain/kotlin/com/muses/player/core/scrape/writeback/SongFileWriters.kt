@@ -1,6 +1,5 @@
 package com.muses.player.core.scrape.writeback
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
 import kotlinx.serialization.json.*
 
@@ -123,14 +122,14 @@ private class LocalFileChangedException : java.io.IOException()
 
 private suspend fun localFileRevision(file: File): String {
     currentCoroutineContext().ensureActive()
-    val revision = hostResult<String?>(HostApi.fileRevision(file = file.canonicalPath))
+    val revision = HostApi.fileRevision(file = file.canonicalPath)
     currentCoroutineContext().ensureActive()
     return revision ?: throw LocalFileChangedException()
 }
 
 suspend fun matchesReviewedAudioCopy(file: File, expectedRevision: String): Boolean {
     currentCoroutineContext().ensureActive()
-    return hostResult<Boolean?>(HostApi.fileRevisionCopy(file = file.canonicalPath, expected = expectedRevision)) == true
+    return HostApi.fileRevisionCopy(file = file.canonicalPath, expected = expectedRevision) == true
 }
 
 suspend fun readLocalAudioRevision(song: Song): String? = withContext(Dispatchers.IO) {
@@ -211,7 +210,7 @@ class WebDavAudioTagFileWriter(
         if (source?.type != SourceType.WEBDAV || server.isNullOrBlank()) {
             return FileWriteResult(false, "no_password", "未找到歌曲所属的 WebDAV 音源，请重新扫描后重试。")
         }
-        val plan = hostResult<JsonObject?>(HostApi.davTarget(server = server, path = song.path)) ?: return FileWriteResult(false, "download_failed", "文件地址与当前网盘不匹配，请重新扫描后重试。")
+        val plan = HostApi.davTarget(server = server, path = song.path) ?: return FileWriteResult(false, "download_failed", "文件地址与当前网盘不匹配，请重新扫描后重试。")
         val url = plan.getValue("url").jsonPrimitive.content
         val password = credentialsRepository.getPassword(source.id)
             ?: return FileWriteResult(false, "no_password", "WebDAV 密码未配置，请到音源设置补全后重试。")

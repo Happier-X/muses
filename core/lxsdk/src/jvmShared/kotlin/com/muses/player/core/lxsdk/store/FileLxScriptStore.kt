@@ -22,50 +22,24 @@ class FileLxScriptStore(
     private val bundles by lazy { bundledScriptsProvider() }
     private var installed = false
 
-    private inline fun <reified T> call(cmd: String, id: String = "", args: JsonObjectBuilder.() -> Unit = {}): T {
-        val request = buildJsonObject {
-            put("op", "scriptStore")
-            put("directory", rootDir.absolutePath)
-            put("cmd", cmd)
-            put("id", id)
-            if (cmd in listOf("ids", "update", "sync") || !installed && cmd in listOf("list", "active")) put("bundles", payload(bundles))
-            args()
-        }
-        val response = GoMetadata.request(request.toString().encodeToByteArray()).decodeToString()
-        val data = Json.parseToJsonElement(response).jsonObject
-        return workflowJson.decodeFromJsonElement(data["value"] ?: error("音源脚本读写失败"))
-    }
+    private val directory get() = rootDir.absolutePath
+    private fun initialBundles() = if (installed) null else bundles
 
-    @Synchronized fun active(includeBuiltins: Boolean): List<Pair<String, String>> =
-        call<List<Map<String, String>>>("active") { put("includeBuiltins", includeBuiltins) }
+    @Synchronized fun active(includeBuiltins: Boolean) =
+        NativeApi.scriptsActive(directory, initialBundles(), includeBuiltins)
             .also { installed = true }.map { it.getValue("id") to it.getValue("source") }
 
-    fun applySync(body: JsonObject): JsonObject = call("sync") {
-        put("baseline", body.getValue("baseline"))
-        put("selection", body.getValue("selection"))
-        body["scripts"]?.let { put("entries", it) }
-        body["originalScripts"]?.let { put("original", it) }
-    }
+    fun applySync(body: JsonObject) = NativeApi.scriptsSync(directory, bundles,
+        body.getValue("baseline"), body.getValue("selection"), body["scripts"], body["originalScripts"])
 
-    fun builtinIds(): Set<String> = call("ids")
-    @Synchronized fun list(): List<LxStoredScript> =
-        call<List<LxStoredScript>>("list").also { installed = true }
-
+    fun builtinIds() = NativeApi.scriptsIds(directory, bundles)
+    @Synchronized fun list() = NativeApi.scriptsList(directory, initialBundles()).also { installed = true }
     fun get(id: String) = list().firstOrNull { it.id == id }
-    fun save(id: String, source: String, enabled: Boolean = true, sourceUrl: String? = null): LxStoredScript =
-        call("save", id) {
-            put("source", source)
-            put("enabled", enabled)
-            put("sourceUrl", sourceUrl)
-        }
+    fun save(id: String, source: String, enabled: Boolean = true, sourceUrl: String? = null) =
+        NativeApi.scriptsSave(directory, id, source, enabled, sourceUrl)
 
-    fun setEnabled(id: String, enabled: Boolean): Boolean = call("toggle", id) { put("enabled", enabled) }
-    fun delete(id: String): Boolean = call("delete", id)
-
-    fun updateBuiltin(id: String, expectedSource: String, source: String, sourceUrl: String): Boolean =
-        call("update", id) {
-            put("expected", expectedSource)
-            put("source", source)
-            put("sourceUrl", sourceUrl)
-        }
+    fun setEnabled(id: String, enabled: Boolean) = NativeApi.scriptsToggle(directory, id, enabled)
+    fun delete(id: String) = NativeApi.scriptsDelete(directory, id)
+    fun updateBuiltin(id: String, expectedSource: String, source: String, sourceUrl: String) =
+        NativeApi.scriptsUpdate(directory, bundles, id, expectedSource, source, sourceUrl)
 }

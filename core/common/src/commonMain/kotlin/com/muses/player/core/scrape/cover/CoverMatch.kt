@@ -3,7 +3,6 @@ import com.muses.player.core.model.scrape.*
 import com.muses.player.core.scrape.text.match
 import kotlinx.serialization.json.*
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 import com.muses.player.core.scrape.text.NegativeCache
 
 class CoverMatcher(
@@ -24,7 +23,7 @@ class CoverMatcher(
             { network -> OnlineCoverMatchResult.Fail(if (network) OnlineCoverMatchFailReason.NETWORK else OnlineCoverMatchFailReason.NO_MATCH) }
         ) { provider ->
             val url = provider.searchCoverUrl(query) ?: return@search null
-            if (hostResult<Boolean>(HostApi.memoUrl(url = url)))
+            if (HostApi.memoUrl(url = url))
                 OnlineCoverMatchResult.Ok(remoteUrl = url, source = provider.id) else null
         }
     }

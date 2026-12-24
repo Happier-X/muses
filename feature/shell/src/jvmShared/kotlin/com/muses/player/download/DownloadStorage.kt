@@ -1,8 +1,6 @@
 package com.muses.player.download
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.model.download.DownloadTarget
@@ -32,13 +30,13 @@ expect fun keepDownloadsRunning(running: Boolean)
 
 internal class DownloadCopy(files: List<File>, target: DownloadTarget, configured: String, default: File,
     private val progress: suspend (Long, Long) -> Unit) {
-    val plan = hostResult<StoragePlan>(HostApi.storagePlanSave(
+    val plan = HostApi.storagePlanSave(
         directory = target.directory,
         kind = target.kind.name,
         configured = configured,
         default = default.absolutePath,
-        extensions = payload(files.map { it.extension }),
-    ))
+        extensions = files.map { it.extension },
+    )
     private val total = files.sumOf { it.length() }
     private val buffer = ByteArray(plan.buffer)
     private var copied = 0L

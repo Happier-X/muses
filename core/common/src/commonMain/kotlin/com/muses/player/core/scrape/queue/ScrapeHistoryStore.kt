@@ -28,9 +28,7 @@ class ScrapeHistoryStore(
     private val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val updated: SharedFlow<Unit> = updates
 
-    suspend fun load() = hostResult<List<ScrapeHistoryEntry>>(
-        HostApi.scrapeHistory(dataStore.data.first()[key], JsonNull, null, false)
-    )
+    suspend fun load() = HostApi.historyRead(dataStore.data.first()[key], JsonNull, null, false)
 
     suspend fun append(entries: List<ScrapeHistoryEntry>) {
         if (entries.isNotEmpty()) change(entries)
@@ -41,9 +39,9 @@ class ScrapeHistoryStore(
     private suspend fun change(entries: List<ScrapeHistoryEntry>?) {
         var changed = false
         dataStore.edit { prefs ->
-            val next = hostResult<JsonObject?>(HostApi.scrapeHistory(
+            val next = HostApi.scrapeHistory(
                 prefs[key], payload(entries), entries?.let { nowIso() }, entries == null
-            )) ?: return@edit
+            ) ?: return@edit
             prefs[key] = next.toString()
             changed = true
         }

@@ -1,6 +1,7 @@
 package com.muses.player.core.data.tag
 
-import com.muses.player.core.scrape.GoMetadata
+import com.muses.player.core.scrape.NativeApi
+
 import kotlinx.serialization.json.*
 
 import android.content.Context
@@ -75,16 +76,6 @@ class AudioTagReader constructor(
      * 将 content:// URI 经 ContentResolver 拷贝到本地缓存文件，供 jaudiotagger 解析。
      * 缓存命中复用（播放切歌不再重复拷贝）；失败抛异常由外层转 null（懒扫描静默重试）。
      */
-    private fun cache(source: String, cmd: String, options: JsonObjectBuilder.() -> Unit = {}): JsonObject {
-        val request = buildJsonObject {
-            put("op", "tagCache")
-            put("url", source)
-            put("cmd", cmd)
-            options()
-        }
-        return Json.parseToJsonElement(GoMetadata.request(request.toString().encodeToByteArray()).decodeToString()).jsonObject
-    }
-
     private fun copyContentUriToCache(uriString: String): File {
         val uri = Uri.parse(uriString)
         // 部分文档提供方只支持标准显示名列，缺少版本信息时禁止复用缓存。
@@ -106,7 +97,7 @@ class AudioTagReader constructor(
             }
         }.getOrNull()
         val info = query(display, "date_modified", "_size", "_data") ?: query(display)
-        return cachedFile(uriString, { put("extension", info?.first); put("revision", info?.second) }) { file, _ ->
+        return cachedFile(uriString, info?.first, info?.second) { file, _ ->
             val input = context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException("无法打开音频")
             input.use { file.outputStream().use { out -> it.copyTo(out) } }
         }
@@ -116,11 +107,8 @@ class AudioTagReader constructor(
         val headers = okHttpClient.newCall(Request.Builder().url(url).head().build()).execute().use {
             if (it.isSuccessful) it.headers else null
         }
-        return cachedFile(url, {
-            put("etag", headers?.get("ETag"))
-            put("modified", headers?.get("Last-Modified"))
-            put("length", headers?.get("Content-Length"))
-        }) { file, end ->
+        return cachedFile(url, etag = headers?.get("ETag"), modified = headers?.get("Last-Modified"),
+            length = headers?.get("Content-Length")) { file, end ->
             val request = Request.Builder().url(url)
             if (end != null) request.header("Range", "bytes=0-$end")
             okHttpClient.newCall(request.build()).execute().use { response ->
@@ -130,33 +118,30 @@ class AudioTagReader constructor(
         }
     }
 
-    private fun cachedFile(source: String, metadata: JsonObjectBuilder.() -> Unit, fetch: (File, Long?) -> Unit): File {
-        val plan = cache(source, "check", metadata)
-        val target = File(cacheDir, plan.getValue("name").jsonPrimitive.content)
-        if (plan["hit"]?.jsonPrimitive?.boolean == true) return target
+    private fun cachedFile(
+        source: String, extension: String? = null, revision: String? = null, etag: String? = null,
+        modified: String? = null, length: String? = null, fetch: (File, Long?) -> Unit,
+    ): File {
+        val plan = NativeApi.tagCheck(source, extension, revision, etag, modified, length)
+        val target = File(cacheDir, requireNotNull(plan.name))
+        if (plan.hit) return target
         tagCache.remove(source)
         tagRevisions.remove(source)
         val part = File.createTempFile("probe", ".tmp", cacheDir)
         try {
-            var end = if (source.startsWith("content://")) null else plan.getValue("end").jsonPrimitive.long
+            var end = if (source.startsWith("content://")) null else requireNotNull(plan.end)
             try { fetch(part, end) }
             catch (e: java.io.IOException) {
                 if (end == null) throw e
                 end = null
                 fetch(part, null)
             }
-            val result = cache(source, "commit") {
-                metadata()
-                put("file", part.name)
-                put("full", end == null)
-            }
-            if (result["expand"]?.jsonPrimitive?.boolean == true) {
-                fetch(part, result.getValue("end").jsonPrimitive.long)
-                cache(source, "commit") {
-                    metadata()
-                    put("file", part.name)
-                    put("full", true)
-                }
+            fun commit(full: Boolean) =
+                NativeApi.tagCommit(source, extension, revision, etag, modified, length, part.name, full)
+            val result = commit(end == null)
+            if (result.expand) {
+                fetch(part, requireNotNull(result.end))
+                commit(true)
             }
             return target
         } finally { part.delete() }
@@ -165,7 +150,7 @@ class AudioTagReader constructor(
     fun invalidate(source: String) {
         tagCache.remove(source)
         tagRevisions.remove(source)
-        runCatching { cache(source, "invalidate") }
+        runCatching { NativeApi.tagInvalidate(source) }
     }
 
     fun readTagForUpdate(path: String, songId: String): FileTags? {

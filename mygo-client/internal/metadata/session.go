@@ -9,6 +9,28 @@ import (
 func sessionPlan(m object) any {
 	ids := as[[]string](m["items"])
 	switch m["cmd"] {
+	case "selection":
+		online := false
+		for _, t := range list(m, "types") {
+			if t == "ONLINE" {
+				online = true
+				break
+			}
+		}
+		additions := []int{}
+		if m["id"] == nil {
+			m["cmd"] = "append"
+			additions = sessionPlan(m).([]int)
+		}
+		return object{"index": slices.Index(ids, val(m, "id")), "online": online, "additions": additions, "append": len(list(m, "known")) != 0}
+	case "display":
+		out := object{"coverUri": m["cover"]}
+		for _, k := range []string{"title", "artist", "album"} {
+			if v := strings.TrimSpace(val(m, k)); v != "" {
+				out[k] = v
+			}
+		}
+		return out
 	case "queue":
 		index := slices.Index(ids, val(m, "id"))
 		position := int64(0)

@@ -20,7 +20,7 @@ func downloadAction(m object) any {
 		if json.Unmarshal([]byte(value), &tasks) != nil || tasks == nil {
 			return fail("下载批次无效")
 		}
-		// 任务顺序由队列决定，传回请求原文以保留参数顺序。
+		out["tasks"] = tasks
 		out["batch"] = value
 	case "retryScrapeBatch":
 		var ids []string
@@ -33,7 +33,7 @@ func downloadAction(m object) any {
 		if json.Unmarshal([]byte(value), &batch) != nil || batch == nil {
 			return fail("收藏批次无效")
 		}
-		out["batch"] = value
+		out["favorites"] = batch
 	case "exportScrapeUpload", "retryScrapeUpload", "confirm", "decline", "remove", "export", "quality", "target":
 		if id == nil {
 			return fail("缺少任务编号")

@@ -1,6 +1,5 @@
 package com.muses.player.core.network
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
 import kotlinx.serialization.json.*
 
@@ -14,19 +13,19 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /** 不携带响应正文、请求参数或鉴权信息的失败类型。 */
-private val messages by lazy { hostResult<Map<String, String>>(HostApi.providerPolicyMessages()) }
+private val messages by lazy { HostApi.providerPolicyMessages() }
 val ProviderFailureKind.message: String get() = messages.getValue(name)
 
 class ProviderHttpException(val status: Int) : IOException("http $status")
 class ProviderResponseException : IOException("来源响应内容无效")
 class ProviderTimeoutException : IOException("来源请求超时")
 
-fun providerFailureKind(error: Exception): ProviderFailureKind = hostResult(HostApi.providerPolicyKind(
+fun providerFailureKind(error: Exception): ProviderFailureKind = HostApi.providerPolicyKind(
     status = (error as? ProviderHttpException)?.status,
     timeout = error is ProviderTimeoutException || error is HttpRequestTimeoutException,
     invalid = error is ProviderResponseException || error is SerializationException,
     network = error is IOException,
-))
+)
 
 private class FailureCapture : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<FailureCapture>
@@ -57,12 +56,12 @@ suspend fun <T> observeProviderRequest(url: String, block: suspend () -> T): T =
     val capture = currentCoroutineContext()[FailureCapture]
     if (capture != null) {
         val location = (e as? ProviderHttpException)?.let { io.ktor.http.Url(url) }
-        val expected = location != null && hostResult<Boolean>(HostApi.providerPolicyExpected(
+        val expected = location != null && HostApi.providerPolicyExpected(
             status = (e as? ProviderHttpException)?.status,
             optional = optional,
             host = location.host,
             path = location.encodedPath,
-        ))
+        )
         if (!expected) synchronized(capture) { if (capture.failure == null) capture.failure = e }
     }
     throw e

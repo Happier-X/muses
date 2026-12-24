@@ -8,6 +8,24 @@ import (
 
 func sourceUpdate(m object) any {
 	switch m["cmd"] {
+	case "http":
+		return `{"timeout":20000,"headers":{"User-Agent":"Muses","Accept":"application/vnd.github+json"}}`
+	case "response":
+		var response object
+		if !decode([]byte(val(m, "response")), &response) || integer(response["statusCode"]) != 200 {
+			return nil
+		}
+		return response["body"]
+	case "poll":
+		step := updateStep(m)
+		if step["next"] == nil {
+			return step
+		}
+		// 只把下一步需要的参数暴露给宿主。进度游标不重复传输脚本文本。
+		out := object{"next": step["next"], "status": step["status"], "url": step["url"], "item": step["item"]}
+		delete(step, "item")
+		out["cursor"] = step
+		return out
 	case "step":
 		return updateStep(m)
 	case "begin":

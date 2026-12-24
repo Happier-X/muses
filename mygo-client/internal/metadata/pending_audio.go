@@ -72,6 +72,9 @@ func pendingAudio(m object) any {
 	} else if !os.IsNotExist(err) {
 		return fail("无法读取待补传任务")
 	}
+	if m["cmd"] == "list" {
+		return object{"tasks": tasks}
+	}
 	id := val(m, "id")
 	var task object
 	for _, v := range tasks {
@@ -83,6 +86,50 @@ func pendingAudio(m object) any {
 		}
 	}
 	switch m["cmd"] {
+	case "step":
+		if task == nil || !davUUID.MatchString(id) {
+			return fail("补传任务已失效")
+		}
+		phase := val(m, "phase")
+		if phase == "head" {
+			return object{"next": "get", "timeout": 90000}
+		}
+		if phase == "write" {
+			return object{"next": "verify", "timeout": 90000}
+		}
+		name := "remote.part"
+		if phase == "start" {
+			name = val(task, "fileName")
+		}
+		if name == "" || filepath.Base(name) != name || !filepath.IsLocal(name) {
+			return fail(invalid)
+		}
+		f, e := root.Open(filepath.Join(id, name))
+		if e != nil {
+			return fail(invalid)
+		}
+		defer f.Close()
+		hash, e := audioDigest(f, nil)
+		if e != nil {
+			return fail(invalid)
+		}
+		if phase == "start" {
+			if hash != task["preparedHash"] {
+				return fail(invalid)
+			}
+			return object{"next": "head", "timeout": 90000}
+		}
+		if phase != "get" && phase != "verify" {
+			return fail("补传步骤无效")
+		}
+		result := dav(object{"cmd": "upload", "hash": hash, "original": task["originalHash"], "prepared": task["preparedHash"], "tag": m["tag"], "verify": phase == "verify"}).(string)
+		if result == "write" {
+			return object{"next": "write", "timeout": 120000}
+		}
+		if result == "done" {
+			return object{"next": "done"}
+		}
+		return fail(result)
 	case "prepare":
 		task = obj(m, "task")
 		name, _ := dav(object{"cmd": "prepare", "title": task["title"], "extension": m["extension"]}).(string)

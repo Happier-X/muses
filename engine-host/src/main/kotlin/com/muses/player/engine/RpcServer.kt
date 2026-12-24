@@ -1,6 +1,7 @@
 package com.muses.player.engine
 
 import com.muses.player.download.HostCommand
+import com.muses.player.core.scrape.HostOperation
 import com.muses.player.core.data.repository.RecommendationStorage
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SettingsRepository
@@ -71,45 +72,41 @@ class RpcServer(
         }
         route("/") { ex, body ->
             val request = HostCommand(ex.requestURI.path, body, ex.requestMethod)
-            with(request) {
-                when (name) {
-                    "untagged" -> {
-                        scrape().enqueueUntaggedAfterScan(settings)
-                        emptyJson()
-                    }
-                    "playbackSource" -> engine.playbackSource(required("songId"))
-                    "playbackSettings" -> {
-                        engine.playbackPreferences.update(required("key"), body["value"] as? JsonPrimitive, android = false)
-                        emptyJson()
-                    }
-                    "credential" -> {
-                        require(token.isNotEmpty() && ex.requestMethod == "POST") { "请从客户端管理音源" }
-                        webDav.credential(required("action"), required("id"), required("token"), text("password").orEmpty())
-                        emptyJson()
-                    }
-                    "deleteWithSongs" -> {
-                        sources(online)
-                        val ids = engine.removeSourceSongs(required("id"))
-                        buildJsonObject {
-                            putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
-                            put("message", "删除成功")
-                        }
-                    }
-                    "queueTrack" -> engine.queueTrack(required("songId"))
-                    "onlineTracks" -> engine.onlineTracks(body)
-                    "storeRecommendations", "editor", "recommendations", "readRecommendations" ->
-                        recommendations(this@RpcServer.recommendations, token.isNotEmpty())
-                    "candidates" -> engine.searchFavorites(pageIds())
-                    "sync" -> sync().request(body)
-                    "scrape" -> scrape().request(body)
-                    "scrapeSnapshot" -> scrape().request()
-                    "review" -> singleReview().request(body)
-                    "downloads", "downloadSnapshot", "downloadSettings" -> downloads(engine.downloadQueue)
-                    "enqueue" -> engine.enqueueDownload(required("songId"))
-                    "favorite" -> engine.favorite(required("songId"), body)
-                    "lyrics" -> engine.lyrics(ex.queryParams["songId"].orEmpty())
-                    else -> sources(online)
+            suspend fun shared() = request.shared(online, engine.downloadQueue, recommendations, token.isNotEmpty())
+            when (val op = request.operation) {
+                HostOperation.Untagged -> {
+                    scrape().enqueueUntaggedAfterScan(settings)
+                    emptyJson()
                 }
+                is HostOperation.PlaybackSource -> engine.playbackSource(op.songId)
+                is HostOperation.PlaybackSettings -> {
+                    engine.playbackPreferences.update(requireNotNull(op.key) { "缺少参数 key" }, op.value, android = false)
+                    emptyJson()
+                }
+                is HostOperation.Credential -> {
+                    require(token.isNotEmpty() && ex.requestMethod == "POST") { "请从客户端管理音源" }
+                    webDav.credential(op.action, op.id, op.token, op.password)
+                    emptyJson()
+                }
+                is HostOperation.DeleteWithSongs -> {
+                    shared()
+                    val ids = engine.removeSourceSongs(op.id)
+                    buildJsonObject {
+                        putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
+                        put("message", "删除成功")
+                    }
+                }
+                is HostOperation.QueueTrack -> engine.queueTrack(op.songId)
+                HostOperation.OnlineTracks -> engine.onlineTracks(body)
+                is HostOperation.Candidates -> engine.searchFavorites(op.pageIds)
+                HostOperation.Sync -> sync().request(body)
+                HostOperation.Scrape -> scrape().request(body)
+                HostOperation.ScrapeSnapshot -> scrape().request()
+                HostOperation.Review -> singleReview().request(body)
+                is HostOperation.Enqueue -> engine.enqueueDownload(op.songId)
+                is HostOperation.Favorite -> engine.favorite(op.songId, body)
+                HostOperation.Lyrics -> engine.lyrics(ex.queryParams["songId"].orEmpty())
+                else -> shared()
             }
         }
         server.start()

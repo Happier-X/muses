@@ -1,8 +1,6 @@
 package com.muses.player.core.scrape.ports
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.model.scrape.FileWriteResult
@@ -59,10 +57,10 @@ object JaudiotaggerTagPort : TagPort {
             runCatching {
                 if (file.length() > 4L * 1024 * 1024) return@runCatching null
                 val bytes = file.readBytes()
-                val version = hostResult<Int?>(HostApi.tagPlanId3(
+                val version = HostApi.tagPlanId3(
                     prefix = java.util.Base64.getEncoder().encodeToString(bytes.copyOf(minOf(10, bytes.size))),
                     length = bytes.size,
-                )) ?: return@runCatching null
+                ) ?: return@runCatching null
                 val buffer = java.nio.ByteBuffer.wrap(bytes)
                 val tag = when (version) {
                     4 -> org.jaudiotagger.tag.id3.ID3v24Tag(buffer)
@@ -87,9 +85,9 @@ object JaudiotaggerTagPort : TagPort {
      */
     override fun writeTags(file: File, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {
         // 在读取或修改音频前拒绝错误页、文本和无法识别的封面数据。
-        val plan = hostResult<TagPlan>(HostApi.tagHeader(
-            payload(changes), coverBytes?.let { java.util.Base64.getEncoder().encodeToString(it.copyOf(minOf(it.size, 256 * 1024))) }
-        ))
+        val plan = HostApi.tagHeader(
+            changes, coverBytes?.let { java.util.Base64.getEncoder().encodeToString(it.copyOf(minOf(it.size, 256 * 1024))) }
+        )
         plan.error?.let { return it }
         return try {
             val audioFile = AudioFileIO.read(file)
@@ -125,12 +123,6 @@ object JaudiotaggerTagPort : TagPort {
             )
         }
     }
-
-    @kotlinx.serialization.Serializable
-    private data class TagPlan(
-        val edits: Map<String, String> = emptyMap(), val remove: Boolean = false, val mime: String? = null,
-        val width: Int = 0, val height: Int = 0, val error: FileWriteResult? = null,
-    )
 
     /** 安卓不依赖桌面图形库，封面尺寸由 MyGo 读取。 */
     private class AndroidSafeArtwork(private var w: Int, private var h: Int) : Artwork {

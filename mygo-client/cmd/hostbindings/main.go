@@ -7,6 +7,7 @@ import (
 	"muses/mygo-client/internal/contract"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 )
 
@@ -15,6 +16,10 @@ var types = map[string]string{"x": "fields", "s": "String", "n": "Number", "b": 
 func render(specs []contract.Method) []byte {
 	var out bytes.Buffer
 	out.WriteString("package com.muses.player.core.scrape\n\nimport kotlinx.serialization.json.*\n\nobject HostApi {\n")
+	names := map[reflect.Type]string{}
+	for _, spec := range contract.Models {
+		names[reflect.TypeOf(spec.Value)] = spec.Package
+	}
 	seen := map[string]bool{}
 	for _, m := range specs {
 		if seen[m.Name] {
@@ -31,16 +36,29 @@ func render(specs []contract.Method) []byte {
 				continue
 			}
 			typ, value := types[t], k
-			if t != "j" {
+			if input := contract.Inputs[m.Name+"."+k]; input != nil {
+				if t != "j" {
+					panic("非文档参数 " + k)
+				}
+				typ = fieldType(input, input.Implements(reflect.TypeFor[interface{ IsSet() }]()), "scrape", names)
+				value = "payload(" + k + ")"
+			} else if t != "j" {
 				typ += "?"
 				value = "JsonPrimitive(" + k + ")"
 			}
 			params = append(params, k+": "+typ)
 			values = append(values, value)
 		}
-		fmt.Fprintf(&out, "    fun %s(%s) =\n        bindHost(%q, listOf(%s)%s)\n", m.Name, strings.Join(params, ", "), m.ID(), strings.Join(values, ", "), extra)
+		call := fmt.Sprintf("bindHost(%q, listOf(%s)%s)", m.ID(), strings.Join(values, ", "), extra)
+		if m.Result != nil {
+			typ := fieldType(m.Result, m.Result.Implements(reflect.TypeFor[interface{ IsSet() }]()), "scrape", names)
+			call = "hostResult<" + typ + ">(" + call + ")"
+		}
+		fmt.Fprintf(&out, "    fun %s(%s) =\n        %s\n", m.Name, strings.Join(params, ", "), call)
 	}
 	out.WriteString("}\n")
+	renderNative(&out, names)
+	renderRoutes(&out)
 	return out.Bytes()
 }
 func main() {

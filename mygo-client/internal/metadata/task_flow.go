@@ -11,6 +11,37 @@ func taskFlow(m object) any {
 	local := t["localAudioPath"] != nil
 	dav := get(t, "target", "kind") == "WEBDAV"
 	switch m["cmd"] {
+	case "decline":
+		t["status"], t["error"] = "PAUSED", "已取消下载：曲库中已存在这首歌"
+	case "metadata":
+		t["status"] = "METADATA"
+	case "restore":
+		t["requestedQuality"] = m["quality"]
+		t["downloadedBytes"], t["totalBytes"], t["resumeValidator"] = m["bytes"], m["bytes"], nil
+	case "reset":
+		t["downloadedBytes"], t["totalBytes"], t["resumeValidator"] = 0, nil, nil
+	case "downloading":
+		t["requestedQuality"], t["status"] = m["quality"], "DOWNLOADING"
+	case "progress":
+		t["downloadedBytes"], t["totalBytes"] = m["bytes"], m["total"]
+		t["resumeValidator"] = nil
+		if val(m, "validator") != "" {
+			t["resumeValidator"] = m["validator"]
+		}
+	case "savedBytes":
+		t["transferredBytes"] = m["bytes"]
+		if m["total"] != nil {
+			t["transferTotalBytes"] = m["total"]
+		}
+	case "notice":
+		t["transferMessage"] = nil
+		if val(m, "message") != "" {
+			t["transferMessage"] = m["message"]
+		}
+	case "rated":
+		t["actualQualityLabel"], t["qualityWarning"], t["warnings"] = get(m, "report", "label"), get(m, "report", "warning"), m["warnings"]
+	case "cached":
+		t["localAudioPath"], t["localAudioHash"], t["warnings"], t["resumeValidator"] = m["path"], m["hash"], m["warnings"], nil
 	case "begin":
 		t["status"] = "PREPARING"
 		t["transferredBytes"] = 0

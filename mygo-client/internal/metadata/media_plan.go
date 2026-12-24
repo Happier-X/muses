@@ -106,3 +106,41 @@ func OverlayPosition(x, y, w, h, screenW, screenH int) int64 {
 	y = min(max(0, y), max(0, screenH-h))
 	return int64(x)<<32 | int64(y)
 }
+
+// 通知轮询只读取标志，不让播放器在每个时钟周期重新传递歌词。
+// 位 1 清理旧会话，位 2 重读，位 4 采用页面已加载的在线文档。
+func NotificationPoll(now, last int64, changed, hasSong, installed, online, fresh bool) int {
+	flags := 0
+	if changed {
+		flags = 1
+	}
+	if !hasSong {
+		return flags
+	}
+	if changed || !installed && now-last >= 2000 {
+		flags |= 2
+	}
+	if online && fresh {
+		flags |= 4
+	}
+	return flags
+}
+
+func ReassertLine(now, last int64, changed, overwritten bool) bool {
+	return changed || overwritten && now-last >= 1000
+}
+
+// 位 1 读取曲库原文，位 2 启动在线请求。已有在线文档优先于缓存原文。
+func DesktopSource(online, document, precise, loading bool) int {
+	if !online {
+		return 1
+	}
+	flags := 0
+	if !document {
+		flags = 1
+	}
+	if !loading && !precise {
+		flags |= 2
+	}
+	return flags
+}

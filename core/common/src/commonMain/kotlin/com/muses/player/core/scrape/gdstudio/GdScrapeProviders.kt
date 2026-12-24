@@ -28,7 +28,7 @@ class GdScrapeClient(
     private var requestTimes = emptyList<Long>()
     private val catalog = SearchCatalog("gd", now, http) {
         budgetMutex.withLock {
-            requestTimes = hostResult<List<Long>?>(HostApi.catalogBudget(payload(requestTimes), now()))
+            requestTimes = HostApi.catalogBudget(payload(requestTimes), now())
                 ?: throw ProviderHttpException(429)
         }
     }

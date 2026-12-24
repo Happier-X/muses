@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class PlaybackMeta(val title: String?, val artist: String?, val album: String?, val coverUri: String?)
+typealias PlaybackMeta = com.muses.player.core.scrape.DisplayMetadata
 
 /** 连接系统播放服务，向 MyGo 提供 Media3 状态。 */
 class PlayerConnection(
@@ -129,48 +129,31 @@ class PlayerConnection(
         applyPlayback(songId, songs)
     }
 
-    private fun applyPlayback(songId: String, songs: List<com.muses.player.core.model.Song>) {
-        val player = controller ?: return
-        // 在线曲目不入库：登记会话级临时表，供 songLookup 回退（enqueue/队列恢复按 id 查库的场景）。
-        // **必须在 setMediaItems 之前同步登记**：登记表基于 StateFlow，写入即时可见；
-        // 若放在异步 scope 里，播放页可能先观察到当前曲、后收到登记，从而漏掉封面/歌词。
-        if (songs.any { it.sourceType == SourceType.ONLINE }) {
-            OnlineTrackSession.remember(songs)
-        }
-        val mediaItems = songs.map(::toMediaItem)
-        val index = queueStart(songs, songId).first
-        if (index < 0) return
+    private fun applyPlayback(songId: String, songs: List<com.muses.player.core.model.Song>) =
+        submitQueue(songs, songId)
 
-        player.setMediaItems(mediaItems, index, C.TIME_UNSET)
-        // 使用控制器本地的待播队列同步展示，无需等待服务进程完成音源解析。
-        currentSongId = songId
-        currentMeta = PlaybackMeta(
-            songs[index].title, songs[index].artist, songs[index].album, songs[index].coverUri,
-        )
-        duration = songs[index].durationMs
+    fun addToQueue(songs: List<com.muses.player.core.model.Song>) = submitQueue(songs, null)
+
+    private fun submitQueue(songs: List<com.muses.player.core.model.Song>, id: String?) {
+        val player = controller ?: return
+        val queued = if (id == null) List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId } else emptyList()
+        val plan = HostApi.playSelection(songs.map { it.id }, songs.map { it.sourceType }, id, queued)
+        // Media3 回调可能同步触发查库，在线曲目必须先登记。
+        if (plan.online) OnlineTrackSession.remember(songs)
+        if (id == null) {
+            if (plan.additions.isEmpty()) return
+            val items = plan.additions.map { toMediaItem(songs[it]) }
+            if (plan.append) return player.addMediaItems(items)
+            player.setMediaItems(items, 0, C.TIME_UNSET)
+        } else {
+            val current = songs.getOrNull(plan.index) ?: return
+            player.setMediaItems(songs.map(::toMediaItem), plan.index, C.TIME_UNSET)
+            currentSongId = id
+            currentMeta = PlaybackMeta(current.title, current.artist, current.album, current.coverUri)
+            duration = current.durationMs
+        }
         player.prepare()
         player.playWhenReady = true
-    }
-
-    /**
-     * 追加到队列末尾，不打断当前播放（曲库「添加到播放队列」）。
-     * 队列原本为空时退化为从追加的第一首开始播。
-     */
-    fun addToQueue(songs: List<com.muses.player.core.model.Song>) {
-        if (songs.isEmpty()) return
-        val player = controller ?: return
-        if (songs.any { it.sourceType == SourceType.ONLINE }) OnlineTrackSession.remember(songs)
-        val queued = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
-        val additions = queueChanges("append", songs.map { it.id }, queued).map(songs::get)
-        if (additions.isEmpty()) return
-        val items = additions.map(::toMediaItem)
-        if (player.mediaItemCount == 0) {
-            player.setMediaItems(items, 0, C.TIME_UNSET)
-            player.prepare()
-            player.playWhenReady = true
-        } else {
-            player.addMediaItems(items)
-        }
     }
 
     /** Song → MediaItem（[applyPlayback] 与 [addToQueue] 共用同一份元数据口径） */
@@ -242,7 +225,7 @@ class PlayerConnection(
         clearPlaybackError()
         if (player.mediaItemCount <= 1) return player.seekTo(0)
         val order = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
-        val target = HostApi.skipTrack(player.currentMediaItemIndex, delta, JsonArray(order.map { JsonPrimitive(it) })).toInt()
+        val target = HostApi.skipTrack(player.currentMediaItemIndex, delta, order.toList())
         if (target != C.INDEX_UNSET) player.seekTo(target, 0)
     }
 
@@ -273,12 +256,8 @@ class PlayerConnection(
             }
         }
         currentSongId = player.currentMediaItem?.mediaId
-        currentMeta = PlaybackMeta(
-            title = meta.title?.toString()?.trim()?.takeIf { it.isNotEmpty() },
-            artist = meta.artist?.toString()?.trim()?.takeIf { it.isNotEmpty() },
-            album = meta.albumTitle?.toString()?.trim()?.takeIf { it.isNotEmpty() },
-            coverUri = meta.artworkUri?.toString(),
-        )
+        currentMeta = HostApi.displayMetadata(meta.title?.toString(), meta.artist?.toString(),
+            meta.albumTitle?.toString(), meta.artworkUri?.toString())
     }
 
     private fun syncState(player: MediaController) {

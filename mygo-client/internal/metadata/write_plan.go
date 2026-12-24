@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"muses/mygo-client/internal/contract"
 	"reflect"
 	"slices"
 	"strings"
@@ -28,6 +29,51 @@ func writeFailure(id any, code, message string) object {
 func writePlan(m object) any {
 	id, song, entry := m["id"], obj(m, "song"), obj(m, "entry")
 	switch m["cmd"] {
+	case "batch":
+		kinds := list(m, "types")
+		plan := contract.WriteBatch{Snapshots: []int32{}, Local: []int32{}, Remote: []int32{}, Parallel: 2}
+		if len(kinds) > 0 {
+			plan.Journal = "journal-" + scriptToken()
+		}
+		for i, kind := range kinds {
+			index := int32(i)
+			if i >= len(kinds)-200 {
+				plan.Snapshots = append(plan.Snapshots, index)
+			}
+			if kind == "WEBDAV" {
+				plan.Remote = append(plan.Remote, index)
+			} else {
+				plan.Local = append(plan.Local, index)
+			}
+		}
+		return plan
+	case "summary":
+		done := as[[]bool](m["reverted"])
+		summary := contract.RestoreSummary{Remaining: []int32{}}
+		for i, confirmed := range as[[]bool](m["confirmed"]) {
+			if confirmed && i < len(done) && done[i] {
+				summary.Result.Reverted++
+				continue
+			}
+			summary.Remaining = append(summary.Remaining, int32(i))
+			summary.Result.Failed++
+			if !confirmed {
+				summary.Result.Unconfirmed++
+			}
+		}
+		return summary
+	case "tags":
+		changes := as[contract.ScrapeChanges](m["changes"])
+		requested := m["requested"] == true
+		embed := requested && integer(m["bytes"]) > 0
+		if requested && !embed {
+			changes.CoverUri = nil
+			changes.CoverRemoteUrl = nil
+		}
+		return contract.WritableTags{Changes: changes, Written: !requested || embed, Embed: embed}
+	case "entry":
+		required := m["snapshots"] == true && (m["fields"] == nil || slices.Contains(list(m, "fields"), any("cover")))
+		return object{"songId": song["id"], "songBefore": beforeTags(song, obj(m, "tags")), "createdAt": recordTime(m["now"]), "changedFields": m["fields"], "coverWritten": true, "fileSaved": false, "coverSnapshot": m["cover"], "fileSnapshotKnown": m["tags"] != nil, "coverSnapshotRequired": required}
 	case "snapshot":
 		return beforeTags(song, obj(m, "tags"))
 	case "check":

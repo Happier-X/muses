@@ -2,7 +2,6 @@ package com.muses.player.feature.scrape
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
-import com.muses.player.core.model.scrape.TextMetaHit
 import com.muses.player.core.model.Song
 
 internal fun Song.reviewDurationSec(): Double? =
@@ -10,29 +9,28 @@ internal fun Song.reviewDurationSec(): Double? =
 
 /** 全选与单项勾选共用：空白候选不可用，不能通过全选清空已有信息。 */
 internal fun selectableFields(state: ScrapeReviewState.Review): List<String> =
-    hostResult(HostApi.available(state = payload(state)))
+    HostApi.available(state = payload(state))
 
-enum class ReviewTextField(val key: String, val label: String) {
-    TITLE("title", "标题"), ARTIST("artist", "歌手"), ALBUM("album", "专辑");
+internal fun ScrapeReviewState.Review.fieldHit(field: ReviewTextField) =
+    HostApi.reviewHit(this, field.wire)
 
-    fun value(hit: TextMetaHit): String? = when (this) {
-        TITLE -> hit.title
-        ARTIST -> hit.artist
-        ALBUM -> hit.album
-    }
-}
+internal fun ScrapeReviewState.Review.resolvedTitle() = HostApi.reviewValue(this, "title")
+internal fun ScrapeReviewState.Review.resolvedArtist() = HostApi.reviewValue(this, "artist")
+internal fun ScrapeReviewState.Review.resolvedAlbum() = HostApi.reviewValue(this, "album")
+internal val ScrapeReviewState.Review.selectedLyrics get() = HostApi.reviewLyric(this)
+internal val ScrapeReviewState.Review.selectedCover get() = HostApi.reviewCover(this)
 
 /** 只替换指定字段的候选与勾选状态，其他字段、手改内容、歌词和封面保持原样。 */
 internal fun ScrapeReviewState.Review.select(
     command: String, index: Int = -1, field: String = "", input: String = "", decision: AiScrapeDecision? = null,
-): ScrapeReviewState.Review = hostResult<ScrapeReviewState.Review?>(HostApi.review(
-    state = payload(this@select),
+): ScrapeReviewState.Review = HostApi.review(
+    state = this@select,
     cmd = command,
     index = index,
     field = field,
     input = input,
-    decision = payload(decision),
-)) ?: this
+    decision = decision,
+) ?: this
 
 internal fun ScrapeReviewState.Review.withTextFieldCandidate(field: ReviewTextField, index: Int) =
-    select("field", index, field.key)
+    select("field", index, field.wire)

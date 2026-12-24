@@ -50,7 +50,15 @@ func reviewSession(m object) any {
 			}
 			return object{"error": "AI 匹配失败，原选择已保留"}
 		}
-		return object{"ready": true}
+		out := object{"ready": true, "decision": m["decision"]}
+		if state := obj(m, "state"); state != nil {
+			next := reviewFlow(object{"cmd": "ai", "decision": m["decision"], "state": state}, "review")
+			if next == nil {
+				next = state
+			}
+			out["review"] = next
+		}
+		return out
 	case "retry":
 		if m["busy"] == true {
 			return false

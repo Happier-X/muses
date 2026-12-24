@@ -6,13 +6,10 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.OnlineTextMatchFailReason
 import com.muses.player.core.model.scrape.OnlineTextMatchResult
-import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.model.scrape.ScrapeCandidate
-import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.scrape.cover.CoverMatcher
 import com.muses.player.core.scrape.cover.OnlineCoverMatchFailReason
 import com.muses.player.core.scrape.cover.OnlineCoverMatchResult
-import com.muses.player.core.scrape.cover.OnlineCoverQuery
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
 import com.muses.player.core.scrape.text.TextMetaMatcher
 import com.muses.player.core.scrape.writeback.WritebackInProgressException
@@ -80,10 +77,10 @@ class ScrapeViewModel(
                 _queueTitles.value = songs.mapValues { it.value.title }
 
                 val journal = writebackOrchestrator.getCurrentRollbackJournal()
-            _pendingUndo.value = hostResult<ScrapeUndoInfo?>(HostApi.batchProgressPending(
+            _pendingUndo.value = HostApi.batchProgressPending(
                 journalId = journal?.journalId,
-                saved = payload(journal?.entries?.map { it.fileSaved }),
-            ))
+                saved = journal?.entries?.map { it.fileSaved },
+            )
         } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -101,26 +98,18 @@ class ScrapeViewModel(
 
     private suspend fun matchTextAndCover(song: Song): Pair<OnlineTextMatchResult, OnlineCoverMatchResult> =
         coroutineScope {
-            val text = async {
-                try {
-                    textMetaMatcher.match(
-                        OnlineTextQuery(
-                            songId = song.id, title = song.title, path = song.path,
-                            artist = song.artist, album = song.album,
-                            durationSec = song.durationSec.takeIf { it > 0 }?.toDouble(),
-                            metaSources = song.metaSources,
-                        ),
-                    )
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { OnlineTextMatchResult.Fail(OnlineTextMatchFailReason.NETWORK) }
-            }
-            val cover = async {
-                try {
-                    coverMatcher.match(OnlineCoverQuery(song.id, song.title, song.artist, song.album))
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NETWORK) }
-            }
-            text.await() to cover.await()
+            val query = HostApi.matchQuery(song.copy(lyrics = null))
+        val text = async {
+            try { textMetaMatcher.match(query.text) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { OnlineTextMatchResult.Fail(OnlineTextMatchFailReason.NETWORK) }
+        }
+        val cover = async {
+            try { coverMatcher.match(query.cover) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NETWORK) }
+        }
+        text.await() to cover.await()
         }
 
     fun startMatching() {
@@ -136,9 +125,7 @@ class ScrapeViewModel(
     /** 文件失败时沿用本次核对过的变更，不能因曲库已更新而丢失重试内容。 */
     fun reviewWritebackFailure(songId: String) {
         if (_pageState.value !is ScrapePageState.Result || _undoing.value) return
-        _pageState.value = resultPreview.copy(items = resultPreview.items.map {
-            if (it.songId == songId) it else it.copy(checked = false, checkedFields = emptySet())
-        })
+        _pageState.value = resultPreview.copy(items = resultPreview.items.batch("focus") { put("id", songId) })
     }
 
     fun retryThrottled() {
@@ -147,27 +134,21 @@ class ScrapeViewModel(
     }
 
     /** 首次匹配与重试共用一条路径；结果、人工选择和未匹配分组始终保留。 */
-    @kotlinx.serialization.Serializable
-    private data class Progress(
-        val failed: List<String>, val missing: List<String>, val message: String? = null,
-        val item: PreviewCandidate? = null, val remove: Boolean = false, val saved: Set<String> = emptySet(),
-    )
 
-    private fun progress(cmd: String, missing: List<String>, input: JsonObjectBuilder.() -> Unit): Progress =
-        hostResult<Progress>(HostApi.batchProgress(cmd, payload(missing), payload(_throttledIds.value), input)).also {
+    private fun progress(cmd: String, missing: List<String>, input: JsonObjectBuilder.() -> Unit): MatchProgress =
+        HostApi.batchProgress(cmd, missing, _throttledIds.value, input).also {
             _throttledIds.value = it.failed
             _throttleMessage.value = it.message
         }
 
     private fun matchSongs(ids: List<String>, base: ScrapePageState.Preview, retry: Boolean) {
-        if (ids.isEmpty() || matchingJob?.isActive == true || _undoing.value) return
+        if (matchingJob?.isActive == true || _undoing.value) return
+        val start = HostApi.batchStatus(ids.size, -1, null, retry, _throttledIds.value) ?: return
         _errorMessage.value = null
-        if (!retry) {
-            _throttledIds.value = emptyList()
-            _throttleMessage.value = null
-        }
+        _throttledIds.value = start.failed
+        _throttleMessage.value = start.message
         interruptedPreview = base
-        _pageState.value = ScrapePageState.Matching(0, ids.size, "准备匹配…")
+        _pageState.value = ScrapePageState.Matching(start.current, start.count, start.label)
         matchingJob = workflowScope.launch {
             val items = base.items.toMutableList()
             try {
@@ -191,12 +172,7 @@ class ScrapeViewModel(
                     val next = progress("match", interruptedPreview.noMatchIds) {
                         put("id", songId)
                         put("song", payload(song))
-                        val text = match?.first as? OnlineTextMatchResult.Ok
-                        put("hit", payload(text?.hit))
-                        put("confidence", text?.confidence?.name)
-                        put("coverUrl", (match?.second as? OnlineCoverMatchResult.Ok)?.remoteUrl)
-                        put("textReason", (match?.first as? OnlineTextMatchResult.Fail)?.reason?.name)
-                        put("coverReason", (match?.second as? OnlineCoverMatchResult.Fail)?.reason?.name)
+                        put("match", payload(match))
                         put("previous", payload(items.getOrNull(i)))
                     }
                     if (next.remove) items.removeAll { it.songId == songId }
@@ -219,6 +195,8 @@ class ScrapeViewModel(
         matchingJob?.cancel()
         _pageState.value = interruptedPreview
     }
+
+    internal fun editPreview(body: JsonObject) = updatePreview { it.copy(items = it.items.applyPreview(body)) }
 
     fun toggleChecked(songId: String) = updatePreview { it.copy(items = it.items.toggleChecked(songId)) }
     fun setAllChecked(checked: Boolean) = updatePreview { it.copy(items = it.items.setAllChecked(checked)) }
@@ -250,7 +228,7 @@ class ScrapeViewModel(
     fun confirmWriteback(reviewedCovers: Map<String, ByteArray>) {
         val state = _pageState.value as? ScrapePageState.Preview ?: return
         val selected = buildMap {
-            for (part in state.items.chunked(64)) putAll(part.batchPart<Map<String, ScrapeChanges>>("changes"))
+            for (part in state.items.chunked(64)) putAll(HostApi.previewChanges(part))
         }
         if (selected.isEmpty()) return
         _errorMessage.value = null
@@ -286,7 +264,7 @@ class ScrapeViewModel(
                     writebackOrchestrator.getCurrentRollbackJournal()?.entries?.count { it.fileSaved } ?: 0
                 }
                 _pageState.value = state
-                _errorMessage.value = hostResult<String>(HostApi.batchProgressCancel(confirmed = confirmed))
+                _errorMessage.value = HostApi.batchProgressCancel(confirmed = confirmed)
                 reloadQueue()
                 throw e
             } catch (e: Exception) {
@@ -311,16 +289,15 @@ class ScrapeViewModel(
         workflowScope.launch {
             try {
                 val result = writebackOrchestrator.revertScrapeJournal(id)
-                val plan = hostResult<JsonObject>(HostApi.batchProgressUndo(
+                val plan = HostApi.batchProgressUndo(
                     pending = pending,
                     reverted = result.reverted,
                     failed = result.failed,
                     unconfirmed = result.unconfirmed,
-                ))
-                if ("error" in plan) _errorMessage.value = plan.getValue("error").jsonPrimitive.content
-                else lastJournalId = null
-                if (plan["queue"]?.jsonPrimitive?.boolean == true) _pageState.value = ScrapePageState.Queue
-                if (plan.getValue("refresh").jsonPrimitive.boolean) reloadQueue().join()
+                )
+                if (plan.error != null) _errorMessage.value = plan.error else lastJournalId = null
+                if (plan.queue) _pageState.value = ScrapePageState.Queue
+                if (plan.refresh) reloadQueue().join()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { _errorMessage.value = if (e is WritebackInProgressException) e.message else "恢复曲库失败，请重试" }
             finally { _undoing.value = false }
@@ -352,11 +329,11 @@ class ScrapeViewModel(
 
     fun startReviewQueue(): String? {
         val preview = _pageState.value as? ScrapePageState.Preview ?: return null
-        val ids = hostResult<List<String>>(HostApi.scrapePageReviewQueue(
-            items = payload(preview.items.map { it.songId }),
-            missing = payload(preview.noMatchIds),
-            failed = payload(_throttledIds.value),
-        ))
+        val ids = HostApi.scrapePageReviewQueue(
+            items = preview.items.map { it.songId },
+            missing = preview.noMatchIds,
+            failed = _throttledIds.value,
+        )
         return if (ids.isEmpty()) null else reviewTracker.start(ids)
     }
 

@@ -32,6 +32,22 @@ func batchAvailable(row object) []any {
 }
 func batch(m object) any {
 	cmd := str(m, "cmd")
+	if cmd == "lyrics" {
+		return batchValue(obj(m, "row"), "lyrics")
+	}
+	if cmd == "action" {
+		body := obj(m, "body")
+		action := val(body, "action")
+		if verb := map[string]string{"toggleChecked": "toggle", "toggleField": "toggleField", "setAllChecked": "all", "setAllFields": "setField", "selectFields": "select", "edit": "edit", "byId": "byId", "focus": "focus"}[action]; verb != "" {
+			cmd = verb
+		} else {
+			return nil
+		}
+		for _, k := range []string{"id", "field", "checked", "selection", "title", "artist", "album", "lyrics"} {
+			m[k] = body[k]
+		}
+		m["fields"] = body["selected"]
+	}
 	if cmd == "fields" {
 		return batchAvailable(obj(m, "row"))
 	}
@@ -70,6 +86,11 @@ func batch(m object) any {
 		}
 		field := str(m, "field")
 		switch cmd {
+		case "focus":
+			if m["id"] == id {
+				continue
+			}
+			chosen = []any{}
 		case "toggle", "all":
 			on := cmd == "toggle" && len(chosen) == 0 || cmd == "all" && m["checked"] == true
 			chosen = []any{}

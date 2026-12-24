@@ -26,7 +26,7 @@ private class ScrapePreferences(val store: DataStore<Preferences>)
 
 // 目录和服务均在首次请求时解析，桌面端此时已经登记 Go 目录服务。
 fun scrapeServices(desktop: Boolean, local: Scope.(TagPort) -> AudioTagFileWriter) = module {
-    single { hostResult<ScrapeProfile>(HostApi.chains(desktop)) }
+    single { HostApi.chains(desktop) }
     single { ScrapePreferences(get<ScrapeProfile>().preferences?.let { createDataStore(it) } ?: get()) }
     single { ScrapeHttp(rateLimiter = get<WebDavRateLimiter>()) }
     single {

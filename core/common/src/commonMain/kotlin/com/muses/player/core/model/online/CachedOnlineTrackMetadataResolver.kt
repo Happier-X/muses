@@ -36,12 +36,12 @@ class CachedOnlineTrackMetadataResolver(
         val actual = OnlineTrackSession.resolvedReference(ref)
         hostResult<T?>(HostApi.memoGet(scope = scope + kind, ref = payload(actual)))?.let { return it }
         val value = fetch(actual) ?: return null
-        hostResult<Boolean>(HostApi.memoPut(
+        HostApi.memoPut(
             scope = scope + kind,
             capacity = maxEntries,
             ref = payload(actual),
             value = payload(value),
-        ))
+        )
         return value
     }
 
@@ -52,7 +52,7 @@ class CachedOnlineTrackMetadataResolver(
         resolve(ref, "lyrics") { actual -> delegate.resolveLyrics(actual)?.takeIf { !it.isEmpty } }
 
     suspend fun clear() {
-        for (kind in listOf("cover", "lyrics")) hostResult<Boolean>(HostApi.memoClear(scope = scope + kind))
+        for (kind in listOf("cover", "lyrics")) HostApi.memoClear(scope = scope + kind)
     }
 
     companion object {

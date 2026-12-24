@@ -3,8 +3,6 @@ package com.muses.player.core.lxsdk
 import com.muses.player.core.lxsdk.crypto.LxCrypto
 import com.muses.player.core.lxsdk.http.LxHttpClient
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
-import com.muses.player.core.scrape.payload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -105,10 +103,10 @@ class LxScriptRepository(
     // 只在锁内切换实例，加载和实际请求均在锁外执行。
     private fun reconcile(mode: String, entries: List<Pair<String, String>>) {
         val incoming = entries.toMap()
-        val plan = hostResult<ScriptChanges>(HostApi.syncScripts(
-            mode, payload(entries.map { it.first }), payload(scripts.map { it.scriptId }),
-            payload(scripts.map { incoming[it.scriptId] == it.source }),
-        ))
+        val plan = HostApi.syncScripts(
+            mode, entries.map { it.first }, scripts.map { it.scriptId },
+            scripts.map { incoming[it.scriptId] == it.source },
+        )
         val next = plan.keep.map(scripts::get) + plan.add.map { index ->
             val (id, source) = entries[index]
             LoadedLxScript(id, source)
@@ -139,9 +137,9 @@ class LxScriptRepository(
 
     suspend fun loadAll(exclude: Set<String> = emptySet()): List<LoadedLxScript> {
         val all = scripts()
-        val snapshot = hostResult<List<Int>>(HostApi.lxRuntimeLoad(
-            stored = payload(all.map { it.scriptId }), exclude = payload(exclude),
-        )).map(all::get)
+        val snapshot = HostApi.lxRuntimeLoad(
+            stored = all.map { it.scriptId }, exclude = exclude,
+        ).map(all::get)
         coroutineScope {
             snapshot.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()
         }
@@ -160,7 +158,7 @@ class LxScriptRepository(
      */
     suspend fun declarationsFor(platform: String): List<Pair<String, LxSourceDeclaration>> {
         val all = scripts()
-        return hostResult<List<Int>>(HostApi.lxRuntimeProviders(payload(all.map { it.sources[platform] }), null)).map { index ->
+        return HostApi.lxRuntimeProviders(all.map { it.sources[platform] }, null).map { index ->
             val script = all[index]
             (script.meta.name ?: script.scriptId) to script.sources.getValue(platform)
         }
@@ -197,72 +195,53 @@ class LxScriptRepository(
         acceptUrl: suspend (String) -> Boolean = { true },
         exactQuality: Boolean = false,
     ): LxMusicUrl {
-        val candidates = scripts()
-        if (candidates.isEmpty()) {
-            throw LxResolveException("未导入任何音源脚本。")
-        }
+        val candidates = loadAll()
+        if (candidates.isEmpty()) throw LxResolveException(HostApi.routeEmpty())
+        val plan = HostApi.routePlan((quality ?: LxQuality.DEFAULT).key, platform, exactQuality,
+            candidates.map { it.routeSource(platform) })
+        val failures = plan.failures.toMutableList()
+        for (group in plan.groups) {
+            val level = group.quality?.let { requireNotNull(LxQuality.fromKey(it)) }
+            val attempts = group.attempts.map(candidates::get)
+            suspend fun resolve(script: LoadedLxScript) =
+                requireNotNull(script.engine).getMusicUrl(platform, level, musicInfoJson).takeIf { acceptUrl(it.url) }
 
-        val failures = mutableListOf<String>()
-        val failuresMutex = Mutex()
-        val loaded = coroutineScope {
-            candidates.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()
-        }
-        val engines = candidates.mapIndexed { index, script ->
-            if (!loaded[index]) failures += "${script.meta.name ?: script.scriptId}: ${script.loadError}"
-            script.engine.takeIf { loaded[index] }
-        }
-        val levels = LxQuality.ordered()
-        val groups = hostResult<List<List<Int>>>(HostApi.routingEngines(
-            requested = (quality ?: LxQuality.DEFAULT).key,
-            platform = platform,
-            exact = exactQuality,
-            declarations = payload(engines.map { it?.sources?.get(platform) }),
-        ))
-        for (group in groups) {
-            val effectiveQuality = levels.getOrNull(group.first())
-            val attempts = group.drop(1)
-            if (effectiveQuality == null) {
-                for (i in attempts) {
-                    val result = requireNotNull(engines[i]).getMusicUrl(platform, null, musicInfoJson)
-                    if (acceptUrl(result.url)) return result
-                }
-                continue
+            if (level == null) {
+                for (candidate in attempts) resolve(candidate)?.let { return it }
+            } else {
+                race(attempts, failures) { resolve(it)?.copy(quality = level) }?.let { return it }
             }
-            val winner = coroutineScope {
-                val results = Channel<LxMusicUrl?>(Channel.UNLIMITED)
-                val jobs = attempts.map { i ->
-                    val engine = requireNotNull(engines[i])
-                    val name = candidates[i].meta.name ?: candidates[i].scriptId
-                    launch(Dispatchers.Default) {
-                        var result: LxMusicUrl? = null
-                        try {
-                            result = withTimeoutOrNull(requestTimeoutMs) {
-                                engine.getMusicUrl(platform, effectiveQuality, musicInfoJson)
-                                    .takeIf { acceptUrl(it.url) }
-                                    ?.copy(quality = effectiveQuality)
-                            }
-                        } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) {
-                            failuresMutex.withLock { failures += "$name: ${e.message}" }
-                        } finally {
-                            results.trySend(result)
-                        }
-                    }
-                }
-                try {
-                    repeat(attempts.size) {
-                        results.receive()?.let { return@coroutineScope it }
-                    }
-                    null
-                } finally {
-                    jobs.forEach { it.cancel() }
-                    results.close()
-                }
-            }
-            if (winner != null) return winner
         }
-
         throw resolutionError(platform, "解析播放地址", failures)
+    }
+
+    private suspend fun race(
+        scripts: List<LoadedLxScript>, failures: MutableList<String>,
+        fetch: suspend (LoadedLxScript) -> LxMusicUrl?,
+    ): LxMusicUrl? = coroutineScope {
+        val responses = Channel<Pair<LxMusicUrl?, String?>>(scripts.size)
+        val jobs = scripts.map { script ->
+            launch(Dispatchers.Default) {
+                var resolved: LxMusicUrl? = null
+                var failure: String? = null
+                try {
+                    resolved = withTimeoutOrNull(requestTimeoutMs) { fetch(script) }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { failure = "${script.displayName}: ${e.message}" }
+                finally { responses.trySend(resolved to failure) }
+            }
+        }
+        try {
+            repeat(scripts.size) {
+                val (result, error) = responses.receive()
+                if (error != null) failures.add(error)
+                if (result != null) return@coroutineScope result
+            }
+            null
+        } finally {
+            jobs.forEach { it.cancel() }
+            responses.close()
+        }
     }
 
     /**
@@ -299,28 +278,18 @@ class LxScriptRepository(
         call: suspend (LxScriptEngine) -> T,
     ): T {
         val candidates = scripts()
-        if (candidates.isEmpty()) {
-            throw LxResolveException("未导入任何音源脚本。")
-        }
-
+        if (candidates.isEmpty()) throw LxResolveException(HostApi.routeEmpty())
         val failures = mutableListOf<String>()
         for (script in candidates) {
-            val loaded = script.ensureLoaded(crypto, httpClient, requestTimeoutMs)
-            if (!loaded) {
-                failures += "${script.meta.name ?: script.scriptId}: ${script.loadError}"
-                continue
-            }
+            script.ensureLoaded(crypto, httpClient, requestTimeoutMs)
+            val plan = HostApi.routeSource(script.routeSource(platform), action.key)
+            plan.failure?.let(failures::add)
+            if (!plan.enabled) continue
             val engine = script.engine ?: continue
-            val declared = engine.sources?.get(platform) ?: continue
-            if (hostResult<List<Int>>(HostApi.lxRuntimeProviders(payload(listOf(declared)), action.key)).isEmpty()) continue
-            try {
-                return call(engine)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                failures += "${script.meta.name ?: script.scriptId}: ${e.message}"
-            }
+            try { return call(engine) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failures += "${plan.name}: ${e.message}" }
         }
-
         throw resolutionError(platform, "获取$what", failures)
     }
 
@@ -334,16 +303,12 @@ class LxScriptRepository(
 class LxResolveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 private fun resolutionError(platform: String, action: String, failures: List<String>) =
-    LxResolveException(hostResult(HostApi.routingResolution(platform = platform, operation = action, failures = payload(failures))))
+    LxResolveException(HostApi.routingResolution(platform = platform, operation = action, failures = failures))
 
-suspend fun LxScriptRepository.musicPlatforms(): List<String> {
-    val loaded = loadAll().filter { it.loadError == null }
-    return hostResult(HostApi.musicPlatforms(buildJsonArray {
-        for (script in loaded) addJsonArray {
-            for ((key, source) in script.sources) addJsonObject {
-                put("key", key)
-                put("actions", payload(source.actions))
-            }
-        }
-    }))
+private val LoadedLxScript.displayName get() = meta.name ?: scriptId
+private fun LoadedLxScript.routeSource(platform: String) = RouteSource(displayName, loadError, sources[platform])
+internal fun LoadedLxScript.runtimeRow() = sources.let {
+    ScriptRow(scriptId, loadError, it.keys.toList(), it.values.toList())
 }
+
+suspend fun LxScriptRepository.musicPlatforms() = HostApi.routePlatforms(loadAll().map { it.runtimeRow() })

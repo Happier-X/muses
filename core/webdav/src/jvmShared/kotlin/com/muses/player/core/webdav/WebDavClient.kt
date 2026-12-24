@@ -1,6 +1,5 @@
 package com.muses.player.core.webdav
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
 import kotlinx.serialization.json.*
 
@@ -41,13 +40,13 @@ internal class KtorWebDavClient constructor(
             effectiveAuthHeader(url)?.let { header("Authorization", it) }
         }
         val plan = responsePolicy(response, head = true)
-        return plan["etag"]?.jsonPrimitive?.contentOrNull
+        return plan.etag
     }
 
     private fun responsePolicy(response: HttpResponse, head: Boolean = false, conditional: Boolean = false,
-        upload: Boolean = false, attempt: Int = 0): JsonObject {
+        upload: Boolean = false, attempt: Int = 0): com.muses.player.core.scrape.HttpDecision {
         val status = response.status.value
-        val plan = hostResult<JsonObject>(HostApi.httpPolicyResponse(
+        val plan = HostApi.httpPolicyResponse(
             dav = true,
             head = head,
             tag = response.headers["ETag"],
@@ -57,10 +56,9 @@ internal class KtorWebDavClient constructor(
             upload = upload,
             header = response.headers["Retry-After"],
             now = System.currentTimeMillis(),
-        ))
-        plan["error"]?.let {
-            val message = it.jsonPrimitive.content
-            if (plan["auth"]?.jsonPrimitive?.boolean == true) throw WebDavAuthException(message)
+        )
+        plan.error?.let { message ->
+            if (plan.auth) throw WebDavAuthException(message)
             throw WebDavRequestException(status, message)
         }
         return plan
@@ -109,8 +107,8 @@ internal class KtorWebDavClient constructor(
             }
             if (dest == null || !response.status.isSuccess()) response.bodyAsText()
             val plan = responsePolicy(response, conditional = conditional, upload = source != null, attempt = attempt++)
-            if ("limited" in plan) {
-                val wait = plan["wait"]?.jsonPrimitive?.longOrNull
+            if (plan.limited) {
+                val wait = plan.wait
                 val failure = if (wait == null) IOException("http 429") else null
                 errorLogStore.log(ErrorLogStore.Level.WARN, "WebDavClient", "http 429 等待毫秒=$wait", failure)
                 delay(wait ?: throw requireNotNull(failure))
@@ -137,7 +135,7 @@ internal class KtorWebDavClient constructor(
     }
 
     companion object {
-        internal fun encodeUrl(raw: String): String = hostResult(HostApi.transportUrl(raw = raw))
+        internal fun encodeUrl(raw: String): String = HostApi.transportUrl(raw = raw)
 
         @OptIn(ExperimentalEncodingApi::class)
         fun basicHeader(username: String?, password: String): String {

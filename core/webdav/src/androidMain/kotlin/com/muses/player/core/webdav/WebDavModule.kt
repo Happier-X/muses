@@ -29,14 +29,14 @@ val webdavModule = module {
 
 /** 流播直连，不占用扫描和预取的限流配额。 */
 private fun webDavHttp(registry: WebDavAuthRegistry, limiter: WebDavRateLimiter?): OkHttpClient {
-    val profile = Json.parseToJsonElement(HostApi.httpPolicyProfile(stream = limiter == null)).jsonObject
-    fun seconds(key: String) = profile.getValue(key).jsonPrimitive.long
+    val profile = HostApi.httpPolicyProfile(stream = limiter == null)
+
     val client = OkHttpClient.Builder()
-        .connectTimeout(seconds("connect"), TimeUnit.SECONDS)
-        .readTimeout(seconds("read"), TimeUnit.SECONDS)
-        .writeTimeout(seconds("write"), TimeUnit.SECONDS)
-    if (profile.getValue("direct").jsonPrimitive.boolean) client.proxy(Proxy.NO_PROXY)
-    if (profile.getValue("limited").jsonPrimitive.boolean) client.addInterceptor { chain ->
+        .connectTimeout(profile.connect, TimeUnit.SECONDS)
+        .readTimeout(profile.read, TimeUnit.SECONDS)
+        .writeTimeout(profile.write, TimeUnit.SECONDS)
+    if (profile.direct) client.proxy(Proxy.NO_PROXY)
+    if (profile.limited) client.addInterceptor { chain ->
         val request = chain.request()
         val flag = "X-Muses-Rate-Limited"
         if (request.header(flag) != null) chain.proceed(request.newBuilder().removeHeader(flag).build())

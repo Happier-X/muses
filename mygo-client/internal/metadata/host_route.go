@@ -32,6 +32,17 @@ var hostEndpoints = map[string]hostEndpoint{
 }
 
 func hostRoute(m object) any {
+	if m["cmd"] == "androidRoutes" {
+		routes := []string{}
+		for path, ep := range hostEndpoints {
+			switch ep.name {
+			case "untagged", "playbackSource", "queueTrack", "lyrics":
+				continue
+			}
+			routes = append(routes, path)
+		}
+		return routes
+	}
 	ep, ok := hostEndpoints[val(m, "path")]
 	if !ok {
 		return object{"error": "未知操作"}

@@ -1,10 +1,11 @@
 package com.muses.player.core.lyrics.amll
 
+import com.muses.player.core.scrape.NativeApi
+
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.*
 import com.muses.player.core.model.scrape.MatchConfidence
 import com.muses.player.core.network.ProviderDiagnosticContext
-import com.muses.player.core.scrape.GoMetadata
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -21,20 +22,10 @@ open class AmllTtmlDbClient(
 
     open suspend fun match(query: AmllMatchQuery): AmllMatchResult {
         val diagnosing = kotlin.coroutines.coroutineContext[ProviderDiagnosticContext.Key] != null
-        fun invoke(stage: String, block: JsonObjectBuilder.() -> Unit = {}) =
-            Json.decodeFromString<AmllReply>(GoMetadata.call("amll") {
-                put("session", session)
-                put("stage", stage)
-                put("songId", query.songId)
-                put("title", query.title)
-                put("artist", query.artist)
-                put("album", query.album)
-                put("duration", query.durationSec?.takeIf { it.isFinite() && it > 0 })
-                put("now", nowMs())
-                put("diagnosing", diagnosing)
-                put("bypass", query.bypassNegativeCache)
-                block()
-            })
+        fun invoke(stage: String, raw: String? = null, reset: Boolean = false, last: Boolean = false,
+            score: Int = 0, value: String? = null) = NativeApi.amll(session, stage, query.songId, query.title,
+            query.artist, query.album, query.durationSec?.takeIf { it.isFinite() && it > 0 }, nowMs(), diagnosing,
+            query.bypassNegativeCache, raw, reset, last, score, value)
         val reply = try {
             var plan = invoke("match")
             if (plan.index) loading.withLock {
@@ -44,23 +35,15 @@ open class AmllTtmlDbClient(
                     var start = 0
                     do {
                         val end = text.indexOf('\n', start + 128 * 1024).let { if (it < 0) text.length else it + 1 }
-                        invoke("index") {
-                            put("raw", text.substring(start, end))
-                            put("reset", start == 0)
-                            put("last", end == text.length)
-                        }
-                        start = end
+                        invoke("index", text.substring(start, end), start == 0, end == text.length)
+                    start = end
                     } while (start < text.length)
                 }
                 plan = invoke("match")
             }
             if (plan.url.isEmpty()) plan else {
                 val text = http.getText(plan.url, emptyMap(), 12L)
-                invoke("fetched") {
-                    put("raw", text)
-                    put("score", plan.score)
-                    put("value", plan.file)
-                }
+                invoke("fetched", text, score = plan.score, value = plan.file)
             }
         } catch (e: CancellationException) {
             throw e

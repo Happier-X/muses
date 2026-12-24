@@ -33,15 +33,15 @@ class LocalLibraryScanner constructor(
             List(values.length()) { values.getString(it) }
         }
         val files = if (action == "list") emptyList() else strings("files")
-        val plan = requireNotNull(Json.decodeFromString<JsonObject?>(HostApi.scannerRequest(
+        val plan = requireNotNull(HostApi.scannerRequest(
             root = root.canonicalFile.invariantSeparatorsPath,
             operation = action,
-            files = Json.encodeToJsonElement(files.map { File(it).canonicalFile.invariantSeparatorsPath }),
+            files = files.map { File(it).canonicalFile.invariantSeparatorsPath },
             fresh = args.optBoolean("fresh"),
             output = args.optString("output"),
-        ))) { "扫描参数无效或音乐路径超出音源目录" }
+        )) { "扫描参数无效或音乐路径超出音源目录" }
         if (action == "index") {
-            withTimeoutOrNull(plan.getValue("timeout").jsonPrimitive.long) {
+            withTimeoutOrNull(plan.timeout) {
                 suspendCancellableCoroutine<Unit> { continuation ->
                     val pending = AtomicInteger(files.size)
                     MediaScannerConnection.scanFile(context, files.toTypedArray(), null) { _, _ ->
@@ -76,20 +76,20 @@ class LocalLibraryScanner constructor(
         }
     }
 
-    private suspend fun queryMediaStore(prefix: String, output: Writer, plan: JsonObject): Int {
+    private suspend fun queryMediaStore(prefix: String, output: Writer, plan: com.muses.player.core.scrape.ScanRequest): Int {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val columns = plan.getValue("columns").jsonArray.map { it.jsonPrimitive.content }.toTypedArray()
-        val selection = plan.getValue("selection").jsonPrimitive.content
+        val columns = plan.columns.toTypedArray()
+        val selection = requireNotNull(plan.selection)
         val batch = mutableListOf<List<String?>>()
         var count = 0
         fun flush() {
             if (batch.isEmpty()) return
-            val rows = Json.decodeFromString<JsonArray>(HostApi.scannerRows(
-                rows = Json.encodeToJsonElement(batch),
+            val rows = HostApi.scannerRows(
+                rows = batch,
                 prefix = prefix,
                 collection = collection.toString(),
                 unknown = MediaStore.UNKNOWN_STRING,
-            ))
+            )
             rows.forEach { output.appendLine(it.toString()) }
             count += rows.size
             batch.clear()
@@ -128,18 +128,17 @@ class LocalLibraryScanner constructor(
 internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> = buildMap {
     if (tag == null) return@buildMap
     val raw = runCatching { tag.fields.asSequence().toList() }.getOrDefault(emptyList())
-    val plan = Json.decodeFromString<JsonObject>(HostApi.scannerFields(
-        allowed = Json.encodeToJsonElement(fields),
-        names = Json.encodeToJsonElement(raw.map { it.id }),
+    val plan = HostApi.scannerFields(
+        allowed = fields,
+        names = raw.map { it.id },
         standard = buildJsonObject {
             for (key in listOf(FieldKey.TITLE, FieldKey.ARTIST, FieldKey.ALBUM, FieldKey.LYRICS)) {
                 put(key.name, runCatching { tag.getFirst(key) }.getOrNull())
             }
         },
-    ))
-    plan.getValue("fields").jsonObject.forEach { (key, v) -> put(key, v.jsonPrimitive.content) }
-    plan.getValue("names").jsonArray.forEachIndexed { i, v ->
-        val key = v.jsonPrimitive.content
+    )
+    putAll(plan.fields)
+    plan.names.forEachIndexed { i, key ->
         if (key.isEmpty() || containsKey(key)) return@forEachIndexed
         val field = raw[i]
         val lyric = ((field as? AbstractID3v2Frame)?.body as? FrameBodyUSLT)?.lyric

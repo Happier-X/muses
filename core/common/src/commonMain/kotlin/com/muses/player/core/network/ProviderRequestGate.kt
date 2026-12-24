@@ -1,6 +1,5 @@
 package com.muses.player.core.network
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
 import kotlinx.serialization.json.*
 
@@ -25,7 +24,7 @@ class ProviderRequestGate(
         /** 每次真实请求（包括重试）均经过此处；取消等待不会预占未来许可。 */
         suspend fun beforeRequest() {
             val wait = lastStart?.let {
-                hostResult<Long>(HostApi.providerPolicyDelay(last = it, interval = intervalMs, now = nowMs()))
+                HostApi.providerPolicyDelay(last = it, interval = intervalMs, now = nowMs())
             } ?: 0L
             if (wait > 0L) delay(wait)
             lastStart = nowMs()
@@ -35,8 +34,8 @@ class ProviderRequestGate(
     suspend fun <T> withSource(url: String, block: suspend Permit.() -> T): T {
         val plan = providerPermit(url, intervalMs)
         val permit = synchronized(lock) {
-            sources.getOrPut(plan.getValue("key").jsonPrimitive.content) {
-                Permit(plan.getValue("interval").jsonPrimitive.long, nowMs)
+            sources.getOrPut(plan.key) {
+                Permit(plan.interval, nowMs)
             }
         }
         return observeProviderRequest(url) { permit.mutex.withLock { permit.block() } }
@@ -48,6 +47,6 @@ class ProviderRequestGate(
     }
 }
 
-private fun providerPermit(url: String, interval: Long) = hostResult<JsonObject>(HostApi.providerPolicyPermit(host = Url(url).host, interval = interval))
+private fun providerPermit(url: String, interval: Long) = HostApi.providerPolicyPermit(host = Url(url).host, interval = interval)
 
-internal fun providerRequestKey(url: String) = providerPermit(url, 0).getValue("key").jsonPrimitive.content
+internal fun providerRequestKey(url: String) = providerPermit(url, 0).key

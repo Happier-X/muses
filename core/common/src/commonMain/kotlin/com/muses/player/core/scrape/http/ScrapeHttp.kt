@@ -1,7 +1,6 @@
 package com.muses.player.core.scrape.http
 
 import com.muses.player.core.data.store.platformNowMs
-import com.muses.player.core.lyrics.http.HttpPlan
 import com.muses.player.core.lyrics.http.configure
 import com.muses.player.core.lyrics.http.providerHttpClient
 import com.muses.player.core.network.ProviderHttpException
@@ -62,10 +61,10 @@ class ScrapeHttp(
                     ?: if (verify) throw com.muses.player.core.network.ProviderResponseException()
                     else throw java.io.IOException("封面数据超过大小上限")
                 val bytes = plan.read { buffer, count -> channel.readAvailable(buffer, 0, count) }
-                if (plan.probe && !hostResult<Boolean>(HostApi.transportImage(
+                if (plan.probe && !HostApi.transportImage(
                     mime = mime,
                     prefix = kotlin.io.encoding.Base64.encode(bytes),
-                ))) throw com.muses.player.core.network.ProviderResponseException()
+                )) throw com.muses.player.core.network.ProviderResponseException()
                 bytes
             } finally { channel.cancel(null) }
         }
@@ -81,21 +80,21 @@ class ScrapeHttp(
         headers: Map<String, String>,
         onSuccess: suspend io.ktor.client.statement.HttpResponse.() -> T,
     ): T = requestGate.withSource(url) {
-        val request = hostResult<HttpPlan>(HostApi.requestPlanScrape(payload(headers)))
+        val request = HostApi.requestPlanScrape(headers)
         var attempt = 0
         while (true) {
             rateLimiter.acquire()
             beforeRequest()
             val outcome = client.prepareRequest(url) { request.configure(this) }.execute { response ->
-                val plan = hostResult<JsonObject>(HostApi.httpResponse(
+                val plan = HostApi.httpResponse(
                     status = response.status.value, attempt = if (response.status.value == 429) attempt++ else null,
                     header = response.headers["Retry-After"], now = if (response.status.value == 429) nowMs() else null
-                ))
-                if (plan["success"]?.jsonPrimitive?.boolean == true) RequestAttempt.Success(response.onSuccess())
+                )
+                if (plan.success) RequestAttempt.Success(response.onSuccess())
                 else {
                     response.bodyAsChannel().cancel(null)
-                    if ("limited" !in plan) throw ProviderHttpException(response.status.value)
-                    RequestAttempt.Retry(plan["wait"]?.jsonPrimitive?.longOrNull)
+                    if (!plan.limited) throw ProviderHttpException(response.status.value)
+                    RequestAttempt.Retry(plan.wait)
                 }
             }
             if (outcome is RequestAttempt.Success) return@withSource outcome.value
@@ -126,4 +125,4 @@ internal suspend fun ReadPlan.read(receive: suspend (ByteArray, Int) -> Int): By
     return out.toByteArray()
 }
 
-internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = hostResult<ReadPlan?>(HostApi.httpPolicyCover(length = length, limit = limit, verify = verify))
+internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = HostApi.httpPolicyCover(length = length, limit = limit, verify = verify)

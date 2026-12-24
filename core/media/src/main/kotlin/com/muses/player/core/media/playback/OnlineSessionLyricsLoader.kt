@@ -35,13 +35,13 @@ internal class OnlineSessionLyricsLoader(
         selected?.let { publish(it) }
         if (selected?.hasPreciseDesktopLyrics() == true) return
         fun precision(doc: LyricsDocument?) = doc?.let { if (it.hasPreciseDesktopLyrics()) "precise" else "line" }
-        val delays = Json.decodeFromString<List<Long>>(HostApi.lyricPlanDelays())
+        val delays = HostApi.lyricPlanDelays()
         for ((attempt, wait) in delays.withIndex()) {
             if (wait > 0) delay(wait)
             val shared = sharedLyrics(song.id)?.takeIf { it.lines.isNotEmpty() }
             fun step(phase: String, script: LyricsDocument? = null, match: LyricsDocument? = null) =
-                Step(Json.decodeFromString<JsonObject>(HostApi.lyricStep(attempt, precision(selected), precision(shared),
-                    precision(script), precision(match), phase)))
+                HostApi.lyricStep(attempt, precision(selected), precision(shared),
+                    precision(script), precision(match), phase)
             val first = step("shared")
             if (first.publish == "shared") {
                 selected = requireNotNull(shared)
@@ -71,10 +71,4 @@ internal class OnlineSessionLyricsLoader(
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { null }
 
-    private class Step(doc: JsonObject) {
-        val timeout = doc.getValue("timeout").jsonPrimitive.long
-        val publish = doc["publish"]?.jsonPrimitive?.content
-        val match = doc["match"]?.jsonPrimitive?.boolean == true
-        val done = doc["done"]?.jsonPrimitive?.boolean == true
-    }
 }

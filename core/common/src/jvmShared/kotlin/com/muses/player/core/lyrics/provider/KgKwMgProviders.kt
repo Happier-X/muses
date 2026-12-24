@@ -1,8 +1,9 @@
 package com.muses.player.core.lyrics.provider
 
+import com.muses.player.core.scrape.NativeApi
+
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.*
-import com.muses.player.core.scrape.GoMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
@@ -15,17 +16,8 @@ internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, so
     var stage = ""
     var raw = ""
     while (true) {
-        val step = Json.decodeFromString<LyricStep>(GoMetadata.call("lyrics") {
-            put("source", source)
-            put("value", value)
-            if (stage.isEmpty()) put("ref", Json.encodeToJsonElement(query.trackRef))
-            put("title", query.title)
-            put("artist", query.artist)
-            put("album", query.album)
-            put("duration", query.durationSec?.takeIf { it.isFinite() && it > 0 })
-            put("stage", stage)
-            put("raw", raw)
-        })
+        val step = NativeApi.lyrics(source, value, query.trackRef.takeIf { stage.isEmpty() },
+            query.title, query.artist, query.album, query.durationSec?.takeIf { it.isFinite() && it > 0 }, stage, raw)
         if (step.value.isNotEmpty()) value = step.value
         when (step.stage) {
             "wyPrivate" -> {

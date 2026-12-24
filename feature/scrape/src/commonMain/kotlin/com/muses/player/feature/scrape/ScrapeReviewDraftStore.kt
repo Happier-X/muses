@@ -16,36 +16,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 
 /** 候选与人工决定一同落盘，恢复时不重新搜索，也不会自动写回。 */
-internal data class ReviewDraft(val doc: JsonObject) {
-    val title get() = doc["title"]?.jsonPrimitive?.contentOrNull
-    val fileRevision get() = doc["fileRevision"]?.jsonPrimitive?.contentOrNull
-    val baseline get() = doc.getValue("baseline").jsonPrimitive.content
-    val songId get() = doc.getValue("songId").jsonPrimitive.content
-    val input get() = doc.getValue("input").jsonArray.map { it.jsonPrimitive.content }
-    val inputSources get() = doc.getValue("inputSources").jsonArray.map { it.jsonPrimitive.content }
-    fun restore(song: Song, nextId: String?, currentRevision: String?): ScrapeReviewState.Review =
-        hostResult(HostApi.draftDoc(
-            doc = doc,
-            song = payload(song),
-            baseline = draftBaseline(song),
-            revision = currentRevision,
-            next = nextId,
-        ))
-}
+internal fun ReviewDraft.restore(song: Song, nextId: String?, currentRevision: String?) =
+    HostApi.draftDoc(doc, song, draftBaseline(song), currentRevision, nextId)
 
-internal fun List<String>.keyword() = ReviewKeyword(getOrElse(0) { "" }, getOrElse(1) { "" }, getOrElse(2) { "" })
-internal fun List<String>.sources() = ScrapeSearchSources(CloudPlatformId.valueOf(this[0]), CloudLyricsPlatformId.valueOf(this[1]))
 internal fun draftBaseline(song: Song): String = MessageDigest.getInstance("SHA-256")
     .digest(song.toString().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
 internal fun reviewDraft(s: ScrapeReviewState.Review, input: ReviewKeyword, sources: ScrapeSearchSources,
-    fileRevision: String?, baseline: String) = ReviewDraft(hostResult(HostApi.draft(
-        state = payload(s),
-        input = payload(input),
-        sources = payload(sources),
-        baseline = baseline,
-        revision = fileRevision,
-    )))
+    fileRevision: String?, baseline: String) = HostApi.draft(s, input, sources, baseline, fileRevision)
 
 /** 单一顺序队列独立于页面生命周期，防止退出页面丢写或旧保存复活已清理的草稿。 */
 class ScrapeReviewDraftStore(
@@ -66,7 +44,7 @@ class ScrapeReviewDraftStore(
         operations.send {
             try {
                 val raw = dataStore.data.first()[key(songId)]
-                result.complete(raw?.let { ReviewDraft(json.parseToJsonElement(it).jsonObject) })
+                result.complete(raw?.let { HostApi.readDraft(json.parseToJsonElement(it).jsonObject) })
             } catch (e: CancellationException) { result.cancel(e); throw e }
             catch (e: Exception) { result.completeExceptionally(e) }
         }
@@ -93,11 +71,11 @@ class ScrapeReviewDraftStore(
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { false }
             failedWrites = try {
-                hostResult<Set<String>>(HostApi.journalPlanDraftResult(
-                    failed = payload(failedWrites),
+                HostApi.journalPlanDraftResult(
+                    failed = failedWrites,
                     id = songId,
                     ok = success,
-                ))
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -107,5 +85,5 @@ class ScrapeReviewDraftStore(
         }
     }
 
-    private fun key(songId: String, size: Int = 0) = stringPreferencesKey(requireNotNull(hostResult<String?>(HostApi.journalPlanDraft(id = songId, size = size))) { "审核草稿过大，未保存" })
+    private fun key(songId: String, size: Int = 0) = stringPreferencesKey(requireNotNull(HostApi.journalPlanDraft(id = songId, size = size)) { "审核草稿过大，未保存" })
 }

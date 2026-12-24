@@ -1,6 +1,5 @@
 package com.muses.player.core.lxsdk.store
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.data.repository.SettingsRepository
@@ -60,35 +59,35 @@ class BuiltinLxSourceUpdater(
             if (store.list().none { it.isBuiltin }) return@withLock true
             val file = stateFile()
             val previous = runCatching { Json.parseToJsonElement(file.readText()) }.getOrNull() ?: JsonNull
-            val bundles by lazy { com.muses.player.core.scrape.payload(BundledLxScripts.load()) }
-            var step = hostResult<JsonObject>(HostApi.sourceUpdateStep(JsonNull, clock(), previous, null, JsonNull, null))
-            step["wait"]?.jsonPrimitive?.booleanOrNull?.let { return@withLock it }
-            _status.value = step.getValue("status").jsonPrimitive.content
-            while ("next" in step) {
+            val bundles by lazy { BundledLxScripts.load() }
+            var step = HostApi.updatePoll(JsonNull, clock(), previous, null, null, null)
+            step.wait?.let { return@withLock it }
+            _status.value = requireNotNull(step.status)
+            while (step.next != null) {
                 if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
-                val next = step.getValue("next").jsonPrimitive.content
-                val url = step.getValue("url").jsonPrimitive.content
+                val next = requireNotNull(step.next)
+                val url = requireNotNull(step.url)
                 var raw: String? = null
                 val outcome = try {
-                    if (next == "install") install(step.getValue("item").jsonObject, url)
+                    if (next == "install") install(requireNotNull(step.item), url)
                     else { raw = get(url); "received" }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { "failed" }
-                step = hostResult(HostApi.sourceUpdateStep(step, null, JsonNull, raw,
-                    if (next == "candidate") bundles else JsonNull, outcome))
+                step = HostApi.updatePoll(requireNotNull(step.cursor), null, JsonNull, raw,
+                    if (next == "candidate") bundles else null, outcome)
             }
-            if (step.getValue("refresh").jsonPrimitive.boolean) repository.refreshFromStore()
+            if (step.refresh) repository.refreshFromStore()
             file.parentFile?.mkdirs()
-            file.writeText(step.getValue("state").toString())
-            _status.value = step.getValue("status").jsonPrimitive.content
-            step.getValue("ok").jsonPrimitive.boolean
+            file.writeText(requireNotNull(step.state).toString())
+            _status.value = requireNotNull(step.status)
+            step.ok
         }
     }
 
-    private suspend fun install(item: JsonObject, url: String): String {
-        val id = item.getValue("id").jsonPrimitive.content
+    private suspend fun install(item: com.muses.player.core.scrape.UpdateItem, url: String): String {
+        val id = item.id
         val current = store.get(id) ?: return "missing"
-        val script = requireNotNull(item["script"]?.jsonPrimitive?.contentOrNull)
+        val script = requireNotNull(item.script)
         if (script == current.source) return "unchanged"
         require(repository.validate(script).sources.isNotEmpty()) { "脚本未声明可用音源" }
         if (!settings.builtinLxSourcesEnabled.first()) return "missing"
@@ -96,11 +95,10 @@ class BuiltinLxSourceUpdater(
     }
 
     private suspend fun get(url: String): String = fetch?.invoke(url) ?: run {
-        val response = Json.parseToJsonElement(http.requestResponseJson(url,
-            """{"timeout":20000,"headers":{"User-Agent":"Muses","Accept":"application/vnd.github+json"}}""")).jsonObject
-        require(response["statusCode"]?.jsonPrimitive?.intOrNull == 200) { "更新服务不可用" }
-        response.getValue("body").jsonPrimitive.content
+        requireNotNull(HostApi.updateResponse(http.requestResponseJson(url, HostApi.updateHttp()))) {
+            "更新服务不可用"
+        }
     }
 
-    internal fun sanitize(id: String, source: String): String = requireNotNull(hostResult<String?>(HostApi.builtinSanitize(id = id, source = source))) { if (id == "builtin-xigua") "卡密通道配置已变化，保留旧版" else "音源需要卡密，保留旧版" }
+    internal fun sanitize(id: String, source: String): String = requireNotNull(HostApi.builtinSanitize(id = id, source = source)) { if (id == "builtin-xigua") "卡密通道配置已变化，保留旧版" else "音源需要卡密，保留旧版" }
 }

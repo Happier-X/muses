@@ -37,6 +37,60 @@ func routing(m object) any {
 		keys = keys[:requested+1]
 		slices.Reverse(keys)
 		return keys
+	case "empty":
+		return "未导入任何音源脚本。"
+	case "runtime", "supported":
+		rows := []object{}
+		for _, script := range list(m, "scripts") {
+			keys := list(script, "platforms")
+			qs := []any{}
+			for i, decl := range list(script, "sources") {
+				if i >= len(keys) {
+					break
+				}
+				qs = append(qs, list(decl, "qualitys")...)
+				k := val(keys[i])
+				if get(script, "error") == nil && slices.Contains(list(decl, "actions"), any("musicUrl")) && !slices.Contains(platforms, k) {
+					platforms = append(platforms, k)
+				}
+			}
+			rows = append(rows, object{"id": get(script, "id"), "platforms": keys, "qualityKeys": qs, "loadError": get(script, "error")})
+		}
+		if m["cmd"] == "runtime" {
+			return object{"scripts": rows}
+		}
+		return platforms
+	case "source":
+		source := obj(m, "source")
+		name := val(source, "name")
+		result := object{"name": name, "enabled": false}
+		if source["error"] != nil {
+			result["failure"] = name + ": " + val(source, "error")
+		} else {
+			result["enabled"] = slices.Contains(list(source, "declaration", "actions"), m["method"])
+		}
+		return result
+	case "plan":
+		var declarations []any
+		failures := []string{}
+		for _, src := range list(m, "sources") {
+			if get(src, "error") != nil {
+				failures = append(failures, val(src, "name")+": "+val(src, "error"))
+				declarations = append(declarations, nil)
+			} else {
+				declarations = append(declarations, get(src, "declaration"))
+			}
+		}
+		m["cmd"], m["declarations"] = "engines", declarations
+		groups := []object{}
+		for _, row := range routing(m).([][]int) {
+			group := object{"attempts": row[1:]}
+			if row[0] >= 0 {
+				group["quality"] = keys[row[0]]
+			}
+			groups = append(groups, group)
+		}
+		return object{"groups": groups, "failures": failures}
 	case "engines":
 		rows := list(m, "declarations")
 		groups := [][]int{}

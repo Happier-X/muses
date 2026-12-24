@@ -10,35 +10,35 @@ object OnlineTrackSession {
     private val revision = MutableStateFlow(0L)
     val changes = revision.asStateFlow()
 
-    private fun update(result: String) {
-        check(hostResult<Boolean>(result))
+    private fun update(result: Boolean) {
+        check(result)
         revision.update { it + 1 }
     }
 
     fun rememberResolution(original: OnlineTrackRef, resolved: OnlineTrackRef) =
-        update(HostApi.onlineReplace(payload(original), payload(resolved)))
+        update(HostApi.onlineReplace(original, resolved))
 
     fun resolvedReference(ref: OnlineTrackRef): OnlineTrackRef =
-        hostResult(HostApi.onlineResolve(payload(ref)))
+        HostApi.onlineResolve(ref)
 
     fun remember(candidates: List<Song>) {
-        candidates.chunked(64).forEach { update(HostApi.onlineRemember(payload(it))) }
+        candidates.chunked(64).forEach { update(HostApi.onlineRemember(it)) }
     }
 
     fun exchange(body: JsonObject): JsonObject {
-        val result = hostResult<JsonObject>(HostApi.onlineExchange(body["restore"] ?: JsonNull, body["songIds"] ?: JsonNull))
+        val result = HostApi.onlineExchange(body["restore"] ?: JsonNull, body["songIds"] ?: JsonNull)
         if ("restore" in body) revision.update { it + 1 }
         return result
     }
 
-    fun decodeSaved(rows: JsonElement): List<Song> = hostResult(HostApi.onlineDecode(rows))
+    fun decodeSaved(rows: JsonElement): List<Song> = HostApi.onlineDecode(rows)
 
     suspend fun find(songId: String) = findAll(listOf(songId))[songId]
     suspend fun findAll(ids: List<String>): Map<String, Song> = buildMap {
-        ids.distinct().chunked(64).forEach { putAll(hostResult(HostApi.onlineFind(payload(it)))) }
+        ids.distinct().chunked(64).forEach { putAll(HostApi.onlineFind(it)) }
     }
 
     fun observe(songId: String): Flow<Song?> = changes.map { find(songId) }.distinctUntilChanged()
-    suspend fun size(): Int = hostResult(HostApi.onlineSize())
+    suspend fun size(): Int = HostApi.onlineSize()
     suspend fun clear() = update(HostApi.onlineClear())
 }

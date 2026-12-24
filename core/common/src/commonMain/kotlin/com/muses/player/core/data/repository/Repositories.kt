@@ -36,56 +36,40 @@ object GoLibrary : SongRepository, SourceRepository {
     private val sourceRevision = MutableStateFlow(0L)
     val changes = songRevision.asStateFlow()
 
-    private suspend inline fun <reified T> request(
-        cmd: String, id: String? = null, crossinline fields: JsonObjectBuilder.() -> Unit = {},
-    ): T = withContext(Dispatchers.IO) {
-        val input = buildJsonObject {
-            put("op", "libraryRepository")
-            put("cmd", cmd)
-            put("id", id)
-            fields()
-        }.toString().encodeToByteArray()
-        require(input.size <= 16 * 1024 * 1024) { "曲库请求过大" }
-        val result = hostResult<JsonObject>(GoMetadata.request(input).decodeToString())
-        result["error"]?.let { error(it.jsonPrimitive.content) }
-        val value = workflowJson.decodeFromJsonElement<T>(result.getValue("value"))
-        when (cmd) {
-            "saveSong", "removeSongs" -> songRevision.update { it + 1 }
-            "saveSource", "deleteSource" -> sourceRevision.update { it + 1 }
-        }
-        value
+    private suspend fun <T> read(block: () -> T) = withContext(Dispatchers.IO) { block() }
+
+    suspend fun visibleIds() = read(NativeApi::libraryVisible)
+    suspend fun untaggedIds() = read(NativeApi::libraryUntagged)
+    suspend fun playable(id: String) = read { NativeApi.libraryPlayable(id) }
+
+    private suspend fun rows(ids: List<String>, fetch: (List<String>) -> List<Song>) =
+        ids.distinct().chunked(128).flatMap { batch -> read { fetch(batch) } }
+
+    suspend fun queue(ids: List<String>) = rows(ids, NativeApi::libraryQueue)
+    override suspend fun duplicates(song: Song) =
+        queue(read { NativeApi.libraryMatches(song.id, song.title, song.artist) })
+    override suspend fun getSong(id: String) = read { NativeApi.librarySong(id) }
+    override suspend fun getSongs(ids: List<String>) = rows(ids, NativeApi::librarySongs).associateBy { it.id }
+
+    override suspend fun upsert(song: Song) = read {
+        check(NativeApi.librarySaveSong(song))
+        songRevision.update { it + 1 }
     }
 
-    suspend fun visibleIds(): Set<String> = request("visible")
-    suspend fun untaggedIds(): List<String> = request("untagged")
-    suspend fun playable(id: String): Song? = request("playable", id)
-
-    private suspend fun rows(ids: List<String>, cmd: String): List<Song> =
-        ids.distinct().chunked(128).flatMap { batch ->
-            request<List<Song>>(cmd) { put("ids", payload(batch)) }
-        }
-
-    suspend fun queue(ids: List<String>) = rows(ids, "queue")
-    override suspend fun duplicates(song: Song): List<Song> = queue(request<List<String>>("matches", song.id) {
-        put("title", song.title)
-        put("artist", song.artist)
-    })
-    override suspend fun getSong(id: String): Song? = request("song", id)
-    override suspend fun getSongs(ids: List<String>) = rows(ids, "songs").associateBy { it.id }
-    override suspend fun upsert(song: Song) {
-        check(request<Boolean>("saveSong") { put("song", payload(song)) })
+    suspend fun removeSourceSongs(id: String) = read {
+        NativeApi.libraryRemove(id).also { songRevision.update { it + 1 } }
     }
-    suspend fun removeSourceSongs(id: String): Set<String> =
-        request<Set<String>>("removeSongs", id)
 
     override suspend fun deleteSourceSongs(sourceId: String) { removeSourceSongs(sourceId) }
     fun sourcesChanged() = sourceRevision.update { it + 1 }
-    override fun observeSources() = sourceRevision.map { request<List<Source>>("sources") }
-    override suspend fun getSource(id: String) = request<List<Source>>("source", id).singleOrNull()
-    override suspend fun upsert(source: Source) {
-        check(request<Boolean>("saveSource") { put("source", payload(source)) })
+    override fun observeSources() = sourceRevision.map { read(NativeApi::librarySources) }
+    override suspend fun getSource(id: String) = read { NativeApi.librarySource(id).singleOrNull() }
+    override suspend fun upsert(source: Source) = read {
+        check(NativeApi.librarySaveSource(source))
+        sourcesChanged()
     }
-    override suspend fun deleteById(id: String) {
-        check(request<Boolean>("deleteSource", id))
+    override suspend fun deleteById(id: String) = read {
+        check(NativeApi.libraryDelete(id))
+        sourcesChanged()
     }
 }

@@ -1,9 +1,11 @@
 package com.muses.player.core.media.playback
 
-import com.muses.player.core.data.repository.PlaybackSnapshot
 import com.muses.player.core.data.repository.restoreOnlineSongs
 
 import com.muses.player.core.model.online.parseOnlineTrack
+import com.muses.player.core.scrape.MediaTitle
+import com.muses.player.core.scrape.RecoveryInput
+import com.muses.player.core.scrape.RecoveryDecision
 import com.muses.player.core.scrape.HostApi
 
 import kotlinx.serialization.json.*
@@ -35,6 +37,12 @@ import com.muses.player.core.model.playback.SavedOnlineSong
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.tag.AudioTagReader
 import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
+import com.muses.player.core.lyrics.DesktopLyricsSnapshot
+import com.muses.player.core.lyrics.DesktopLyricsState
+import com.muses.player.core.model.Song
+import com.muses.player.core.model.online.OnlineTrackSession
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import com.muses.player.core.lyrics.matchDocument
 import com.muses.player.core.lyrics.model.LyricsDocument
 import kotlinx.coroutines.CoroutineScope
@@ -291,6 +299,19 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    private fun loadOnlineLyrics(song: Song, tag: String, current: () -> Boolean,
+        accept: suspend (LyricsDocument) -> Unit) = serviceScope.launch {
+        try {
+            onlineLyricsLoader().load(song) { selected ->
+                currentCoroutineContext().ensureActive()
+                if (current()) accept(selected)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            errorLogStore.log(ErrorLogStore.Level.WARN, tag, "在线歌词加载失败：${e.message}", e)
+        }
+    }
+
     private fun startDesktopLyricsMonitoring(player: Player) {
         var lyricSize = 22
         var lyricColor = 0L
@@ -322,7 +343,7 @@ class PlaybackService : MediaSessionService() {
             launch { settingsRepository.desktopLyricsColor.collect { lyricColor = it; overlay.setStyle(lyricSize, lyricColor) } }
             launch { settingsRepository.coverContentColorEnabled.collect { coverAccentEnabled = it } }
             var lastId: String? = null
-            var fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot()
+            var fallback = DesktopLyricsSnapshot()
             var lastRead = 0L
             var lyricsJob: kotlinx.coroutines.Job? = null
             while (true) {
@@ -340,19 +361,19 @@ class PlaybackService : MediaSessionService() {
                 }
                 try {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    val shared = com.muses.player.core.lyrics.DesktopLyricsState.snapshot.value
+                    val shared = DesktopLyricsState.snapshot.value
                     val poll = PlaybackNative.lyricPoll(now, lastRead, lastCoverRead, id != lastId,
                         shared.songId == id && shared.document?.hasPreciseDesktopLyrics() == true)
                     if (poll and 1 != 0) {
                         lyricsJob?.cancel()
                         lyricsJob = null
                         overlay.hide()
-                        fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id,
+                        fallback = DesktopLyricsSnapshot(id,
                             player.mediaMetadata.title?.toString().orEmpty(), player.mediaMetadata.artist?.toString())
                         lastId = id
                     }
                     val song = if (poll and 6 != 0) songRepository.getSong(id)
-                        ?: com.muses.player.core.model.online.OnlineTrackSession.find(id) else null
+                        ?: OnlineTrackSession.find(id) else null
                     if (poll and 2 != 0) {
                         lastCoverRead = now
                         coverUri = song?.coverUri
@@ -363,25 +384,15 @@ class PlaybackService : MediaSessionService() {
                         if (song != null) {
                             if (!enabled || player.currentMediaItem?.mediaId != id) continue
                             coverUri = song.coverUri
-                            val ref = com.muses.player.core.model.online.parseOnlineTrack(song.path)
-                            if (ref == null || fallback.document == null) {
-                                fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(
-                                    id, song.title, song.artist, raw = song.lyrics, format = song.lyricsFormat?.wire,
-                                )
-                            }
-                            if (ref != null && lyricsJob == null && fallback.document?.hasPreciseDesktopLyrics() != true) {
-                                // Activity 被回收后仍可读取在线歌词；请求独立于进度轮询，切歌立即取消。
-                                lyricsJob = launch lyrics@{
-                                    try {
-                                        val loader = onlineLyricsLoader()
-                                        loader.load(song) { selected ->
-                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                            if (!enabled || player.currentMediaItem?.mediaId != id) return@load
-                                            fallback = com.muses.player.core.lyrics.DesktopLyricsSnapshot(id, song.title, song.artist, selected)
-                                        }
-                                    } catch (e: CancellationException) { throw e }
-                                    catch (e: Exception) { errorLogStore.log(ErrorLogStore.Level.WARN, "DesktopLyrics", "在线桌面歌词加载失败：${e.message}", e) }
-                                }
+                            val source = PlaybackNative.desktopSource(
+                                com.muses.player.core.model.online.parseOnlineTrack(song.path) != null,
+                                fallback.document != null, fallback.document?.hasPreciseDesktopLyrics() == true,
+                                lyricsJob != null)
+                            if (source and 1 != 0) fallback = DesktopLyricsSnapshot(
+                                id, song.title, song.artist, raw = song.lyrics, format = song.lyricsFormat?.wire)
+                            if (source and 2 != 0) lyricsJob = loadOnlineLyrics(song, "DesktopLyrics",
+                                { enabled && player.currentMediaItem?.mediaId == id }) { selected ->
+                                fallback = DesktopLyricsSnapshot(id, song.title, song.artist, selected)
                             }
                         }
                     }
@@ -459,76 +470,68 @@ class PlaybackService : MediaSessionService() {
      * - 艺术家位置显示原始标题与原始艺术家；两项都有值时以「 - 」分隔
      * 关闭时恢复原始 MediaMetadata。
      */
+    private fun cancelNotificationLookup() {
+        onlineNotificationLyricsJob?.cancel()
+        onlineNotificationLyricsJob = null
+        notificationLyricsSongId = null
+    }
+
     private fun startNotificationLyricsMonitoring(player: Player) {
         serviceScope.launch {
             var enabled = false
-            // 开关收集与轮询独立；单次读库/解析失败不能结束整条歌词推送链。
+            var previous: String? = null
+            var lastRead = 0L
             launch {
                 settingsRepository.notificationLyricsEnabled.collect {
                     enabled = it
                     if (!it) {
-                        onlineNotificationLyricsJob?.cancel()
-                        onlineNotificationLyricsJob = null
-                        notificationLyricsSongId = null
+                        previous = null
+                        cancelNotificationLookup()
                         restoreNotificationMetadata(player)
                     }
                 }
             }
-            var lastSongId: String? = null
-            var lastLyricsRetryAt = 0L
             while (true) {
-                kotlinx.coroutines.delay(100)
-                if (!enabled) {
-                    lastSongId = null
-                    continue
-                }
+                delay(100)
+                if (!enabled) continue
+                val id = player.currentMediaItem?.mediaId
+                fun current() = enabled && player.currentMediaItem?.mediaId == id
                 try {
-                    val currentId = player.currentMediaItem?.mediaId
-                    if (currentId != lastSongId) {
-                        onlineNotificationLyricsJob?.cancel()
-                        onlineNotificationLyricsJob = null
-                        notificationLyricsSongId = null
+                    val shared = DesktopLyricsState.snapshot.value
+                    val document = shared.document?.takeIf { shared.songId == id && it.lines.isNotEmpty() }
+                    val flags = PlaybackNative.notificationPoll(android.os.SystemClock.elapsedRealtime(), lastRead,
+                        id != previous, id != null, notificationSession != 0L,
+                        id != null && OnlineTrackSession.find(id) != null,
+                        document != null && document !== onlineNotificationDocument)
+                    if (flags and 1 != 0) {
+                        cancelNotificationLookup()
                         clearNotificationLyrics()
                         SessionLyricsBridge.push(mediaSession, null)
                         metadataModified = false
                         appliedLyricMetadata = null
                         snapshotOriginalMetadata(player)
-                        parseCurrentSongLyrics(player) { enabled }
-                        if (!enabled || player.currentMediaItem?.mediaId != currentId) continue
-                        lastSongId = currentId
-                        lastLyricsRetryAt = android.os.SystemClock.elapsedRealtime()
-                    } else if (currentId != null && notificationSession == 0L &&
-                        android.os.SystemClock.elapsedRealtime() - lastLyricsRetryAt >= 2_000L
-                    ) {
-                        // 切歌时懒扫描/在线匹配可能尚未写回歌词，稍后再读一次曲库。
-                        parseCurrentSongLyrics(player) { enabled }
-                        lastLyricsRetryAt = android.os.SystemClock.elapsedRealtime()
                     }
-                    // 播放页歌词可能晚到或升级为逐字文档，按同曲标识接入车机输出。
-                    if (currentId != null && com.muses.player.core.model.online.OnlineTrackSession.find(currentId) != null) {
-                        val shared = com.muses.player.core.lyrics.DesktopLyricsState.snapshot.value
-                        val document = shared.document
-                        if (shared.songId == currentId && document != null && document.lines.isNotEmpty() &&
-                            document !== onlineNotificationDocument
-                        ) {
-                            onlineNotificationLyricsJob?.cancel()
-                            installNotificationLyrics(document, null) { enabled && player.currentMediaItem?.mediaId == currentId }
-                        }
+                    if (!current()) continue
+                    if (flags and 2 != 0) {
+                        parseCurrentSongLyrics(requireNotNull(id), ::current)
+                        if (!current()) continue
+                        lastRead = android.os.SystemClock.elapsedRealtime()
                     }
-                    if (!enabled || player.currentMediaItem?.mediaId != currentId) continue
-                    updateNotificationMetadataWithLyric(player)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
+                    previous = id
+                    if (flags and 4 != 0 && DesktopLyricsState.snapshot.value === shared) {
+                        onlineNotificationLyricsJob?.cancel()
+                        installNotificationLyrics(document, null, current = ::current)
+                    }
+                    if (current()) updateNotificationMetadataWithLyric(player)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
                     errorLogStore.log(ErrorLogStore.Level.WARN, "NotificationLyrics", "歌词通知更新失败，下轮重试：${e.message}", e)
-                    // 快照或解析失败时，下轮重新加载当前曲；避免轮询永久停在旧状态。
-                    lastSongId = null
+                    previous = null
                 }
             }
         }
     }
 
-    /** 快照原始元数据（只在首次或切歌时调用，防歌词模式下读到脏值） */
     private suspend fun snapshotOriginalMetadata(player: Player) {
         if (metadataModified) return
         val item = player.currentMediaItem ?: return
@@ -539,51 +542,32 @@ class PlaybackService : MediaSessionService() {
             songRepository.getSong(item.mediaId)
         }
         if (player.currentMediaItem?.mediaId != item.mediaId) return
-        val online = com.muses.player.core.model.online.OnlineTrackSession.find(item.mediaId)
-        val original = Json.decodeFromString<JsonObject>(HostApi.mediaMetadata(
-            library = buildJsonObject { put("title", dbSong?.title); put("artist", dbSong?.artist) },
-            online = buildJsonObject { put("title", online?.title); put("artist", online?.artist) },
-            item = buildJsonObject { put("title", item.mediaMetadata.title?.toString()); put("artist", item.mediaMetadata.artist?.toString()) },
-        ))
-        originalTitle = original["title"]?.jsonPrimitive?.contentOrNull
-        originalArtist = original["artist"]?.jsonPrimitive?.contentOrNull
-        trackLabel = original.getValue("label").jsonPrimitive.content
+        val online = OnlineTrackSession.find(item.mediaId)
+        val original = HostApi.mediaMetadata(
+            library = MediaTitle(dbSong?.title, dbSong?.artist),
+            online = MediaTitle(online?.title, online?.artist),
+            item = MediaTitle(item.mediaMetadata.title?.toString(), item.mediaMetadata.artist?.toString()),
+        )
+        originalTitle = original.title
+        originalArtist = original.artist
+        trackLabel = original.label.orEmpty()
     }
 
     private var trackLabel = ""
 
-    private suspend fun parseCurrentSongLyrics(player: Player, enabled: () -> Boolean) {
-        val songId = player.currentMediaItem?.mediaId ?: run {
-            clearNotificationLyrics()
-            return
-        }
-        val song = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            songRepository.getSong(songId)
-        } ?: com.muses.player.core.model.online.OnlineTrackSession.find(songId)
-        if (!enabled() || player.currentMediaItem?.mediaId != songId) return
-        if (song?.sourceType == com.muses.player.core.model.SourceType.ONLINE) {
+    private suspend fun parseCurrentSongLyrics(songId: String, current: () -> Boolean) {
+        val song = kotlinx.coroutines.withContext(Dispatchers.IO) { songRepository.getSong(songId) }
+            ?: OnlineTrackSession.find(songId) ?: return
+        if (!current()) return
+        if (song.sourceType == com.muses.player.core.model.SourceType.ONLINE) {
             if (notificationLyricsSongId == songId) return
             notificationLyricsSongId = songId
-            val loader = onlineLyricsLoader()
-            onlineNotificationLyricsJob = serviceScope.launch {
-                try {
-                    loader.load(song) { document ->
-                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                        installNotificationLyrics(document, null) { enabled() && player.currentMediaItem?.mediaId == songId }
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    errorLogStore.log(ErrorLogStore.Level.WARN, "NotificationLyrics", "在线车载歌词加载失败：${e.message}", e)
-                }
+            onlineNotificationLyricsJob = loadOnlineLyrics(song, "NotificationLyrics", current) {
+                installNotificationLyrics(it, null, current = current)
             }
-            return
-        }
-        if (!song?.lyrics.isNullOrBlank()) installNotificationLyrics(null, song?.lyrics, song?.lyricsFormat?.wire) {
-            enabled() && player.currentMediaItem?.mediaId == songId
-        }
+        } else installNotificationLyrics(null, song.lyrics, song.lyricsFormat?.wire, current)
     }
 
-    /** 根据播放位置更新 MediaMetadata：标题=歌词行，艺术家=原始标题与原始艺术家 */
     private fun updateNotificationMetadataWithLyric(player: Player) {
         val session = mediaSession ?: return
         if (notificationSession == 0L) {
@@ -599,9 +583,7 @@ class PlaybackService : MediaSessionService() {
             val sessionOverwritten = player.mediaMetadata.let {
                 it.title != metadata.title || it.artist != metadata.artist
             }
-            if (metadata != appliedLyricMetadata ||
-                (sessionOverwritten && now - lastLyricReassertAt >= 1_000L)
-            ) {
+            if (PlaybackNative.reassertLine(now, lastLyricReassertAt, metadata != appliedLyricMetadata, sessionOverwritten)) {
                 val current = player.currentMediaItem ?: return
                 player.replaceMediaItem(
                     player.currentMediaItemIndex,
@@ -654,11 +636,11 @@ class PlaybackService : MediaSessionService() {
         val onlineById = online.associateBy { it.id }
         val ids = snapshot.items.map { it.songId }
         val local = songRepository.getSongs(ids)
-        val order = Json.decodeFromString<List<String>>(HostApi.mediaRestore(
-            queue = Json.encodeToJsonElement(ids),
-            local = Json.encodeToJsonElement(local.keys.toList()),
-            online = Json.encodeToJsonElement(onlineById.keys.toList()),
-        ))
+        val order = HostApi.mediaRestore(
+            queue = ids,
+            local = local.keys.toList(),
+            online = onlineById.keys.toList(),
+        )
         val resolved = order.mapNotNull { local[it] ?: onlineById[it] }
         if (resolved.isEmpty()) return
 
@@ -666,7 +648,7 @@ class PlaybackService : MediaSessionService() {
         val items = resolved.map { it.mediaItem() }
         onMain {
             if (player.mediaItemCount != 0) return@onMain
-            com.muses.player.core.model.online.OnlineTrackSession.remember(online)
+            OnlineTrackSession.remember(online)
             player.setMediaItems(items, index, position)
             player.prepare()
         }
@@ -682,13 +664,13 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun saveSnapshotNow(player: Player) {
         val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        val snapshot = Json.decodeFromString<PlaybackSnapshot>(HostApi.mediaSnapshot(
-            queue = Json.encodeToJsonElement(ids),
+        val snapshot = HostApi.mediaSnapshot(
+            queue = ids,
             current = player.currentMediaItem?.mediaId,
             index = player.currentMediaItemIndex,
             position = player.currentPosition,
-        ))
-        val saved = com.muses.player.core.model.online.OnlineTrackSession.exchange(
+        )
+        val saved = OnlineTrackSession.exchange(
             buildJsonObject { put("songIds", Json.encodeToJsonElement(ids.distinct())) },
         )
         val online = Json.decodeFromJsonElement<List<SavedOnlineSong>>(saved.getValue("songs"))
@@ -709,21 +691,18 @@ class PlaybackService : MediaSessionService() {
                 .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
             val httpCode = response?.responseCode
             val mediaIndices = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
-            val payload = org.json.JSONObject()
-                .put("Code", error.errorCodeName)
-                .put("Source", sourceType?.name)
-                .put("HTTP", httpCode)
-                .put("Current", player.currentMediaItem?.mediaId)
-                .put("Index", mediaIndices.indexOf(player.currentMediaItemIndex))
-                .put("Queue", org.json.JSONArray(mediaIndices.map { player.getMediaItemAt(it).mediaId }))
-            val decision = org.json.JSONObject(PlaybackNative.recoverQueue(payload.toString().encodeToByteArray()).decodeToString())
-            val errorCopy = decision.getString("Message")
+            val failure = RecoveryInput(error.errorCodeName, sourceType?.name, httpCode,
+                player.currentMediaItem?.mediaId, mediaIndices.indexOf(player.currentMediaItemIndex),
+                mediaIndices.map { player.getMediaItemAt(it).mediaId })
+            val payload = Json.encodeToString(RecoveryInput.serializer(), failure).encodeToByteArray()
+            val decision = Json.decodeFromString<RecoveryDecision>(PlaybackNative.recoverQueue(payload).decodeToString())
+            val errorCopy = decision.Message
             val onlineRef = com.muses.player.core.model.online.parseOnlineTrack(
                 player.currentMediaItem?.localConfiguration?.uri?.toString(),
             )
 
             // R2 埋点：播放失败留痕（含限流/恢复链分支），供设置页复制反馈
-            val report = Json.decodeFromString<JsonObject>(HostApi.mediaFailure(
+            val report = HostApi.mediaFailure(
                 message = errorCopy,
                 code = error.errorCode,
                 sourceType = sourceType?.name,
@@ -732,12 +711,12 @@ class PlaybackService : MediaSessionService() {
                 platform = onlineRef?.platform,
                 script = onlineRef?.sourceId,
                 host = response?.dataSpec?.uri?.host,
-            ))
-            errorLogStore.log(ErrorLogStore.Level.ERROR, "Playback", report.getValue("detail").jsonPrimitive.content, error)
-            report["warning"]?.let { errorLogStore.log(ErrorLogStore.Level.WARN, "Playback", it.jsonPrimitive.content, error) }
-            val candidateIndex = decision.getInt("Next")
+            )
+            errorLogStore.log(ErrorLogStore.Level.ERROR, "Playback", report.detail, error)
+            report.warning?.let { errorLogStore.log(ErrorLogStore.Level.WARN, "Playback", it, error) }
+            val candidateIndex = decision.Next
             PlaybackNative.error = if (candidateIndex < 0) errorCopy else null
-            if (decision.getBoolean("Stop")) {
+            if (decision.Stop) {
                 player.stop()
             } else if (candidateIndex in mediaIndices.indices) {
                 // 继续恢复时不清媒体会话，避免异步 clear 覆盖下一首刚写入的 metadata
@@ -763,7 +742,7 @@ class PlaybackService : MediaSessionService() {
                     val playingNow = player.isPlaying
                     if (currentId != null) serviceScope.launch {
                         val entity = songRepository.getSong(currentId)
-                        (entity ?: com.muses.player.core.model.online.OnlineTrackSession.find(currentId))?.let { song ->
+                        (entity ?: OnlineTrackSession.find(currentId))?.let { song ->
                             Listening.event("transition", playingNow, playRequested, song.toRecentPlayEntry(System.currentTimeMillis()))
                         }
                         // 播放时核对文件版本并读取有效缓存，文件变化后刷新曲库。
@@ -903,6 +882,10 @@ internal object PlaybackNative {
     external fun notificationFavorite(path: ByteArray, snapshot: ByteArray): ByteArray
     external fun focusSupported(): Boolean
     external fun focusNotification(title: ByteArray, artist: ByteArray, cover: Boolean): ByteArray
+    external fun notificationPoll(now: Long, last: Long, changed: Boolean, song: Boolean, installed: Boolean,
+        online: Boolean, fresh: Boolean): Int
+    external fun desktopSource(online: Boolean, document: Boolean, precise: Boolean, loading: Boolean): Int
+    external fun reassertLine(now: Long, last: Long, changed: Boolean, overwritten: Boolean): Boolean
     external fun lyricPoll(now: Long, read: Long, cover: Long, changed: Boolean, precise: Boolean): Int
     external fun overlayPosition(x: Int, y: Int, w: Int, h: Int, sw: Int, sh: Int): Long
     external fun reset()

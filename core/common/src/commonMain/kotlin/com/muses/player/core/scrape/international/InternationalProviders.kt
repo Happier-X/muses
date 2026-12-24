@@ -42,16 +42,16 @@ private suspend fun <T> optionalResult(fetch: suspend () -> T): T? =
 class LrcApiLyricsPort(private val http: ScrapeHttp, private val baseUrl: suspend () -> String = { DEFAULT_LRC_API_URL }) : LyricsSearchPort {
     override val id = "lrcapi"
     override suspend fun searchLyrics(query: EditCloudMetaQuery): LyricsHit? = with(query) {
-        val url = hostResult<String?>(HostApi.lrcUrl(baseUrl(), false, title, artist, album)) ?: return null
+        val url = HostApi.lrcUrl(baseUrl(), false, title, artist, album) ?: return null
         val text = optionalResult { http.getText(url) } ?: return null
-        hostResult<LyricsHit?>(HostApi.lrcHit(text))
+        HostApi.lrcHit(text)
     }
 }
 
 class LrcApiCoverProvider(private val http: ScrapeHttp, private val baseUrl: suspend () -> String = { DEFAULT_LRC_API_URL }) : CoverProvider {
     override val id = OnlineCoverSource.LRCAPI
     override suspend fun searchCoverUrl(query: OnlineCoverQuery): String? = with(query) {
-        val url = hostResult<String?>(HostApi.lrcUrl(baseUrl(), true, title, artist, album)) ?: return null
+        val url = HostApi.lrcUrl(baseUrl(), true, title, artist, album) ?: return null
         optionalResult { http.verifyImage(url); url }
     }
 }

@@ -1,5 +1,7 @@
 package com.muses.player.core.media.playback
 
+import com.muses.player.core.scrape.NativeApi
+
 import android.os.SystemClock
 import android.util.Log
 import com.muses.player.core.model.playback.RecentPlayEntry
@@ -13,38 +15,20 @@ object Listening {
     lateinit var request: (ByteArray) -> ByteArray
     private val events = Dispatchers.IO.limitedParallelism(1)
 
-    private fun call(action: String, body: JsonObjectBuilder.() -> Unit): String {
-        val payload = buildJsonObject {
-            put("op", "listening")
-            put("action", action)
-            body()
-        }.toString().encodeToByteArray()
-        return request(payload).decodeToString()
-    }
-
-    suspend fun online(ids: Collection<String>): List<RecentPlayEntry> {
-        if (ids.isEmpty()) return emptyList()
-        val data = withContext(Dispatchers.IO) {
-            call("online") { putJsonArray("ids") { ids.forEach { add(it) } } }
+    suspend fun online(ids: Collection<String>): List<RecentPlayEntry> =
+        if (ids.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+            NativeApi.listenOnline(request, ids.toList()).orEmpty()
         }
-        return Json.decodeFromString<List<RecentPlayEntry>?>(data).orEmpty()
-    }
 
     suspend fun removeSongs(ids: Collection<String>) = withContext(events) {
-        check(call("remove") { putJsonArray("ids") { ids.forEach { add(it) } } } == "true")
+        check(NativeApi.listenRemove(request, ids.toList()))
     }
 
     suspend fun event(action: String, playing: Boolean = false, requested: Boolean = false, entry: RecentPlayEntry? = null) {
         val elapsed = SystemClock.elapsedRealtime()
         withContext(events) {
-            val result = call(action) {
-                put("playing", playing)
-                put("requested", requested)
-                put("elapsedMs", elapsed)
-                put("offsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)
-                entry?.let { put("entry", Json.encodeToJsonElement(it)) }
-            }
-            if (result != "true") Log.w("Muses", "播放记录写入失败")
+            val offset = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000
+            if (!NativeApi.listenEvent(request, action, playing, requested, elapsed, offset, entry)) Log.w("Muses", "播放记录写入失败")
         }
     }
 }

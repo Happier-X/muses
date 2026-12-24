@@ -7,7 +7,6 @@ import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.FileWriteResult
 import com.muses.player.core.model.scrape.RollbackEntry
 import com.muses.player.core.model.scrape.RollbackJournal
-import com.muses.player.core.model.scrape.RollbackSongSnapshot
 import com.muses.player.core.model.scrape.ScrapeCandidate
 import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.model.scrape.ScrapeHistoryEntry
@@ -69,35 +68,24 @@ class WritebackOrchestrator(
         }
     }
 
-    /** applyScrapeChanges 返回值（Web：{ journalId, results }） */
-    data class ApplyResult(
-        val journalId: String,
-        val results: List<WritebackResult>,
-    )
+    private fun tagFields(tags: com.muses.player.core.scrape.ports.TagPortTags?) =
+        payload(tags?.let { mapOf("title" to it.title, "artist" to it.artist, "album" to it.album, "lyrics" to it.lyrics) })
 
-    // ── 步骤 1：写前快照 ─────────────────────────────────
-
-    private fun snapshotSong(song: Song, tags: com.muses.player.core.scrape.ports.TagPortTags?): RollbackSongSnapshot =
-        hostResult(HostApi.writeSnapshot(
-            payload(song), payload(tags?.let { mapOf("title" to it.title, "artist" to it.artist,
-                "album" to it.album, "lyrics" to it.lyrics) })
-        ))
+    private fun snapshotSong(song: Song, tags: com.muses.player.core.scrape.ports.TagPortTags?) =
+        HostApi.writeSnapshot(song, tagFields(tags))
 
     private suspend fun captureEntry(song: Song, fields: Set<String>?): RollbackEntry {
         val revision = if (coverSnapshotStore != null) readReviewFileRevision(song) else null
         val captured = if (coverSnapshotStore != null) fileWriter.captureSnapshot(song) else null
         if (revision != null && readReviewFileRevision(song) != revision) error("建立历史快照期间文件已变化，请重新审核")
         val tags = captured?.tags
-        val before = snapshotSong(song, tags)
         val cover = if (fields == null || "cover" in fields) {
             if (captured?.coverKnown == true) {
                 if (tags?.cover == null) "" else try { coverSnapshotStore?.save(tags.cover) }
                 catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             } else null
         } else null
-        return RollbackEntry(song.id, before, nowMs().isoUtc(), fields, fileSaved = false,
-            coverSnapshot = cover, fileSnapshotKnown = tags != null,
-            coverSnapshotRequired = coverSnapshotStore != null && (fields == null || "cover" in fields))
+        return HostApi.writeEntry(song, tagFields(tags), fields, nowMs(), cover, coverSnapshotStore != null)
     }
 
     // ── 步骤 3：写库 ─────────────────────────────────────
@@ -113,26 +101,23 @@ class WritebackOrchestrator(
         if (!fileOk) return false
 
         val song = songRepository.getSong(songId) ?: return false
-        songRepository.upsert(hostResult<Song>(HostApi.recordsUpdate(
-            song = payload(song),
-            changes = payload(changes),
+        songRepository.upsert(HostApi.recordsUpdate(
+            song = song,
+            changes = changes,
             written = coverWritten,
-        )))
+        ))
         return true
     }
 
     // ── 远程封面内嵌（ensureLocalCover 语义）─────────────
 
-    @kotlinx.serialization.Serializable
-    private data class Cover(val requested: Boolean, val location: String, val network: Boolean, val local: Boolean)
-
-    private fun coverPlan(changes: ScrapeChanges) = hostResult<Cover>(HostApi.writePlanCover(
+    private fun coverPlan(changes: ScrapeChanges) = HostApi.writePlanCover(
         uri = changes.coverUri,
         remote = changes.coverRemoteUrl,
         file = changes.coverUri?.let { java.io.File(it).isFile } == true,
-    ))
+    )
 
-    private suspend fun fetchCoverBytes(plan: Cover): ByteArray? = when {
+    private suspend fun fetchCoverBytes(plan: CoverRequest): ByteArray? = when {
         plan.local -> readLocalCoverBytes(plan.location)
         plan.network -> try { coverBytesFetcher?.fetch(plan.location) }
             catch (e: CancellationException) { throw e } catch (_: Exception) { null }
@@ -145,19 +130,13 @@ class WritebackOrchestrator(
         changesMap: Map<String, ScrapeChanges>,
         journalId: String,
     ): List<ScrapeHistoryEntry> {
-        return hostResult(HostApi.writeLog(
+        return HostApi.writeLog(
             timestamp = nowMs(), journalId = journalId, songs = buildJsonObject {
                 candidates.forEach { putJsonObject(it.songId) { put("title", it.song.title); put("artist", it.song.artist) } }
-            }, results = payload(results),
+            }, results = results,
             changes = payload(changesMap.mapValues { (_, c) -> c.copy(lyrics = c.lyrics?.let { "" }) })
-        ))
+        )
     }
-
-    @kotlinx.serialization.Serializable
-    private data class Restore(val changes: ScrapeChanges, val song: Song, val key: String? = null)
-
-    @kotlinx.serialization.Serializable
-    private data class Saved(val index: Int, val written: Boolean? = null)
 
     suspend fun applyScrapeChanges(
         candidates: List<ScrapeCandidate>,
@@ -186,28 +165,23 @@ class WritebackOrchestrator(
                 false
             } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
             currentCoroutineContext().ensureActive()
-            val failure = hostResult<WritebackResult?>(HostApi.writeCheck(
-                id = candidate.songId, failed = failed, song = payload(current),
+            val failure = HostApi.writeCheck(
+                id = candidate.songId, failed = failed, song = current,
                 expected = candidate.expectedFileRevision, revision = revision,
                 original = payload(candidate.expectedFileRevision?.let { candidate.song })
-            ))
+            )
             if (failure != null) preparationFailures.add(failure)
             else checked.add(candidate.copy(song = requireNotNull(current)))
         }
-        val journalId = if (checked.isEmpty()) "" else "journal-${UUID.randomUUID()}"
-        val entries = checked.takeLast(MAX_ROLLBACK_ENTRIES).map { candidate ->
+        val batch = HostApi.writeBatch(checked.map { it.song.sourceType })
+        val journalId = batch.journal
+        val entries = batch.snapshots.map { index ->
+            val candidate = checked[index]
             captureEntry(candidate.song, (changesMap[candidate.songId] ?: ScrapeChanges()).changedFields())
         }
-        val previousJournal = if (checked.isNotEmpty()) journalStore.read() else null
-        val pendingJournal = RollbackJournal(version = 1, journalId = journalId, entries = entries)
-        if (checked.isNotEmpty()) {
-            journalStore.write(pendingJournal)
-        }
-
-        // 2. 本地完整保存流程有界并行，避免封面、临时音频和磁盘写入同时堆积。
-        val webdavQueue = checked.filter { it.song.sourceType == com.muses.player.core.model.SourceType.WEBDAV }
-        val localQueue = checked.filter { it.song.sourceType != com.muses.player.core.model.SourceType.WEBDAV }
-        val localPermits = Semaphore(MAX_CONCURRENT_LOCAL_WRITES)
+        val pendingJournal = RollbackJournal(1, journalId, entries)
+        val previousJournal = if (entries.isEmpty()) null else journalStore.read().also { journalStore.write(pendingJournal) }
+        val localPermits = Semaphore(batch.parallel)
         val coverWrites = ConcurrentHashMap<String, Boolean>()
 
         suspend fun writeOne(candidate: ScrapeCandidate): WritebackResult {
@@ -215,16 +189,9 @@ class WritebackOrchestrator(
             return try {
                 val outcome = writeSingleFile(candidate.song, changes, candidate.expectedFileRevision, reviewedCovers[candidate.songId])
                 val fileResult = outcome.result
-                if (fileResult.ok) coverWrites[candidate.songId] = outcome.coverWritten
-
                 if (fileResult.ok) {
-                    try {
-                        audioTagCacheInvalidator?.invoke(candidate.song.path)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // 缓存失效失败不影响主流程
-                    }
+                    coverWrites[candidate.songId] = outcome.coverWritten
+                    invalidate(candidate.song)
                 }
                 val libraryUpdated = try {
                     updateSongInLibrary(candidate.songId, changes, fileResult.ok, outcome.coverWritten)
@@ -234,26 +201,26 @@ class WritebackOrchestrator(
                     false
                 }
 
-                hostResult<WritebackResult>(HostApi.writePlanResultFile(
+                HostApi.writePlanResultFile(
                     id = candidate.songId,
-                    file = payload(fileResult),
+                    file = fileResult,
                     updated = libraryUpdated,
                     written = outcome.coverWritten,
-                ))
+                )
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                hostResult(HostApi.writePlanResult(id = candidate.songId, exception = e.message ?: "写回失败"))
+                HostApi.writePlanResult(id = candidate.songId, exception = e.message ?: "写回失败")
             }
         }
 
         suspend fun finish(results: List<WritebackResult>?) {
             if (checked.isEmpty()) return
-            val rows = hostResult<List<Saved>?>(HostApi.writePlanJournal(
-                keys = payload(entries.map { it.songId }),
-                covers = payload(coverWrites.toMap()),
+            val rows = HostApi.writePlanJournal(
+                keys = entries.map { it.songId },
+                covers = coverWrites.toMap(),
                 cancelled = results == null,
-                results = payload(results),
-            ))
+                results = results,
+            )
             if (rows == null) journalStore.replaceIfUnchanged(pendingJournal, previousJournal)
             else journalStore.write(pendingJournal.copy(entries = rows.map { row ->
                 val entry = entries[row.index]
@@ -263,15 +230,15 @@ class WritebackOrchestrator(
 
         val results = try {
             coroutineScope {
-                val localResults = localQueue.map { candidate ->
+                val localResults = batch.local.map { index ->
                     async {
                         localPermits.withPermit {
                             currentCoroutineContext().ensureActive()
-                            writeOne(candidate)
+                            writeOne(checked[index])
                         }
                     }
                 }.awaitAll()
-                val webdavResults = webdavQueue.map { candidate -> writeOne(candidate) }
+                val webdavResults = batch.remote.map { writeOne(checked[it]) }
                 localResults + webdavResults + preparationFailures
             }
         } catch (e: CancellationException) {
@@ -300,7 +267,6 @@ class WritebackOrchestrator(
     }
 
     /** coverWritten 表示文件中封面状态已按本次请求落地（含显式清空）。 */
-    private data class FileWriteOutcome(val result: FileWriteResult, val coverWritten: Boolean)
 
     /**
      * 单曲文件写入（含封面字节获取）。
@@ -315,20 +281,12 @@ class WritebackOrchestrator(
         reviewedCover: ByteArray? = null,
     ): FileWriteOutcome {
         val plan = coverPlan(changes)
-        val coverRequested = plan.requested
-        val coverBytes = if (!coverRequested) null else reviewedCover ?: fetchCoverBytes(plan)
-        val coverEmbedded = coverRequested && coverBytes?.isNotEmpty() == true
-        val coverWritten = !coverRequested || coverEmbedded
-        val writable = if (coverRequested && !coverEmbedded) {
-            changes.copy(coverUri = null, coverRemoteUrl = null)
-        } else {
-            changes
-        }
-        return FileWriteOutcome(
-            result = if (expectedRevision == null) fileWriter.write(song, writable, if (coverEmbedded) coverBytes else null)
-                else fileWriter.writeReviewed(song, writable, if (coverEmbedded) coverBytes else null, expectedRevision),
-            coverWritten = coverWritten,
-        )
+        val bytes = if (plan.requested) reviewedCover ?: fetchCoverBytes(plan) else null
+        val ready = HostApi.writeTags(changes, plan.requested, bytes?.size)
+        val cover = bytes.takeIf { ready.embed }
+        val result = if (expectedRevision == null) fileWriter.write(song, ready.changes, cover)
+            else fileWriter.writeReviewed(song, ready.changes, cover, expectedRevision)
+        return FileWriteOutcome(result, ready.written)
     }
 
     // ── 撤销 ─────────────────────────────────────────────
@@ -348,56 +306,36 @@ class WritebackOrchestrator(
             return RevertResult(reverted = 0)
         }
 
-        var reverted = 0
-        val remaining = mutableListOf<com.muses.player.core.model.scrape.RollbackEntry>()
-        for (entry in journal.entries) {
-            if (!entry.fileSaved) {
-                remaining.add(entry)
-                continue
-            }
+        val restored = journal.entries.map { entry ->
+            if (!entry.fileSaved) return@map false
             try {
-                val song = songRepository.getSong(entry.songId)
-                if (song == null) {
-                    remaining.add(entry)
-                    continue
+                val song = songRepository.getSong(entry.songId) ?: return@map false
+                val location = entry.coverSnapshot?.takeIf(String::isNotEmpty)?.let { coverSnapshotStore?.location(it) }
+                val plan = HostApi.writeRevert(song, entry, location) ?: return@map false
+                val bytes = plan.key?.takeIf(String::isNotEmpty)?.let { requireNotNull(coverSnapshotStore).read(it) }
+                    ?: fetchCoverBytes(coverPlan(plan.changes))
+                val result = when {
+                    plan.changes == ScrapeChanges() -> FileWriteResult(true)
+                    expectedRevision != null -> fileWriter.writeReviewed(song, plan.changes, bytes, expectedRevision)
+                    else -> fileWriter.write(song, plan.changes, bytes)
                 }
-                val plan = hostResult<Restore?>(HostApi.writeRevert(
-                    payload(song), payload(entry), entry.coverSnapshot?.takeIf { it.isNotEmpty() }?.let { coverSnapshotStore?.location(it) }
-                ))
-                if (plan == null) { remaining.add(entry); continue }
-                val changes = plan.changes
-                val bytes = if (!plan.key.isNullOrEmpty()) requireNotNull(coverSnapshotStore).read(plan.key)
-                    else fetchCoverBytes(coverPlan(changes))
-                val result = if (changes == ScrapeChanges()) FileWriteResult(true)
-                    else if (expectedRevision != null) fileWriter.writeReviewed(song, changes, bytes, expectedRevision)
-                    else fileWriter.write(song, changes, bytes)
-                if (!result.ok) { remaining.add(entry); continue }
+                if (!result.ok) return@map false
                 onFileSaved()
-                try {
-                    audioTagCacheInvalidator?.invoke(song.path)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // 缓存失效为旁路，失败不阻断文件与曲库恢复。
-                }
+                invalidate(song)
                 songRepository.upsert(plan.song)
-                reverted += 1
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // 单曲恢复失败只保留本条重试，其余歌曲继续处理。
-                remaining.add(entry)
-            }
+                true
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { false }
         }
-
-        // 恢复期间可能产生新的写回记录；收尾只更新本次读取的原快照。
-        if (historical == null) journalStore.replaceIfUnchanged(journal, journal.copy(entries = remaining).takeIf { remaining.isNotEmpty() })
-        return RevertResult(reverted = reverted, failed = remaining.size, unconfirmed = remaining.count { !it.fileSaved })
+        val summary = HostApi.writeSummary(journal.entries.map { it.fileSaved }, restored)
+        if (historical == null) {
+            val remaining = summary.remaining.map(journal.entries::get)
+            journalStore.replaceIfUnchanged(journal, journal.copy(entries = remaining).takeIf { remaining.isNotEmpty() })
+        }
+        return summary.result
     }
 
     /** 历史预览携带当前版本，防止弹窗停留期间文件或曲库变化。 */
-    data class HistoryPreview(val journalId: String, val entry: RollbackEntry, val current: Song, val revision: String?,
-        val currentValues: RollbackSongSnapshot, val coverPreviewUri: String?)
 
     suspend fun getRollbackHistory(): List<RollbackJournal> = journalStore.readHistory()
 
@@ -425,14 +363,14 @@ class WritebackOrchestrator(
         val current = songRepository.getSong(selected.songId) ?: error("歌曲已不在曲库中")
         val revision = readReviewFileRevision(current)
         fun validate(audit: RollbackEntry? = null): String {
-            val decision = hostResult<JsonObject>(HostApi.writePlanHistory(
+            val decision = HostApi.writePlanHistory(
                 same = selected == preview.entry,
-                entry = payload(selected),
+                entry = selected,
                 current = current == preview.current,
                 revision = revision,
                 expected = preview.revision,
-                audit = payload(audit),
-            ))
+                audit = audit,
+            )
             decision["error"]?.let { error(it.jsonPrimitive.content) }
             return decision.getValue("key").jsonPrimitive.content
         }
@@ -478,20 +416,17 @@ class WritebackOrchestrator(
     suspend fun getCurrentRollbackJournal(): RollbackJournal? = journalStore.read()
 
     /** revertScrapeJournal 返回值（Web：{ reverted }） */
-    data class RevertResult(val reverted: Int, val failed: Int = 0, val unconfirmed: Int = 0)
 
-    companion object {
-        /** 许可覆盖封面获取、文件保存和曲库更新整个过程。 */
-        internal const val MAX_CONCURRENT_LOCAL_WRITES = 2
-
-        /** Web MAX_ROLLBACK_ENTRIES = 200 */
-        const val MAX_ROLLBACK_ENTRIES: Int = 200
+    private fun invalidate(song: Song) {
+        try { audioTagCacheInvalidator?.invoke(song.path) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* 文件已提交，缓存失效失败不影响曲库写入。 */ }
     }
 }
 
 /** 其他页面有写回或恢复在进行，本次未启动且可稍后重试。 */
 class WritebackInProgressException : IllegalStateException("正在写回或恢复标签，请等待完成后重试")
 
-private fun ScrapeChanges.changedFields(): Set<String> = hostResult(HostApi.recordsFields(changes = payload(this@changedFields)))
+private fun ScrapeChanges.changedFields(): Set<String> = HostApi.recordsFields(changes = this@changedFields)
 
-internal fun Long.isoUtc(): String = hostResult(HostApi.recordsUtc(timestamp = this@isoUtc))
+internal fun Long.isoUtc(): String = HostApi.recordsUtc(timestamp = this@isoUtc)

@@ -18,33 +18,3 @@ interface LyricsProvider {
 
     suspend fun searchLyrics(query: OnlineLyricsQuery): OnlineLyricsProviderHit?
 }
-
-/** matchOnlineLyrics 编排结果（Ok | Fail 密封建模） */
-sealed interface OnlineLyricsMatchResult {
-    data class Ok(
-        val text: String,
-        val format: OnlineLyricsFormat,
-        val source: OnlineLyricsSource,
-        val translationText: String? = null,
-        /**
-         * 命中置信度（child4 R4-3）：amll 路径由 findBestMatch 产出；平台 LRC 缺省
-         * 视为 HIGH（向后兼容）。低置信命中仅供刮削页候选排序参考。
-         */
-        val confidence: com.muses.player.core.model.scrape.MatchConfidence? = null,
-    ) : OnlineLyricsMatchResult
-
-    data class Fail(val reason: OnlineLyricsFailReason) : OnlineLyricsMatchResult
-}
-
-/** AMLL TTML 查询结果（Ok | Fail 密封建模） */
-sealed interface AmllMatchResult {
-    data class Ok(
-        val ttml: String,
-        val rawLyricFile: String,
-        val score: Int,
-        /** 来自 findBestMatch；自动写库路径应校验为 HIGH */
-        val confidence: com.muses.player.core.model.scrape.MatchConfidence? = null,
-    ) : AmllMatchResult
-
-    data class Fail(val reason: AmllFailReason) : AmllMatchResult
-}

@@ -23,9 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
@@ -43,7 +41,7 @@ class MyGoScrape(
     private val actions = Mutex()
     private var previewRevision = Random.nextLong(1L shl 51)
     private var lastPreview: ScrapePageState.Preview? = null
-    private data class HistoryReview(val token: Long, val preview: WritebackOrchestrator.HistoryPreview)
+    private data class HistoryReview(val token: Long, val preview: com.muses.player.core.scrape.writeback.HistoryPreview)
     private var historyReview: HistoryReview? = null
     private var historyRestoring = false
     private var historyVersion = 0
@@ -55,17 +53,17 @@ class MyGoScrape(
         if (ids.isNotEmpty()) store.enqueue(ids)
     }
 
-    private fun plan(body: JsonObject, refreshed: Boolean = false): JsonObject {
+    private fun plan(body: JsonObject, refreshed: Boolean = false): ScrapeAction {
         val page = viewModel.pageState.value
         val preview = page as? ScrapePageState.Preview
-        return hostResult<JsonObject>(HostApi.scrapeAction(
+        return HostApi.scrapeAction(
             body = body, queue = page == ScrapePageState.Queue,
             running = page is ScrapePageState.Writing || page is ScrapePageState.Matching,
             busy = viewModel.undoing.value, pending = viewModel.pendingUndo.value?.journalId,
             result = (page as? ScrapePageState.Result)?.journalId, restoring = historyRestoring,
             token = historyReview?.token, refreshed = refreshed, revision = preview?.let(::revisionOf),
-            items = payload(preview?.items?.map { it.songId })
-        )).also { it["error"]?.let { reason -> error(reason.jsonPrimitive.content) } }
+            items = preview?.items?.map { it.songId }
+        ).also { it.error?.let { reason -> error(reason) } }
     }
 
     suspend fun request(body: JsonObject): JsonObject = withContext(dispatcher) {
@@ -74,8 +72,7 @@ class MyGoScrape(
             val id = body["id"]?.jsonPrimitive?.contentOrNull
             var reviewFirstId: String? = null
             val command = plan(body)
-            val field = body["field"]?.jsonPrimitive?.contentOrNull
-            when (val action = command.getValue("cmd").jsonPrimitive.content) {
+            when (val action = requireNotNull(command.cmd)) {
                 "" -> Unit
                 "history", "historyPreview", "historyCover", "restoreHistory" -> return@withLock historyRequest(action, body)
                 "enqueue" -> {
@@ -103,11 +100,7 @@ class MyGoScrape(
                 "refreshQueue" -> viewModel.reloadQueue().join()
                 "dismissError" -> viewModel.dismissError()
                 "retryThrottled" -> viewModel.retryThrottled()
-                "toggleChecked" -> viewModel.toggleChecked(requireNotNull(id))
-                "toggleField" -> viewModel.toggleField(requireNotNull(id), requireNotNull(field))
-                "setAllChecked" -> viewModel.setAllChecked(body.getValue("checked").jsonPrimitive.boolean)
-                "setAllFields" -> viewModel.setAllFields(requireNotNull(field), body.getValue("checked").jsonPrimitive.boolean)
-                "selectFields" -> viewModel.selectFields(workflowJson.decodeFromJsonElement<Set<String>>(body.getValue("selected")))
+                "toggleChecked", "toggleField", "setAllChecked", "setAllFields", "selectFields" -> viewModel.editPreview(body)
                 "startReviewQueue" -> reviewFirstId = viewModel.startReviewQueue()
                 "advanceReview" -> reviewFirstId = viewModel.advanceReview(requireNotNull(id))
                 "cancelReviewQueue" -> viewModel.cancelReviewQueue()
@@ -115,21 +108,21 @@ class MyGoScrape(
                 "discardPendingUndo" -> viewModel.discardPendingUndoJob()?.join()
                 "review" -> {
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
-                    val item = preview.items[command.getValue("index").jsonPrimitive.int]
-                    return@withLock buildJsonObject { put("lyrics", item.resolvedLyrics()) }
+                    val item = preview.items[command.index]
+                    return@withLock buildJsonObject { put("lyrics", HostApi.previewLyrics(item)) }
                 }
                 "apply" -> {
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
                     val fields = workflowJson.decodeFromJsonElement<Map<String, Set<String>>>(body.getValue("fields"))
-                    val selected = command.getValue("selected").jsonArray.map { preview.items[it.jsonPrimitive.int] }
+                    val selected = command.selected.map(preview.items::get)
                     val current = songs.getSongs(fields.keys.toList())
                     for (part in selected.chunked(32)) {
                         val ids = part.map { it.songId }.toSet()
-                        check(hostResult<Boolean>(HostApi.checkSelection(
-                            items = payload(part),
+                        check(HostApi.checkSelection(
+                            items = part,
                             fields = payload(fields.filterKeys { it in ids }),
                             current = payload(current.filterKeys { it in ids }),
-                        ))) { "曲库或所选字段已变化，请返回队列重新匹配" }
+                        )) { "曲库或所选字段已变化，请返回队列重新匹配" }
                     }
                     check(viewModel.pageState.value === preview) { "匹配预览已变更，请刷新后重新确认" }
                     viewModel.setWritebackSelection(fields)
@@ -138,7 +131,7 @@ class MyGoScrape(
                 "stopWriteback" -> viewModel.cancelWriteback()
                 "undo" -> {
                     viewModel.reloadQueue().join()
-                    val undo = plan(body, refreshed = true).getValue("cmd").jsonPrimitive.content
+                    val undo = requireNotNull(plan(body, refreshed = true).cmd)
                     viewModel.dismissError()
                     if (undo == "undoLast") viewModel.undoLastWriteback() else viewModel.undoPendingJournal()
                 }
@@ -172,7 +165,7 @@ class MyGoScrape(
         scope.launch {
             try {
                 val result = orchestrator.restoreHistoricalEntry(review.preview)
-                historyMessage = hostResult(HostApi.scrapePageHistory(reverted = result.reverted, failed = result.failed))
+                historyMessage = HostApi.scrapePageHistory(reverted = result.reverted, failed = result.failed)
                 viewModel.reloadQueue().join()
             } catch (e: CancellationException) {
                 throw e
@@ -192,11 +185,11 @@ class MyGoScrape(
         put("message", historyMessage)
     }
 
-    private fun historyPreviewSnapshot(review: HistoryReview): JsonObject = hostResult(HostApi.historyPreview(
-        token = review.token, entry = payload(review.preview.entry.copy(coverSnapshot = null)),
+    private fun historyPreviewSnapshot(review: HistoryReview): JsonObject = HostApi.historyPreview(
+        token = review.token, entry = review.preview.entry.copy(coverSnapshot = null),
         coverSize = review.preview.entry.coverSnapshot?.length,
-        hasRevision = review.preview.revision != null, current = payload(review.preview.currentValues)
-    ))
+        hasRevision = review.preview.revision != null, current = review.preview.currentValues
+    )
 
     suspend fun refreshAfterSingleWriteback(songId: String) = withContext(dispatcher) {
         actions.withLock { viewModel.refreshAfterExternalWriteback(songId) }
@@ -220,19 +213,19 @@ class MyGoScrape(
             else -> emptyList()
         }
         val preview = state as? ScrapePageState.Preview
-        val page = hostResult<JsonObject>(HostApi.scrapePage(
+        val page = HostApi.scrapePage(
             error = viewModel.errorMessage.value, undo = viewModel.undoing.value,
             restoring = historyRestoring, throttle = viewModel.throttleMessage.value,
             remaining = viewModel.queueSongIds.value.size, first = reviewFirstId,
-            reviewQueue = payload(viewModel.pendingReviewQueue.value), pending = payload(viewModel.pendingUndo.value),
-            queued = payload(ids), matching = payload(state as? ScrapePageState.Matching),
-            writing = payload(state as? ScrapePageState.Writing), result = payload(state as? ScrapePageState.Result),
-            revision = preview?.let(::revisionOf), unmatched = payload(preview?.noMatchIds),
-            networkFailed = payload(preview?.let { viewModel.throttledIds.value }),
-            titles = payload(preview?.let { viewModel.queueTitles.value })
-        ))
+            reviewQueue = viewModel.pendingReviewQueue.value, pending = viewModel.pendingUndo.value,
+            queued = payload(ids), matching = state as? ScrapePageState.Matching,
+            writing = state as? ScrapePageState.Writing, result = state as? ScrapePageState.Result,
+            revision = preview?.let(::revisionOf), unmatched = preview?.noMatchIds,
+            networkFailed = preview?.let { viewModel.throttledIds.value },
+            titles = preview?.let { viewModel.queueTitles.value }
+        )
         if (state !is ScrapePageState.Preview) return page
-        val rows = state.items.chunked(64).flatMap { it.batchPart<JsonArray>("summary") }
+        val rows = state.items.chunked(64).flatMap { HostApi.previewSummary(it) }
         return JsonObject(page + ("candidates" to JsonArray(rows)))
     }
 }

@@ -56,6 +56,8 @@ func workflow(data []byte, stage string) any {
 		}
 	}
 	switch stage {
+	case "lyricDisplay":
+		return lyricDisplay(m)
 	case "downloadAction":
 		return downloadAction(m)
 	case "sessionStore":
@@ -191,6 +193,20 @@ func workflow(data []byte, stage string) any {
 		return searchPorts(m)
 	case "candidate":
 		return searchCandidate(m)
+	case "reviewField":
+		state := obj(m, "state")
+		field := val(m, "field")
+		switch m["cmd"] {
+		case "hit":
+			return at(state, fieldIndex(state, field), "text", "items")
+		case "value":
+			if field != "" {
+				return resolved(state, field)
+			}
+		case "lyrics", "cover":
+			return selected(state, val(m, "cmd"))
+		}
+		return nil
 	case "review", "available", "changes", "default", "single", "aiInput":
 		return reviewFlow(m, stage)
 	}

@@ -108,5 +108,26 @@ func playerCommand(m object) any {
 	default:
 		return problem("未知操作")
 	}
+	switch plan["cmd"] {
+	case "play", "queue-add":
+		if id == "" {
+			return problem("缺少曲目编号")
+		}
+		plan["songId"] = id
+		if cmd == "play" {
+			plan["ordered"] = args["songIds"]
+			if shuffle, ok := args["shuffle"].(bool); ok {
+				plan["shuffle"] = shuffle
+			}
+		}
+	case "source-remove":
+		plan["source"] = args["id"]
+	case "shuffle":
+		enabled, ok := args["enabled"].(bool)
+		if !ok {
+			return problem("无效的随机播放设置")
+		}
+		plan["shuffle"] = enabled
+	}
 	return plan
 }

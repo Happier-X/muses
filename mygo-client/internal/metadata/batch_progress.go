@@ -2,11 +2,39 @@ package metadata
 
 import (
 	"fmt"
+	"muses/mygo-client/internal/contract"
 	"slices"
 )
 
 func batchProgress(m object) any {
 	switch m["cmd"] {
+	case "query":
+		song := as[contract.Song](m["song"])
+		text := contract.OnlineTextQuery{SongId: song.Id, Title: song.Title, Path: &song.Path, Artist: song.Artist, Album: song.Album, MetaSources: song.MetaSources}
+		if song.DurationSec > 0 {
+			n := float64(song.DurationSec)
+			text.DurationSec = &n
+		}
+		return contract.MatchRequest{Text: text, Cover: contract.OnlineCoverQuery{SongId: song.Id, Title: song.Title, Artist: song.Artist, Album: song.Album}}
+	case "status":
+		n, i := integer(m["count"]), integer(m["index"])
+		if n < 1 {
+			return nil
+		}
+		label := "准备匹配…"
+		failed := []string{}
+		if m["retry"] == true {
+			failed = as[[]string](m["failed"])
+		}
+		if i >= 0 {
+			label = first(str(m, "title"), "正在读取歌曲…")
+		}
+		status := contract.BatchStatus{Label: label, Count: int32(n), Current: int32(max(0, i)), Failed: failed}
+		if len(failed) > 0 {
+			msg := fmt.Sprintf("%d 首网络请求失败或服务繁忙，可稍后重试", len(failed))
+			status.Message = &msg
+		}
+		return status
 	case "pending":
 		rows := list(m, "saved")
 		if len(rows) == 0 {
@@ -36,6 +64,11 @@ func batchProgress(m object) any {
 	if m["cmd"] == "match" {
 		id := val(m, "id")
 		done[id] = true
+		if match := obj(m, "match"); match != nil {
+			text, cover := obj(match, "first"), obj(match, "second")
+			m["hit"], m["confidence"], m["coverUrl"] = text["hit"], text["confidence"], cover["remoteUrl"]
+			m["textReason"], m["coverReason"] = text["reason"], cover["reason"]
+		}
 		textFailed, coverFailed := m["textReason"] == "NETWORK", m["coverReason"] == "NETWORK"
 		if m["song"] == nil {
 			out["remove"] = true

@@ -1,7 +1,6 @@
 package com.muses.player.feature.scrape
 
 import com.muses.player.core.scrape.*
-import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,11 +21,8 @@ class ReviewQueueTracker {
     /** 待审队列（当前剩余） */
     val queue: StateFlow<List<String>> = _queue.asStateFlow()
 
-    @kotlinx.serialization.Serializable
-    private data class Step(val items: List<String>, val next: String? = null)
-
     private fun change(action: String, items: List<String> = _queue.value, id: String? = null): String? {
-        val step = hostResult<Step>(HostApi.reviewQueue(action, payload(items), id))
+        val step = HostApi.reviewQueue(action, items, id)
         _queue.value = step.items
         return step.next
     }

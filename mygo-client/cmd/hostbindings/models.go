@@ -22,6 +22,23 @@ func modelPackage(owner string) string {
 }
 
 func fieldType(t reflect.Type, set bool, pkg string, names map[reflect.Type]string) string {
+	if t == reflect.TypeFor[contract.JsonObject]() || t == reflect.TypeFor[contract.JsonArray]() {
+		return "kotlinx.serialization.json." + t.Name()
+	}
+	if t.Kind() == reflect.Interface {
+		return "T"
+	}
+	if strings.HasPrefix(t.Name(), "EditDimResult[") {
+		item, _ := t.FieldByName("Items")
+		return modelPackage("scrape.editmeta") + ".EditDimResult<" + fieldType(item.Type.Elem(), false, pkg, names) + ">"
+	}
+	for _, union := range contract.Unions {
+		for _, variant := range union.Cases {
+			if reflect.TypeOf(variant) == t {
+				return modelPackage(union.Package) + "." + union.Name + "." + strings.TrimPrefix(t.Name(), union.Name)
+			}
+		}
+	}
 	switch t.Kind() {
 	case reflect.Pointer:
 		return fieldType(t.Elem(), set, pkg, names) + "?"
@@ -29,7 +46,7 @@ func fieldType(t reflect.Type, set bool, pkg string, names map[reflect.Type]stri
 		if t.Key().Kind() != reflect.String {
 			panic("映射的键须为字符串")
 		}
-		return "Map<String, " + fieldType(t.Elem(), false, pkg, names) + ">"
+		return "Map<" + fieldType(t.Key(), false, pkg, names) + ", " + fieldType(t.Elem(), false, pkg, names) + ">"
 	case reflect.Slice:
 		container := "List"
 		if set {
@@ -77,8 +94,8 @@ func renderModels() map[string]*bytes.Buffer {
 			files[pkg] = w
 			fmt.Fprintf(w, "package %s\n\n", modelPackage(pkg))
 		}
-		fmt.Fprintln(w, "@kotlinx.serialization.Serializable")
 		if t.Kind() == reflect.String {
+			fmt.Fprintln(w, "@kotlinx.serialization.Serializable")
 			fmt.Fprintf(w, "enum class %s", t.Name())
 			withWire := spec.Options[0].Wire != ""
 			if withWire {
@@ -104,25 +121,48 @@ func renderModels() map[string]*bytes.Buffer {
 			fmt.Fprint(w, "}\n\n")
 			continue
 		}
-		fmt.Fprintf(w, "data class %s(\n", t.Name())
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			unique := f.Tag.Get("unique") == "true"
-			fmt.Fprintf(w, "    val %s: %s", strings.Split(f.Tag.Get("json"), ",")[0], fieldType(f.Type, unique, pkg, names))
-			if v := f.Tag.Get("fallback"); v != "" {
-				if v == "empty" {
-					v = "emptyList()"
-					if unique {
-						v = "emptySet()"
-					}
-				}
-				fmt.Fprint(w, " = "+v)
-			}
-			fmt.Fprintln(w, ",")
+		renderRecord(w, t, t.Name(), pkg, "", names)
+	}
+	renderRecord(files["scrape.editmeta"], reflect.TypeFor[contract.EditDimResult[any]](), "EditDimResult<T>", "scrape.editmeta", "", names)
+	for _, u := range contract.Unions {
+		w := files[u.Package]
+		fmt.Fprintf(w, "@kotlinx.serialization.Serializable\nsealed interface %s {\n", u.Name)
+		for _, variant := range u.Cases {
+			t := reflect.TypeOf(variant)
+			renderRecord(w, t, strings.TrimPrefix(t.Name(), u.Name), u.Package, u.Name, names)
 		}
-		fmt.Fprint(w, ")\n\n")
+		fmt.Fprint(w, "}\n\n")
 	}
 	return files
+}
+
+func renderRecord(w *bytes.Buffer, t reflect.Type, name, pkg, parent string, names map[reflect.Type]string) {
+	indent, inherit := "", ""
+	if parent != "" {
+		indent, inherit = "    ", " : "+parent
+	}
+	if t.NumField() == 0 {
+		fmt.Fprintf(w, "%s@kotlinx.serialization.Serializable\n%sdata object %s%s\n", indent, indent, name, inherit)
+		return
+	}
+	fmt.Fprintf(w, "%s@kotlinx.serialization.Serializable\n%sdata class %s(\n", indent, indent, name)
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		unique := f.Tag.Get("unique") == "true"
+		fmt.Fprintf(w, indent+"    val %s: %s", strings.Split(f.Tag.Get("json"), ",")[0], fieldType(f.Type, unique, pkg, names))
+		if v := f.Tag.Get("fallback"); v != "" {
+			if v == "empty" {
+				v = "emptyList()"
+				if unique {
+					v = "emptySet()"
+				}
+			}
+			fmt.Fprint(w, " = "+v)
+		}
+		fmt.Fprintln(w, ",")
+	}
+
+	fmt.Fprintf(w, "%s)%s\n\n", indent, inherit)
 }
 func writeModels(dir string) {
 	for pkg, buf := range renderModels() {

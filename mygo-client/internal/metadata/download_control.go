@@ -10,6 +10,72 @@ var addressInError = regexp.MustCompile("(?i)https?://[^[:space:]]+")
 
 func downloadControl(m object) any {
 	switch m["cmd"] {
+	case "scheduleAdd":
+		pending := as[[]string](m["pending"])
+		seen := map[string]bool{}
+		for _, id := range pending {
+			seen[id] = true
+		}
+		for _, raw := range list(m, "requested") {
+			id := val(raw)
+			if !seen[id] {
+				pending = append(pending, id)
+				seen[id] = true
+			}
+		}
+		return object{"pending": pending, "launch": len(pending) > 0 && m["running"] != true}
+	case "schedulePause":
+		keep := []string{}
+		for _, v := range list(m, "pending") {
+			if m["id"] != nil && m["id"] != v {
+				keep = append(keep, val(v))
+			}
+		}
+		return object{"pending": keep, "cancel": m["id"] == nil || m["active"] == m["id"]}
+	case "scheduleNext":
+		// 依照提交顺序选择任务，同时跳过已移除、正在运行和已完成的记录。
+		positions := map[string]int{}
+		for i, id := range list(m, "ids") {
+			status := contract.DownloadStatus(val(at(m, i, "statuses")))
+			if !status.Active() && status != "COMPLETED" {
+				positions[val(id)] = i
+			}
+		}
+		pending := list(m, "pending")
+		for i, id := range pending {
+			if index, ok := positions[val(id)]; ok {
+				return object{"index": index, "pending": pending[i+1:]}
+			}
+		}
+		return object{"pending": []string{}, "stop": m["uploading"] != true}
+	case "snapshot":
+		return object{"scheduledTaskIds": m["scheduled"], "scheduledScrapeIds": m["retrying"], "scrapeUploading": m["active"], "scrapeUploads": m["uploads"]}
+	case "missing":
+		status := integer(m["status"])
+		return status == 404 || status == 410
+	case "metadataPolicy":
+		return object{"script": 12000, "match": 20000, "cover": 8000, "limit": 8 << 20}
+	case "art":
+		url := val(m, "resolved")
+		if strings.TrimSpace(url) == "" {
+			url = val(m, "original")
+		}
+		if strings.TrimSpace(url) == "" {
+			return object{"local": false}
+		}
+		return object{"url": url, "local": strings.HasPrefix(url, "file://")}
+	case "warnings":
+		messages := []string{}
+		if m["failed"] == true {
+			messages = append(messages, "歌词获取失败")
+		}
+		if str(m, "lyrics") == "" {
+			messages = append(messages, "未找到歌词")
+		}
+		if m["cover"] != true {
+			messages = append(messages, "未获取到封面")
+		}
+		return messages
 	case "retry":
 		seen := map[string]bool{}
 		for _, id := range list(m, "scheduled") {

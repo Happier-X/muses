@@ -6,7 +6,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.muses.player.core.model.scrape.ScrapeQueueItem
 import com.muses.player.core.data.store.platformNowIso
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -29,14 +28,11 @@ class ScrapeQueueStore(
     private val key = stringPreferencesKey("scrape_queue")
     private val _updated = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val updated: SharedFlow<Unit> = _updated
-    @kotlinx.serialization.Serializable
-    private data class Change(val count: Int, val items: List<ScrapeQueueItem>, val save: JsonObject? = null)
-
-    private suspend fun change(op: String, ids: Collection<String>): Change {
+    private suspend fun change(op: String, ids: Collection<String>): QueueChange {
         val keys = payload(if (op == "keep") existingSongIds() else ids)
-        lateinit var result: Change
+        lateinit var result: QueueChange
         dataStore.edit { prefs ->
-            result = hostResult(HostApi.scrapeQueue(op, prefs[key], keys, if (op == "add") nowIso() else null, null))
+            result = HostApi.scrapeQueue(op, prefs[key], keys, if (op == "add") nowIso() else null, null)
             result.save?.let { prefs[key] = it.toString() }
         }
         if (result.save != null) _updated.tryEmit(Unit)
@@ -44,7 +40,7 @@ class ScrapeQueueStore(
     }
 
     suspend fun load() = change("keep", emptyList()).items
-    suspend fun contains(songId: String) = hostResult<Boolean>(HostApi.scrapeQueue("contains", dataStore.data.first()[key], JsonNull, null, songId))
+    suspend fun contains(songId: String) = HostApi.queueContains("contains", dataStore.data.first()[key], JsonNull, null, songId)
     suspend fun enqueue(songIds: List<String>) = EnqueueResult(change("add", songIds).count)
     suspend fun remove(songIds: List<String>) = RemoveResult(change("remove", songIds).count)
     suspend fun clear() { change("clear", emptyList()) }

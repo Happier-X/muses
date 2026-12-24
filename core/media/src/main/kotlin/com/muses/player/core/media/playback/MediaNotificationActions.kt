@@ -87,17 +87,16 @@ internal class MediaNotificationActions(
             val library = GoLibrary.changes
             combine(currentSong, favorites.changes, library, settings.desktopLyricsEnabled) { song, _, _, lyrics ->
                 val state = song?.let { favoriteDecision(it) }
-                val buttons = Json.decodeFromString<JsonArray>(HostApi.mediaButtons(state = state ?: JsonNull, enabled = lyrics))
+                val buttons = HostApi.mediaButtons(state = state ?: JsonNull, enabled = lyrics)
                 buttons.mapIndexed { index, item ->
-                    val row = item.jsonObject
-                    val selected = row.getValue("selected").jsonPrimitive.boolean
+                        val selected = item.selected
                     val icon = if (index == 0) {
                         if (selected) R.drawable.ic_notification_liked else R.drawable.ic_notification_like
                     } else if (selected) R.drawable.ic_notification_lyrics_on else R.drawable.ic_notification_lyrics
                     CommandButton.Builder(CommandButton.ICON_UNDEFINED)
                         .setCustomIconResId(icon)
-                        .setDisplayName(row.getValue("label").jsonPrimitive.content)
-                        .setEnabled(row.getValue("enabled").jsonPrimitive.boolean)
+                        .setDisplayName(item.label)
+                        .setEnabled(item.enabled)
                         .setSessionCommand(if (index == 0) likeCommand else lyricsCommand)
                         .setSlots(CommandButton.SLOT_OVERFLOW).build()
                 }
@@ -123,18 +122,18 @@ internal class MediaNotificationActions(
                     val enabled = lyrics && settings.desktopLyricsEnabled.first()
                     val song = if (lyrics) null else songId?.let { songs.getSong(it) ?: OnlineTrackSession.find(it) }
                     val state = song?.takeIf { session.player.currentMediaItem?.mediaId == songId }?.let { favoriteDecision(it) }
-                    val plan = Json.decodeFromString<JsonObject>(HostApi.mediaToggle(
+                    val plan = HostApi.mediaToggle(
                         lyrics = lyrics,
                         enabled = enabled,
                         permission = lyrics && Settings.canDrawOverlays(context),
                         same = session.player.currentMediaItem?.mediaId == songId,
                         state = state ?: JsonNull,
-                    ))
-                    plan["message"]?.let { showMessage(it.jsonPrimitive.content) }
-                    when (plan.getValue("cmd").jsonPrimitive.content) {
+                    )
+                    plan.message?.let(::showMessage)
+                    when (plan.cmd) {
                         "permission" -> SessionResult.RESULT_ERROR_PERMISSION_DENIED
                         "lyrics" -> {
-                            settings.setDesktopLyricsEnabled(plan.getValue("value").jsonPrimitive.boolean)
+                            settings.setDesktopLyricsEnabled(plan.value)
                             SessionResult.RESULT_SUCCESS
                         }
                         "fixed" -> SessionResult.RESULT_SUCCESS

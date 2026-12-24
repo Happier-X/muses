@@ -263,3 +263,21 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_lyricPoll(env *C.J
 func Java_com_muses_player_core_media_playback_PlaybackNative_overlayPosition(env *C.JNIEnv, receiver C.jobject, x, y, w, h, sw, sh C.jint) C.jlong {
 	return C.jlong(mediaplan.OverlayPosition(int(x), int(y), int(w), int(h), int(sw), int(sh)))
 }
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_notificationPoll
+func Java_com_muses_player_core_media_playback_PlaybackNative_notificationPoll(env *C.JNIEnv, receiver C.jobject, now, last C.jlong, changed, song, installed, online, fresh C.jboolean) C.jint {
+	return C.jint(mediaplan.NotificationPoll(int64(now), int64(last), changed != 0, song != 0, installed != 0, online != 0, fresh != 0))
+}
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_desktopSource
+func Java_com_muses_player_core_media_playback_PlaybackNative_desktopSource(env *C.JNIEnv, receiver C.jobject, online, document, precise, loading C.jboolean) C.jint {
+	return C.jint(mediaplan.DesktopSource(online != 0, document != 0, precise != 0, loading != 0))
+}
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_reassertLine
+func Java_com_muses_player_core_media_playback_PlaybackNative_reassertLine(env *C.JNIEnv, receiver C.jobject, now, last C.jlong, changed, overwritten C.jboolean) C.jboolean {
+	if mediaplan.ReassertLine(int64(now), int64(last), changed != 0, overwritten != 0) {
+		return 1
+	}
+	return 0
+}

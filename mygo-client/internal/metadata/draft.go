@@ -3,6 +3,19 @@ package metadata
 var dimensionsOrder = []string{"text", "cover", "lyrics"}
 
 func draft(m object) any {
+	if m["cmd"] == "save" || m["cmd"] == "read" {
+		d := obj(m, "doc")
+		if m["cmd"] == "save" {
+			delete(m, "cmd")
+			d = obj(draft(m))
+		}
+		if d == nil || d["baseline"] == nil || d["songId"] == nil || len(list(d, "inputSources")) < 2 {
+			return nil
+		}
+		return object{"doc": d, "songId": d["songId"], "title": d["title"], "fileRevision": d["fileRevision"], "baseline": d["baseline"],
+			"keyword": object{"title": val(at(d, 0, "input")), "artist": val(at(d, 1, "input")), "album": val(at(d, 2, "input"))},
+			"sources": object{"metadata": at(d, 0, "inputSources"), "lyrics": at(d, 1, "inputSources")}}
+	}
 	d := obj(m, "doc")
 	if d == nil {
 		s := obj(m, "state")

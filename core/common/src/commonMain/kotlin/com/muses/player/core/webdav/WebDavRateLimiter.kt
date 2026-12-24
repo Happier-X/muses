@@ -1,6 +1,5 @@
 package com.muses.player.core.webdav
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
 import kotlinx.serialization.json.*
 
@@ -44,11 +43,11 @@ class WebDavRateLimiter(
     fun reserveBlockingDelayMs(): Long {
         if (intervalMs <= 0L) return 0L
         return synchronized(lock) {
-            val reservation = hostResult<List<Long>>(HostApi.httpPolicyReserve(
+            val reservation = HostApi.httpPolicyReserve(
                 now = nowMs(),
                 interval = intervalMs,
                 next = nextAvailableMs,
-            ))
+            )
             nextAvailableMs = reservation[1]
             reservation[0]
         }

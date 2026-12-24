@@ -4,9 +4,7 @@ import com.muses.player.core.model.online.encode
 import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.scrape.hostResult
 
-import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.model.playback.RecentPlayEntry
@@ -15,7 +13,6 @@ import com.muses.player.core.lyrics.model.timedLyricsJson
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.libraryQualityLabel
-import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackResolver
 import com.muses.player.core.lxsdk.PlaybackPreferences
 import com.muses.player.core.lxsdk.lyricLines
@@ -112,12 +109,12 @@ class MusicEngine(
 }
 
 private fun Song.playerData(method: String, resolved: String? = null): JsonObject {
-    val result = hostResult<JsonObject>(HostApi.playerCommand(
+    val result = HostApi.playerCommand(
         method = method,
-        song = payload(this@playerData.copy(lyrics = null)),
+        song = this@playerData.copy(lyrics = null),
         resolved = resolved,
         label = libraryQualityLabel,
-    ))
+    )
     result["error"]?.let { error(it.jsonPrimitive.content) }
     return result
 }
