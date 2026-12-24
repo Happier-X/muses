@@ -28,7 +28,7 @@ expect fun createDownloadStorage(settings: SettingsRepository): DownloadStorage
 
 expect fun keepDownloadsRunning(running: Boolean)
 
-internal class DownloadCopy(files: List<File>, target: DownloadTarget, configured: String, default: File,
+internal class DownloadCopy(private val files: List<File>, target: DownloadTarget, configured: String, default: File,
     private val progress: suspend (Long, Long) -> Unit) {
     val plan = HostApi.Storage.storagePlanSave(
         directory = target.directory,
@@ -42,6 +42,34 @@ internal class DownloadCopy(files: List<File>, target: DownloadTarget, configure
     private var copied = 0L
     private var lastProgress = 0L
 
+    suspend fun save(write: suspend (File, String) -> String): SavedDownload {
+        var step = HostApi.Storage.copyStep(plan, -1, false)
+        val warnings = mutableListOf<String>()
+        var location: String? = null
+        while (!step.done) {
+            check(!step.fatal)
+            currentCoroutineContext().ensureActive()
+            val result = runCatching { write(files[step.index], step.mime) }
+            val failure = result.exceptionOrNull()
+            if (failure != null && failure !is Exception || failure is kotlinx.coroutines.CancellationException) throw requireNotNull(failure)
+            if (step.index == 0) location = result.getOrNull()
+            step = HostApi.Storage.copyStep(plan, step.index, failure != null)
+            if (step.fatal) throw requireNotNull(failure)
+            step.warning?.let(warnings::add)
+        }
+        progress(copied, total)
+        return SavedDownload(requireNotNull(location), File(plan.root, files.first().name).absolutePath, warnings)
+    }
+
+    suspend fun advance(bytes: Long) {
+        copied += bytes
+        val now = System.nanoTime()
+        if (now - lastProgress > plan.interval) {
+            progress(copied, total)
+            lastProgress = now
+        }
+    }
+
     suspend fun copy(file: File, output: java.io.OutputStream) {
         file.inputStream().use { input ->
             while (true) {
@@ -49,15 +77,8 @@ internal class DownloadCopy(files: List<File>, target: DownloadTarget, configure
                 val count = input.read(buffer)
                 if (count < 0) break
                 output.write(buffer, 0, count)
-                copied += count
-                val now = System.nanoTime()
-                if (now - lastProgress > plan.interval) {
-                    progress(copied, total)
-                    lastProgress = now
-                }
+                advance(count.toLong())
             }
         }
     }
-
-    suspend fun finish() = progress(copied, total)
 }

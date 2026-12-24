@@ -67,6 +67,7 @@ kotlin {
         // 09-05-lyrics-kmp X3：lyrics 主源码 + LyricsModule（koin-core DSL，纯 Kotlin 无安卓依赖）
         // 上收 jvmShared 同包名，安卓 AppKoinModule 装配零改动；koin-core 版本经 BOM 约束（见底部）。
         val jvmShared = create("jvmShared") {
+            kotlin.srcDir(rootProject.tasks.named("generateMygoServices"))
             dependsOn(commonMain.get())
             dependencies {
                 implementation(libs.jaudiotagger)

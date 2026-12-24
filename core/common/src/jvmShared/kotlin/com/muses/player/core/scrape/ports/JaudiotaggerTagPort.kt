@@ -1,22 +1,16 @@
 package com.muses.player.core.scrape.ports
-
 import com.muses.player.core.scrape.HostNotice
-
 import com.muses.player.core.scrape.hostAttempt
 import com.muses.player.core.scrape.HostApi
-
 import kotlinx.serialization.json.*
-
 import com.muses.player.core.model.scrape.FileWriteResult
 import com.muses.player.core.model.scrape.ScrapeChanges
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import org.jaudiotagger.audio.AudioFileIO
-import org.jaudiotagger.audio.flac.metadatablock.MetadataBlockDataPicture
 import org.jaudiotagger.tag.FieldKey
 import com.muses.player.core.media.scanner.qualityLabel
 import org.jaudiotagger.tag.Tag
-import org.jaudiotagger.tag.images.Artwork
 
 /** 安卓与桌面共用的标签读写实现。安卓封面写入绕开 javax.imageio。 */
 object JaudiotaggerTagPort : TagPort {
@@ -44,15 +38,7 @@ object JaudiotaggerTagPort : TagPort {
         return try {
             val audioFile = AudioFileIO.read(file)
             val tag = audioFile.tag
-            TagPortTags(
-                title = tag?.getFirst(FieldKey.TITLE),
-                artist = tag?.getFirst(FieldKey.ARTIST),
-                album = tag?.getFirst(FieldKey.ALBUM),
-                lyrics = tag?.getFirst(FieldKey.LYRICS),
-                cover = readCoverSafely(tag),
-                durationMs = audioFile.audioHeader?.trackLength?.times(1000L) ?: 0L,
-                audioQuality = audioFile.audioHeader.qualityLabel(),
-            )
+            tag.snapshot(audioFile.audioHeader?.trackLength?.times(1000L) ?: 0L, audioFile.audioHeader.qualityLabel())
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -70,8 +56,7 @@ object JaudiotaggerTagPort : TagPort {
                     3 -> org.jaudiotagger.tag.id3.ID3v23Tag(buffer)
                     else -> return@runCatching null
                 }
-                TagPortTags(title = tag.getFirst(FieldKey.TITLE), artist = tag.getFirst(FieldKey.ARTIST),
-                    album = tag.getFirst(FieldKey.ALBUM), lyrics = tag.getFirst(FieldKey.LYRICS), cover = readCoverSafely(tag))
+                tag.snapshot()
             }.getOrNull()
         }
     }
@@ -104,14 +89,7 @@ object JaudiotaggerTagPort : TagPort {
                 }
             }
             if (plan.remove) runCatching { tag.deleteArtworkField() }
-            plan.mime?.let { mime ->
-                val art = AndroidSafeArtwork(plan.width, plan.height)
-                art.binaryData = requireNotNull(coverBytes)
-                art.mimeType = mime
-                art.pictureType = 3
-                art.description = ""
-                tag.addField(art)
-            }
+            if (plan.mime != null) tag.addField(AndroidSafeArtwork(plan, requireNotNull(coverBytes)))
             AudioFileIO.write(audioFile)
             FileWriteResult(ok = true)
         } catch (e: Throwable) {
@@ -127,61 +105,4 @@ object JaudiotaggerTagPort : TagPort {
         }
     }
 
-    /** 安卓不依赖桌面图形库，封面尺寸由 MyGo 读取。 */
-    private class AndroidSafeArtwork(private var w: Int, private var h: Int) : Artwork {
-        private var data: ByteArray? = null
-        private var mime: String? = ""
-        private var desc: String = ""
-        private var linked: Boolean = false
-        private var url: String = ""
-        private var picType: Int = 3
-
-        override fun getBinaryData(): ByteArray? = data
-        override fun setBinaryData(data: ByteArray?) { this.data = data }
-        override fun getMimeType(): String? = mime
-        override fun setMimeType(mime: String?) { this.mime = mime }
-        override fun getDescription(): String = desc
-        override fun setDescription(desc: String?) { this.desc = desc ?: "" }
-        override fun getWidth(): Int = w
-        override fun setWidth(width: Int) { w = width }
-        override fun getHeight(): Int = h
-        override fun setHeight(height: Int) { h = height }
-        override fun isLinked(): Boolean = linked
-        override fun setLinked(linked: Boolean) { this.linked = linked }
-        override fun getImageUrl(): String = url
-        override fun setImageUrl(url: String?) { this.url = url ?: "" }
-        override fun getPictureType(): Int = picType
-        override fun setPictureType(type: Int) { picType = type }
-
-        override fun setFromFile(file: File) {
-            throw UnsupportedOperationException("setFromFile not supported")
-        }
-
-        override fun setFromMetadataBlockDataPicture(coverArt: MetadataBlockDataPicture) {
-            mime = coverArt.mimeType
-            desc = coverArt.description ?: ""
-            picType = coverArt.pictureType
-            if (coverArt.isImageUrl) {
-                linked = true
-                url = coverArt.imageUrl ?: ""
-            } else {
-                data = coverArt.imageData
-            }
-            w = coverArt.width
-            h = coverArt.height
-        }
-
-        override fun getImage(): Any {
-            throw UnsupportedOperationException("getImage not supported on Android")
-        }
-
-        override fun setImageFromData(): Boolean = true
-
-        // 保留二进制兼容：部分版本 jaudiotagger 的 Artwork 含此重载，Kotlin 编译期不需要但运行时需兼容
-        @Suppress("unused")
-        fun setLinkedFromURL(url: String) {
-            linked = true
-            this.url = url
-        }
-    }
 }

@@ -72,7 +72,7 @@ object NativeApi {
 		fmt.Fprintf(out, "    %sfun %s(%s): %s {\n", prefix, m.Name, strings.Join(params, ", "), typ)
 		fmt.Fprintf(out, "        val bytes = buildJsonObject {\n            put(\"op\", %q)\n            %s\n        }.toString().encodeToByteArray()\n", op, strings.Join(fields, "\n            "))
 		if op == "libraryRepository" || op == "metadata" {
-			out.WriteString("        require(bytes.size <= 16 * 1024 * 1024) { \"请求数据过大，请减少批量处理数量\" }\n")
+			out.WriteString("        require(bytes.size <= GoMetadata.limit) { \"请求数据过大，请减少批量处理数量\" }\n")
 		}
 		send := "GoMetadata.request"
 		if custom {

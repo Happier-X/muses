@@ -41,6 +41,7 @@ import kotlinx.serialization.json.*
 	}
 	w.WriteString("}\n\n")
 	signals("BatchBindings", "queueSongIds List<String> emptyList()", "queueTitles Map<String,String> emptyMap()", "pageState ScrapePageState ScrapePageState.Queue", "throttleMessage String? null", "throttledIds List<String> emptyList()", "errorMessage String? null", "undoing Boolean false", "pendingUndo ScrapeUndoInfo? null")
+	renderBatchActions(w)
 	w.WriteString("    protected abstract fun applyPreviewCommand(body: JsonObject)\n")
 	var extensions strings.Builder
 	for _, spec := range []string{
@@ -88,4 +89,27 @@ fun List<PreviewCandidate>.applyPreview(body: JsonObject) = chunked(64).flatMap 
 		fmt.Fprintf(w, "    is ScrapeReviewState.%s -> %q\n", v, strings.ToLower(v))
 	}
 	w.WriteString("}\n")
+}
+
+func renderBatchActions(w *bytes.Buffer) {
+	w.WriteString("    protected abstract fun dispatchBatch(operation: String, id: String? = null): String?\n")
+	for _, e := range batchEffects {
+		switch e.key {
+		case "start", "stop", "queue", "retry", "retryThrottled", "startReviewQueue", "reviewWritebackFailure", "stopWriteback", "undoLast", "undoPending":
+		default:
+			continue
+		}
+		args, value := "", ""
+		if e.args != "" {
+			args = "songId: String"
+			value = ", songId"
+		}
+		call := fmt.Sprintf("dispatchBatch(%q%s)", e.key, value)
+		if e.key == "startReviewQueue" {
+			call = "= " + call
+		} else {
+			call = "{ " + call + " }"
+		}
+		fmt.Fprintf(w, "    fun %s(%s) %s\n", e.method, args, call)
+	}
 }

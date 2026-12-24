@@ -1,9 +1,6 @@
 package dev.mygo
-
 import com.muses.player.core.scrape.HostNotice
-
 import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
@@ -11,24 +8,6 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-
-private val permissionRequests = Mutex()
-
-internal suspend fun MyGoActivity.requestStartupPermissions() = permissionRequests.withLock {
-    val missing = MusicPermissions.startup
-        .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-    if (missing.isNotEmpty()) {
-        awaitResult(ActivityResultContracts.RequestMultiplePermissions(), missing.toTypedArray())
-    }
-}
-
-internal suspend fun MyGoActivity.requestLocalMusicPermission(): Boolean = permissionRequests.withLock {
-    val permission = MusicPermissions.library
-    checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
-        awaitResult(ActivityResultContracts.RequestPermission(), permission)
-}
 
 internal suspend fun MyGoActivity.pickLocalMusicDirectory(): String? {
     val uri = awaitResult(ActivityResultContracts.OpenDocumentTree(), null) ?: return null

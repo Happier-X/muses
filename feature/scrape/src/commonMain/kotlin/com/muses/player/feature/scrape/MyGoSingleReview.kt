@@ -1,13 +1,9 @@
 package com.muses.player.feature.scrape
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
-
 import com.muses.player.core.data.repository.SongRepository
-import com.muses.player.core.model.SourceType
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
 import com.muses.player.core.scrape.editmeta.EditLyricsCandidate
-import com.muses.player.core.scrape.editmeta.CloudPlatformId
-import com.muses.player.core.scrape.editmeta.CloudLyricsPlatformId
 import com.muses.player.core.scrape.international.LrcApiSettingsStore
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
@@ -22,11 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 class MyGoSingleReview(
@@ -97,22 +89,11 @@ class MyGoSingleReview(
                     active = null
                     return@withLock buildJsonObject {}
                 }
-                "diagnose" -> vm.startSourceDiagnostics()
-                "stopDiagnostics" -> vm.stopSourceDiagnostics()
-                "cancelAi" -> vm.cancelAiMatching()
-                "metadataSource" -> vm.updateMetadataSource(CloudPlatformId.entries[output.source])
-                "lyricsSource" -> vm.updateLyricsSource(CloudLyricsPlatformId.entries[output.source])
-                "lrcApi" -> lrcApiSettings.setBaseUrl(gate.value.orEmpty())
-                "clearSavedDraft" -> drafts.clear(id)
-                "search" -> vm.search()
                 "matchAi" -> {
                     val input = HostApi.Review.aiInput(state = requireNotNull(review))
                     val seq = vm.beginAiMatching() ?: return@withLock snapshot(session)
                     return@withLock JsonObject(snapshot(session) + ("matchInput" to JsonObject(input + ("seq" to JsonPrimitive(seq)))))
                 }
-                "finishAi" -> vm.finishAiMatching(gate.sequence,
-                    output.decision, gate.failure)
-                "retrySources" -> vm.retryFailedSources()
                 "lyricsPreview" -> {
                     val index = gate.index
                     val items = requireNotNull(review).lyrics.items
@@ -121,7 +102,7 @@ class MyGoSingleReview(
                         ?: lyricsCandidatePreview(candidate)
                     return@withLock buildJsonObject { put("text", preview.text ?: preview.snippet) }
                 }
-                "apply" -> vm.apply()
+                else -> vm.executeAction(gate, output, lrcApiSettings, drafts)
             }
             snapshot(session)
         }

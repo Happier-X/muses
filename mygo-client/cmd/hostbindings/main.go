@@ -71,7 +71,6 @@ func render(specs []contract.Method) []byte {
 	out.WriteString("}\n")
 	renderNative(&out, names)
 	renderRoutes(&out)
-	renderDispatch(&out)
 	out.WriteString("\nenum class HostNotice(val text: String) {\n")
 	for _, item := range contract.Notices {
 		fmt.Fprintf(&out, "    %s(%q),\n", item.Key, item.Text)
@@ -102,6 +101,10 @@ fun downloadNotice(state: String?, title: String?, upload: String?): String {
 }
 func main() {
 	path := os.Args[1]
+	if len(os.Args) == 4 && os.Args[2] == "adapters" {
+		writeAdapters(path, os.Args[3])
+		return
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		panic(err)
 	}

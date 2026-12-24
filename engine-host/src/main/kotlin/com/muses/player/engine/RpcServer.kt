@@ -5,7 +5,6 @@ import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.scrape.hostAttempt
 
 import com.muses.player.download.HostCommand
-import com.muses.player.core.scrape.clientDispatch
 import com.muses.player.core.data.repository.RecommendationStorage
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SettingsRepository
@@ -58,7 +57,7 @@ class RpcServer(
     val token: String = if (devMode) "" else java.util.UUID.randomUUID().toString()
 
     private val server: HttpServer =
-        HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), if (devMode) 47821 else 0), 0)
+        HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), if (devMode) EngineProtocol.port else 0), 0)
 
     val port: Int get() = server.address.port
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
@@ -66,21 +65,11 @@ class RpcServer(
     fun start() {
         server.executor = executor
 
-        route("/health") { _, _ ->
-            buildJsonObject {
-                put("ok", true)
-                put("app", "muses-engine")
-                put("version", EngineHost.version)
-            }
-        }
+        route("/health") { _, _ -> EngineProtocol.health() }
         route("/") { ex, body ->
             val request = HostCommand(ex.requestURI.path, body, ex.requestMethod)
-            suspend fun shared() = request.shared(online, engine.downloadQueue, recommendations, token.isNotEmpty())
-            if (request.operation is com.muses.player.core.scrape.HostOperation.Credential) {
-                require(token.isNotEmpty() && ex.requestMethod == "POST") { HostNotice.ClientOnly.text }
-            }
-            request.operation.clientDispatch(
-                fallback = { shared() },
+            request.dispatch(online, { engine.downloadQueue }, recommendations, token.isNotEmpty(),
+                { engine.search }, { engine.favorites }, engine::recentTrack, sync,
                 onUntagged = { scrape().enqueueUntaggedAfterScan(settings); emptyJson() },
                 onPlaybackSource = engine::playbackSource,
                 onPlaybackSettings = { key, value ->
@@ -92,18 +81,15 @@ class RpcServer(
                     emptyJson()
                 },
                 onDeleteWithSongs = { id ->
-                    shared()
                     val ids = engine.removeSourceSongs(id)
                     buildJsonObject {
                         putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
                         put("message", HostNotice.Deleted.text)
                     }
                 },
-                onQueueTrack = engine::queueTrack, onOnlineTracks = { engine.onlineTracks(body) },
-                onCandidates = engine::searchFavorites, onSync = { sync().request(body) },
+                onQueueTrack = engine::queueTrack,
                 onScrape = { scrape().request(body) }, onScrapeSnapshot = { scrape().request() },
-                onReview = { singleReview().request(body) }, onEnqueue = engine::enqueueDownload,
-                onFavorite = { engine.favorite(it, body) },
+                onReview = { singleReview().request(body) },
                 onLyrics = { engine.lyrics(ex.queryParams["songId"].orEmpty()) },
             )
         }
@@ -117,18 +103,18 @@ class RpcServer(
 
     private fun route(path: String, handler: suspend (HttpExchange, JsonObject) -> JsonObject) {
         server.createContext(path) { ex ->
-            if (!authorized(ex)) return@createContext reply(ex, 401, "unauthorized")
-            if (token.isNotEmpty()) ex.requestHeaders.getFirst("X-Muses-Catalog")?.let(CatalogClient::register)
+            if (!authorized(ex)) return@createContext ex.reply(401, "unauthorized")
+            if (token.isNotEmpty()) ex.requestHeaders.getFirst(EngineProtocol.catalog)?.let(CatalogClient::register)
             val result = hostAttempt({
                 val body = ex.requestBody.use { it.readBytes() }
                 val json = if (body.isEmpty()) emptyJson() else Json.parseToJsonElement(body.decodeToString()).jsonObject
                 runBlocking { handler(ex, json) }
             }) { e ->
                 val failure = buildJsonObject { put("error", HostNotice.RequestFailed.detail(e)) }
-                return@createContext reply(ex, 400, failure.toString())
+                return@createContext ex.reply(400, failure.toString())
             }
             // 审核页的 error 是页面状态，成功返回的快照仍需交给客户端展示。
-            reply(ex, 200, result.toString())
+            ex.reply(200, result.toString())
         }
     }
 
@@ -142,11 +128,4 @@ class RpcServer(
             .split('&')
             .filter { it.contains('=') }
             .associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
-
-    private fun reply(ex: HttpExchange, status: Int, body: String) {
-        val bytes = body.toByteArray()
-        ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
-        ex.sendResponseHeaders(status, bytes.size.toLong())
-        ex.responseBody.use { it.write(bytes) }
-    }
 }

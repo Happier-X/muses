@@ -9,7 +9,7 @@ import android.media.MediaScannerConnection
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import org.jaudiotagger.audio.AudioFileIO
-import org.jaudiotagger.tag.FieldKey
+import com.muses.player.core.media.playback.PlaybackNative
 import org.jaudiotagger.tag.Tag
 import org.jaudiotagger.tag.id3.AbstractID3v2Frame
 import org.jaudiotagger.tag.id3.framebody.FrameBodyUSLT
@@ -110,42 +110,26 @@ class LocalLibraryScanner constructor(
 
     private fun readMetadata(path: String, fields: Set<String>, row: JSONObject, sourceId: String) {
         val audio = AudioFileIO.read(File(path))
-        val header = audio.audioHeader
-        val metadata = JSONObject().put("fields", JSONObject(scanTextFields(audio.tag, fields)))
-        if (header != null) {
-            metadata.put("lossless", runCatching { header.isLossless }.getOrNull())
-                .put("bits", runCatching { header.bitsPerSample }.getOrNull())
-                .put("sampleRate", runCatching { header.sampleRateAsNumber }.getOrNull())
-                .put("bitrateKbps", runCatching { header.bitRateAsNumber }.getOrNull())
-        }
-        row.put("metadata", metadata)
+        val metadata = audio.audioHeader.scanHeader()
+        row.put("metadata", metadata.put("fields", JSONObject(scanTextFields(audio.tag, fields))))
         runCatching { audio.tag?.firstArtwork?.binaryData }.getOrNull()?.let { bytes ->
-            val key = CoverCacheWriter.sha256("$sourceId|$path")
-            row.put("coverUri", CoverCacheWriter.write(context, key, bytes))
+            val uri = PlaybackNative.cacheCover("$sourceId|$path".encodeToByteArray(), bytes, true).decodeToString()
+            if (uri.isNotEmpty()) row.put("coverUri", uri)
         }
     }
 }
 
 /** 只传标准文本和 Go 请求的补充字段，避免将封面二进制转成字符串。 */
-internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> = buildMap {
-    if (tag == null) return@buildMap
+internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> {
+    if (tag == null) return emptyMap()
     val raw = runCatching { tag.fields.asSequence().toList() }.getOrDefault(emptyList())
-    val plan = HostApi.Library.scannerFields(
-        allowed = fields,
-        names = raw.map { it.id },
-        standard = buildJsonObject {
-            for (key in listOf(FieldKey.TITLE, FieldKey.ARTIST, FieldKey.ALBUM, FieldKey.LYRICS)) {
-                put(key.name, runCatching { tag.getFirst(key) }.getOrNull())
-            }
-        },
-    )
-    putAll(plan.fields)
-    plan.names.forEachIndexed { i, key ->
-        if (key.isEmpty() || containsKey(key)) return@forEachIndexed
+    val plan = HostApi.Library.scannerFields(fields, raw.map { it.id }, tag.standardText())
+    val values = plan.names.mapIndexed { i, key ->
+        if (key.isEmpty()) return@mapIndexed null
         val field = raw[i]
         val lyric = ((field as? AbstractID3v2Frame)?.body as? FrameBodyUSLT)?.lyric
-        val text = lyric ?: runCatching { field.javaClass.getMethod("getContent").invoke(field) as? String }.getOrNull()
+        lyric ?: runCatching { field.javaClass.getMethod("getContent").invoke(field) as? String }.getOrNull()
             ?: field.toString()
-        if (text.isNotBlank()) put(key, text)
     }
+    return HostApi.Library.scanMerge(plan.fields, plan.names, values)
 }

@@ -23,6 +23,7 @@ kotlin {
         }
 
         val jvmShared = create("jvmShared") {
+            kotlin.srcDir(rootProject.tasks.named("generateMygoShell"))
             dependsOn(commonMain.get())
             dependencies {
                 implementation(project(":core:lxsdk"))

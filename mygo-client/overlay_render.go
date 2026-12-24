@@ -280,7 +280,7 @@ func newOverlayFrame(o overlaySpec) *overlayFrame {
 // 逐帧只复制可见区域，文字排版、阴影和按键不跟随播放进度重绘。
 func (f *overlayFrame) draw(dst *image.RGBA, position, elapsed int64) {
 	if f.base != nil {
-		copy(dst.Pix, f.base.Pix)
+		draw.Draw(dst, dst.Bounds(), f.base, image.Point{}, draw.Src)
 	} else {
 		clear(dst.Pix)
 	}

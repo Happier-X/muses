@@ -146,19 +146,27 @@ type ReviewNavigation struct {
 }
 
 type DownloadAttempt struct {
-	Levels    []string    `json:"Levels"`
-	Multi     bool        `json:"Multi"`
-	Started   bool        `json:"Started"`
-	HasBackup bool        `json:"HasBackup"`
-	Save      bool        `json:"Save"`
-	Reset     bool        `json:"Reset"`
-	Level     int32       `json:"Level"`
-	Index     int32       `json:"Index"`
-	Count     int32       `json:"Count"`
-	Retry     int32       `json:"Retry"`
-	Best      *JsonObject `json:"Best"`
-	Next      string      `json:"Next"`
-	Reason    string      `json:"Reason"`
+	Fetched         []string    `json:"Fetched,omitempty" fallback:"emptyList()"`
+	Current         string      `json:"Current,omitempty" fallback:"\"\""`
+	Actual          *string     `json:"Actual,omitempty" fallback:"null"`
+	BackupIndex     int32       `json:"BackupIndex,omitempty" fallback:"0"`
+	BackupLevel     *string     `json:"BackupLevel,omitempty" fallback:"null"`
+	BackupExt       string      `json:"BackupExt,omitempty" fallback:"\"\""`
+	PreferTruncated bool        `json:"PreferTruncated,omitempty" fallback:"false"`
+	KeepError       bool        `json:"KeepError,omitempty" fallback:"false"`
+	Levels          []string    `json:"Levels"`
+	Multi           bool        `json:"Multi"`
+	Started         bool        `json:"Started"`
+	HasBackup       bool        `json:"HasBackup"`
+	Save            bool        `json:"Save"`
+	Reset           bool        `json:"Reset"`
+	Level           int32       `json:"Level"`
+	Index           int32       `json:"Index"`
+	Count           int32       `json:"Count"`
+	Retry           int32       `json:"Retry"`
+	Best            *JsonObject `json:"Best"`
+	Next            string      `json:"Next"`
+	Reason          string      `json:"Reason"`
 }
 type DownloadAction struct {
 	Operation string            `json:"operation" fallback:"\"\""`
@@ -360,11 +368,6 @@ type SyncApply struct {
 	Keys    *[]string `json:"keys" fallback:"null"`
 	Scripts *[]string `json:"scripts" fallback:"null"`
 }
-type PreferenceChanges struct {
-	Strings map[string]string `json:"strings"`
-	Flags   map[string]bool   `json:"flags"`
-}
-
 type RouteGroup struct {
 	Quality  *string `json:"quality" fallback:"null"`
 	Attempts []int32 `json:"attempts"`
@@ -421,6 +424,8 @@ type QueueStart struct {
 	Position int64 `json:"position"`
 }
 type PlaySelection struct {
+	Action string `json:"action"`
+
 	Index     int32   `json:"index"`
 	Append    bool    `json:"append"`
 	Additions []int32 `json:"additions"`
@@ -466,10 +471,10 @@ type SavedResult struct {
 	Failure  string   `json:"failure"`
 }
 type DownloadCause struct {
-	Type      string   `json:"type"`
-	Message   *string  `json:"message" fallback:"null"`
-	Sensitive bool     `json:"sensitive"`
-	Frames    []string `json:"frames"`
+	Type    string   `json:"type"`
+	Message *string  `json:"message" fallback:"null"`
+	Classes []string `json:"classes"`
+	Frames  []string `json:"frames"`
 }
 type DownloadFailure struct {
 	Message string `json:"message"`
@@ -606,4 +611,43 @@ type TimelineRestore struct {
 	IDs      []string `json:"ids"`
 	Index    int32    `json:"index"`
 	Position int64    `json:"position"`
+}
+
+type CopyStep struct {
+	Index   int32   `json:"index" fallback:"0"`
+	Mime    string  `json:"mime" fallback:"\"\""`
+	Warning *string `json:"warning" fallback:"null"`
+	Fatal   bool    `json:"fatal" fallback:"false"`
+	Done    bool    `json:"done" fallback:"false"`
+}
+type CopyChunk struct {
+	Offset int64   `json:"offset" fallback:"0"`
+	Done   bool    `json:"done" fallback:"false"`
+	Error  *string `json:"error" fallback:"null"`
+}
+type BatchIntent struct {
+	Effect  string       `json:"effect"`
+	Ids     []string     `json:"ids" fallback:"emptyList()"`
+	Start   *BatchStatus `json:"start" fallback:"null"`
+	Id      *string      `json:"id" fallback:"null"`
+	Pending bool         `json:"pending" fallback:"false"`
+}
+
+type TagOrigin struct {
+	Kind      string  `json:"kind"`
+	Path      string  `json:"path"`
+	Title     *string `json:"title" fallback:"null"`
+	Revision  *string `json:"revision" fallback:"null"`
+	Extension *string `json:"extension" fallback:"null"`
+	Cover     string  `json:"cover"`
+}
+
+type ResolvePolicy struct {
+	Total        int64 `json:"total"`
+	Probe        int64 `json:"probe"`
+	Alternatives int64 `json:"alternatives"`
+}
+type ResolveAttempt struct {
+	Index   int32 `json:"index"`
+	Timeout int64 `json:"timeout"`
 }

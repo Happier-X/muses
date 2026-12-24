@@ -1,8 +1,6 @@
 package com.muses.player.core.scrape.editmeta
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
-
-import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.model.scrape.TextMetaHit
 import com.muses.player.core.scrape.cover.CoverProvider
 import com.muses.player.core.scrape.text.rankTextHits
@@ -162,8 +160,8 @@ class EditCloudMetaSearch(
     ): EditCloudMetaResult {
         val q = HostApi.Search.discoverQuery(query = query) ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
         val plan = ports(options)
-        val tq = OnlineTextQuery(q.songId, q.title, artist = q.artist, album = q.album, durationSec = q.durationSec)
-        val cq = com.muses.player.core.scrape.cover.OnlineCoverQuery(q.songId, q.title, q.artist, q.album)
+        val tq = q.textQuery()
+        val cq = q.coverQuery()
         return coroutineScope {
             val text = async {
                 collect(EditDimKey.TEXT, plan.text.map(textProviders::get), Int.MAX_VALUE, signal, { it.id.wire },

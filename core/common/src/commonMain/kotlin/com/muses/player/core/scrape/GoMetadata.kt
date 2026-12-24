@@ -7,17 +7,6 @@ import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.text.*
 import kotlinx.serialization.json.*
 
-object GoMetadata {
-    lateinit var request: (ByteArray) -> ByteArray
-
-    fun call(action: String, body: JsonObjectBuilder.() -> Unit): String {
-        val input = buildJsonObject { put("op", "metadata"); put("action", action); body() }
-        val bytes = input.toString().encodeToByteArray()
-        require(bytes.size <= 16 * 1024 * 1024) { HostNotice.SongTooLarge.text }
-        return request(bytes).decodeToString()
-    }
-}
-
 private suspend fun ScrapeHttp.searchSource(
     source: String, title: String?, artist: String?, album: String?, cover: Boolean, candidates: Boolean,
 ): ScrapeResponse {
@@ -54,17 +43,6 @@ class GoCoverProvider(private val http: ScrapeHttp, override val id: OnlineCover
 val workflowJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
 inline fun <reified T> payload(value: T) = workflowJson.encodeToJsonElement(value)
-internal fun bindHost(binding: String, extra: (JsonObjectBuilder.() -> Unit)? = null, arguments: JsonObjectBuilder.() -> Unit): String {
-    val raw = GoMetadata.call("workflow") {
-        put("stage", "binding")
-        put("binding", binding)
-        put("arguments", buildJsonObject(arguments))
-        if (extra != null) put("extra", buildJsonObject(extra))
-    }
-    check(raw != "\"__incompatible_binding__\"") { HostNotice.BridgeMismatch.text }
-    return raw
-}
-
 inline fun <reified T> hostResult(raw: String): T = workflowJson.decodeFromString(raw)
 
 /** 宿主调用失败时使用业务回退，始终向上传播协程取消。 */

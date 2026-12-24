@@ -52,7 +52,7 @@ func workflow(data []byte, stage string) any {
 		var ok bool
 		stage, m, ok = contract.Bind(val(m, "binding"), obj(m, "arguments"), obj(m, "extra"))
 		if !ok {
-			return "__incompatible_binding__"
+			return contract.BindingError
 		}
 	}
 	switch stage {
@@ -225,14 +225,11 @@ func workflow(data []byte, stage string) any {
 
 // 搜索顺序和原有数据目录属于宿主协议，两端共享同一套写回和恢复逻辑。
 func hostChains(desktop bool) object {
-	text := []string{"KW", "TX", "WY", "KG", "MG", "GD", "ITUNES", "MUSICBRAINZ"}
-	config := object{
-		"text": text, "cover": []string{"ITUNES", "KW", "TX", "WY", "KG", "MG", "GD", "MUSICBRAINZ", "LRCAPI"},
-		"lyrics":    []string{"AMLL", "PLATFORMS", "LRCLIB", "GD", "LRCAPI"},
-		"temporary": "scrape-writeback", "snapshots": "scrape-cover-snapshots",
+	config := object{"temporary": "scrape-writeback", "snapshots": "scrape-cover-snapshots"}
+	for _, dim := range []string{"text", "cover", "lyrics"} {
+		config[dim] = contract.SearchSources(dim, desktop)
 	}
 	if desktop {
-		text[5], text[6] = text[6], text[5]
 		config["preferences"] = "muses_scrape.preferences_pb"
 	}
 	return config

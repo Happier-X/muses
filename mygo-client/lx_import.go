@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"muses/mygo-client/internal/contract"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,7 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-const maxLxScriptBytes = 2 * 1024 * 1024
+const maxLxScriptBytes = contract.ScriptByteLimit
 
 func readLxScript(input io.Reader) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(input, maxLxScriptBytes+1))

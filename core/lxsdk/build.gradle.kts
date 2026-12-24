@@ -22,9 +22,11 @@ kotlin {
     }
 
     sourceSets {
+        commonMain.get().kotlin.srcDir(rootProject.tasks.named("generateMygoScripts"))
         // jvmShared 中间层：androidMain 与 jvmMain 共同 dependsOn，
         // JCE 系实现（LxCryptoJvm）一份代码双端编译
         val jvmShared = create("jvmShared") {
+            kotlin.srcDir(rootProject.tasks.named("generateMygoSources"))
             dependsOn(commonMain.get())
             dependencies {
                 // Koin 装配（lxSdkModule）；KMP sourceSets 不支持 platform(BOM)，

@@ -1,13 +1,10 @@
 package com.muses.player.feature.scrape
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
-
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.ScrapeCandidate
 import com.muses.player.core.scrape.editmeta.AbortSignal
-import com.muses.player.core.scrape.editmeta.CloudPlatformId
-import com.muses.player.core.scrape.editmeta.CloudLyricsPlatformId
 import com.muses.player.core.scrape.editmeta.EditCloudMetaResult
 import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch
 import com.muses.player.core.scrape.writeback.WritebackOrchestrator
@@ -18,9 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** 搜索词（title/artist/album 三输入，默认预填本地值） */
@@ -44,7 +38,7 @@ class ScrapeReviewViewModel constructor(
     private val readDraftFileRevision: suspend (Song) -> String? = ::readLocalAudioRevision,
     private val lrcApiSettings: com.muses.player.core.scrape.international.LrcApiSettingsStore? = null,
     internal val workflowScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-) : ReviewBindings() {
+) : ReviewController() {
     private var draftFileRevision: String? = null
     private var draftSongBaseline: String? = null
     private var lastReview: ScrapeReviewState.Review? = null
@@ -65,20 +59,12 @@ class ScrapeReviewViewModel constructor(
         lastReview?.let { draftStore?.save(reviewDraft(it, _keyword.value, _searchSources.value, draftFileRevision, draftSongBaseline ?: draftBaseline(it.song))) }
     }
 
-    private var aiSeq = 0
-
-    /** 搜索词输入（三输入框绑定源；横跨 Searching/Review/Empty 各态可编辑） */
-
     private var diagnosticJob: Job? = null
     private var diagnosticSeq = 0
 
     fun startSourceDiagnostics() {
         val song = currentSong ?: return
-        val query = HostApi.Review.reviewDiagnosis(
-            id = song.id, duration = song.reviewDurationSec(), keyword = _keyword.value,
-            busy = _state.value == ScrapeReviewState.Writing || _state.value == ScrapeReviewState.Searching ||
-                (_state.value as? ScrapeReviewState.Review)?.retryingFailures == true
-        ) ?: return
+        val query = diagnosticQuery(song) ?: return
         stopSourceDiagnostics()
         val seq = ++diagnosticSeq
         val sources = _searchSources.value
@@ -185,67 +171,20 @@ class ScrapeReviewViewModel constructor(
 
     // ── 搜索词编辑 ─────────────────────────────────────────
 
-    override fun edit(field: String, value: String, keyword: ReviewKeyword) {
-        val next = HostApi.Review.reviewInput(keyword = keyword, sources = _searchSources.value, field = field, value = value)
-        cancelAiMatching()
-        _keyword.value = next.keyword
-        _searchSources.value = next.sources
-        saveDraft()
+    override fun changedInput() = saveDraft()
+
+    override fun publish(review: ScrapeReviewState.Review) {
+        reviewState = review
     }
 
-    internal fun updateKeywords(keyword: ReviewKeyword) = edit("replace", "", keyword)
-    // 仅在同一审核快照内接收一次 MyGo 返回的选择，手动编辑或取消会使旧编号失效。
-    private var aiReview: ScrapeReviewState.Review? = null
+    fun search() = startSearch(false)
+    fun retryFailedSources() = startSearch(true)
 
-    internal fun beginAiMatching(): Int? {
-        val review = _state.value as? ScrapeReviewState.Review ?: return null
-        val plan = HostApi.Review.reviewBegin(
-            busy = _aiState.value == ScrapeAiState.Matching, retry = review.retryingFailures,
-            texts = review.text.items.size, lyrics = review.lyrics.items.size, sequence = aiSeq
-        ) ?: return null
-        plan.error?.let {
-            _aiState.value = ScrapeAiState.Failed(it)
-            return null
-        }
-        aiReview = review
-        _aiState.value = ScrapeAiState.Matching
-        aiSeq = plan.sequence
-        return aiSeq
-    }
-
-    internal fun finishAiMatching(seq: Int, decision: AiScrapeDecision?, error: String?) {
-        val review = aiReview ?: return
-        val plan = HostApi.Review.reviewComplete(sequence = seq, expected = aiSeq, current = _state.value === review, decision = decision, error = error, state = review) ?: return
-        aiReview = null
-        plan.review?.let { reviewState = it }
-        _aiState.value = plan.error?.let { ScrapeAiState.Failed(it) }
-            ?: plan.decision?.let { ScrapeAiState.Ready(it) } ?: ScrapeAiState.Idle
-    }
-
-    fun cancelAiMatching() {
-        ++aiSeq
-        aiReview = null
-        _aiState.value = ScrapeAiState.Idle
-    }
-
-    // ── 查询（进入自动 + 改词重搜共用）──────────────────────
-
-    /**
-     * 三维云搜。重搜前：取消前次 job（挂起点立即取消）+ 置位 abort 标志
-     * （引擎 provider 间检查点立即中止，折叠为 ABORTED 状态返回；旧结果按代数丢弃）。
-     */
-    fun search() {
+    private fun startSearch(retry: Boolean) {
         stopSourceDiagnostics()
-        if (_state.value == ScrapeReviewState.Writing || _keyword.value.titleBlank) return
-        launchSearch(currentSong ?: return, null)
-    }
-
-    fun retryFailedSources() {
-        stopSourceDiagnostics()
-        val review = _state.value as? ScrapeReviewState.Review ?: return
-        if (!HostApi.Review.reviewRetry(busy = review.retryingFailures,
-                text = review.text.failedSources, cover = review.cover.failedSources, lyrics = review.lyrics.failedSources)) return
-        launchSearch(review.song, review)
+        if (!maySearch(retry)) return
+        val previous = if (retry) _state.value as? ScrapeReviewState.Review else null
+        launchSearch(previous?.song ?: currentSong ?: return, previous)
     }
 
     private fun launchSearch(song: Song, previous: ScrapeReviewState.Review?) {
@@ -292,20 +231,6 @@ class ScrapeReviewViewModel constructor(
                 }
             }
         }
-    }
-
-    internal fun acceptSelection(next: ScrapeReviewState.Review) {
-        if (next == _state.value) return
-        cancelAiMatching()
-        reviewState = next
-    }
-
-    override fun select(command: String, index: Int, field: String, input: String) {
-        val current = _state.value as? ScrapeReviewState.Review ?: return
-        val next = current.select(command, index, field, input)
-        if (next === current || (command == "field" && next == current)) return
-        cancelAiMatching()
-        reviewState = next
     }
 
     fun apply() = apply(null)

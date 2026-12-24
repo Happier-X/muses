@@ -1,0 +1,85 @@
+package main
+
+import (
+	"fmt"
+	"muses/mygo-client/internal/contract"
+	"reflect"
+	"strings"
+)
+
+// 由 Go 的补丁类型决定可写列。丢弃错误和不更新错误是两个不同操作。
+func renderQueue() string {
+	var b strings.Builder
+	b.WriteString(`package com.muses.player.core.download
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.*
+import com.muses.player.core.data.repository.*
+import com.muses.player.core.model.download.*
+import com.muses.player.core.scrape.HostApi
+
+private fun List<DownloadTask>.summaryRows() = map {
+    QueueRow(it.id, it.status, it.localAudioPath != null, it.target?.kind?.name, it.track.trackKey())
+}
+
+internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.trackKey(), it.liked) }
+
+private fun QueuePatch.merge(row: DownloadTask) = row.copy(
+`)
+	patch := reflect.TypeFor[contract.QueuePatch]()
+	for f := range patch.Fields() {
+		if f.Type.Kind() != reflect.Pointer {
+			continue
+		}
+		k := strings.Split(f.Tag.Get("json"), ",")[0]
+		if _, ok := reflect.TypeFor[contract.DownloadTask]().FieldByName(f.Name); !ok {
+			panic(f.Name)
+		}
+		prefix := ""
+		if _, ok := patch.FieldByName("Clear" + f.Name); ok {
+			prefix = "if (clear" + f.Name + ") null else "
+		}
+		fmt.Fprintf(&b, "    %s = %s%s ?: row.%s,\n", k, prefix, k, k)
+	}
+	b.WriteString(`)
+
+class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
+    private val queue = SavedData.downloads
+    val tasks = queue.observe(dataStore)
+    val defaultTarget = SavedData.target.observe(dataStore)
+    suspend fun setDefaultTarget(target: DownloadTarget) = SavedData.target.save(dataStore, target)
+    suspend fun load() = queue.load(dataStore)
+    suspend fun update(transform: (List<DownloadTask>) -> List<DownloadTask>) = queue.update(dataStore, transform)
+
+    suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? = queue.transact(dataStore) { prefs, rows ->
+        val saved = SavedData.favorites.read(prefs)
+        val edit = HostApi.Library.queueFavorites(rows.summaryRows(), plan, saved.bookmarks(), prefs[SavedData.quality])
+        if (edit == null) null to null else {
+            val extra = edit.add.map { DownloadTask(it.id, saved[it.source].track, it.quality) }
+            (edit.keep.map(rows::get) + extra) to edit.accepted
+        }
+    }
+
+    private suspend fun commit(task: DownloadTask, previous: String?) = queue.transact(dataStore) { _, rows ->
+        val edit = HostApi.Download.downloadCommit(task.track.id, previous, rows.summaryRows())
+        val next = edit.index?.let { i ->
+            if (i == -1) rows + task else rows.toMutableList().apply { set(i, task) }
+        }
+        next to edit
+    }
+`)
+	for _, op := range []struct{ name, param, arg, ret string }{{"enqueue", "", "null", "index != null"}, {"enqueueOrReplace", ", previous: String?", "previous", "message"}} {
+		fmt.Fprintf(&b, "    suspend fun %s(task: DownloadTask%s) = commit(task, %s).%s\n", op.name, op.param, op.arg, op.ret)
+	}
+	for _, op := range []struct{ name, param, cmd string }{{"recoverInterrupted", "", "\"recover\""}, {"pause", "id: String?", "\"pause\", id"}} {
+		fmt.Fprintf(&b, "    suspend fun %s(%s) = transition(%s)\n", op.name, op.param, op.cmd)
+	}
+	return b.String() + `    suspend fun transition(cmd: String, id: String? = null, ids: () -> Set<String> = { emptySet() },
+        expected: Map<String, String>? = null, target: DownloadTarget? = null, quality: String? = null
+    ): Set<String> = queue.transact(dataStore) { _, rows ->
+        val patch = HostApi.Library.queue(cmd, id, ids(), expected, quality, rows.summaryRows(), target)
+        rows.map { patch[it.id]?.merge(it) ?: it } to patch.keys
+    }
+}
+`
+}

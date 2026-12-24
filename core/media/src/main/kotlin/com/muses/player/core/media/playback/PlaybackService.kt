@@ -1,39 +1,28 @@
 package com.muses.player.core.media.playback
-
 import com.muses.player.core.data.repository.restoreOnlineSongs
-
 import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.scrape.MediaTitle
 import com.muses.player.core.scrape.RecoveryInput
 import com.muses.player.core.scrape.RecoveryDecision
 import com.muses.player.core.scrape.HostApi
-
 import kotlinx.serialization.json.*
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.datasource.cache.SimpleCache
 import com.muses.player.core.data.log.ErrorLogStore
 import com.muses.player.core.data.repository.PlaybackStateRepository
 import com.muses.player.core.model.playback.toRecentPlayEntry
-import com.muses.player.core.model.playback.SavedOnlineSong
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.tag.AudioTagReader
 import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
@@ -114,11 +103,6 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
-
         val okHttpFactory = OkHttpDataSource.Factory(okHttpClient)
         // 在线音源：muslx:// → HTTP 直链的换取放在**缓存内层**。
         // 这样缓存键是稳定的 muslx:// 标识（而非每次都变的签名 URL），重播可命中缓存；
@@ -144,41 +128,10 @@ class PlaybackService : MediaSessionService() {
         // CacheDataSource 边播边缓存：首次播放仍立即出声，但 ExoPlayer 对未知时长 mp3/flac 的
         // 探测性重复打开会命中本地缓存不再发网络请求，避免触发网关（Cloudflare）限流；
         // 出错时回落上游不阻断播放。file:// 由 DefaultDataSource 外层分派，不经缓存。
-        val cacheFactory = CacheDataSource.Factory()
-            .setCache(playbackCache)
-            .setUpstreamDataSourceFactory(networkFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(this, cacheFactory)
-        // MP3 CBR 时长估算：HTTP 流播（WebDAV）默认 Mp3Extractor 不估算时长（duration=TIME_UNSET），
-        // 沉浸页进度条总时长显示 --:-- 且禁用；开 CBR seek flag 后按比特率估算 duration + seek 能力
-        val extractorsFactory = androidx.media3.extractor.DefaultExtractorsFactory()
-            .setMp3ExtractorFlags(
-                androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING,
-            )
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-
-        val output = (application as PlaybackAudioOutput).createAudioOutput(this)
-        val player = ExoPlayer.Builder(this, object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioOutputPlaybackParams: Boolean,
-            ): AudioSink =
-                DefaultAudioSink.Builder(context)
-                    .setAudioOutputProvider(output)
-                    .build()
-        })
-            // 默认允许混音，持久化的音频焦点设置由下方监听即时应用。
-            .setAudioAttributes(audioAttributes, false)
-            .setHandleAudioBecomingNoisy(true)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
-        // 默认音量倍率保持 1，不额外衰减或放大；系统媒体音量仍由系统控制。
-        player.volume = 1f
+        val player = PlayerBindings.create(this, playbackCache, networkFactory, application as PlaybackAudioOutput)
         serviceScope.launch {
             settingsRepository.audioFocusEnabled.distinctUntilChanged().collect { enabled ->
-                player.setAudioAttributes(audioAttributes, enabled)
+                player.setAudioAttributes(PlayerBindings.attributes, enabled)
             }
         }
         // 注：media3 1.11 无 Player.setPreloadItems（相邻预加载 API 在 1.13+），默认不会预加载整队列；
@@ -198,53 +151,8 @@ class PlaybackService : MediaSessionService() {
         // media3 1.11 默认行为相同，此处显式锁定防止后续升级改默认值。MediaMetadata.albumTitle
         // 保留不删——蓝牙/车载（AVRCP）仍需要专辑名。
         // 口径 provider：标题/艺术家显式锁定（与迷你条窄屏形态一致，防升级改默认值）
-        val baseProvider = object : DefaultMediaNotificationProvider(this) {
-            override fun getMediaButtons(
-                session: MediaSession,
-                playerCommands: Player.Commands,
-                mediaButtonPreferences: com.google.common.collect.ImmutableList<androidx.media3.session.CommandButton>,
-                showPauseButton: Boolean,
-            ): com.google.common.collect.ImmutableList<androidx.media3.session.CommandButton> {
-                val buttons = super.getMediaButtons(session, playerCommands, mediaButtonPreferences, showPauseButton)
-                return com.google.common.collect.ImmutableList.copyOf(buttons.sortedBy(NotificationBindings::order))
-            }
-            override fun getNotificationContentTitle(
-                mediaMetadata: androidx.media3.common.MediaMetadata,
-            ): CharSequence = mediaMetadata.title ?: ""
+        setMediaNotificationProvider(PlayerBindings.notifications(this, ::decorateFocusNotification))
 
-            override fun getNotificationContentText(
-                mediaMetadata: androidx.media3.common.MediaMetadata,
-            ): CharSequence = mediaMetadata.artist ?: ""
-        }
-        // 小米超级岛/焦点通知：Provider 委托包装基 provider，createNotification 返回前
-        // 追加岛参数（标题/封面取通知自带值，与歌词通知模式的替换结果自动一致；
-        // largeIcon 就绪后 Media3 重建通知，岛参数随之刷新。非 HyperOS/无白名单时为 no-op。
-        // 不直接在匿名子类 override：本版 media3 基类该方法非 open。
-        baseProvider.setSmallIcon(android.R.drawable.ic_media_play)
-        val notificationProvider = object : androidx.media3.session.MediaNotification.Provider {
-            override fun createNotification(
-                session: MediaSession,
-                customLayout: com.google.common.collect.ImmutableList<androidx.media3.session.CommandButton>,
-                actionFactory: androidx.media3.session.MediaNotification.ActionFactory,
-                callback: androidx.media3.session.MediaNotification.Provider.Callback,
-            ): androidx.media3.session.MediaNotification {
-                return baseProvider.createNotification(session, customLayout, actionFactory, callback).also {
-                    decorateFocusNotification(it.notification)
-                }
-            }
-
-            override fun handleCustomCommand(
-                session: MediaSession,
-                action: String,
-                extras: android.os.Bundle,
-            ): Boolean = baseProvider.handleCustomCommand(session, action, extras)
-
-            override fun getNotificationChannelInfo(): androidx.media3.session.MediaNotification.Provider.NotificationChannelInfo =
-                baseProvider.getNotificationChannelInfo()
-        }
-        setMediaNotificationProvider(notificationProvider)
-
-        // 播放持久化（任务 08-25-native-playback-persistence / P1）
         player.addListener(persistenceListener)
         // 09-07 通知歌词模式：监听开关 + 歌词 + 播放位置，动态替换 MediaMetadata
         startNotificationLyricsMonitoring(player)
@@ -260,7 +168,7 @@ class PlaybackService : MediaSessionService() {
         // 一个节拍内的未落盘量在服务销毁时由 flush 兜底
         serviceScope.launch {
             while (true) {
-                kotlinx.coroutines.delay(20_000L)
+                kotlinx.coroutines.delay(PlayerBindings.checkpoint)
                 Listening.event("checkpoint")
             }
         }
@@ -310,35 +218,15 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun startDesktopLyricsMonitoring(player: Player) {
-        var lyricSize = 22
-        var lyricColor = 0L
-        val overlay = DesktopLyricsOverlay(this,
-            onClose = { serviceScope.launch { settingsRepository.setDesktopLyricsEnabled(false) } },
-            onLock = { serviceScope.launch { settingsRepository.setDesktopLyricsLocked(true) } },
-            onPrevious = { player.seekToPreviousMediaItem() },
-            onPlayPause = { if (player.isPlaying) player.pause() else player.play() },
-            onNext = { player.seekToNextMediaItem() },
-            onColor = { color -> serviceScope.launch { settingsRepository.setDesktopLyricsColor(color) } },
-            onFontSize = { size -> serviceScope.launch { settingsRepository.setDesktopLyricsFontSize(size.toLong()) } })
+        val controls = LyricControls(this, player, serviceScope, settingsRepository)
+        val overlay = controls.overlay
         desktopLyricsOverlay = overlay
         serviceScope.launch {
-            var enabled = false
-            var translation = true
-            var coverAccentEnabled = true
             var coverUri: String? = null
             var allowArtworkFallback = true
             var lastCoverRead = 0L
             var colorKey: Pair<String?, String?>? = null
             var colorJob: kotlinx.coroutines.Job? = null
-            launch { settingsRepository.desktopLyricsEnabled.collect {
-                enabled = it
-                if (!it) overlay.hide()
-            } }
-            launch { settingsRepository.lyricTranslationEnabled.collect { translation = it } }
-            launch { settingsRepository.desktopLyricsLocked.collect { overlay.setLocked(it) } }
-            launch { settingsRepository.desktopLyricsFontSize.collect { lyricSize = it.toInt(); overlay.setStyle(lyricSize, lyricColor) } }
-            launch { settingsRepository.desktopLyricsColor.collect { lyricColor = it; overlay.setStyle(lyricSize, lyricColor) } }
-            launch { settingsRepository.coverContentColorEnabled.collect { coverAccentEnabled = it } }
             var lastId: String? = null
             var fallback = DesktopLyricsSnapshot()
             var lastRead = 0L
@@ -346,7 +234,7 @@ class PlaybackService : MediaSessionService() {
             while (true) {
                 kotlinx.coroutines.delay(100)
                 val id = player.currentMediaItem?.mediaId
-                if (!enabled || id == null || !android.provider.Settings.canDrawOverlays(this@PlaybackService)) {
+                if (!controls.enabled || id == null || !android.provider.Settings.canDrawOverlays(this@PlaybackService)) {
                     overlay.hide()
                     lyricsJob?.cancel()
                     lyricsJob = null
@@ -379,7 +267,7 @@ class PlaybackService : MediaSessionService() {
                     if (poll and 4 != 0) {
                         lastRead = now
                         if (song != null) {
-                            if (!enabled || player.currentMediaItem?.mediaId != id) continue
+                            if (!controls.enabled || player.currentMediaItem?.mediaId != id) continue
                             coverUri = song.coverUri
                             val source = PlaybackNative.desktopSource(
                                 com.muses.player.core.model.online.parseOnlineTrack(song.path) != null,
@@ -388,13 +276,13 @@ class PlaybackService : MediaSessionService() {
                             if (source and 1 != 0) fallback = DesktopLyricsSnapshot(
                                 id, song.title, song.artist, raw = song.lyrics, format = song.lyricsFormat?.wire)
                             if (source and 2 != 0) lyricsJob = loadOnlineLyrics(song, "DesktopLyrics",
-                                { enabled && player.currentMediaItem?.mediaId == id }) { selected ->
+                                { controls.enabled && player.currentMediaItem?.mediaId == id }) { selected ->
                                 fallback = DesktopLyricsSnapshot(id, song.title, song.artist, selected)
                             }
                         }
                     }
-                    if (!enabled || player.currentMediaItem?.mediaId != id) continue
-                    val artwork = if (coverAccentEnabled) coverUri?.takeIf { it.isNotBlank() }
+                    if (!controls.enabled || player.currentMediaItem?.mediaId != id) continue
+                    val artwork = if (controls.coverAccentEnabled) coverUri?.takeIf { it.isNotBlank() }
                         ?: player.mediaMetadata.artworkUri?.toString()?.takeIf { allowArtworkFallback } else null
                     val nextColorKey = id to artwork
                     if (nextColorKey != colorKey) {
@@ -408,7 +296,7 @@ class PlaybackService : MediaSessionService() {
                                 }
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { null }
-                            if (enabled && coverAccentEnabled && player.currentMediaItem?.mediaId == id && colorKey == nextColorKey) {
+                            if (controls.enabled && controls.coverAccentEnabled && player.currentMediaItem?.mediaId == id && colorKey == nextColorKey) {
                                 overlay.setAccentColor(color)
                                 if (color == null) {
                                     kotlinx.coroutines.delay(30_000)
@@ -417,8 +305,8 @@ class PlaybackService : MediaSessionService() {
                             }
                         } }
                     }
-                    overlay.update(id, shared, fallback, player.currentPosition, translation, player.isPlaying) {
-                        enabled && player.currentMediaItem?.mediaId == id
+                    overlay.update(id, shared, fallback, player.currentPosition, controls.translation, player.isPlaying) {
+                        controls.enabled && player.currentMediaItem?.mediaId == id
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -575,15 +463,9 @@ class PlaybackService : MediaSessionService() {
             // 相同值跳过：媒体元数据没变就不反复 replaceMediaItem（每轮 Timeline 变更都会触发
             // 持久化保存），车机端同值 setMetadata 也少一次通知刷新。
             val now = android.os.SystemClock.elapsedRealtime()
-            val sessionOverwritten = player.mediaMetadata.let {
-                it.title != metadata.title || it.artist != metadata.artist
-            }
+            val sessionOverwritten = PlaybackMetadataUpdates.overwritten(player.mediaMetadata, metadata)
             if (PlaybackNative.reassertLine(now, lastLyricReassertAt, metadata != appliedLyricMetadata, sessionOverwritten)) {
-                val current = player.currentMediaItem ?: return
-                player.replaceMediaItem(
-                    player.currentMediaItemIndex,
-                    current.buildUpon().setMediaMetadata(metadata).build(),
-                )
+                if (!player.replaceMetadata(metadata)) return
                 appliedLyricMetadata = metadata
                 metadataModified = true
                 lastLyricReassertAt = now
@@ -607,11 +489,7 @@ class PlaybackService : MediaSessionService() {
         val origTitle = originalTitle ?: return
         val origArtist = originalArtist
         val metadata = PlaybackMetadataUpdates.notificationText(player.mediaMetadata, origTitle, origArtist)
-        val current = player.currentMediaItem ?: return
-        player.replaceMediaItem(
-            player.currentMediaItemIndex,
-            current.buildUpon().setMediaMetadata(metadata).build(),
-        )
+        if (!player.replaceMetadata(metadata)) return
         metadataModified = false
         appliedLyricMetadata = null
         // 关歌词模式/切歌走此恢复：清掉平台会话里的歌词 key（media3 若已重建 metadata 则幂等跳过）
@@ -646,7 +524,7 @@ class PlaybackService : MediaSessionService() {
     private fun scheduleSnapshotSave(player: Player) {
         saveJob?.cancel()
         saveJob = serviceScope.launch {
-            kotlinx.coroutines.delay(500)
+            kotlinx.coroutines.delay(PlayerBindings.snapshotDelay)
             saveSnapshotNow(player)
         }
     }

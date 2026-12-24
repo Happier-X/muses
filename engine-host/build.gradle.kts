@@ -6,6 +6,7 @@ plugins {
 
 kotlin {
     jvmToolchain(21)
+    sourceSets.named("main") { kotlin.srcDir(rootProject.tasks.named("generateMygoEngine")) }
 }
 
 application {

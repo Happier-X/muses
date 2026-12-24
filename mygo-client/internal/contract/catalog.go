@@ -24,6 +24,12 @@ type ScriptChanges struct {
 }
 
 var Models = []Model{
+	{"scrape", ResolvePolicy{}, nil},
+	{"scrape", ResolveAttempt{}, nil},
+	{"scrape", TagOrigin{}, nil},
+	{"feature.scrape", BatchIntent{}, nil},
+	{"client.download", CopyStep{}, nil},
+	{"client.download", CopyChunk{}, nil},
 	{"scrape", PlaybackTags{}, nil},
 	{"scrape", TimelineRestore{}, nil},
 	{"scrape", CandidateRef{}, nil},
@@ -65,7 +71,6 @@ var Models = []Model{
 	{"lxsdk", ScriptRow{}, nil},
 	{"lxsdk", ScriptInvocation{}, nil},
 	{"lxsdk", ScriptDecision{}, nil},
-	{"scrape", PreferenceChanges{}, nil},
 	{"scrape", UploadStep{}, nil},
 	{"scrape", UpdateItem{}, nil},
 	{"scrape", UpdateStep{}, nil},

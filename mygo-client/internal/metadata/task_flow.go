@@ -28,6 +28,16 @@ func taskFlow(m object) any {
 		if val(m, "validator") != "" {
 			t["resumeValidator"] = m["validator"]
 		}
+	case "upload":
+		if m["bytes"] != nil {
+			t["transferredBytes"] = m["bytes"]
+		}
+		if m["message"] != nil {
+			t["transferMessage"] = nil
+			if val(m, "message") != "" {
+				t["transferMessage"] = m["message"]
+			}
+		}
 	case "savedBytes":
 		t["transferredBytes"] = m["bytes"]
 		if m["total"] != nil {

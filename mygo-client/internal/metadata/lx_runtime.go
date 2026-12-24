@@ -8,6 +8,25 @@ import (
 )
 
 func lxRuntime(m object) any {
+	const initial = 12000
+	const fallback = 7000
+	const limit = 4
+	switch m["cmd"] {
+	case "policy":
+		return object{"total": 50000, "probe": 4000, "alternatives": 15000}
+	case "attempt":
+		sources := list(m, "platforms")
+		steps := []object{}
+		if len(sources) > 0 {
+			if slices.Contains(sources, m["platform"]) {
+				steps = append(steps, object{"index": -1, "timeout": initial})
+			}
+			for i := range limit {
+				steps = append(steps, object{"index": i, "timeout": fallback})
+			}
+		}
+		return steps
+	}
 	switch m["cmd"] {
 	case "invoke":
 		platform, method := val(m, "platform"), val(m, "method")

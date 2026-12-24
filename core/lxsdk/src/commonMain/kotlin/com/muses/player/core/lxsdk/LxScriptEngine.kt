@@ -1,11 +1,7 @@
 package com.muses.player.core.lxsdk
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
-
 import com.dokar.quickjs.QuickJs
-import com.dokar.quickjs.binding.asyncFunction
-import com.dokar.quickjs.binding.define
-import com.dokar.quickjs.binding.function
 import com.dokar.quickjs.evaluate
 import com.muses.player.core.lxsdk.crypto.LxCrypto
 import com.muses.player.core.lxsdk.http.LxHttpClient
@@ -14,7 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import kotlin.math.abs
 
@@ -47,7 +44,7 @@ class LxScriptEngine(
      * 洛雪脚本大量用 console.log 排错，透出日志是排查「脚本静默失败」的关键。
      */
     private val onScriptLog: ((level: String, message: String) -> Unit)? = null,
-) {
+) : ScriptActions() {
     private companion object {
         // QuickJS JNI 初始化会替换进程共享的 Java 类引用，多个 runtime 同时创建会触发
         // DeleteGlobalRef 崩溃。仅串行创建，脚本加载和网络解析仍可并行。
@@ -63,8 +60,7 @@ class LxScriptEngine(
     private val evalMutex = Mutex()
 
     /** 并发请求的结果槽位（key = 槽位名） */
-    private val pendingResults = mutableMapOf<String, CompletableDeferred<String?>>()
-    private val pendingResultsLock = Mutex()
+    private val pendingResults = MutableStateFlow<Map<String, CompletableDeferred<String?>>>(emptyMap())
 
     /** 脚本元信息（解析自源码头部注释；加载前后均可读） */
     val meta: LxScriptMeta by lazy { LxScriptMetaParser.parse(scriptSource) }
@@ -85,7 +81,11 @@ class LxScriptEngine(
         instance.evaluationTimeoutMillis = requestTimeoutMs
         js = instance
         try {
-            installBindings(instance)
+            instance.bindScript(httpClient, crypto, onScriptLog, { pendingResults.value[it] }) { payload ->
+                val ready = parseInited(payload)
+                descriptor = ready
+                initialized.complete(ready)
+            }
             instance.evaluate<Any?>(HostApi.Source.lxBoot(raw = scriptSource))
             withTimeout(requestTimeoutMs) {
                 instance.evaluate<Any?>(scriptSource, filename = "lx-source.js")
@@ -100,32 +100,6 @@ class LxScriptEngine(
             throw LxException.ScriptInitFailed(HostApi.Source.lxRuntimeInit(timeout = timeout, reason = e.message), e)
         }
     }
-
-    // ── 对外请求 API ──
-
-    /**
-     * 获取歌曲直链。
-     * @param platform 源 key（kw/kg/tx/wy/mg/local）
-     * @param quality 音质（`local` 源传 null）
-     * @param musicInfoJson 音乐信息对象 JSON（含 songmid/songid/hash 等各源自有字段）
-     */
-    suspend fun getMusicUrl(
-        platform: String,
-        quality: LxQuality?,
-        musicInfoJson: String,
-    ): LxMusicUrl {
-        val url = request<String>("musicUrl", platform, musicInfoJson, quality)
-            ?: throw LxException.ScriptRuntimeError(HostNotice.InvalidUrl.text)
-        return LxMusicUrl(url, quality)
-    }
-
-    suspend fun getLyric(platform: String, musicInfoJson: String): LxLyric =
-        request<LxLyric>("lyric", platform, musicInfoJson)
-            ?: throw LxException.ScriptRuntimeError(HostNotice.InvalidLyric.text)
-
-    suspend fun getPic(platform: String, musicInfoJson: String): LxPic =
-        LxPic(request<String>("pic", platform, musicInfoJson)
-            ?: throw LxException.ScriptRuntimeError(HostNotice.InvalidCover.text))
 
     fun close() {
         if (closed) return
@@ -142,9 +116,9 @@ class LxScriptEngine(
      * 关键（spike §4.3）：`evaluate()` 不会 await 脚本的 async IIFE，
      * 故用「JS 侧完成后回调 binding + Kotlin CompletableDeferred」取回结果。
      */
-    private suspend inline fun <reified T> request(
-        action: String, platform: String, rawInfo: String, quality: LxQuality? = null,
-    ): T? {
+    override suspend fun request(
+        action: String, platform: String, rawInfo: String, quality: LxQuality?,
+    ): String? {
         checkNotClosed()
         val desc = descriptor ?: throw LxException.ScriptInitFailed(HostNotice.ScriptNotLoaded.text)
 
@@ -160,7 +134,7 @@ class LxScriptEngine(
         val script = command.script
             ?: throw LxException.UnsupportedRequest(requireNotNull(command.error))
         val deferred = CompletableDeferred<String?>()
-        pendingResultsLock.withLock { pendingResults[slotKey] = deferred }
+        pendingResults.update { it + (slotKey to deferred) }
 
         try {
             val instance = js ?: throw LxException.Closed()
@@ -176,73 +150,18 @@ class LxScriptEngine(
                 )
             }
             if (raw.isNullOrBlank()) return null
-            return hostResult<T?>(HostApi.Source.lxResponse(method = action, raw = raw))
+            return HostApi.Source.lxResponse(method = action, raw = raw)
         } finally {
-            pendingResultsLock.withLock { pendingResults.remove(slotKey) }
+            pendingResults.update { it - slotKey }
         }
     }
 
-    /** 安装 `__native` 原子能力对象（Kotlin → JS 全部经 JSON 字符串传递，见 spike §4.2） */
-    private fun installBindings(instance: QuickJs) {
-        instance.define("__native") {
-            // 脚本 → 宿主事件（主要用途：inited）
-            function("send") { args ->
-                val eventName = args.getOrNull(0) as? String
-                val payloadJson = args.getOrNull(1) as? String
-                if (eventName == "inited") {
-                    descriptor = parseInited(payloadJson)
-                    initialized.complete(descriptor!!)
-                }
-                null
-            }
-
-            // 宿主 HTTP：asyncFunction 返回 JS Promise，脚本侧可 await / 走回调
-            // （binding 传参一律为 JSON/字符串，见 spike §4.2）
-            asyncFunction("http") { args ->
-                httpClient.requestResponseJson(args.getOrNull(0) as? String ?: "", args.getOrNull(1) as? String)
-            }
-            asyncFunction("sleep") { args ->
-                delay(((args.getOrNull(0) as? Number)?.toLong() ?: 0L).coerceIn(0L, 60_000L))
-                null
-            }
-
-            // 结果回填通道
-            function("resolve") { args ->
-                val key = args.getOrNull(0) as? String
-                val value = args.getOrNull(1) as? String
-                pendingResults[key]?.complete(value)
-                null
-            }
-            function("reject") { args ->
-                val key = args.getOrNull(0) as? String
-                val message = args.getOrNull(1) as? String ?: HostNotice.ScriptExecution.text
-                pendingResults[key]?.completeExceptionally(LxException.ScriptRuntimeError(message))
-                null
-            }
-
-            // 脚本 console 输出（bootstrap 的 console.log 落到此处）
-            function("log") { args ->
-                val level = args.getOrNull(0) as? String ?: "log"
-                val message = args.getOrNull(1) as? String ?: ""
-                onScriptLog?.invoke(level, message)
-                null
-            }
-
-            // ── crypto / buffer / zlib ──
-            for (method in crypto.methods) {
-                function(method) { args -> crypto.invoke(method, args.toList()) }
-            }
-        }
-    }
-
-    /** 解析 inited 事件负载为领域模型 */
     private fun parseInited(payloadJson: String?) = LxScriptDescriptor(meta, HostApi.Source.lxDescriptor(raw = payloadJson))
 
     private fun checkNotClosed() {
         if (closed) throw LxException.Closed()
     }
 
-    /** 直链提取：兼容「纯字符串」与「{ url: "..." } 对象」两种脚本返回风格 */
     private var slotCounter = 0
     private val slotLock = Any()
     private fun nextSlotId(): Int = synchronized(slotLock) { abs(++slotCounter) }

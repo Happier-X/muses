@@ -110,7 +110,7 @@ class ScrapeHttp(
     }
 }
 
-internal suspend fun ReadPlan.read(receive: suspend (ByteArray, Int) -> Int): ByteArray {
+suspend fun ReadPlan.read(receive: suspend (ByteArray, Int) -> Int): ByteArray {
     val out = ByteArrayOutputStream(buffer)
     val bytes = ByteArray(buffer)
     while (true) {
@@ -126,3 +126,8 @@ internal suspend fun ReadPlan.read(receive: suspend (ByteArray, Int) -> Int): By
 }
 
 internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = HostApi.Search.httpPolicyCover(length = length, limit = limit, verify = verify)
+
+suspend fun java.io.InputStream.readCoverBytes(limit: Int): ByteArray {
+    val plan = requireNotNull(coverReadPlan(null, limit, false))
+    return plan.read { data, count -> read(data, 0, count) }
+}

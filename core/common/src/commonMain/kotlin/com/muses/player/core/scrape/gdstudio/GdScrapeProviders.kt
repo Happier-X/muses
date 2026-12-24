@@ -1,20 +1,8 @@
 package com.muses.player.core.scrape.gdstudio
-
 import com.muses.player.core.data.store.platformNowMs
-import com.muses.player.core.model.scrape.OnlineTextQuery
-import com.muses.player.core.model.scrape.OnlineTextSource
-import com.muses.player.core.model.scrape.TextMetaHit
-import com.muses.player.core.scrape.cover.CoverProvider
-import com.muses.player.core.scrape.cover.OnlineCoverQuery
-import com.muses.player.core.scrape.cover.OnlineCoverSource
-import com.muses.player.core.scrape.editmeta.EditCloudMetaQuery
-import com.muses.player.core.scrape.editmeta.LyricsHit
-import com.muses.player.core.scrape.editmeta.LyricsSearchPort
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.network.ProviderHttpException
-import com.muses.player.core.scrape.text.TextMetaProvider
 import com.muses.player.core.scrape.*
-import com.muses.player.core.scrape.text.pickBestHit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -38,29 +26,4 @@ class GdScrapeClient(
 
     internal suspend fun cover(url: String) = if (enabled()) catalog.cover(url) else null
     internal suspend fun lyrics(url: String) = if (enabled()) catalog.lyric(url) else null
-}
-
-class GdTextProvider(private val client: GdScrapeClient) : TextMetaProvider {
-    override val id = OnlineTextSource.GD
-    override suspend fun searchCandidates(query: OnlineTextQuery): List<TextMetaHit> =
-        client.search(query.title, query.artist).hits
-    override suspend fun search(query: OnlineTextQuery) = pickBestHit(searchCandidates(query), query)
-}
-
-class GdCoverProvider(private val client: GdScrapeClient) : CoverProvider {
-    override val id = OnlineCoverSource.GD
-    override suspend fun searchCoverUrl(query: OnlineCoverQuery): String? {
-        if (query.artist.isNullOrBlank()) return null
-        for (url in client.search(query.title, query.artist, query.album).covers) client.cover(url)?.let { return it }
-        return null
-    }
-}
-
-class GdLyricsPort(private val client: GdScrapeClient) : LyricsSearchPort {
-    override val id = "gdstudio"
-    override suspend fun searchLyrics(query: EditCloudMetaQuery): LyricsHit? {
-        if (query.artist.isNullOrBlank()) return null
-        for (url in client.search(query.title, query.artist, query.album).lyrics) client.lyrics(url)?.let { return it }
-        return null
-    }
 }

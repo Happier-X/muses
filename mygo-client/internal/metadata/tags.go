@@ -70,6 +70,9 @@ func (r tagRequest) perform(root *os.Root) (object, error) {
 		}
 	}
 	out := object{"name": name, "revision": revision, "end": initialHead - 1}
+	if content {
+		delete(out, "end")
+	}
 	switch r.Cmd {
 	case "invalidate":
 		entries, e := os.ReadDir(root.Name())

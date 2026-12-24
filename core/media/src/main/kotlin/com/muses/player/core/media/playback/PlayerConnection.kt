@@ -3,7 +3,6 @@
 package com.muses.player.core.media.playback
 import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.HostNotice
-
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -15,14 +14,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.muses.player.core.data.log.ErrorLogStore
-import com.muses.player.core.media.scanner.CoverCacheWriter
 import com.muses.player.core.model.SourceType
 import com.muses.player.core.model.online.OnlineTrackSession
-import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.webdav.WebDavAudioCache
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 typealias PlaybackMeta = com.muses.player.core.scrape.DisplayMetadata
 
@@ -32,44 +26,9 @@ class PlayerConnection(
     private val webDavCache: WebDavAudioCache,
     /** 播放失败/解析失败日志（R2 埋点，与 PlaybackService 同源） */
     private val errorLogStore: ErrorLogStore,
-) {
-    val playbackError: String? get() = PlaybackNative.error
-    fun clearPlaybackError() { PlaybackNative.error = null }
-    fun resetRecovery() = PlaybackNative.reset()
-
+) : PlayerPort() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var controller: MediaController? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-
-    var currentSongId: String? = null
-        private set
-    var currentMeta: PlaybackMeta? = null
-        private set
-    var duration = 0L
-        private set
-    val isPlaying get() = controller?.isPlaying == true
-    val isBuffering get() = controller?.playbackState == Player.STATE_BUFFERING
-    val shuffleEnabled get() = controller?.shuffleModeEnabled == true
-    val repeatMode get() = if (controller?.repeatMode == Player.REPEAT_MODE_ONE) RepeatMode.ONE else RepeatMode.ALL
-
-    private val _queueSongIds = MutableStateFlow<List<String>>(emptyList())
-    val queueSongIds: StateFlow<List<String>> = _queueSongIds.asStateFlow()
-
-    private val playerListener = object : Player.Listener {
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            controller?.let { syncMetadata(it) }
-        }
-
-        override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) {
-            controller?.let { syncMetadata(it, mediaMetadata) }
-        }
-
-        override fun onEvents(player: Player, events: Player.Events) {
-            val plan = MediaEvents(events, false)
-            if (plan.queue) syncQueue(player)
-            if (plan.duration) duration = player.duration.coerceAtLeast(0L)
-        }
-    }
 
     fun connect() {
         if (android.os.Looper.myLooper() != mainHandler.looper) {
@@ -117,11 +76,8 @@ class PlayerConnection(
         // 用户主动切歌：重置恢复链与错误状态（controller.ts 语义）
         resetRecovery()
         clearPlaybackError()
-        applyPlayback(songId, songs)
-    }
-
-    private fun applyPlayback(songId: String, songs: List<com.muses.player.core.model.Song>) =
         submitQueue(songs, songId)
+    }
 
     fun addToQueue(songs: List<com.muses.player.core.model.Song>) = submitQueue(songs, null)
 
@@ -131,17 +87,17 @@ class PlayerConnection(
         val plan = HostApi.Library.playSelection(items = songs.map { it.id }, types = songs.map { it.sourceType }, id = id, known = queued)
         // Media3 回调可能同步触发查库，在线曲目必须先登记。
         if (plan.online) OnlineTrackSession.remember(songs)
-        if (id == null) {
-            if (plan.additions.isEmpty()) return
-            val items = plan.additions.map { toMediaItem(songs[it]) }
-            if (plan.append) return player.addMediaItems(items)
-            player.setMediaItems(items, 0, C.TIME_UNSET)
-        } else {
-            val current = songs.getOrNull(plan.index) ?: return
-            player.setMediaItems(songs.map(::toMediaItem), plan.index, C.TIME_UNSET)
-            currentSongId = id
-            currentMeta = PlaybackMeta(current.title, current.artist, current.album, current.coverUri)
-            duration = current.durationMs
+        when (plan.action) {
+            "append" -> return player.addMediaItems(plan.additions.map { toMediaItem(songs[it]) })
+            "initialize" -> player.setMediaItems(plan.additions.map { toMediaItem(songs[it]) }, 0, C.TIME_UNSET)
+            "replace" -> {
+                val current = songs[plan.index]
+                player.setMediaItems(songs.map(::toMediaItem), plan.index, C.TIME_UNSET)
+                currentSongId = id
+                currentMeta = PlaybackMeta(current.title, current.artist, current.album, current.coverUri)
+                duration = current.durationMs
+            }
+            else -> return
         }
         player.prepare()
         player.playWhenReady = true
@@ -153,35 +109,6 @@ class PlayerConnection(
         return if (local == null) song.mediaItem() else song.mediaItem(Uri.fromFile(local))
     }
 
-    fun planAction(method: String, args: kotlinx.serialization.json.JsonObject): com.muses.player.core.scrape.PlayerAction {
-        val player = controller
-        val order = player?.currentTimeline?.playbackQueueIndices(player.shuffleModeEnabled)?.toList().orEmpty()
-        return HostApi.Media.playerAction(method = method, current = currentSongId, duration = duration, queue = queueSongIds.value, args = args,
-            playing = player?.isPlaying, idle = player?.playbackState == Player.STATE_IDLE, position = player?.currentMediaItemIndex, order = order)
-    }
-
-    fun applyAction(plan: com.muses.player.core.scrape.PlayerAction) {
-        val player = controller ?: return
-        for (effect in plan.effects) when (effect.op) {
-            "reset" -> { resetRecovery(); clearPlaybackError() }
-            "clearError" -> clearPlaybackError()
-            "play" -> player.play()
-            "pause" -> player.pause()
-            "clear" -> player.clearMediaItems()
-            "restart" -> player.seekTo(0)
-            "select" -> player.seekTo(effect.index, 0)
-            "seek" -> player.seekTo(plan.position)
-            "remove" -> player.removeMediaItem(effect.index)
-            "prepare" -> player.prepare()
-            "ready" -> player.playWhenReady = true
-            "one" -> player.repeatMode = Player.REPEAT_MODE_ONE
-            "all" -> player.repeatMode = Player.REPEAT_MODE_ALL
-            "shuffle" -> player.shuffleModeEnabled = requireNotNull(plan.shuffle)
-            else -> error("无法执行播放操作")
-        }
-    }
-
-    /** 从队列中移除指定 songIds 的条目（删源时清理播放队列与底部栏残留；U20 收编端口面） */
     fun removeFromQueue(songIds: Set<String>) {
         if (songIds.isEmpty()) return
         val player = controller ?: return
@@ -199,21 +126,12 @@ class PlayerConnection(
         }
     }
 
-    fun setShuffleEnabled(enabled: Boolean) {
-        controller?.shuffleModeEnabled = enabled
-    }
-
-    private fun syncQueue(player: Player) {
-        _queueSongIds.value = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
-            .map { player.getMediaItemAt(it).mediaId }
-    }
-
-    private fun syncMetadata(player: Player, raw: androidx.media3.common.MediaMetadata = player.mediaMetadata) {
+    override fun syncMetadata(player: Player, raw: androidx.media3.common.MediaMetadata) {
         var meta = raw
         if (meta.artworkData != null && meta.artworkUri == null) {
             meta.artworkData?.takeIf { it.isNotEmpty() }?.let { bytes ->
                 val cacheKey = player.currentMediaItem?.mediaId ?: meta.title?.toString() ?: "cover"
-                CoverCacheWriter.write(context, cacheKey, bytes)?.let { uri ->
+                PlaybackNative.cacheCover(cacheKey.encodeToByteArray(), bytes, false).decodeToString().takeIf { it.isNotEmpty() }?.let { uri ->
                     meta = meta.buildUpon().setArtworkUri(Uri.parse(uri)).build()
                 }
             }
@@ -228,11 +146,4 @@ class PlayerConnection(
         syncQueue(player)
         duration = if (player.duration > 0) player.duration else 0L
     }
-
-    /**
-     * 位置更新轮询（UI 层调用，约 500ms 一次）。
-     * ExoPlayer 的 Player.Listener 不实时推送 position，
-     * UI 需主动读取以驱动进度条。
-     */
-    fun currentPosition(): Long = controller?.currentPosition ?: 0L
 }

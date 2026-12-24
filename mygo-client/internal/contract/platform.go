@@ -26,6 +26,7 @@ var AndroidCalls = []PlatformCall{
 
 // 仅在真正执行命令时懒加载依赖，避免应用启动时提前打开数据库。
 var AndroidServices = []struct{ Field, Class string }{
+	{"scrape", "com.muses.player.feature.scrape.MyGoScrape"}, {"singleReview", "com.muses.player.feature.scrape.MyGoSingleReview"},
 	{"playbackState", "com.muses.player.core.data.repository.PlaybackStateRepository"},
 	{"player", "com.muses.player.core.media.playback.PlayerConnection"},
 	{"playbackPreferences", "com.muses.player.core.lxsdk.PlaybackPreferences"},
@@ -44,4 +45,19 @@ var AndroidServices = []struct{ Field, Class string }{
 var InterruptedCalls = []struct{ Path, Setting, Notice string }{
 	{"/sources/scan-local", "", "ScanInterrupted"},
 	{"/settings/playback", "desktopLyrics", "OverlayInterrupted"},
+}
+
+const ScriptByteLimit = 2 << 20
+const PluginID = "muses"
+const StatePath = "/player/state"
+const SettingsPath = "/navigation/playback-settings"
+
+var LyricsOptions = []struct{ Key, Property string }{
+	{"desktopLyrics", "desktopLyricsEnabled"}, {"desktopLocked", "desktopLyricsLocked"},
+}
+var PermissionGroups = []struct {
+	Name, Permissions string
+	Required          bool
+}{
+	{"StartupPermissions", "startup", false}, {"LocalMusicPermission", "listOf(library)", true},
 }

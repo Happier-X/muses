@@ -38,25 +38,6 @@ func syncPlan(m object) any {
 			plan["scripts"] = ids
 		}
 		return plan
-	case "typed":
-		current := object{}
-		for _, kind := range []string{"strings", "flags"} {
-			for k, v := range obj(m, kind) {
-				current[k] = v
-			}
-		}
-		m["current"], m["cmd"] = current, "preferences"
-		patch := syncPlan(m).(object)
-		texts, flags := object{}, object{}
-		for k, v := range patch {
-			switch v.(type) {
-			case string:
-				texts[k] = v
-			case bool:
-				flags[k] = v
-			}
-		}
-		return object{"strings": texts, "flags": flags}
 	case "preferences":
 		patch := object{}
 		for k, v := range obj(m, "values") {

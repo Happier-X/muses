@@ -1,27 +1,17 @@
 package com.muses.player.core.media.playback
-
 import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.scrape.HostApi
-
 import kotlinx.serialization.json.*
 import android.content.Context
-import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionResult
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.SettableFuture
 import com.muses.player.core.data.repository.FavoriteSongsStore
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SongRepository
-import com.muses.player.core.media.R
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackSession
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +20,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
@@ -38,8 +27,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** 通知按钮只读取权威歌曲信息，避免把通知歌词当作歌曲标题收藏。 */
 @UnstableApi
@@ -49,17 +36,8 @@ internal class MediaNotificationActions(
     private val favorites: FavoriteSongsStore,
     private val songs: SongRepository,
     private val settings: SettingsRepository,
-) : MediaSession.Callback {
-    private val toggleMutex = Mutex()
+) : MediaCallback(scope) {
     private val currentSong = MutableStateFlow<Song?>(null)
-    override fun onConnectAsync(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.ConnectionResult> =
-        Futures.immediateFuture(
-            MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                    .apply { NotificationBindings.actions.values.forEach { add(it) } }.build())
-                .build(),
-        )
-
     private suspend fun favoriteDecision(song: Song) = withContext(Dispatchers.IO) {
         val path = context.getDatabasePath("muses.db").absolutePath.encodeToByteArray()
         val snapshot = favorites.selectionData(listOf(song)).toString().encodeToByteArray()
@@ -92,57 +70,21 @@ internal class MediaNotificationActions(
         }
     }
 
-    override fun onCustomCommand(
-        session: MediaSession,
-        controller: MediaSession.ControllerInfo,
-        customCommand: SessionCommand,
-        args: Bundle,
-    ): ListenableFuture<SessionResult> {
-        val action = NotificationBindings.command(customCommand.customAction)
-            ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
-        val songId = session.player.currentMediaItem?.mediaId
-        val result = SettableFuture.create<SessionResult>()
-        scope.launch {
-            try {
-                val code = toggleMutex.withLock {
-                    val lyrics = action == "lyrics"
-                    val enabled = lyrics && settings.desktopLyricsEnabled.first()
-                    val song = if (lyrics) null else songId?.let { songs.getSong(it) ?: OnlineTrackSession.find(it) }
-                    val state = song?.takeIf { session.player.currentMediaItem?.mediaId == songId }?.let { favoriteDecision(it) }
-                    val plan = HostApi.Media.mediaToggle(
-                        lyrics = lyrics,
-                        enabled = enabled,
-                        permission = lyrics && Settings.canDrawOverlays(context),
-                        same = session.player.currentMediaItem?.mediaId == songId,
-                        state = state ?: JsonNull,
-                    )
-                    plan.message?.let(::showMessage)
-                    when (plan.cmd) {
-                        "permission" -> SessionResult.RESULT_ERROR_PERMISSION_DENIED
-                        "lyrics" -> {
-                            settings.setDesktopLyricsEnabled(plan.value)
-                            SessionResult.RESULT_SUCCESS
-                        }
-                        "fixed" -> SessionResult.RESULT_SUCCESS
-                        "commit" -> {
-                            val saved = favorites.commitSelection(requireNotNull(song), requireNotNull(state))
-                            if (saved.getValue("committed").jsonPrimitive.boolean) SessionResult.RESULT_SUCCESS
-                            else SessionResult.RESULT_ERROR_INVALID_STATE
-                        }
-                        else -> SessionResult.RESULT_ERROR_INVALID_STATE
-                    }
-                }
-                result.set(SessionResult(code))
-            } catch (e: CancellationException) {
-                result.cancel(false)
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.w("MediaNotificationActions", HostNotice.NotificationAction.text, e)
-                showMessage(HostNotice.Retry.text)
-                result.set(SessionResult(SessionResult.RESULT_ERROR_UNKNOWN))
-            }
+    override suspend fun toggle(session: MediaSession, lyrics: Boolean, id: String?): Int {
+        fun current() = session.player.currentMediaItem?.mediaId == id
+        val enabled = lyrics && settings.desktopLyricsEnabled.first()
+        val song = if (lyrics || id == null) null else songs.getSong(id) ?: OnlineTrackSession.find(id)
+        val state = song?.takeIf { current() }?.let { favoriteDecision(it) }
+        val plan = HostApi.Media.mediaToggle(lyrics, enabled, lyrics && Settings.canDrawOverlays(context), current(), state ?: JsonNull)
+        plan.message?.let(::showMessage)
+        return plan.applyEffects({ settings.setDesktopLyricsEnabled(it) }) {
+            favorites.commitSelection(requireNotNull(song), requireNotNull(state)).getValue("committed").jsonPrimitive.boolean
         }
-        return result
+    }
+
+    override fun failure(error: Exception) {
+        android.util.Log.w("MediaNotificationActions", HostNotice.NotificationAction.text, error)
+        showMessage(HostNotice.Retry.text)
     }
 
     private fun showMessage(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()

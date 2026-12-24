@@ -16,7 +16,7 @@ class CoverMatcher(
     }
 
     suspend fun match(query: OnlineCoverQuery): OnlineCoverMatchResult {
-        val input = OnlineTextQuery(query.songId, query.title, artist = query.artist, album = query.album)
+        val input = query.textQuery()
         val plan = match<JsonObject>("prepare", input, cover = true, cache = negativeCache)
         if ("failure" in plan) return OnlineCoverMatchResult.Fail(OnlineCoverMatchFailReason.NO_MATCH)
         return negativeCache.search(query.songId, plan.getValue("key").jsonPrimitive.content, providers,

@@ -2,10 +2,8 @@ package com.muses.player.feature.scrape
 import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
-
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SongRepository
-import com.muses.player.core.model.SourceType
 import com.muses.player.core.scrape.cover.CoverMatcher
 import com.muses.player.core.scrape.queue.ScrapeQueueStore
 import com.muses.player.core.scrape.text.TextMetaMatcher
@@ -23,8 +21,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /** 通过 MyGo 使用原刮削队列和匹配流程。 */
@@ -73,28 +69,13 @@ class MyGoScrape(
             val command = plan(body)
             val id = command.id
             val steps = ArrayDeque(command.steps)
-            while (steps.isNotEmpty()) when (steps.removeFirst()) {
+            while (steps.isNotEmpty()) when (val step = steps.removeFirst()) {
                 "history" -> return@withLock historyRequest(command)
                 "enqueue" -> {
                     val songId = requireNotNull(id) { HostNotice.MissingId.text }
                     HostApi.Review.reviewCheckSong(source = songs.getSong(songId)?.sourceType?.name, batch = true)?.let { error(it) }
                     store.enqueue(listOf(songId))
                 }
-                "remove" -> store.remove(listOf(requireNotNull(id)))
-                "clear" -> store.clear()
-                "start" -> viewModel.startMatching()
-                "stop" -> viewModel.stopMatching()
-                "queue" -> viewModel.backToQueue()
-                "retry" -> viewModel.retrySingle(requireNotNull(id))
-                "reload" -> viewModel.reloadQueue().join()
-                "dismissError" -> viewModel.dismissError()
-                "retryThrottled" -> viewModel.retryThrottled()
-                "edit" -> viewModel.editPreview(body)
-                "startReviewQueue" -> reviewFirstId = viewModel.startReviewQueue()
-                "advanceReview" -> reviewFirstId = viewModel.advanceReview(requireNotNull(id))
-                "cancelReviewQueue" -> viewModel.cancelReviewQueue()
-                "reviewWritebackFailure" -> viewModel.reviewWritebackFailure(requireNotNull(id))
-                "discardPendingUndo" -> viewModel.discardPendingUndoJob()?.join()
                 "review" -> {
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
                     val item = preview.items[command.index]
@@ -117,11 +98,8 @@ class MyGoScrape(
                     viewModel.setWritebackSelection(fields)
                     viewModel.confirmWriteback()
                 }
-                "stopWriteback" -> viewModel.cancelWriteback()
                 "verifyUndo" -> steps.addAll(plan(body, refreshed = true).steps)
-                "undoLast" -> viewModel.undoLastWriteback()
-                "undoPending" -> viewModel.undoPendingJournal()
-                else -> HostNotice.ScrapeAction.fail()
+                else -> reviewFirstId = command.executeStep(step, viewModel, store, body, reviewFirstId)
             }
             snapshot(reviewFirstId)
         }

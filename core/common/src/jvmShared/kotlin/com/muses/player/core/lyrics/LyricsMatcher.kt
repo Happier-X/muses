@@ -1,6 +1,7 @@
 package com.muses.player.core.lyrics
 
 import com.muses.player.core.scrape.hostAttempt
+import com.muses.player.core.model.lyrics.amllQuery
 import com.muses.player.core.scrape.HostApi
 
 import com.muses.player.core.scrape.payload
@@ -32,7 +33,7 @@ class LyricsMatcher(
         var network = false
         for (index in order) {
             if (index == -1) {
-                val request = AmllMatchQuery(query.songId.trim(), query.title.trim(), query.artist, query.album, query.durationSec)
+                val request = query.amllQuery()
                 when (val result = amllClient.match(request)) {
                     is AmllMatchResult.Ok -> return OnlineLyricsMatchResult.Ok(result.ttml,
                         OnlineLyricsFormat.TTML, OnlineLyricsSource.AMLL, confidence = result.confidence)

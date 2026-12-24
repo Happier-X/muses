@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"muses/mygo-client/internal/contract"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -19,7 +20,7 @@ var catalogCallback = sync.OnceValue(func() string {
 	if err != nil {
 		return ""
 	}
-	var secret [32]byte
+	var secret [contract.CatalogTokenBytes]byte
 	rand.Read(secret[:])
 	token := hex.EncodeToString(secret[:])
 	server := &http.Server{Handler: catalogHandler(token, queryCatalog), ReadTimeout: 3 * time.Second, WriteTimeout: 18 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}
@@ -30,7 +31,7 @@ var catalogCallback = sync.OnceValue(func() string {
 func catalogHandler(token string, lookup providerLookup) http.Handler {
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/catalog" || r.Header.Get("Authorization") != "Bearer "+token {
+		if r.Method != http.MethodPost || r.URL.Path != contract.CatalogPath || r.Header.Get("Authorization") != "Bearer "+token {
 			http.NotFound(w, r)
 			return
 		}
@@ -41,7 +42,7 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, contract.CatalogInputLimit))
 		if err != nil {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
@@ -50,6 +51,14 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 		var cmd catalogCommand
 		if json.Unmarshal(data, &cmd) != nil || len(data) > 1<<20 && cmd.Op != "parseLyrics" && cmd.Op != "metadata" && cmd.Op != "scriptStore" && cmd.Op != "libraryRepository" && cmd.Op != "sourceManager" {
 			w.Write([]byte("[]"))
+			return
+		}
+		if cmd.Op == "invalidateDAV" {
+			if cmd.URL == "" {
+				w.Write([]byte("false"))
+				return
+			}
+			w.Write([]byte(strconv.FormatBool(cacheForDAV(cmd.URL).invalidate())))
 			return
 		}
 		if cmd.Op == "listeningHistory" {

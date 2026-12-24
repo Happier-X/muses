@@ -1,14 +1,9 @@
 package com.muses.player.engine
-
 import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater
-import com.muses.player.download.MyGoDownloads
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.koin.core.context.startKoin
 
 /**
@@ -21,10 +16,7 @@ import org.koin.core.context.startKoin
 object EngineHost {
     val version: String = System.getProperty("muses.engine.version", "0.0.0")
 
-    fun handshakeFile(): File {
-        val base = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() } ?: System.getProperty("user.home")
-        return File(base, "Muses/engine.json")
-    }
+    fun handshakeFile() = EngineProtocol.handshakeFile()
 }
 
 fun main() {
@@ -34,28 +26,12 @@ fun main() {
     val logOffset = runCatching { engineLogFile().length() }.getOrDefault(0L)
     val koin = startKoin { modules(engineModules) }.koin
 
-    val engine = MusicEngine(
-        koin.get(), koin.get(),
-        koin.get(), koin.get(),
-        downloads = { MyGoDownloads(koin.get(), koin.get()) },
-    )
-    val server = RpcServer(
-        engine, credentials = koin.get(), webDav = koin.get(), online = koin.get(), settings = koin.get(),
-        scrape = { koin.get() }, singleReview = { koin.get() }, sync = { koin.get() },
-    )
+    val server = koin.get<RpcServer>()
     server.start()
 
     val handshake = EngineHost.handshakeFile()
     handshake.parentFile.mkdirs()
-    handshake.writeText(
-        buildJsonObject {
-            put("port", server.port)
-            put("token", server.token)
-            put("pid", ProcessHandle.current().pid())
-            put("version", EngineHost.version)
-            put("logOffset", logOffset)
-        }.toString(),
-    )
+    handshake.writeText(EngineProtocol.handshake(server, logOffset).toString())
     println("[muses-engine] RPC 就绪 127.0.0.1:${server.port} (握手文件 ${handshake.absolutePath})")
 
     val updates = CoroutineScope(Dispatchers.IO)

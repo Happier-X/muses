@@ -13,7 +13,8 @@ type attemptState = contract.DownloadAttempt
 
 func downloadAttempt(m object) any {
 	state := as[attemptState](m["state"])
-	state.Save, state.Reset = false, false
+	state.Save, state.Reset, state.KeepError = false, false, false
+	state.PreferTruncated = state.Multi
 	state.Next = "resolve"
 	advance := false
 	switch m["event"] {
@@ -25,7 +26,16 @@ func downloadAttempt(m object) any {
 	case "alternatives":
 		state.Count = 1 + int32(integer(m["count"]))
 	case "url":
-		if state.Multi && (m["duplicate"] == true || m["actual"] != nil && m["actual"] != state.Levels[state.Level]) {
+		state.Current = ""
+		state.Actual = nil
+		if url := val(m, "url"); url != "" {
+			state.Current = fmt.Sprintf("%x", sha256.Sum256([]byte(url)))
+		}
+		if m["actual"] != nil {
+			key := val(m, "actual")
+			state.Actual = &key
+		}
+		if state.Multi && (m["duplicate"] == true || state.Current != "" && slices.Contains(state.Fetched, state.Current) || m["actual"] != nil && m["actual"] != state.Levels[state.Level]) {
 			advance = true
 		} else {
 			state.Next = "fetch"
@@ -34,6 +44,9 @@ func downloadAttempt(m object) any {
 			return state
 		}
 	case "audio":
+		if state.Current != "" {
+			state.Fetched = append(state.Fetched, state.Current)
+		}
 		if !state.Multi {
 			state.Next = "accept"
 			return state
@@ -45,6 +58,7 @@ func downloadAttempt(m object) any {
 			return state
 		case "save":
 			state.HasBackup = true
+			state.BackupIndex, state.BackupLevel, state.BackupExt = state.Index, state.Actual, val(m, "extension")
 			state.Save = true
 			if a := obj(m, "actual"); a != nil {
 				best := contract.JsonObject(a)
@@ -64,6 +78,7 @@ func downloadAttempt(m object) any {
 		}
 		advance = true
 	case "timeout", "resolveError":
+		state.KeepError = m["event"] == "resolveError" && !state.Multi && m["rejected"] == true
 		if !state.Multi && (m["event"] == "timeout" || m["rejected"] != true) {
 			state.Next = "throw"
 			return state

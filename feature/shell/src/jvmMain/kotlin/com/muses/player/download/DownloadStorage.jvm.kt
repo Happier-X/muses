@@ -7,7 +7,9 @@ import com.muses.player.core.model.download.DownloadTask
 import com.muses.player.core.data.repository.SettingsRepository
 import java.io.File
 import java.nio.file.Files
-import java.nio.file.StandardOpenOption
+import com.muses.player.core.scrape.HostApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 
 actual fun createDownloadStorage(settings: SettingsRepository): DownloadStorage = object : DownloadStorage {
@@ -26,23 +28,26 @@ actual fun createDownloadStorage(settings: SettingsRepository): DownloadStorage 
         directory.mkdirs()
         check(directory.isDirectory) { HostNotice.DirectoryUnavailable.text }
         val root = directory.canonicalFile
-        val warnings = mutableListOf<String>()
-        for ((index, file) in files.withIndex()) {
-            try {
+        val result = copy.save { file, _ ->
             val destination = File(root, file.name).canonicalFile
             require(destination.parentFile == root) { HostNotice.Filename.text }
             val staging = Files.createTempFile(root.toPath(), ".muses-", ".part")
             try {
-            Files.newOutputStream(staging, StandardOpenOption.WRITE).use { copy.copy(file, it) }
-            Files.move(staging, destination.toPath())
+                val length = file.length()
+                var offset = 0L
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val block = HostApi.Storage.stageCopy(file.absolutePath, root.path, staging.fileName.toString(), offset, length)
+                    block.error?.let { error(it) }
+                    copy.advance(block.offset - offset)
+                    offset = block.offset
+                    if (block.done) break
+                }
+                currentCoroutineContext().ensureActive()
+                Files.move(staging, destination.toPath()).toString()
             } finally { staging.toFile().delete() }
-            } catch (e: Exception) {
-                if (index == 0 || e is kotlinx.coroutines.CancellationException) throw e
-                warnings += copy.plan.warnings[index]
-            }
         }
-        copy.finish()
-        return SavedDownload(File(root, files.first().name).absolutePath, File(root, files.first().name).absolutePath, warnings)
+        return result.copy(physicalPath = result.location)
     }
 }
 

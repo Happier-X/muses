@@ -22,7 +22,21 @@ func sessionPlan(m object) any {
 			m["cmd"] = "append"
 			additions = sessionPlan(m).([]int)
 		}
-		return object{"index": slices.Index(ids, val(m, "id")), "online": online, "additions": additions, "append": len(list(m, "known")) != 0}
+		index := slices.Index(ids, val(m, "id"))
+		action := "replace"
+		if m["id"] == nil {
+			switch {
+			case len(additions) == 0:
+				action = "skip"
+			case len(list(m, "known")) > 0:
+				action = "append"
+			default:
+				action = "initialize"
+			}
+		} else if index < 0 {
+			action = "skip"
+		}
+		return object{"index": index, "online": online, "additions": additions, "append": action == "append", "action": action}
 	case "display":
 		out := object{"coverUri": m["cover"]}
 		for _, k := range []string{"title", "artist", "album"} {

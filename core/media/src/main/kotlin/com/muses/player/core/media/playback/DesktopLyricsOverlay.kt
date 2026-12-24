@@ -1,7 +1,5 @@
 package com.muses.player.core.media.playback
-
 import com.muses.player.core.scrape.HostNotice
-
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -11,10 +9,8 @@ import android.os.*
 import android.provider.Settings
 import android.view.*
 import android.view.accessibility.AccessibilityManager
-import android.widget.FrameLayout
 import com.muses.player.core.lyrics.DesktopLyricsSnapshot
 import com.muses.player.core.lyrics.overlayPayload
-import java.nio.ByteBuffer
 import kotlinx.coroutines.*
 import com.muses.player.core.scrape.*
 
@@ -216,18 +212,10 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
     }
 
     // Android 只承载透明位图、系统无障碍点击区域和窗口拖动。
-    private inner class Surface : FrameLayout(this@DesktopLyricsOverlay.context) {
+    private inner class Surface : OverlayView(this@DesktopLyricsOverlay.context) {
         var frameId = 0L
         private var animated = false
         private lateinit var bitmap: Bitmap
-        private lateinit var pixels: ByteBuffer
-        private var downX = 0f
-        private var downY = 0f
-        private var initialX = 0
-        private var initialY = 0
-        private var moving = false
-        private val slop = ViewConfiguration.get(context).scaledTouchSlop
-
         init { setWillNotDraw(false) }
 
         fun bind(frame: OverlayLayout) {
@@ -238,68 +226,30 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
             val h = frame.Height
             if (!::bitmap.isInitialized || bitmap.width != w || bitmap.height != h) {
                 bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
             }
-            removeAllViews()
-            for (button in frame.Buttons) {
-                val target = View(context).apply {
-                    contentDescription = button.Label
-                    isSelected = button.Selected
-                    isFocusable = true
-                    setOnClickListener { action(button.Action, button.Value) }
-                }
-                addView(target, FrameLayout.LayoutParams(button.W, button.H, Gravity.TOP or Gravity.LEFT).apply {
-                    leftMargin = button.X
-                    topMargin = button.Y
-                })
-            }
+            bindControls(frame, this@DesktopLyricsOverlay::action)
             invalidate()
         }
 
         override fun onDraw(canvas: Canvas) {
             if (frameId == 0L) return
-            OverlayNative.paint(frameId, pixels, SystemClock.uptimeMillis())
-            pixels.rewind()
-            bitmap.copyPixelsFromBuffer(pixels)
+            OverlayNative.paint(frameId, bitmap, SystemClock.uptimeMillis())
             canvas.drawBitmap(bitmap, 0f, 0f, null)
             if (animated) postInvalidateDelayed(30L)
         }
 
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             val layout = params ?: return false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    this@DesktopLyricsOverlay.handler.removeCallbacks(hideControls)
-                    downX = event.rawX
-                    downY = event.rawY
-                    initialX = layout.x
-                    initialY = layout.y
-                    moving = false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val screen = context.resources.displayMetrics
-                    val position = OverlayNative.drag(moving, event.rawX - downX, event.rawY - downY,
-                        slop, initialX, initialY, width, height, screen.widthPixels, screen.heightPixels)
-                    if (position >= 0 && !moving) {
-                        moving = true
-                        val cancel = MotionEvent.obtain(event)
-                        cancel.action = MotionEvent.ACTION_CANCEL
-                        super.dispatchTouchEvent(cancel)
-                        cancel.recycle()
-                    }
-                    if (moving) {
-                        layout.x = (position ushr 32).toInt()
-                        layout.y = position.toInt()
-                        anchorY = layout.y
-                        manager.updateViewLayout(this, layout)
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (moving) preferences.edit().putInt("x", layout.x).putInt("y", anchorY).apply()
-                    scheduleHide()
-                }
+            val touch = handle(event, layout)
+            if (touch.begin) this@DesktopLyricsOverlay.handler.removeCallbacks(hideControls)
+            if (touch.move) {
+                layout.x = touch.x
+                layout.y = touch.y
+                anchorY = layout.y
+                manager.updateViewLayout(this, layout)
             }
-            if (!moving) super.dispatchTouchEvent(event)
+            if (touch.save) preferences.edit().putInt("x", layout.x).putInt("y", anchorY).apply()
+            if (touch.end) scheduleHide()
             return true
         }
     }
@@ -309,6 +259,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         handler.removeCallbacks(hideControls)
         view?.let {
             runCatching { manager.removeViewImmediate(it) }
+            it.releaseInput()
             if (it.frameId != 0L) OverlayNative.release(it.frameId)
         }
         view = null

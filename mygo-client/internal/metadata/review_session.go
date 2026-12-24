@@ -4,6 +4,22 @@ import "muses/mygo-client/internal/contract"
 
 func reviewSession(m object) any {
 	switch m["cmd"] {
+	case "permit":
+		allow := false
+		switch m["intent"] {
+		case "search":
+			allow = m["phase"] != "writing" && str(m, "title") != ""
+		case "retry":
+			allow = m["phase"] == "review" && m["retry"] != true && integer(m["failures"]) > 0
+		}
+		return allow
+	case "probe":
+		if m["phase"] == "writing" || m["phase"] == "searching" || m["retry"] == true {
+			return nil
+		}
+		m["cmd"] = "query"
+		q := reviewSession(m).(contract.EditCloudMetaQuery)
+		return reviewLifecycle(object{"cmd": "diagnose", "id": q.SongId, "keyword": m["keyword"], "duration": q.DurationSec})
 	case "queue":
 		ids := []any{}
 		if m["operation"] != "cancel" {

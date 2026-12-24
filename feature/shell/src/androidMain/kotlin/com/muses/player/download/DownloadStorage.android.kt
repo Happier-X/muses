@@ -43,49 +43,43 @@ private class AndroidDownloadStorage(
     override suspend fun save(files: List<File>, target: DownloadTarget, progress: suspend (Long, Long) -> Unit): SavedDownload {
         val copy = DownloadCopy(files, target, settings.downloadDeviceDirectory.first(),
             File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Muses"), progress)
-        val warnings = mutableListOf<String>()
         val physicalDirectory = File(copy.plan.root)
         val parent = if (copy.plan.grant) findAuthorizedDirectory(physicalDirectory) else null
-        var audioUri: Uri? = null
-        for ((index, file) in files.withIndex()) {
+        val saved = copy.save { file, mime ->
             var created: Uri? = null
             try {
-            val mime = copy.plan.types[index]
-            val uri = if (parent != null) {
-                val tree = parent.first
-                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent.second))
-                val exists = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    var found = false
-                    while (cursor.moveToNext()) if (cursor.getString(0) == file.name) found = true
-                    found
-                } ?: HostNotice.FolderCheck.fail()
-                check(!exists) { HostNotice.FileExists.text }
-                DocumentsContract.createDocument(resolver, parent.second, mime, file.name) ?: HostNotice.CreateDocument.fail()
-            } else {
-                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Muses")
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }) ?: HostNotice.CreateDownload.fail()
-            }
-            created = uri
-            resolver.openOutputStream(uri, "w")?.use { copy.copy(file, it) } ?: HostNotice.WritePermission.fail()
-            if (parent == null) resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            if (index == 0) audioUri = uri
+                val uri = if (parent != null) {
+                    val tree = parent.first
+                    val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent.second))
+                    val exists = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        var found = false
+                        while (cursor.moveToNext()) if (cursor.getString(0) == file.name) found = true
+                        found
+                    } ?: HostNotice.FolderCheck.fail()
+                    check(!exists) { HostNotice.FileExists.text }
+                    DocumentsContract.createDocument(resolver, parent.second, mime, file.name) ?: HostNotice.CreateDocument.fail()
+                } else {
+                    resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Muses")
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }) ?: HostNotice.CreateDownload.fail()
+                }
+                created = uri
+                resolver.openOutputStream(uri, "w")?.use { copy.copy(file, it) } ?: HostNotice.WritePermission.fail()
+                if (parent == null) resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                uri.toString()
             } catch (e: Exception) {
                 // 只清理此次创建且未发布的半成品，不触碰原有文件。
                 created?.let { uri -> runCatching {
                     if (parent != null) DocumentsContract.deleteDocument(resolver, uri) else resolver.delete(uri, null, null)
                 } }
-                if (index == 0 || e is kotlinx.coroutines.CancellationException) throw e
-                warnings += copy.plan.warnings[index]
+                throw e
             }
         }
-        val physical = File(physicalDirectory, files.first().name).absolutePath
-        MediaScannerConnection.scanFile(context, arrayOf(physical), null, null)
-        copy.finish()
-        return SavedDownload(audioUri!!.toString(), physical, warnings)
+        MediaScannerConnection.scanFile(context, arrayOf(requireNotNull(saved.physicalPath)), null, null)
+        return saved
     }
 
     private fun findAuthorizedDirectory(directory: File): Pair<Uri, Uri> {

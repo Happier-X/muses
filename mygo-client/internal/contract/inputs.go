@@ -4,6 +4,23 @@ import "reflect"
 
 // 由命令和参数名约束宿主传入的数据。动态 JSON 仍使用原始文档。
 var Inputs = map[string]reflect.Type{
+	"scanMerge.standard":          result[map[string]string](),
+	"scanMerge.names":             result[[]string](),
+	"scanMerge.values":            result[[]*string](),
+	"taskUpload.task":             result[DownloadTask](),
+	"resolutionAttempt.platforms": result[[]string](),
+	"trackOrder.ordered":          result[[]string](),
+	"trackOrder.online":           result[[]string](),
+	"trackOrder.local":            result[[]string](),
+	"trackOrder.saved":            result[[]string](),
+
+	"batchIntent.queued":  result[[]string](),
+	"batchIntent.failed":  result[[]string](),
+	"batchIntent.items":   result[[]string](),
+	"batchIntent.missing": result[[]string](),
+
+	"copyStep.plan":                   result[StoragePlan](),
+	"reviewProbe.keyword":             result[ReviewKeyword](),
 	"queueOnlineFavorites.references": result[[]string](),
 	"listeningFlowRestore.queued":     result[[]string](),
 	"onlineFind.ids":                  result[[]string](),
@@ -206,8 +223,6 @@ var Inputs = map[string]reflect.Type{
 	"playerDirectory.roots":           result[[]string](),
 	"pendingPrepare.task":             result[PendingScrapeUpload](),
 	"updatePoll.bundled":              result[*[]BundledLxScript](),
-	"syncChanges.strings":             result[map[string]string](),
-	"syncChanges.flags":               result[map[string]bool](),
 	"routeRuntime.scripts":            result[[]ScriptRow](),
 	"routePlatforms.scripts":          result[[]ScriptRow](),
 	"routePlan.sources":               result[[]RouteSource](),

@@ -3,8 +3,6 @@ package com.muses.player.core.model.online
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 
-fun OnlineTrackRef.encode(): String = HostApi.Library.playbackUri(doc = this@encode)
-
 fun isOnlineUri(path: String?) = path?.startsWith("muslx://") == true
 
 fun parseOnlineTrack(path: String?): OnlineTrackRef? =

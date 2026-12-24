@@ -1,6 +1,8 @@
 package main
 
 /*
+#cgo LDFLAGS: -ljnigraphics
+#include <android/bitmap.h>
 #include <jni.h>
 #include <sys/system_properties.h>
 static int focusProperty(int version, char *out){
@@ -13,9 +15,15 @@ static jbyteArray overlayBytes(JNIEnv *env,jbyte* src,jint size){
  if(dst && size)(*env)->SetByteArrayRegion(env,dst,0,size,src);
  return dst;
 }
-static void *overlayBuffer(JNIEnv *env,jobject buf,jint size){
- if((*env)->GetDirectBufferCapacity(env,buf)<size)return NULL;
- return (*env)->GetDirectBufferAddress(env,buf);
+static void *overlayPixels(JNIEnv *env,jobject bitmap,int width,int height,int *stride){
+ AndroidBitmapInfo info;
+ if(AndroidBitmap_getInfo(env,bitmap,&info)!=ANDROID_BITMAP_RESULT_SUCCESS ||
+    info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width!=width || info.height!=height ||
+    info.stride<width*4 || info.stride>0x7fffffff/height)return NULL;
+ void *pixels=NULL;
+ if(AndroidBitmap_lockPixels(env,bitmap,&pixels)!=ANDROID_BITMAP_RESULT_SUCCESS)return NULL;
+ *stride=(int)info.stride;
+ return pixels;
 }
 static jbyteArray systemThumbnail(JNIEnv *env,jobject receiver,jbyteArray uri,jbyteArray raw){
  jclass cls=(*env)->GetObjectClass(env,receiver);
@@ -31,6 +39,7 @@ import (
 	"encoding/json"
 	"image"
 	mediaplan "muses/mygo-client/internal/metadata"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -117,7 +126,7 @@ func Java_com_muses_player_core_media_playback_OverlayNative_prepare(env *C.JNIE
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_paint
-func Java_com_muses_player_core_media_playback_OverlayNative_paint(env *C.JNIEnv, receiver C.jobject, id C.jlong, buf C.jobject, now C.jlong) {
+func Java_com_muses_player_core_media_playback_OverlayNative_paint(env *C.JNIEnv, receiver C.jobject, id C.jlong, bitmap C.jobject, now C.jlong) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	value, ok := overlayHandles.Load(int64(id))
@@ -126,18 +135,23 @@ func Java_com_muses_player_core_media_playback_OverlayNative_paint(env *C.JNIEnv
 	}
 	active := value.(activeOverlayFrame)
 	f := active.frame
-	size := 4 * f.Width * f.Height
-	ptr := C.overlayBuffer(env, buf, C.jint(size))
+	if f.Width <= 0 || f.Height <= 0 {
+		return
+	}
+	var stride C.int
+	ptr := C.overlayPixels(env, bitmap, C.int(f.Width), C.int(f.Height), &stride)
 	if ptr == nil {
 		return
 	}
-	dst := image.RGBA{Pix: unsafe.Slice((*byte)(ptr), size), Stride: f.Width * 4, Rect: image.Rect(0, 0, f.Width, f.Height)}
+	defer C.AndroidBitmap_unlockPixels(env, bitmap)
+	dst := image.RGBA{Pix: unsafe.Slice((*byte)(ptr), int(stride)*f.Height), Stride: int(stride), Rect: image.Rect(0, 0, f.Width, f.Height)}
 	position, elapsed := active.timeline.clock(int64(now))
 	f.draw(&dst, position, elapsed)
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_release
 func Java_com_muses_player_core_media_playback_OverlayNative_release(env *C.JNIEnv, receiver C.jobject, id C.jlong) {
+	gestures.Delete(int64(id))
 	overlayHandles.Delete(int64(id))
 	overlayTimelines.Delete(int64(id))
 }
@@ -282,9 +296,22 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_reassertLine(env *
 	return 0
 }
 
-//export Java_com_muses_player_core_media_playback_OverlayNative_drag
-func Java_com_muses_player_core_media_playback_OverlayNative_drag(env *C.JNIEnv, receiver C.jobject, moving C.jboolean, dx, dy C.jfloat, slop, x, y, w, h, sw, sh C.jint) C.jlong {
-	return C.jlong(mediaplan.OverlayDrag(moving != 0, float32(dx), float32(dy), int(slop), int(x), int(y), int(w), int(h), int(sw), int(sh)))
+var gestures sync.Map
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_gesture
+func Java_com_muses_player_core_media_playback_OverlayNative_gesture(env *C.JNIEnv, receiver C.jobject) C.jlong {
+	id := overlayID.Add(1)
+	gestures.Store(id, &mediaplan.OverlayGesture{})
+	return C.jlong(id)
+}
+
+//export Java_com_muses_player_core_media_playback_OverlayNative_touch
+func Java_com_muses_player_core_media_playback_OverlayNative_touch(env *C.JNIEnv, receiver C.jobject, id C.jlong, action C.jint, x, y C.jfloat, slop, left, top, w, h, sw, sh C.jint) C.jlong {
+	// 所有事件都由同一个 Android 窗口线程投递。
+	if g, ok := gestures.Load(int64(id)); ok {
+		return C.jlong(g.(*mediaplan.OverlayGesture).Touch(int(action), float32(x), float32(y), int(slop), int(left), int(top), int(w), int(h), int(sw), int(sh)))
+	}
+	return 0
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_width
@@ -301,4 +328,19 @@ func Java_com_muses_player_core_media_playback_OverlayNative_sample(env *C.JNIEn
 func Java_com_muses_player_core_media_playback_PlaybackNative_focusSize(env *C.JNIEnv, receiver C.jobject, width, height C.jint) C.jlong {
 	w, h := mediaplan.FocusSize(int(width), int(height))
 	return C.jlong(int64(w)<<32 | int64(h))
+}
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_cacheCover
+func Java_com_muses_player_core_media_playback_PlaybackNative_cacheCover(env *C.JNIEnv, receiver C.jobject, key, data C.jbyteArray, scan C.jboolean) C.jbyteArray {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	base := appDataDirectory()
+	var out []byte
+	if base != "" {
+		uri, err := mediaplan.WriteCover(filepath.Join(filepath.Dir(base), "cache"), jniUTF8(env, key), jniUTF8(env, data), scan != 0)
+		if err == nil {
+			out = []byte(uri)
+		}
+	}
+	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(out))), C.jint(len(out)))
 }

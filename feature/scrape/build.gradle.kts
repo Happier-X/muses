@@ -14,6 +14,7 @@ kotlin {
     }
 
     sourceSets {
+        commonMain.get().kotlin.srcDir(rootProject.tasks.named("generateMygoReview"))
         commonTest.get().kotlin.srcDir("../../core/common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
         commonMain.dependencies {
             implementation(project(":core:common"))

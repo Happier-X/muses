@@ -1,18 +1,15 @@
 package com.muses.player.core.data.repository
-
 import com.muses.player.core.scrape.HostNotice
-
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import com.muses.player.core.download.QueueBookmark
-import com.muses.player.core.download.TrackKey
-import com.muses.player.core.download.brief
+import com.muses.player.core.download.bookmarks
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.download.DownloadTrack
 import com.muses.player.core.model.download.downloadTrack
 import com.muses.player.core.model.download.toSong
+import com.muses.player.core.model.trackKey
+import com.muses.player.core.model.download.trackKey
 import com.muses.player.core.scrape.HostApi
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -48,24 +45,19 @@ class FavoriteSongsStore(private val dataStore: DataStore<Preferences>) {
         val prefs = dataStore.data.first()
         return HostApi.Library.favoriteSelection(
             revision = targets.singleOrNull()?.let { revision(prefs, it.downloadTrack()) },
-            targets = targets.map { TrackKey(it.id, it.title, it.artist) },
-            saved = savedSongs.read(prefs).map { (t, liked) -> QueueBookmark(t.brief(), liked) }
+            targets = targets.map { it.trackKey() },
+            saved = savedSongs.read(prefs).bookmarks()
         )
     }
 
     suspend fun commitSelection(song: Song, body: JsonObject): JsonObject {
         val track = song.downloadTrack()
-        var committed = false
-        dataStore.edit { prefs ->
-            val saved = savedSongs.read(prefs)
-            val plan = requireNotNull(HostApi.Library.queueCommitFavorite(
-                revision = revision(prefs, track),
-                request = body,
-                count = saved.size,
-            )) { HostNotice.FavoriteExpired.text }
-            if (!plan.committed) return@edit
-            savedSongs.write(prefs, plan.keep.map(saved::get) + FavoriteSelection(track, plan.liked))
-            committed = true
+        val committed = savedSongs.transact(dataStore) { prefs, saved ->
+            val edit = requireNotNull(HostApi.Library.queueCommitFavorite(revision(prefs, track), body, saved.size)) {
+                HostNotice.FavoriteExpired.text
+            }
+            val next = if (edit.committed) edit.keep.map(saved::get) + FavoriteSelection(track, edit.liked) else null
+            next to edit.committed
         }
         return buildJsonObject { put("committed", committed) }
     }

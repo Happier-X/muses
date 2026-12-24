@@ -9,6 +9,24 @@ import (
 
 func mediaPlan(m object) any {
 	switch m["cmd"] {
+	case "order":
+		indices := map[string]int{}
+		i := 0
+		for _, key := range []string{"online", "local", "saved"} {
+			for _, id := range list(m, key) {
+				if _, ok := indices[val(id)]; !ok {
+					indices[val(id)] = i
+				}
+				i++
+			}
+		}
+		rows := []int{}
+		for _, id := range list(m, "ordered") {
+			if n, ok := indices[val(id)]; ok {
+				rows = append(rows, n)
+			}
+		}
+		return rows
 	case "timeline":
 		m["cmd"] = "restore"
 		ids := mediaPlan(m).([]string)

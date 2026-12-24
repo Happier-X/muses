@@ -17,3 +17,16 @@ var Storage = []struct {
 	{"endpoint", "ai_base_url", nil}, {"model", "ai_model", nil}, {"serviceName", "ai_service_name", nil}, {"recommendations", "ai_daily_recommend", nil},
 	{"quality", "download_quality", nil},
 }
+
+var PlaybackFields = []struct{ Key, Type, Reader, Default string }{
+	{"snapshot", "PlaybackSnapshot", "sessionRead", ""}, {"config", "PlayerConfig", "sessionConfig", " ?: PlayerConfig()"},
+}
+var PlaybackSaves = []struct{ Name, Field string }{{"Snapshot", "snapshot"}, {"Config", "config"}, {"Session", ""}}
+var QueueEdits = []struct{ Name, Field, Operation string }{{"enqueue", "added", "add"}, {"remove", "removed", "remove"}}
+var StringTransactions = []struct {
+	Name, Compare string
+	Fields        []string
+}{
+	{"setAiEndpoint", "", []string{"endpoint:baseUrl", "model:model", "serviceName:serviceName?"}},
+	{"replaceRecommendationPool", "recommendations", []string{"recommendations:snapshot"}},
+}

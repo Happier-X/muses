@@ -1,22 +1,14 @@
 package com.muses.player.download
-
 import com.muses.player.core.scrape.HostNotice
-
 import com.muses.player.core.scrape.hostAttempt
-
 import com.muses.player.core.scrape.hostOptional
-
 import com.muses.player.core.scrape.NativeApi
-
 import com.muses.player.core.media.scanner.*
-
 import com.muses.player.core.model.online.encode
 import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.scrape.HostApi
-
-import com.muses.player.core.scrape.payload
+import com.muses.player.core.scrape.http.readCoverBytes
 import kotlinx.serialization.json.*
-
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.data.repository.SongRepository
@@ -35,12 +27,9 @@ import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.model.online.OnlineTrackCandidateProvider
 import com.muses.player.core.model.online.expectedDurationMs
-import com.muses.player.core.model.online.isTruncatedOnlineAudio
-import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import com.muses.player.core.scrape.ports.TagPort
 import java.io.File
-import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -315,14 +304,7 @@ class DownloadManager(
         return id in store.transition("configure", id, ::scheduledTaskIds, target = target, quality = quality)
     }
 
-    private suspend fun step(id: String, transition: (DownloadTask) -> DownloadTask) = store.update { rows ->
-        rows.map { task ->
-            if (task.id != id) task else {
-                val next = transition(task.summary())
-                task.transition(next)
-            }
-        }
-    }
+    private val transitions = DownloadTransitions(store)
 
     private suspend fun effectiveTarget(preferred: DownloadTarget?): DownloadTarget {
         // MyGo 可直接更新曲库，保存前重新查询，避免使用上次订阅的旧音源。
@@ -337,11 +319,11 @@ class DownloadManager(
 
     private suspend fun execute(task: DownloadTask) {
         try {
-            step(task.id, HostApi.Download::taskBegin)
+            transitions.taskBegin(task.id)
             val preparation = HostApi.Download.prepareDownload(task.summary())
             preparation.error?.let { error(it) }
             if (!preparation.cached && !confirmLibraryDuplicate(task.track.toSong(), task.quality)) {
-                step(task.id, HostApi.Download::taskDecline)
+                transitions.taskDecline(task.id)
                 return
             }
             val directory = File(storage.stagingDirectory, task.id).apply { mkdirs() }
@@ -358,43 +340,35 @@ class DownloadManager(
             val total = audio.length()
             val destination = HostApi.Download.transferDestination(task = task.summary(), target = target, total = total)
             destination.warning?.let(warnings::add)
-            step(task.id) { HostApi.Download.taskTransfer(task = it, target = target, total = total, warnings = warnings) }
+            transitions.taskTransfer(task.id, target = target, total = total, warnings = warnings)
             val files = listOf(audio)
             val uploaded = if (destination.upload) upload(files, target, task.id, destination.recover) else null
             withContext(NonCancellable) {
                 val saved = uploaded ?: storage.save(files, target) { bytes, size ->
-                    step(task.id) { HostApi.Download.taskSavedBytes(task = it, bytes = bytes, total = size) }
+                    transitions.taskSavedBytes(task.id, bytes = bytes, total = size)
                 }
                 val result = HostApi.Download.savedResult(track = task.track.copy(lyrics = null), target = target, saved = saved, lyrics = lyrics)
                 warnings.addAll(result.warnings)
                 result.song?.let { song ->
                     hostAttempt({ songs.upsert(song) }) { _ -> warnings += result.failure }
                 }
-                step(task.id) { HostApi.Download.taskComplete(task = it, location = saved.location, warnings = warnings, total = total, skipped = saved.skippedExisting) }
+                transitions.taskComplete(task.id, location = saved.location, warnings = warnings, total = total, skipped = saved.skippedExisting)
             }
             scratch.delete()
             audio.delete()
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { step(task.id, HostApi.Download::taskCancel) }
+            withContext(NonCancellable) { transitions.taskCancel(task.id) }
             throw e
         } catch (e: Exception) {
             val phase = store.load().firstOrNull { it.id == task.id }?.status
-            val kind = when (e) {
-                is UploadCommitTimeoutException -> "commit"
-                is java.net.SocketTimeoutException -> "timeout"
-                is java.net.UnknownHostException -> "host"
-                is javax.net.ssl.SSLException -> "tls"
-                is java.io.IOException -> "io"
-                else -> "other"
-            }
-            val causes = generateSequence(e as Throwable) { it.cause }.map {
-                DownloadCause(it.javaClass.name, it.message,
-                    it !is javax.net.ssl.SSLException && it !is java.net.SocketTimeoutException,
-                    if (errorLog == null) emptyList() else it.stackTrace.map(StackTraceElement::toString))
+            val causes = generateSequence<Throwable>(e) { it.cause }.take(64).map { cause ->
+                DownloadCause(cause.javaClass.name, cause.message,
+                    generateSequence<Class<*>>(cause.javaClass) { it.superclass }.map { it.name }.toList(),
+                    if (errorLog == null) emptyList() else cause.stackTrace.map(StackTraceElement::toString))
             }.toList()
-            val failure = HostApi.Download.failureReport(phase = phase.toString(), kind = kind, type = e::class.simpleName, causes = causes)
+            val failure = HostApi.Download.failureReport(phase.toString(), e is UploadCommitTimeoutException, e::class.simpleName, causes)
             errorLog?.log(ErrorLogStore.Level.ERROR, "Download", failure.detail, e)
-            step(task.id) { HostApi.Download.taskError(task = it, message = failure.message) }
+            transitions.taskError(task.id, message = failure.message)
         }
     }
 
@@ -404,7 +378,7 @@ class DownloadManager(
         val (audioRef, extension) = downloadAudio(task.id, ref, requested, scratch)
         val audio = File(scratch.parentFile, downloadBaseName(task.track) + "." + extension)
         scratch.copyTo(audio, overwrite = true)
-        step(task.id, HostApi.Download::taskMetadata)
+        transitions.taskMetadata(task.id)
         rate(task, audio, warnings)
         val (lyrics, cover) = collectMetadata(task, audioRef, warnings)
         val tags = HostApi.Download.prepareDownloadTags(track = task.track.copy(lyrics = null), lyrics = lyrics)
@@ -414,11 +388,7 @@ class DownloadManager(
         cache.error?.let { error(it) }
         cache.warning?.let(warnings::add)
         val embedded = lyrics.takeIf { written }
-        store.update { rows -> rows.map { row ->
-            if (row.id != task.id) row else row.transition(
-                HostApi.Download.taskCached(task = row.summary(), path = audio.absolutePath, hash = requireNotNull(cache.hash), warnings = warnings)
-            ).copy(localLyrics = embedded)
-        } }
+        transitions.taskCached(task.id, audio.absolutePath, requireNotNull(cache.hash), warnings, embedded)
         scratch.delete()
         return audio to embedded
     }
@@ -427,14 +397,10 @@ class DownloadManager(
         val report = downloadQualityReport(LxQuality.fromKey(task.quality) ?: LxQuality.DEFAULT,
             audio.extension, readAudioQuality(audio))
         report.warning?.let(warnings::add)
-        step(task.id) { HostApi.Download.taskRated(task = it, report = report, warnings = warnings) }
+        transitions.taskRated(task.id, report = report, warnings = warnings)
     }
 
-    private fun DownloadTask.summary() = copy(track = track.copy(lyrics = null), localLyrics = null)
-
-    private fun DownloadTask.transition(result: DownloadTask): DownloadTask {
-        return result.copy(track = track, localLyrics = if (result.status == DownloadStatus.COMPLETED) null else localLyrics)
-    }
+    private val resolution by lazy { HostApi.Source.resolutionPolicy() }
 
     private suspend fun resolveDownloadAudio(taskId: String, ref: OnlineTrackRef, quality: LxQuality,
         rejected: Set<String>): com.muses.player.core.lxsdk.LxMusicUrl {
@@ -443,7 +409,7 @@ class DownloadManager(
             ?: ref.expectedDurationMs()
         return lx.resolveMusicUrlInfo(ref.platform, ref.musicInfoJson, quality, downloadFallback = true,
             acceptUrl = { url -> url !in rejected && (urlProbe == null ||
-                withTimeoutOrNull(4_000) { urlProbe.canOpen(url, expected) } == true) },
+                withTimeoutOrNull(resolution.probe) { urlProbe.canOpen(url, expected) } == true) },
             exactQuality = candidateProvider != null)
     }
 
@@ -451,14 +417,9 @@ class DownloadManager(
     private suspend fun alternatives(ref: OnlineTrackRef): List<OnlineTrackRef> {
         val provider = candidateProvider ?: return emptyList()
         val platforms = lx.musicPlatforms()
-        val items = hostAttempt({
-            withTimeoutOrNull(15_000) { provider.candidates(ref, platforms) }.orEmpty()
-        }) { _ -> return emptyList() }
-        return HostApi.Download.routingAlternatives(
-            original = ref,
-            platforms = platforms,
-            items = items,
-        ).map(items::get)
+        val items = hostOptional { withTimeoutOrNull(resolution.alternatives) { provider.candidates(ref, platforms) } }
+            ?: return emptyList()
+        return HostApi.Download.routingAlternatives(ref, platforms, items).map(items::get)
     }
 
     private suspend fun downloadAudio(
@@ -467,9 +428,6 @@ class DownloadManager(
         var state = HostApi.Download.attemptStart(state = null, requested = requested.key, multi = candidateProvider != null)
         val items = mutableListOf(ref)
         val fallback = File(scratch.parentFile, "audio.fallback")
-        var saved: Pair<OnlineTrackRef, String>? = null
-        var savedLevel: String? = null
-        val fetched = mutableSetOf<String>()
         val rejected = mutableSetOf<String>()
         var lastError: Exception? = null
         var truncated: DownloadQualityUnavailable? = null
@@ -484,10 +442,10 @@ class DownloadManager(
                     }
                     "restore" -> {
                         fallback.copyTo(scratch, overwrite = true)
-                        step(taskId) { HostApi.Download.taskRestore(task = it, quality = savedLevel, bytes = scratch.length()) }
-                        return requireNotNull(saved)
+                        transitions.taskRestore(taskId, quality = state.BackupLevel, bytes = scratch.length())
+                        return items[state.BackupIndex] to state.BackupExt
                     }
-                    "throw" -> throw (if (candidateProvider != null) truncated else null) ?: lastError
+                    "throw" -> throw (if (state.PreferTruncated) truncated else null) ?: lastError
                         ?: IllegalStateException(state.Reason)
                     "resolve" -> Unit
                     else -> HostNotice.DownloadStep.fail()
@@ -499,41 +457,32 @@ class DownloadManager(
                 try {
                     val resolved = withTimeout(resolveTimeoutMs) { resolveDownloadAudio(taskId, item, quality, rejected) }
                     url = resolved
-                    state = HostApi.Download.attemptUrl(
-                        state = state,
-                        actual = resolved.quality?.key,
-                        duplicate = resolved.url in fetched,
-                    )
+                    state = HostApi.Download.attemptUrl(state, resolved.quality?.key, resolved.url)
                     if (state.Next != "fetch") continue
                     if (state.Reset) {
                         scratch.delete()
-                        step(taskId, HostApi.Download::taskReset)
+                        transitions.taskReset(taskId)
                     }
-                    step(taskId) { HostApi.Download.taskDownloading(task = it, quality = resolved.quality?.key) }
+                    transitions.taskDownloading(taskId, quality = resolved.quality?.key)
                     val ext = fetchAudio(taskId, resolved, scratch)
-                    fetched.add(resolved.url)
-                    val actual = if (candidateProvider == null) null else {
+                    val actual = if (!state.Multi) null else {
                         val probe = File(scratch.parentFile, "quality-probe.$ext")
                         try {
                             scratch.copyTo(probe, overwrite = true)
                             readAudioQuality(probe)
                         } finally { probe.delete() }
                     }
-                    state = HostApi.Download.attemptAudio(state = state, selected = quality.name, actual = actual)
+                    state = HostApi.Download.attemptAudio(state, quality.name, actual, ext)
                     if (state.Next == "accept") return item to ext
-                    if (state.Save) {
-                        scratch.copyTo(fallback, overwrite = true)
-                        saved = item to ext
-                        savedLevel = resolved.quality?.key
-                    }
+                    if (state.Save) scratch.copyTo(fallback, overwrite = true)
                 } catch (e: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
                     lastError = IllegalStateException(HostNotice.SourceSlow.text)
                     state = HostApi.Download.attemptTimeout(state)
                 } catch (e: CancellationException) { throw e }
                 catch (e: com.muses.player.core.lxsdk.LxResolveException) {
-                    if (candidateProvider != null || rejected.isEmpty()) lastError = e
-                    state = HostApi.Download.attemptResolveerror(state = state, rejected = rejected.isNotEmpty())
+                    state = HostApi.Download.attemptResolveerror(state, rejected.isNotEmpty())
+                    if (!state.KeepError) lastError = e
                 } catch (e: DownloadQualityUnavailable) {
                     lastError = e
                     if (e.truncated) {
@@ -564,7 +513,7 @@ class DownloadManager(
             } catch (e: DownloadQualityUnavailable) {
                 // 试听分片不能续传、不能作为音质降档的备用音频保存。
                 scratch.delete()
-                step(taskId, HostApi.Download::taskReset)
+                transitions.taskReset(taskId)
                 throw e
             } finally { probe.delete() }
         }
@@ -599,10 +548,10 @@ class DownloadManager(
         val art = HostApi.Download.metadataArt(original = seed.cover, resolved = resolved)
         val cover = hostOptional {
             art.url?.let { url ->
-                if (art.local) File(java.net.URI(url)).inputStream().use { it.readBounded(policy.limit) }
+                if (art.local) File(java.net.URI(url)).inputStream().use { it.readCoverBytes(policy.limit) }
                 else network(Request.Builder().url(url.toHttpUrl()).build()) { response ->
                     check(response.isSuccessful)
-                    response.body?.byteStream()?.use { it.readBounded(policy.limit) }
+                    response.body?.byteStream()?.use { it.readCoverBytes(policy.limit) }
                 }
             }
         }
@@ -651,17 +600,10 @@ class DownloadManager(
                 val update = exchange(previous?.Next ?: "start")
                 state = update
                 val plan = HostApi.Download.transferDecision(row = update, upload = upload != null, previous = previous?.Message)
-                if (plan.progress && upload == null) step(taskId) {
-                    HostApi.Download.taskProgress(task = it, bytes = update.Bytes, total = update.Total, validator = update.Validator)
-                }
-                if (upload != null && (plan.progress || plan.notice)) {
-                    hostAttempt({
-                        step(taskId) {
-                            val row = if (plan.progress) HostApi.Download.taskSavedBytes(task = it, bytes = update.Bytes, total = null) else it
-                            if (plan.notice) HostApi.Download.taskNotice(task = row, message = update.Message) else row
-                        }
-                    }) { _ -> }
-                }
+                if (upload == null && plan.progress) transitions.taskProgress(taskId, update.Bytes, update.Total, update.Validator)
+                if (upload != null && (plan.progress || plan.notice)) hostAttempt({
+                    transitions.taskUpload(taskId, update.Bytes.takeIf { plan.progress }, update.Message.takeIf { plan.notice })
+                }) { _ -> }
                 if (plan.unavailable) throw DownloadQualityUnavailable(update.Error)
                 if (plan.expired) throw UploadCommitTimeoutException()
                 plan.error?.let { error(it) }
@@ -698,15 +640,3 @@ internal fun downloadFailureMessage(e: Exception): String = HostApi.Download.rou
     type = e::class.simpleName,
     messages = generateSequence(e as Throwable) { it.cause }.mapNotNull { it.message }.toList(),
 )
-
-private fun java.io.InputStream.readBounded(limit: Int): ByteArray? {
-    val output = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(8192)
-    while (true) {
-        val size = read(buffer)
-        if (size < 0) break
-        if (output.size() + size > limit) return null
-        output.write(buffer, 0, size)
-    }
-    return output.toByteArray()
-}

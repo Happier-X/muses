@@ -53,21 +53,7 @@ class SyncStorage(
                 val plan = scripts.applySync(body)
                 if (plan.scripts != null) repository.refreshFromStore()
                 dataStore.edit { prefs ->
-                    plan.keys?.let { keys ->
-                        val local = prefs.asMap()
-                        val text = mutableMapOf<String, String>()
-                        val flags = mutableMapOf<String, Boolean>()
-                        keys.forEach { key ->
-                            when (val value = local[stringPreferencesKey(key)]) {
-                                is String -> text[key] = value
-                                is Boolean -> flags[key] = value
-                            }
-                        }
-                        val patch = HostApi.Storage.syncChanges(before = body.getValue("originalPreferences"), strings = text, flags = flags,
-                            values = body.getValue("preferences"))
-                        patch.strings.forEach { (key, value) -> prefs[stringPreferencesKey(key)] = value }
-                        patch.flags.forEach { (key, value) -> prefs[booleanPreferencesKey(key)] = value }
-                    }
+                    plan.keys?.let { prefs.applyPreferences(it, body) }
                     prefs[stringPreferencesKey(plan.key)] = body.getValue("snapshot").jsonObject.toString()
                     prefs[SavedData.lastSync] = System.currentTimeMillis()
                 }

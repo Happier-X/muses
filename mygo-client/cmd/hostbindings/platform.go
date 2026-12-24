@@ -67,18 +67,28 @@ func renderPlatform() []byte {
 			}
 			call = fmt.Sprintf("JSONObject().put(%q, %s)", key, call)
 		}
-		fmt.Fprintf(&methods, "    protected abstract suspend fun %s(%s): %s\n", c.Name, strings.Join(params, ", "), typ)
+		if c.Name != "libraryReady" {
+			fmt.Fprintf(&methods, "    protected abstract suspend fun %s(%s): %s\n", c.Name, strings.Join(params, ", "), typ)
+		}
 		fmt.Fprintf(&cases, "        %q -> %s\n", c.Path, call)
 	}
 	return []byte(`package dev.mygo
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import androidx.lifecycle.*
+import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.Settings
+import android.content.Intent
+import com.muses.player.OPEN_SETTINGS_ACTION
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.koin.core.component.*
 import com.muses.player.core.scrape.*
 import com.muses.player.download.HostCommand
 import kotlinx.serialization.json.*
 
+` + lifecycleBindings() + `
 internal object MusicPermissions {
     private val modern get() = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
     val startup get() = if (modern) listOf(` + strings.Join(permissions, ", ") + `) else emptyList()
@@ -86,6 +96,7 @@ internal object MusicPermissions {
 }
 
 internal abstract class PlatformBridge : MyGoPlugin, KoinComponent {
+` + activityBindings() + `
     private val routes by lazy { HostApi.Bridge.androidRoutes() }
     protected abstract suspend fun dispatch(host: MyGoActivity, cmd: HostCommand): JSONObject
     protected abstract suspend fun playback(method: String, args: JSONObject): JSONObject

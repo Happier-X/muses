@@ -133,9 +133,19 @@ func renderModels() map[string]*bytes.Buffer {
 		}
 		fmt.Fprint(w, "}\n\n")
 	}
+	files["TagSnapshot"] = bytes.NewBufferString(renderTagSnapshot())
+	files["LibraryRepository"] = bytes.NewBufferString(repositoryBindings(false))
+	renderFacades(files)
 	renderStorage(files)
+	files["WritebackJson"] = bytes.NewBufferString(snapshotCodec())
+	files["OnlineTrackSession"] = bytes.NewBufferString(onlineSessionBindings())
+	files["MetadataBridge"] = bytes.NewBufferString(bridgeBindings())
+	renderStores(files)
+	files["DownloadQueueStore"] = bytes.NewBufferString(renderQueue())
 	renderPorts(files)
+	renderProviders(files)
 	renderReview(files)
+	renderProjections(files, names)
 	return files
 }
 

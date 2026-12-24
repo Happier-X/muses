@@ -1,13 +1,10 @@
 package com.muses.player.core.scrape.editmeta
-
 import com.muses.player.core.scrape.HostNotice
-
 import com.muses.player.core.lyrics.amll.AmllTtmlDbClient
-import com.muses.player.core.model.lyrics.AmllMatchQuery
+import com.muses.player.core.model.lyrics.editHit
 import com.muses.player.core.model.lyrics.AmllFailReason
 import com.muses.player.core.model.lyrics.AmllMatchResult
 import com.muses.player.core.model.lyrics.LyricsProvider
-import com.muses.player.core.model.lyrics.OnlineLyricsQuery
 import com.muses.player.core.network.captureProviderFailures
 import kotlinx.io.IOException
 import kotlinx.serialization.SerializationException
@@ -32,7 +29,7 @@ class AmllLyricsPort(private val client: AmllTtmlDbClient) : LyricsSearchPort {
         var failure: AmllFailReason? = null
         // 先保留底层 HTTP 失败，避免把限流或鉴权失败折叠成通用网络错误。
         val hit = captureProviderFailures {
-            when (val result = client.match(toAmllQuery(query))) {
+            when (val result = client.match(query.amllQuery())) {
                 is AmllMatchResult.Ok -> LyricsHit(text = result.ttml, format = "ttml")
                 is AmllMatchResult.Fail -> { failure = result.reason; null }
             }
@@ -46,14 +43,6 @@ class AmllLyricsPort(private val client: AmllTtmlDbClient) : LyricsSearchPort {
         }
     }
 
-    private fun toAmllQuery(query: EditCloudMetaQuery) = AmllMatchQuery(
-        songId = query.songId,
-        title = query.title,
-        artist = query.artist,
-        album = query.album,
-        durationSec = query.durationSec,
-        bypassNegativeCache = true,
-    )
 }
 
 /** 平台 / LRCLIB provider 端口 */
@@ -62,19 +51,6 @@ class ProviderLyricsPort(private val delegate: LyricsProvider) : LyricsSearchPor
     override val id: String = delegate.id.wire
 
     override suspend fun searchLyrics(query: EditCloudMetaQuery): LyricsHit? {
-        val hit = delegate.searchLyrics(
-            OnlineLyricsQuery(
-                songId = query.songId,
-                title = query.title,
-                artist = query.artist,
-                album = query.album,
-                durationSec = query.durationSec,
-            ),
-        ) ?: return null
-        return LyricsHit(
-            text = hit.text,
-            format = hit.format.wire,
-            translationText = hit.translationText,
-        )
+        return delegate.searchLyrics(query.lyricsQuery())?.editHit()
     }
 }

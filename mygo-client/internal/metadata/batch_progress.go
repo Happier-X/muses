@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"muses/mygo-client/internal/contract"
 	"slices"
+	"strings"
 )
 
 func batchProgress(m object) any {
 	switch m["cmd"] {
+	case "intent":
+		return batchIntent(m)
 	case "query":
 		song := as[contract.Song](m["song"])
 		text := contract.OnlineTextQuery{SongId: song.Id, Title: song.Title, Path: &song.Path, Artist: song.Artist, Album: song.Album, MetaSources: song.MetaSources}
@@ -108,4 +111,77 @@ func batchProgress(m object) any {
 		out["message"] = fmt.Sprintf("%d 首网络请求失败或服务繁忙，可稍后重试", len(failed))
 	}
 	return out
+}
+
+// 批量页的命令入口。界面按钮和宿主直接调用使用相同的页态、并发与恢复判断。
+func batchIntent(m object) any {
+	op, page := val(m, "operation"), val(m, "page")
+	busy := m["undoing"] == true
+	effect := object{"effect": op}
+	switch op {
+	case "start", "retry", "retryThrottled":
+		retry := op != "start"
+		if busy || m["running"] == true || retry && page != "preview" || !retry && page != "queue" {
+			return nil
+		}
+		ids := list(m, "queued")
+		switch op {
+		case "retry":
+			ids = []any{m["id"]}
+		case "retryThrottled":
+			ids = list(m, "failed")
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		effect["effect"] = "match"
+		effect["ids"] = ids
+		effect["start"] = batchProgress(object{"cmd": "status", "count": len(ids), "retry": retry, "failed": m["failed"], "index": -1})
+	case "reviewWritebackFailure":
+		if page != "result" || busy {
+			return nil
+		}
+		effect["id"] = m["id"]
+	case "stop":
+		if page != "matching" {
+			return nil
+		}
+	case "queue":
+		if page == "writing" || busy {
+			return nil
+		}
+	case "stopWriteback":
+		if page != "writing" {
+			return nil
+		}
+	case "undoLast", "undoPending":
+		if busy {
+			return nil
+		}
+		id := val(m, "journal")
+		if op == "undoPending" {
+			id = val(m, "pending")
+			effect["pending"] = true
+		} else if page != "result" {
+			return nil
+		}
+		if strings.TrimSpace(id) == "" {
+			return nil
+		}
+		effect["effect"] = "undo"
+		effect["id"] = id
+	case "startReviewQueue":
+		if page != "preview" {
+			return nil
+		}
+		m["cmd"] = "reviewQueue"
+		ids := scrapePage(m).([]string)
+		if len(ids) == 0 {
+			return nil
+		}
+		effect["ids"] = ids
+	default:
+		return nil
+	}
+	return effect
 }

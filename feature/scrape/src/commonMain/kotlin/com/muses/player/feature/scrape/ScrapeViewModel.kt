@@ -1,7 +1,6 @@
 package com.muses.player.feature.scrape
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
-
 import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.OnlineTextMatchFailReason
@@ -25,9 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class ScrapeViewModel(
@@ -90,28 +87,40 @@ class ScrapeViewModel(
         text.await() to cover.await()
         }
 
-    fun startMatching() {
-        if (_pageState.value != ScrapePageState.Queue) return
-        matchSongs(_queueSongIds.value, ScrapePageState.Preview(emptyList()), retry = false)
+    override fun dispatchBatch(operation: String, id: String?): String? {
+        val page = _pageState.value
+        val preview = page as? ScrapePageState.Preview
+        val mode = when (page) {
+            ScrapePageState.Queue -> "queue"
+            is ScrapePageState.Matching -> "matching"
+            is ScrapePageState.Preview -> "preview"
+            is ScrapePageState.Writing -> "writing"
+            is ScrapePageState.Result -> "result"
+        }
+        val review = preview?.takeIf { operation == "startReviewQueue" }
+        val intent = HostApi.Batch.batchIntent(
+            operation, mode, id, _pendingUndo.value?.journalId, (page as? ScrapePageState.Result)?.journalId,
+            matchingJob?.isActive == true, _undoing.value,
+            if (operation == "start") _queueSongIds.value else emptyList(), _throttledIds.value,
+            review?.items.orEmpty().map { it.songId }, review?.noMatchIds.orEmpty(),
+        ) ?: return null
+        when (intent.effect) {
+            "match" -> matchSongs(intent.ids, preview ?: ScrapePageState.Preview(emptyList()), requireNotNull(intent.start))
+            "stop" -> { matchingJob?.cancel(); _pageState.value = interruptedPreview }
+            "stopWriteback" -> writebackJob?.cancel()
+            "undo" -> undo(requireNotNull(intent.id), intent.pending)
+            "reviewWritebackFailure" -> _pageState.value = resultPreview.copy(
+                items = resultPreview.items.batch("focus") { put("id", intent.id) })
+            "startReviewQueue" -> return reviewTracker.start(intent.ids)
+            "queue" -> {
+                matchingJob?.cancel()
+                _pageState.value = ScrapePageState.Queue
+                _errorMessage.value = null
+                reloadQueue()
+            }
+        }
+        return null
     }
-
-    fun retrySingle(songId: String) {
-        val base = _pageState.value as? ScrapePageState.Preview ?: return
-        matchSongs(listOf(songId), base, retry = true)
-    }
-
-    /** 文件失败时沿用本次核对过的变更，不能因曲库已更新而丢失重试内容。 */
-    fun reviewWritebackFailure(songId: String) {
-        if (_pageState.value !is ScrapePageState.Result || _undoing.value) return
-        _pageState.value = resultPreview.copy(items = resultPreview.items.batch("focus") { put("id", songId) })
-    }
-
-    fun retryThrottled() {
-        val base = _pageState.value as? ScrapePageState.Preview ?: return
-        matchSongs(_throttledIds.value, base, retry = true)
-    }
-
-    /** 首次匹配与重试共用一条路径；结果、人工选择和未匹配分组始终保留。 */
 
     private fun progress(cmd: String, missing: List<String>, input: JsonObjectBuilder.() -> Unit): MatchProgress =
         HostApi.Batch.batchProgress(cmd = cmd, missing = missing, failed = _throttledIds.value, fields = input).also {
@@ -119,9 +128,8 @@ class ScrapeViewModel(
             _throttleMessage.value = it.message
         }
 
-    private fun matchSongs(ids: List<String>, base: ScrapePageState.Preview, retry: Boolean) {
-        if (matchingJob?.isActive == true || _undoing.value) return
-        val start = HostApi.Batch.batchStatus(count = ids.size, index = -1, title = null, retry = retry, failed = _throttledIds.value) ?: return
+    private fun matchSongs(ids: List<String>, base: ScrapePageState.Preview, start: BatchStatus) {
+        val retry = _pageState.value is ScrapePageState.Preview
         _errorMessage.value = null
         _throttledIds.value = start.failed
         _throttleMessage.value = start.message
@@ -166,12 +174,6 @@ class ScrapeViewModel(
     }
 
     /** 停止网络匹配，保留已完成的候选；未处理歌曲仍在队列中。 */
-    fun stopMatching() {
-        if (_pageState.value !is ScrapePageState.Matching) return
-        matchingJob?.cancel()
-        _pageState.value = interruptedPreview
-    }
-
     internal fun editPreview(body: JsonObject) = updatePreview { it.copy(items = it.items.applyPreview(body)) }
 
     override fun applyPreviewCommand(body: JsonObject) = editPreview(body)
@@ -187,10 +189,6 @@ class ScrapeViewModel(
     fun dismissError() { _errorMessage.value = null }
 
     /** 写回中停止：已确认保存的歌曲保留在撤销记录中，未开始的歌曲不再写入。 */
-    fun cancelWriteback() {
-        if (_pageState.value !is ScrapePageState.Writing) return
-        writebackJob?.cancel()
-    }
     fun confirmWriteback() = confirmWriteback(emptyMap())
 
     fun confirmWriteback(reviewedCovers: Map<String, ByteArray>) {
@@ -243,15 +241,7 @@ class ScrapeViewModel(
         }
     }
 
-    fun undoLastWriteback() {
-        val id = (_pageState.value as? ScrapePageState.Result)?.journalId ?: return
-        if (id.isNotBlank()) undo(id, false)
-    }
-
-    fun undoPendingJournal() { _pendingUndo.value?.let { undo(it.journalId, true) } }
-
     private fun undo(id: String, pending: Boolean) {
-        if (_undoing.value) return
         _undoing.value = true
         workflowScope.launch {
             try {
@@ -284,24 +274,6 @@ class ScrapeViewModel(
             }
         }
     }
-    fun backToQueue() {
-        if (_pageState.value is ScrapePageState.Writing || _undoing.value) return
-        matchingJob?.cancel()
-        _pageState.value = ScrapePageState.Queue
-        _errorMessage.value = null
-        reloadQueue()
-    }
-
-    fun startReviewQueue(): String? {
-        val preview = _pageState.value as? ScrapePageState.Preview ?: return null
-        val ids = HostApi.Batch.scrapePageReviewQueue(
-            items = preview.items.map { it.songId },
-            missing = preview.noMatchIds,
-            failed = _throttledIds.value,
-        )
-        return if (ids.isEmpty()) null else reviewTracker.start(ids)
-    }
-
     fun advanceReview(songId: String): String? = reviewTracker.advance(songId)
     fun cancelReviewQueue() { reviewTracker.cancel() }
 

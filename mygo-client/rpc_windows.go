@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"muses/mygo-client/internal/contract"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,17 +16,12 @@ import (
 	"syscall"
 )
 
-type endpoint struct {
-	Port      int
-	Token     *string
-	LogOffset *int64
-	Version   string
-}
+type endpoint contract.EngineEndpoint
 
 func handshake(data []byte) (endpoint, error) {
 	var e endpoint
 	if json.Unmarshal(data, &e) != nil || e.Port < 1 || e.Port > 65535 || e.Token == nil ||
-		(*e.Token == "" && e.Port != 47821) || strings.ContainsAny(*e.Token, "\r\n") {
+		(*e.Token == "" && e.Port != contract.EngineDevPort) || strings.ContainsAny(*e.Token, "\r\n") {
 		return endpoint{}, errors.New("引擎握手无效，请检查 engine.json")
 	}
 	return e, nil
@@ -83,7 +79,7 @@ func readEndpoint() (endpoint, error) {
 			return endpoint{}, err
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(base, "Muses", "engine.json"))
+	data, err := os.ReadFile(filepath.Join(base, "Muses", contract.EngineFile))
 	if err != nil {
 		return endpoint{}, errors.New("无法读取 Muses 引擎握手文件")
 	}
@@ -118,7 +114,7 @@ func (e endpoint) request(ctx context.Context, c *http.Client, path string, body
 	if *e.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+*e.Token)
 		if callback := catalogCallback(); callback != "" {
-			req.Header.Set("X-Muses-Catalog", callback)
+			req.Header.Set(contract.CatalogHeader, callback)
 		}
 	}
 	res, err := c.Do(req)

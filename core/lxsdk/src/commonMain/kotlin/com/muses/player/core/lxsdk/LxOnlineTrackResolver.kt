@@ -11,6 +11,7 @@ import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.online.OnlineTrackResolver
 import com.muses.player.core.model.online.OnlineTrackCandidateProvider
 import com.muses.player.core.model.online.OnlinePlayableUrlProbe
+import com.muses.player.core.scrape.HostApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import com.muses.player.core.model.online.expectedDurationMs
@@ -33,27 +34,34 @@ class LxOnlineTrackResolver(
     private val urlProbe: OnlinePlayableUrlProbe? = null,
 ) : OnlineTrackResolver {
 
+    private val policy by lazy { HostApi.Source.resolutionPolicy() }
+
     override suspend fun resolve(ref: OnlineTrackRef): OnlinePlayableUrl {
-        if (candidateProvider == null) return resolveDirect(ref).also { OnlineTrackSession.rememberResolution(ref, ref) }
-        return withTimeoutOrNull(50_000) { resolveWithFallback(ref) }
+        val provider = candidateProvider ?: return resolveDirect(ref).also { OnlineTrackSession.rememberResolution(ref, ref) }
+        return withTimeoutOrNull(policy.total) { resolveAvailable(ref, provider) }
             ?: throw OnlineResolveException(HostNotice.ResolveTimeout.text)
     }
 
-    private suspend fun resolveWithFallback(ref: OnlineTrackRef): OnlinePlayableUrl {
+    private suspend fun resolveAvailable(ref: OnlineTrackRef, provider: OnlineTrackCandidateProvider): OnlinePlayableUrl {
         val platforms = repository.musicPlatforms()
-        if (platforms.isEmpty()) throw OnlineResolveException(HostNotice.NoSource.text)
         var failure: Exception? = null
-        suspend fun attempt(candidate: OnlineTrackRef, timeout: Long): OnlinePlayableUrl? = hostAttempt({
-            withTimeoutOrNull(timeout) { resolveDirect(candidate) }?.also {
-                OnlineTrackSession.rememberResolution(ref, candidate)
+        var alternatives: List<OnlineTrackRef>? = null
+        val steps = HostApi.Source.resolutionAttempt(ref.platform, platforms)
+        for (attempt in steps) {
+            val candidate = if (attempt.index < 0) ref else {
+                val options = alternatives ?: provider.candidates(ref, platforms).also { alternatives = it }
+                options.getOrNull(attempt.index) ?: break
             }
-        }) { e -> failure = e; null }
-
-        if (ref.platform in platforms) attempt(ref, 12_000)?.let { return it }
-        for (candidate in candidateProvider!!.candidates(ref, platforms).take(4)) {
-            attempt(candidate, 7_000)?.let { return it }
+            val resolved = hostAttempt({ withTimeoutOrNull(attempt.timeout) { resolveDirect(candidate) } }) {
+                failure = it
+                null
+            }
+            if (resolved != null) {
+                OnlineTrackSession.rememberResolution(ref, candidate)
+                return resolved
+            }
         }
-        throw OnlineResolveException(HostNotice.PlaybackUnavailable.text, failure)
+        throw OnlineResolveException(if (platforms.isEmpty()) HostNotice.NoSource.text else HostNotice.PlaybackUnavailable.text, failure)
     }
 
     private suspend fun resolveDirect(ref: OnlineTrackRef): OnlinePlayableUrl {
@@ -65,7 +73,7 @@ class LxOnlineTrackResolver(
                 musicInfoJson = ref.musicInfoJson,
                 quality = quality,
                 acceptUrl = { url ->
-                    urlProbe == null || withTimeoutOrNull(4_000) { urlProbe.canOpen(url, expectedDurationMs) } == true
+                    urlProbe == null || withTimeoutOrNull(policy.probe) { urlProbe.canOpen(url, expectedDurationMs) } == true
                 },
             )
             OnlinePlayableUrl(url = result.url, quality = result.quality?.key)

@@ -30,6 +30,15 @@ class SavedField<T>(val key: Preferences.Key<String>, private val decode: (Strin
     suspend fun update(store: DataStore<Preferences>, change: (T) -> T) {
         store.edit { write(it, change(read(it))) }
     }
+    suspend fun <R> transact(store: DataStore<Preferences>, plan: (Preferences, T) -> Pair<T?, R>): R {
+        var outcome: Pair<T?, R>? = null
+        store.edit { row ->
+            val result = plan(row, read(row))
+            result.first?.let { write(row, it) }
+            outcome = result
+        }
+        return checkNotNull(outcome).second
+    }
     suspend fun replace(store: DataStore<Preferences>, expected: T, value: T): Boolean {
         var changed = false
         store.edit { if (read(it) == expected) { write(it, value); changed = true } }

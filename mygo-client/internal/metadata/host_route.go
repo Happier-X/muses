@@ -1,5 +1,7 @@
 package metadata
 
+import "strings"
+
 type hostEndpoint struct{ name, postError string }
 
 // 请求正文留在宿主，只提交路由和开关，避免脚本、密码和密钥跨桥往返。
@@ -32,6 +34,29 @@ var hostEndpoints = map[string]hostEndpoint{
 }
 
 func hostRoute(m object) any {
+	if m["cmd"] == "lookup" {
+		purpose := val(m, "purpose")
+		android := m["android"] == true
+		catalog := strings.HasPrefix(val(m, "id"), "online:")
+		order := []string{}
+		if purpose == "lyrics" {
+			order = append(order, "session")
+		}
+		if !android || purpose != "download" {
+			order = append(order, "library")
+		}
+		if purpose != "lyrics" {
+			order = append(order, "session")
+		}
+		if android && catalog {
+			order = append(order, "catalog")
+		}
+		order = append(order, "favorites", "history")
+		if !android && catalog && (purpose == "selection" || purpose == "download") {
+			order = append(order, "catalog")
+		}
+		return order
+	}
 	if m["cmd"] == "androidRoutes" {
 		routes := []string{}
 		for path, ep := range hostEndpoints {

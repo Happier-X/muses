@@ -78,18 +78,34 @@ func downloadWork(m object) any {
 			return fmt.Sprintf("音源返回试听或截短片段（%d 秒，原曲 %d 秒），未保存，请更换音源后重试", longValue(m["actual"])/1000, longValue(m["expected"])/1000)
 		}
 	case "failure":
+		kind := val(m, "kind")
+		if m["commit"] == true {
+			kind = "commit"
+		}
 		causes := list(m, "causes")
 		messages := []any{}
-		for _, v := range causes {
+		for i, v := range causes {
 			row := obj(v)
+			if row == nil {
+				continue
+			}
+			row["sensitive"] = true
 			if row["message"] != nil {
 				messages = append(messages, row["message"])
+			}
+			for _, class := range list(row, "classes") {
+				code := exceptionKind(val(class))
+				if code == "timeout" || code == "tls" {
+					row["sensitive"] = false
+				}
+				if i == 0 && kind == "" {
+					kind = code
+				}
 			}
 			if row["sensitive"] == false {
 				row["detail"] = row["message"]
 			}
 		}
-		kind := val(m, "kind")
 		var message any
 		switch kind {
 		case "commit":
@@ -129,4 +145,18 @@ func downloadWork(m object) any {
 		return result
 	}
 	return nil
+}
+
+func exceptionKind(class string) string {
+	switch class {
+	case "java.net.SocketTimeoutException":
+		return "timeout"
+	case "java.net.UnknownHostException":
+		return "host"
+	case "javax.net.ssl.SSLException":
+		return "tls"
+	case "java.io.IOException":
+		return "io"
+	}
+	return ""
 }

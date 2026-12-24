@@ -78,24 +78,17 @@ class MyGoDownloads(
         plan.error?.let { error(it) }
         when (plan.operation) {
             "duplicate" -> return pendingDuplicate()
-            "startBatch" -> manager.start(plan.tasks.keys, manager.currentDefaultTarget(), plan.tasks).join()
-            "retryScrapeBatch" -> manager.retryScrapeUploads(plan.ids.toSet())
-            "pause" -> manager.pause(id).join()
-            "exportScrapeUpload" -> manager.exportScrapeUploadFile(plan.id)
             "favoriteBatch" -> {
                 val started = manager.startFavorites(requireNotNull(plan.favorites))
                 return buildJsonObject { put("started", started) }
             }
-            "respond" -> manager.respondToLibraryDuplicate(plan.id, plan.proceed)
-            "remove" -> manager.remove(plan.id).join()
-            "export" -> manager.exportDownloadFile(plan.id)
             "configure" -> {
                 val target = plan.target?.let { resolveTarget(it) }
                 if (target == null || authorizeTarget(target)) {
                     check(manager.configureTask(plan.id, target, plan.quality)) { plan.failure }
                 }
             }
-            else -> HostNotice.DownloadAction.fail()
+            else -> plan.execute(manager, id)
         }
         return buildJsonObject { }
     }

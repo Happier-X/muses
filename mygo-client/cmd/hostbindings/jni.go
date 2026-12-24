@@ -67,7 +67,11 @@ func jniSources(root string) map[string]string {
 			args := []string{}
 			for _, p := range params[2:] {
 				for _, id := range p.Names {
-					args = append(args, id.Name+": "+jniType(p.Type))
+					typ := jniType(p.Type)
+					if typ == "java.nio.ByteBuffer" && id.Name == "bitmap" {
+						typ = "android.graphics.Bitmap"
+					}
+					args = append(args, id.Name+": "+typ)
 				}
 			}
 			ret := ""
@@ -85,11 +89,26 @@ func jniSources(root string) map[string]string {
 
 func writeJNI(dir string, app bool) {
 	if app {
+		writeModule(dir, "AppModules", moduleList(true))
+	} else {
+		files := map[string]string{}
+		renderServices(files, "media")
+		files["ScannerFields"] = scanBindings()
+		files["OverlayView"] = overlayBindings()
+		files["MediaFields"] = mediaFields()
+		for name, content := range files {
+			writeModule(dir, name, content)
+		}
+	}
+	if app {
 		if err := os.WriteFile(filepath.Join(dir, "PcmOutput.kt"), []byte(renderOutput()), 0644); err != nil {
 			panic(err)
 		}
 	}
 	if !app {
+		if err := os.WriteFile(filepath.Join(dir, "PlayerBindings.kt"), []byte(renderPlayer()), 0644); err != nil {
+			panic(err)
+		}
 		if err := os.WriteFile(filepath.Join(dir, "NotificationBindings.kt"), []byte(renderMedia()), 0644); err != nil {
 			panic(err)
 		}

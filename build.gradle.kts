@@ -31,3 +31,17 @@ fun registerGoTestHost(name: String, directory: String, modules: Set<String>) {
 }
 registerGoTestHost("lyrics", "lyric", setOf(":core:common", ":core:media", ":feature:scrape", ":core:data", ":core:webdav", ":core:lxsdk", ":feature:shell"))
 registerGoTestHost("transfer", "transfer", setOf(":feature:shell"))
+
+// 宿主适配器按实际依赖的模块生成，公共代码和 JVM 服务分开编译。
+for (scope in listOf("review", "shell", "services", "sources", "scripts", "engine")) {
+    tasks.register<Exec>("generateMygo" + scope.replaceFirstChar { it.uppercase() }) {
+        val dest = layout.buildDirectory.dir("generated/mygo/$scope")
+        inputs.files(fileTree("mygo-client/cmd/hostbindings"), fileTree("mygo-client/internal/contract"), file("mygo-client/go.mod"))
+        if (scope == "shell") inputs.files(fileTree("mygo-client/internal/syncpolicy"))
+        inputs.property("scope", scope)
+        outputs.dir(dest)
+        workingDir("mygo-client")
+        environment("CGO_ENABLED", "0")
+        commandLine("go", "run", "./cmd/hostbindings", dest.get().asFile.absolutePath, "adapters", scope)
+    }
+}

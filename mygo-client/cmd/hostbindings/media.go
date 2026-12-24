@@ -13,6 +13,9 @@ func renderMedia() string {
 import androidx.media3.session.*
 import com.muses.player.core.media.R
 import com.muses.player.core.scrape.MediaButton
+import com.muses.player.core.scrape.MediaToggle
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 @androidx.media3.common.util.UnstableApi
 internal object NotificationBindings {
@@ -72,5 +75,5 @@ internal object SessionFields {
 		fmt.Fprintf(&w, "    val %s = %s\n", rule.Effect, strings.Join(terms, " || "))
 	}
 	w.WriteString("}\n")
-	return w.String()
+	return w.String() + mediaCallback()
 }

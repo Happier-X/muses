@@ -5,6 +5,7 @@ import (
 	"strings"
 )
 
+var updateName = regexp.MustCompile("^muses-v[0-9]+[.][0-9]+[.][0-9]+(-mi)?[.]apk$")
 var audioSuffix = regexp.MustCompile("^[A-Za-z0-9]{1,8}$")
 var downloadTypes = map[string]string{"mp3": "audio/mpeg", "flac": "audio/flac", "m4a": "audio/mp4", "ogg": "audio/ogg", "wav": "audio/wav", "aac": "audio/aac", "json": "application/json", "jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif", "lrc": "application/octet-stream"}
 
@@ -52,6 +53,9 @@ func storageGrant(path, primary string, trees []any, file bool) any {
 	return out
 }
 func storagePlan(m object) any {
+	if m["cmd"] == "package" {
+		return updateName.MatchString(val(m, "name"))
+	}
 	switch m["cmd"] {
 	case "folder":
 		if val(m, "authority") != "com.android.externalstorage.documents" {
@@ -77,6 +81,28 @@ func storagePlan(m object) any {
 			return root + "/" + rel
 		}
 		return root
+	case "stageCopy":
+		return copyBlock(m)
+	case "copyStep":
+		plan := obj(m, "plan")
+		i := integer(m["index"])
+		types := list(plan, "types")
+		if len(types) == 0 || i < -1 || i >= len(types) {
+			return object{"fatal": true}
+		}
+		step := object{"index": i + 1}
+		if m["failed"] == true {
+			if i <= 0 {
+				return object{"fatal": true}
+			}
+			step["warning"] = at(plan, i, "warnings")
+		}
+		if i+1 == len(types) {
+			step["done"] = true
+		} else {
+			step["mime"] = types[i+1]
+		}
+		return step
 	case "grant":
 		return storageGrant(val(m, "path"), val(m, "primary"), list(m, "trees"), m["file"] == true)
 	case "extension":

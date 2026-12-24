@@ -43,3 +43,27 @@ func TestGeneratedContracts(t *testing.T) {
 		}
 	}
 }
+
+func TestAdaptersMatchOperations(t *testing.T) {
+	for _, scope := range []string{"review", "shell", "services", "scripts", "sources", "engine"} {
+		files := adapterFiles(scope)
+		if len(files) == 0 {
+			t.Fatal(scope)
+		}
+		for name, body := range files {
+			if !strings.HasPrefix(body, "package ") || strings.Contains(body, "%!") {
+				t.Fatal(scope, name)
+			}
+		}
+	}
+	for _, m := range contract.Methods {
+		if m.Stage == "taskFlow" && m.Result.Name() == "DownloadTask" && !strings.Contains(transitions(), "fun "+m.Name+"(") {
+			t.Fatal(m.Name)
+		}
+	}
+	for _, c := range contract.NotificationCommands {
+		if !strings.Contains(mediaCallback(), c.Action) || !strings.Contains(renderMedia(), c.Action) {
+			t.Fatal(c.Key)
+		}
+	}
+}

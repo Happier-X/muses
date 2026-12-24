@@ -165,3 +165,23 @@ func (m *davMirror) Write(b []byte) (int, error) {
 	}
 	return n, err
 }
+
+// 与缓存写入共用锁，名称来自 cacheForDAV，调用方不能传入本地文件路径。
+func (c davCache) invalidate() bool {
+	davCacheMu.Lock()
+	defer davCacheMu.Unlock()
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	prefix := strings.TrimSuffix(filepath.Base(c.meta), "meta")
+	ok := true
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), prefix) {
+			if err := os.Remove(filepath.Join(c.dir, e.Name())); err != nil && !os.IsNotExist(err) {
+				ok = false
+			}
+		}
+	}
+	return ok
+}

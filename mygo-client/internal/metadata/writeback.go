@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"encoding/json"
+	"muses/mygo-client/internal/contract"
 	"strconv"
 	"strings"
 )
@@ -125,9 +126,15 @@ func writeback(data []byte, r request) any {
 		return nil
 	}
 	root := input.Document
-	key := "entries"
-	if r.Stage == "queue" {
-		key = "items"
+	key := ""
+	for _, format := range contract.Snapshots {
+		if format.Stage == r.Stage {
+			key = format.Rows
+			break
+		}
+	}
+	if key == "" {
+		return nil
 	}
 	rows := list(root, key)
 	if rows == nil {
