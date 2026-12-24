@@ -1,5 +1,8 @@
 package com.muses.player.core.scrape.writeback
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
@@ -14,22 +17,19 @@ class CoverSnapshotStore(private val directory: File, private val maxTotalBytes:
     }
     suspend fun save(bytes: ByteArray): String = withContext(Dispatchers.IO) {
         require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "主封面快照超出大小上限" }
-        synchronized(this@CoverSnapshotStore) {
-            check(directory.isDirectory || directory.mkdirs()) { "无法创建封面快照目录" }
-            val id = hash(bytes)
-            val file = target(id)
-            if (file.isFile && hash(file.readBytes()) == id) return@synchronized id
-            val used = directory.listFiles().orEmpty().sumOf { it.length() }
-            check(used + bytes.size <= maxTotalBytes) { "封面快照空间已满" }
-            val temporary = File.createTempFile("snapshot-", ".tmp", directory)
-            try {
-                java.io.FileOutputStream(temporary).use { it.write(bytes); it.fd.sync() }
-                check(hash(temporary.readBytes()) == id) { "封面快照校验失败" }
-                java.nio.file.Files.move(temporary.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            } finally { temporary.delete() }
-            id
-        }
+        check(directory.isDirectory || directory.mkdirs()) { "无法创建封面快照目录" }
+        val temporary = File.createTempFile("snapshot-", ".tmp", directory)
+        try {
+            temporary.outputStream().use { it.write(bytes); it.fd.sync() }
+            val result = workflow<JsonObject?>("coverStore") {
+                put("directory", directory.absolutePath)
+                put("temporary", temporary.name)
+                put("limit", maxTotalBytes)
+            } ?: error("无法保存主封面快照")
+            result["id"]?.jsonPrimitive?.content ?: error(result.getValue("error").jsonPrimitive.content)
+        } finally { temporary.delete() }
     }
+
     suspend fun read(id: String): ByteArray = withContext(Dispatchers.IO) {
         val file = target(id)
         check(file.isFile && file.length() in 1..(20L * 1024 * 1024)) { "封面快照不存在或大小无效" }

@@ -26,9 +26,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /** 通过 MyGo 使用原刮削队列和匹配流程。 */
@@ -57,48 +55,49 @@ class MyGoScrape(
         if (ids.isNotEmpty()) store.enqueue(ids)
     }
 
-    suspend fun request(body: JsonObject): JsonObject {
-        val action = body["action"]?.jsonPrimitive?.contentOrNull
-        val id = body["id"]?.jsonPrimitive?.contentOrNull
-        val revision = body["revision"]?.jsonPrimitive?.longOrNull
-        if (action in setOf("history", "historyPreview", "historyCover", "restoreHistory")) {
-            return historyRequest(requireNotNull(action), body)
-        }
-        val fields = body["fields"]?.jsonObject?.mapValues { (_, values) ->
-            values.jsonArray.map { it.jsonPrimitive.content }.toSet()
-        }.orEmpty()
-        return request(action, id, revision, fields, body)
+    private fun plan(body: JsonObject, refreshed: Boolean = false): JsonObject {
+        val page = viewModel.pageState.value
+        val preview = page as? ScrapePageState.Preview
+        return workflow<JsonObject>("scrapeCommand") {
+            put("body", body)
+            put("queue", page == ScrapePageState.Queue)
+            put("running", page is ScrapePageState.Writing || page is ScrapePageState.Matching)
+            put("busy", viewModel.undoing.value)
+            put("pending", viewModel.pendingUndo.value?.journalId)
+            put("result", (page as? ScrapePageState.Result)?.journalId)
+            put("restoring", historyRestoring)
+            put("token", historyReview?.token)
+            put("refreshed", refreshed)
+            put("revision", preview?.let(::revisionOf))
+            if (body["action"]?.jsonPrimitive?.content in setOf("review", "apply")) {
+                put("items", payload(preview?.items?.map { it.songId }))
+            }
+        }.also { it["error"]?.let { reason -> error(reason.jsonPrimitive.content) } }
     }
 
-    private suspend fun request(
-        action: String?,
-        id: String?,
-        revision: Long?,
-        fields: Map<String, Set<String>>,
-        body: JsonObject,
-    ): JsonObject = withContext(dispatcher) {
+    suspend fun request(body: JsonObject): JsonObject = withContext(dispatcher) {
         viewModel.initialLoad.join()
         actions.withLock {
+            val id = body["id"]?.jsonPrimitive?.contentOrNull
             var reviewFirstId: String? = null
-            when (action) {
-                null -> Unit
+            val command = plan(body)
+            val field = body["field"]?.jsonPrimitive?.contentOrNull
+            when (val action = command.getValue("cmd").jsonPrimitive.content) {
+                "" -> Unit
+                "history", "historyPreview", "historyCover", "restoreHistory" -> return@withLock historyRequest(action, body)
                 "enqueue" -> {
-                    requireQueue()
                     val songId = requireNotNull(id) { "缺少曲目编号" }
                     val song = songs.getSong(songId)
                     require(song != null && song.sourceType != SourceType.ONLINE) { "请选择曲库中的本地或 WebDAV 曲目" }
                     store.enqueue(listOf(songId))
                 }
                 "remove" -> {
-                    requireQueue()
                     store.remove(listOf(requireNotNull(id)))
                 }
                 "clear" -> {
-                    requireQueue()
                     store.clear()
                 }
                 "start" -> {
-                    requireQueue()
                     viewModel.reloadQueue().join()
                     viewModel.startMatching()
                 }
@@ -108,47 +107,28 @@ class MyGoScrape(
                     viewModel.reloadQueue().join()
                 }
                 "retry" -> viewModel.retrySingle(requireNotNull(id))
-                "refreshQueue" -> if (viewModel.pageState.value == ScrapePageState.Queue) viewModel.reloadQueue().join()
+                "refreshQueue" -> viewModel.reloadQueue().join()
                 "dismissError" -> viewModel.dismissError()
                 "retryThrottled" -> viewModel.retryThrottled()
-                "toggleChecked", "toggleField", "setAllChecked", "setAllFields", "selectFields", "startReviewQueue" -> {
-                    val preview = viewModel.pageState.value as? ScrapePageState.Preview
-                        ?: error("匹配预览已变更，请刷新后重新查看")
-                    check(revision == revisionOf(preview)) { "匹配预览已变更，请刷新后重新查看" }
-                    val field = body["field"]?.jsonPrimitive?.contentOrNull
-                    when (action) {
-                        "toggleChecked" -> viewModel.toggleChecked(requireNotNull(id))
-                        "toggleField" -> viewModel.toggleField(requireNotNull(id), requireNotNull(field))
-                        "setAllChecked" -> viewModel.setAllChecked(body.getValue("checked").jsonPrimitive.boolean)
-                        "setAllFields" -> viewModel.setAllFields(requireNotNull(field), body.getValue("checked").jsonPrimitive.boolean)
-                        "selectFields" -> viewModel.selectFields(body.getValue("selected").jsonArray.map { it.jsonPrimitive.content }.toSet())
-                        "startReviewQueue" -> reviewFirstId = viewModel.startReviewQueue()
-                        else -> Unit
-                    }
-                }
+                "toggleChecked" -> viewModel.toggleChecked(requireNotNull(id))
+                "toggleField" -> viewModel.toggleField(requireNotNull(id), requireNotNull(field))
+                "setAllChecked" -> viewModel.setAllChecked(body.getValue("checked").jsonPrimitive.boolean)
+                "setAllFields" -> viewModel.setAllFields(requireNotNull(field), body.getValue("checked").jsonPrimitive.boolean)
+                "selectFields" -> viewModel.selectFields(workflowJson.decodeFromJsonElement<Set<String>>(body.getValue("selected")))
+                "startReviewQueue" -> reviewFirstId = viewModel.startReviewQueue()
                 "advanceReview" -> reviewFirstId = viewModel.advanceReview(requireNotNull(id))
                 "cancelReviewQueue" -> viewModel.cancelReviewQueue()
                 "reviewWritebackFailure" -> viewModel.reviewWritebackFailure(requireNotNull(id))
-                "discardPendingUndo" -> {
-                    requireQueue()
-                    check(!viewModel.undoing.value && id != null && viewModel.pendingUndo.value?.journalId == id) {
-                        "撤销记录已变更，请刷新后重新确认"
-                    }
-                    viewModel.discardPendingUndoJob()?.join()
-                }
+                "discardPendingUndo" -> viewModel.discardPendingUndoJob()?.join()
                 "review" -> {
-                    val preview = viewModel.pageState.value as? ScrapePageState.Preview
-                        ?: error("匹配预览已变更，请刷新后重新查看")
-                    check(revision == revisionOf(preview)) { "匹配预览已变更，请刷新后重新查看" }
-                    val item = preview.items.firstOrNull { it.songId == id } ?: error("候选已不存在")
+                    val preview = viewModel.pageState.value as ScrapePageState.Preview
+                    val item = preview.items[command.getValue("index").jsonPrimitive.int]
                     return@withLock buildJsonObject { put("lyrics", item.resolvedLyrics()) }
                 }
                 "apply" -> {
-                    val preview = viewModel.pageState.value as? ScrapePageState.Preview
-                        ?: error("匹配预览已变更，请刷新后重新确认")
-                    check(revision == revisionOf(preview) && !viewModel.undoing.value && !historyRestoring) { "匹配预览已变更，请刷新后重新确认" }
-                    val selected = preview.items.filter { it.songId in fields }
-                    require(selected.isNotEmpty() && selected.size == fields.size) { "所选字段已变更，请重新确认" }
+                    val preview = viewModel.pageState.value as ScrapePageState.Preview
+                    val fields = workflowJson.decodeFromJsonElement<Map<String, Set<String>>>(body.getValue("fields"))
+                    val selected = command.getValue("selected").jsonArray.map { preview.items[it.jsonPrimitive.int] }
                     val current = songs.getSongs(fields.keys.toList())
                     for (part in selected.chunked(32)) {
                         val ids = part.map { it.songId }.toSet()
@@ -164,15 +144,10 @@ class MyGoScrape(
                 }
                 "stopWriteback" -> viewModel.cancelWriteback()
                 "undo" -> {
-                    check(!historyRestoring && !viewModel.undoing.value && viewModel.pageState.value !is ScrapePageState.Writing &&
-                        viewModel.pageState.value !is ScrapePageState.Matching) { "请等待当前操作结束" }
                     viewModel.reloadQueue().join()
-                    val result = viewModel.pageState.value as? ScrapePageState.Result
-                    val journal = viewModel.pendingUndo.value
-                    check(!id.isNullOrBlank() && (result?.journalId == id || journal?.journalId == id)) { "撤销记录已变更，请刷新后重新确认" }
+                    val undo = plan(body, refreshed = true).getValue("cmd").jsonPrimitive.content
                     viewModel.dismissError()
-                    if (result?.journalId == id) viewModel.undoLastWriteback()
-                    else viewModel.undoPendingJournal()
+                    if (undo == "undoLast") viewModel.undoLastWriteback() else viewModel.undoPendingJournal()
                 }
                 else -> error("未知的刮削操作")
             }
@@ -182,49 +157,44 @@ class MyGoScrape(
 
     suspend fun request(): JsonObject = request(buildJsonObject {})
 
-    private suspend fun historyRequest(action: String, body: JsonObject): JsonObject = withContext(dispatcher) {
-        actions.withLock {
-            if (action == "history") return@withLock historySnapshot()
-            requireQueue()
-            check(!viewModel.undoing.value) { "请等待当前恢复结束" }
-            if (action == "historyPreview") {
-                historyReview = null
-                val journal = requireNotNull(body["journalId"]?.jsonPrimitive?.contentOrNull)
-                val song = requireNotNull(body["id"]?.jsonPrimitive?.contentOrNull)
-                val review = HistoryReview(Random.nextLong(1, 1L shl 51), orchestrator.previewHistoricalEntry(journal, song))
-                historyReview = review
-                return@withLock historyPreviewSnapshot(review)
-            }
-            val token = body["token"]?.jsonPrimitive?.longOrNull
-            val review = historyReview?.takeIf { it.token == token } ?: error("恢复预览已失效，请重新核对")
-            if (action == "historyCover") {
-                val bytes = requireNotNull(orchestrator.readHistoricalCover(review.preview)) { "没有可查看的主封面快照" }
-                return@withLock buildJsonObject { put("image", Base64.Default.encode(bytes)) }
-            }
-            check(historyPreviewSnapshot(review)["blocker"] == JsonNull) { "此历史版本无法完整恢复，请重新核对" }
+    private suspend fun historyRequest(action: String, body: JsonObject): JsonObject {
+        if (action == "history") return historySnapshot()
+        if (action == "historyPreview") {
             historyReview = null
-            historyMessage = null
-            historyRestoring = true
-            scope.launch {
-                try {
-                    val result = orchestrator.restoreHistoricalEntry(review.preview)
-                    historyMessage = workflow("scrapePage") {
-                        put("cmd", "history")
-                        put("reverted", result.reverted)
-                        put("failed", result.failed)
-                    }
-                    viewModel.reloadQueue().join()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    historyMessage = e.message ?: "历史恢复失败，原记录已保留"
-                } finally {
-                    historyRestoring = false
-                    historyVersion++
-                }
-            }
-            historySnapshot()
+            val journal = requireNotNull(body["journalId"]?.jsonPrimitive?.contentOrNull)
+            val song = requireNotNull(body["id"]?.jsonPrimitive?.contentOrNull)
+            val review = HistoryReview(Random.nextLong(1, 1L shl 51), orchestrator.previewHistoricalEntry(journal, song))
+            historyReview = review
+            return historyPreviewSnapshot(review)
         }
+        val review = requireNotNull(historyReview)
+        if (action == "historyCover") {
+            val bytes = requireNotNull(orchestrator.readHistoricalCover(review.preview)) { "没有可查看的主封面快照" }
+            return buildJsonObject { put("image", Base64.Default.encode(bytes)) }
+        }
+        check(historyPreviewSnapshot(review)["blocker"] == JsonNull) { "此历史版本无法完整恢复，请重新核对" }
+        historyReview = null
+        historyMessage = null
+        historyRestoring = true
+        scope.launch {
+            try {
+                val result = orchestrator.restoreHistoricalEntry(review.preview)
+                historyMessage = workflow("scrapePage") {
+                    put("cmd", "history")
+                    put("reverted", result.reverted)
+                    put("failed", result.failed)
+                }
+                viewModel.reloadQueue().join()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                historyMessage = e.message ?: "历史恢复失败，原记录已保留"
+            } finally {
+                historyRestoring = false
+                historyVersion++
+            }
+        }
+        return historySnapshot()
     }
 
     private fun historySnapshot() = buildJsonObject {
@@ -252,11 +222,6 @@ class MyGoScrape(
             previewRevision++
         }
         return previewRevision
-    }
-
-    private fun requireQueue() {
-        check(viewModel.pageState.value == ScrapePageState.Queue) { "请先返回待匹配队列" }
-        check(!historyRestoring) { "请等待历史恢复完成" }
     }
 
     private suspend fun snapshot(reviewFirstId: String?): JsonObject {

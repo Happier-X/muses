@@ -1,6 +1,9 @@
 package com.muses.player.engine
 
-import com.muses.player.core.data.db.SongEntity
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.data.mapper.toDomain
 import com.muses.player.core.model.playback.RecentPlayEntry
 import com.muses.player.core.data.repository.FavoriteSongsStore
@@ -17,17 +20,14 @@ import com.muses.player.core.model.online.OnlineTrackMetadataResolver
 import com.muses.player.core.model.online.OnlineTrackSession
 import com.muses.player.core.model.playback.onlineSong
 import com.muses.player.feature.shell.di.MyGoCatalog
-import java.io.File
 import com.muses.player.download.MyGoDownloads
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 
 /**
  * 为 MyGo 客户端提供曲库、播放地址和历史记录。
@@ -76,7 +76,7 @@ class MusicEngine(
     suspend fun queueTrack(songId: String): JsonObject {
         val track = findPlaybackSong(songId) ?: search.find(songId) ?: error("曲目已失效，请刷新列表")
         OnlineTrackSession.remember(listOf(track))
-        return track.toJson()
+        return track.playerData("track")
     }
 
     suspend fun removeSourceSongs(id: String): Set<String> {
@@ -99,51 +99,29 @@ class MusicEngine(
 
     suspend fun playbackSource(songId: String): JsonObject {
         val song = playbackSong(songId)
-        val (kind, target) = when (song.sourceType) {
-            SourceType.ONLINE -> {
+        val resolved = if (song.sourceType == SourceType.ONLINE) {
                 try {
                     val reference = requireNotNull(OnlineTrackRef.parse(song.path)) { "在线曲目地址无效" }
                     val preferred = reference.copy(quality = playbackPreferences.preferredQuality())
                     OnlineTrackSession.remember(listOf(song.copy(path = preferred.encode())))
-                    "http" to online.resolve(preferred).url
+                    online.resolve(preferred).url
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     throw IllegalStateException("在线音源解析失败，请检查音源脚本是否可用。", e)
                 }
-            }
-            SourceType.WEBDAV -> error("WebDAV 播放由客户端处理")
-            SourceType.LOCAL -> "file" to song.path
-        }
-        return buildJsonObject {
-            put("song", song.toJson())
-            put("sourceType", song.sourceType.name)
-            putJsonObject("location") {
-                put("kind", kind)
-                put(if (kind == "file") "path" else "url", target)
-            }
-        }
+        } else null
+        return song.playerData("source", resolved)
     }
+}
 
-    private fun Song.toJson(): JsonObject = buildJsonObject {
-        put("id", id)
-        put("title", title)
-        put("artist", artist)
-        put("album", album)
-        put("durationMs", durationMs)
-        put("hasCover", !coverUri.isNullOrBlank())
-        if (sourceType != SourceType.ONLINE) put("qualityLabel", libraryQualityLabel)
+private fun Song.playerData(method: String, resolved: String? = null): JsonObject {
+    val result = workflow<JsonObject>("playerCommand") {
+        put("method", method)
+        put("song", payload(this@playerData.copy(lyrics = null)))
+        put("resolved", resolved)
+        put("label", libraryQualityLabel)
     }
-
-    private fun SongEntity.toJson(): JsonObject = buildJsonObject {
-        put("id", id)
-        put("title", title)
-        put("artist", artist)
-        put("album", albumTitle)
-        put("durationMs", durationMs)
-        put("hasCover", coverUri != null)
-        put("audioQuality", audioQuality)
-        if (sourceType != SourceType.ONLINE.name) put("qualityLabel", libraryQualityLabel(audioQuality, path))
-        put("sourceType", sourceType)
-    }
+    result["error"]?.let { error(it.jsonPrimitive.content) }
+    return result
 }

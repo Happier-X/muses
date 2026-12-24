@@ -1,6 +1,7 @@
 package com.muses.player.core.scrape.writeback
 
 import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
 import androidx.datastore.core.DataStore
@@ -31,66 +32,70 @@ class RollbackJournalStore(private val dataStore: DataStore<Preferences>) {
     suspend fun read(): RollbackJournal? =
         WritebackJson.decodeJournal(dataStore.data.first()[KEY])
 
+    @kotlinx.serialization.Serializable
+    private data class HistoryRow(val index: Int, val confirmed: List<Int>)
+
+    private fun history(current: RollbackJournal?, raw: String?): List<RollbackJournal> {
+        val previous = raw?.let { runCatching { Json.decodeFromString<List<String>>(it) }.getOrNull() }.orEmpty()
+        val rows = listOfNotNull(current) + previous.mapNotNull(WritebackJson::decodeJournal)
+        val plan = workflow<List<HistoryRow>>("journalPlan") {
+            put("cmd", "history")
+            putJsonArray("rows") {
+                rows.forEach { row -> addJsonObject {
+                    put("id", row.journalId)
+                    put("saved", payload(row.entries.map { it.fileSaved }))
+                } }
+            }
+        }
+        return plan.map { item ->
+            val journal = rows[item.index]
+            journal.copy(entries = item.confirmed.map(journal.entries::get))
+        }
+    }
+
     suspend fun write(journal: RollbackJournal) {
         dataStore.edit { prefs ->
-            val old = WritebackJson.decodeJournal(prefs[KEY])
-            if (old != null && old.journalId != journal.journalId) {
-                val confirmed = old.copy(entries = old.entries.filter { it.fileSaved })
-                val rows = listOf(confirmed) + decodeHistory(prefs[HISTORY])
-                val encoded = rows.map(WritebackJson::encodeJournal)
-                val keep = workflow<List<Int>>("dav") {
-                    put("cmd", "journal")
-                    putJsonArray("journals") {
-                        rows.forEachIndexed { i, row -> addJsonObject {
-                            put("id", row.journalId)
-                            put("empty", row.entries.isEmpty())
-                            put("size", encoded[i].encodeToByteArray().size)
-                        } }
-                    }
+            val previous = WritebackJson.decodeJournal(prefs[KEY])
+            if (previous != null && previous.journalId != journal.journalId) {
+                val archived = history(previous, prefs[HISTORY]).map(WritebackJson::encodeJournal)
+                val indices = workflow<List<Int>>("journalPlan") {
+                    put("cmd", "archive")
+                    put("sizes", payload(archived.map { it.encodeToByteArray().size }))
                 }
-                prefs[HISTORY] = Json.encodeToString(keep.map(encoded::get))
+                prefs[HISTORY] = Json.encodeToString(indices.map(archived::get))
             }
             prefs[KEY] = WritebackJson.encodeJournal(journal)
         }
     }
 
-    private fun decodeHistory(raw: String?): List<RollbackJournal> {
-        if (raw == null) return emptyList()
-        val journals = runCatching { Json.decodeFromString<List<String>>(raw) }.getOrNull().orEmpty()
-        return journals.mapNotNull(WritebackJson::decodeJournal)
+    suspend fun readHistory(): List<RollbackJournal> = dataStore.data.first().let {
+        history(WritebackJson.decodeJournal(it[KEY]), it[HISTORY])
     }
 
-    /** 一次读取包含当前与旧批次的已确认历史，原始下标与歌曲编号不改写。 */
-    suspend fun readHistory(): List<RollbackJournal> {
-        val prefs = dataStore.data.first()
-        return (listOfNotNull(WritebackJson.decodeJournal(prefs[KEY])) + decodeHistory(prefs[HISTORY]))
-            .distinctBy { it.journalId }.map { it.copy(entries = it.entries.filter { entry -> entry.fileSaved }) }
-            .filter { it.entries.isNotEmpty() }.take(20)
-    }
+    suspend fun clearIfMatches(journalId: String) = replace(journalId, null, null)
 
-    /** 在同一次存储事务中核对并清空，避免核对后出现的新记录被误删。 */
-    suspend fun clearIfMatches(journalId: String): Boolean {
-        var cleared = false
+    suspend fun replaceIfUnchanged(expected: RollbackJournal, replacement: RollbackJournal?) =
+        replace(expected.journalId, expected, replacement)
+
+    private suspend fun replace(id: String, expected: RollbackJournal?, replacement: RollbackJournal?): Boolean {
+        var changed = false
         dataStore.edit { prefs ->
-            if (WritebackJson.decodeJournal(prefs[KEY])?.journalId == journalId) {
-                prefs.remove(KEY)
-                cleared = true
+            val current = WritebackJson.decodeJournal(prefs[KEY])
+            val decision = workflow<String>("journalPlan") {
+                put("cmd", "replace")
+                put("current", current?.journalId)
+                put("expected", id)
+                put("unchanged", expected == null || expected == current)
+                put("replacement", replacement != null)
             }
-        }
-        return cleared
-    }
-
-    /** 恢复收尾仅修改最初读取的快照，不能清空或覆盖期间产生的新记录。 */
-    suspend fun replaceIfUnchanged(expected: RollbackJournal, replacement: RollbackJournal?): Boolean {
-        var replaced = false
-        dataStore.edit { prefs ->
-            if (WritebackJson.decodeJournal(prefs[KEY]) == expected) {
-                if (replacement == null) prefs.remove(KEY)
-                else prefs[KEY] = WritebackJson.encodeJournal(replacement)
-                replaced = true
+            when (decision) {
+                "replace" -> prefs[KEY] = WritebackJson.encodeJournal(requireNotNull(replacement))
+                "remove" -> prefs.remove(KEY)
+                else -> return@edit
             }
+            changed = true
         }
-        return replaced
+        return changed
     }
 
     /** Web revertScrapeJournal 尾部的 localStorage.removeItem */

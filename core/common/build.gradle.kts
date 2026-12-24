@@ -60,6 +60,7 @@ kotlin {
         // 上收 jvmShared 同包名，安卓 AppKoinModule 装配零改动；koin-core 版本经 BOM 约束（见底部）。
         val jvmShared = create("jvmShared") {
             dependsOn(commonMain.get())
+            resources.srcDir(rootProject.file("mygo-client/room"))
             dependencies {
                 implementation(libs.jaudiotagger)
                 implementation(libs.koin.core)

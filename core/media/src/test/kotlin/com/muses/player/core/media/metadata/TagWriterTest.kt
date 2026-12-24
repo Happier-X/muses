@@ -20,7 +20,7 @@ import java.io.File
  * 再走共享标签端口写入 → 共享标签端口读回验证闭环。
  * m4a 容器需完整 MP4 box 结构，无法低成本合成，故不覆盖（异常路径以不存在的文件代替）。
  */
-class TagWriterTest {
+class TagWriterTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     @get:Rule
     val tmp = TemporaryFolder()

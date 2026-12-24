@@ -95,34 +95,21 @@ class LxScriptEngine(
                 instance.evaluate<Any?>(scriptSource, filename = "lx-source.js")
                 initialized.await()
             }
-        } catch (e: LxException) {
-            runCatching { instance.close() }
-            js = null
-            throw e
-        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-            runCatching { instance.close() }
-            js = null
-            throw LxException.ScriptInitFailed("脚本初始化超时，未收到 inited 事件。", e)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            runCatching { instance.close() }
-            js = null
-            throw e
+            return descriptor ?: throw LxException.ScriptInitFailed(workflow<String>("lxRuntime") {
+                put("cmd", "init")
+                put("missing", true)
+            })
         } catch (e: Exception) {
             runCatching { instance.close() }
             js = null
-            throw LxException.ScriptInitFailed("脚本执行失败：${e.message}", e)
+            val timeout = e is kotlinx.coroutines.TimeoutCancellationException
+            if (e is LxException || e is kotlinx.coroutines.CancellationException && !timeout) throw e
+            throw LxException.ScriptInitFailed(workflow<String>("lxRuntime") {
+                put("cmd", "init")
+                put("timeout", timeout)
+                put("reason", e.message)
+            }, e)
         }
-
-        // 初始化事件送达后才向调用方返回声明。
-        val inited = descriptor
-            ?: run {
-                runCatching { instance.close() }
-                js = null
-                throw LxException.ScriptInitFailed(
-                    "脚本未发送 inited 事件（初始化失败）。请确认脚本完整且为洛雪自定义源格式。",
-                )
-            }
-        return inited
     }
 
     // ── 对外请求 API ──
@@ -172,21 +159,18 @@ class LxScriptEngine(
         checkNotClosed()
         val desc = descriptor ?: throw LxException.ScriptInitFailed("脚本尚未加载，请先调用 load()")
 
-        val declared = desc.sources[platform]
-            ?: throw LxException.UnsupportedRequest("脚本未声明源 '$platform'")
-        if (!declared.actions.contains(action)) {
-            throw LxException.UnsupportedRequest("源 '$platform' 不支持 action '$action'")
-        }
-
         val slotKey = "$action-${nextSlotId()}"
-        val script = workflow<String?>("lx") {
-            put("cmd", "request")
+        val command = workflow<JsonObject>("lxRuntime") {
+            put("cmd", "invoke")
+            put("actions", payload(desc.sources[platform]?.actions))
             put("method", action)
             put("platform", platform)
             put("raw", rawInfo)
             put("quality", quality?.key)
             put("slot", slotKey)
-        } ?: throw LxException.UnsupportedRequest("musicInfo 不是合法 JSON 对象")
+        }
+        val script = command["script"]?.jsonPrimitive?.content
+            ?: throw LxException.UnsupportedRequest(command.getValue("error").jsonPrimitive.content)
         val deferred = CompletableDeferred<String?>()
         pendingResultsLock.withLock { pendingResults[slotKey] = deferred }
 
@@ -261,43 +245,8 @@ class LxScriptEngine(
             }
 
             // ── crypto / buffer / zlib ──
-            function("md5") { args -> crypto.md5(args.getOrNull(0) as? String ?: "") }
-            function("randomBytes") { args -> crypto.randomBytes((args.getOrNull(0) as? Number)?.toInt() ?: 0) }
-            function("aesEncrypt") { args ->
-                crypto.aesEncrypt(
-                    (args.getOrNull(0) as? String)?.toByteArray(Charsets.UTF_8) ?: ByteArray(0),
-                    args.getOrNull(1) as? String ?: "aes-128-cbc",
-                    args.getOrNull(2) as? String ?: "",
-                    args.getOrNull(3) as? String,
-                )
-            }
-            function("rsaEncrypt") { args ->
-                crypto.rsaEncrypt(
-                    (args.getOrNull(0) as? String)?.toByteArray(Charsets.UTF_8) ?: ByteArray(0),
-                    args.getOrNull(1) as? String ?: "",
-                )
-            }
-            function("bufferFrom") { args ->
-                crypto.bufferFrom(args.getOrNull(0) as? String ?: "", args.getOrNull(1) as? String ?: "utf8")
-                    .toString(Charsets.ISO_8859_1)
-            }
-            function("bufferToString") { args ->
-                crypto.bufferToString(
-                    (args.getOrNull(0) as? String)?.toByteArray(Charsets.ISO_8859_1) ?: ByteArray(0),
-                    args.getOrNull(1) as? String ?: "utf8",
-                )
-            }
-            // zlib：bootstrap 的 utils.zlib.inflate/deflate 依赖这两个绑定
-            // （此前缺失 —— 脚本一旦调用即 TypeError，且被脚本 try/catch 吞掉难察觉）
-            function("inflate") { args ->
-                (args.getOrNull(0) as? String)?.toByteArray(Charsets.ISO_8859_1)
-                    ?.let { crypto.inflate(it) }
-                    ?.toString(Charsets.ISO_8859_1)
-            }
-            function("deflate") { args ->
-                (args.getOrNull(0) as? String)?.toByteArray(Charsets.ISO_8859_1)
-                    ?.let { crypto.deflate(it) }
-                    ?.toString(Charsets.ISO_8859_1)
+            for (method in crypto.methods) {
+                function(method) { args -> crypto.invoke(method, args.toList()) }
             }
         }
     }

@@ -12,7 +12,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
-class VerifiedTagWriteTest {
+class VerifiedTagWriteTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     /** 构造 MPEG 帧，不使用用户的歌曲作为测试素材。 */
     private fun audio(): File = File.createTempFile("tag-roundtrip-", ".mp3").apply {
         outputStream().use { output ->

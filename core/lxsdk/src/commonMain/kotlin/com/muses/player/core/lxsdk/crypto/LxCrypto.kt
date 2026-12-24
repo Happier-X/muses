@@ -12,6 +12,9 @@ package com.muses.player.core.lxsdk.crypto
  * 各平台经 actual 落到 JCE（JVM/Android）。
  */
 interface LxCrypto {
+    val methods: List<String>
+    fun invoke(name: String, args: List<Any?>): String?
+
     /** MD5 十六进制小写摘要（Node `crypto.createHash('md5').digest('hex')` 同口径） */
     fun md5(input: String): String
 

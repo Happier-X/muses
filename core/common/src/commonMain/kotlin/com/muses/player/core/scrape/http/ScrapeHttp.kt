@@ -18,7 +18,6 @@ import io.ktor.utils.io.readAvailable
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -59,59 +58,33 @@ class ScrapeHttp(
     }
 
     /** 动态封面端点先验证状态和图片头；按块读取并及时关闭响应，不完整下载大图。 */
-    suspend fun verifyImage(url: String) = executeWithRetry(url, emptyMap()) {
-        val channel = bodyAsChannel()
-        try {
-            if ((this.headers["Content-Length"]?.toLongOrNull() ?: 0L) > MAX_COVER_BYTES) {
-                throw com.muses.player.core.network.ProviderResponseException()
-            }
-            val prefix = ByteArray(16)
-            var size = 0
-            while (size < prefix.size) {
-                val count = channel.readAvailable(prefix, size, prefix.size - size)
-                if (count < 0) break
-                size += count
-            }
-            if (!workflow<Boolean>("transport") {
-                put("cmd", "image")
-                put("mime", this@executeWithRetry.headers["Content-Type"])
-                put("prefix", kotlin.io.encoding.Base64.encode(prefix, 0, size))
-            }) {
-                throw com.muses.player.core.network.ProviderResponseException()
-            }
-        } finally { channel.cancel(null) }
+    suspend fun verifyImage(url: String) {
+        readCover(url, emptyMap(), MAX_COVER_BYTES, true)
     }
 
-    /** 封面按块读取；声明长度与实际读取量均受限，避免先完整缓冲再检查。 */
-    suspend fun getBytes(
-        url: String,
-        headers: Map<String, String> = emptyMap(),
-        maxBytes: Int = MAX_COVER_BYTES,
-    ): ByteArray {
+    suspend fun getBytes(url: String, headers: Map<String, String> = emptyMap(), maxBytes: Int = MAX_COVER_BYTES): ByteArray {
         require(maxBytes > 0) { "封面大小上限必须大于零" }
-        return executeWithRetry(url, headers) {
-            val channel = bodyAsChannel()
-            try {
-                if ((this.headers["Content-Length"]?.toLongOrNull() ?: 0L) > maxBytes.toLong()) {
-                    throw java.io.IOException("封面数据超过大小上限")
-                }
-                val output = ByteArrayOutputStream(min(maxBytes, 8192))
-                val buffer = ByteArray(min(maxBytes, 8192))
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    // 最多多读取一个字节，用于识别恰好达到上限与实际超限。
-                    val requested = min(buffer.size.toLong(), maxBytes.toLong() - output.size() + 1L).toInt()
-                    val count = channel.readAvailable(buffer, 0, requested)
-                    if (count < 0) break
-                    if (count > maxBytes - output.size()) throw java.io.IOException("封面数据超过大小上限")
-                    output.write(buffer, 0, count)
-                }
-                output.toByteArray()
-            } finally {
-                channel.cancel(null)
-            }
-        }
+        return readCover(url, headers, maxBytes, false)
     }
+
+    private suspend fun readCover(url: String, headers: Map<String, String>, limit: Int, verify: Boolean) =
+        executeWithRetry(url, headers) {
+            val channel = bodyAsChannel()
+            val length = this.headers["Content-Length"]
+            val mime = this.headers["Content-Type"]
+            try {
+                val plan = coverReadPlan(length, limit, verify)
+                    ?: if (verify) throw com.muses.player.core.network.ProviderResponseException()
+                    else throw java.io.IOException("封面数据超过大小上限")
+                val bytes = plan.read { buffer, count -> channel.readAvailable(buffer, 0, count) }
+                if (plan.probe && !workflow<Boolean>("transport") {
+                        put("cmd", "image")
+                        put("mime", mime)
+                        put("prefix", kotlin.io.encoding.Base64.encode(bytes))
+                    }) throw com.muses.player.core.network.ProviderResponseException()
+                bytes
+            } finally { channel.cancel(null) }
+        }
 
     private sealed interface RequestAttempt<out T> {
         data class Success<T>(val value: T) : RequestAttempt<T>
@@ -131,16 +104,20 @@ class ScrapeHttp(
             val outcome = client.prepareGet(url) {
                 headers.forEach { (name, value) -> header(name, value) }
             }.execute { response ->
-                if (response.status.value == 429) {
-                    // 不读取错误响应体，作用域退出时释放响应。
-                    response.bodyAsChannel().cancel(null)
-                    RequestAttempt.Retry(retryDelay(response.headers["Retry-After"], attempt++, nowMs()))
-                } else {
-                    if (!response.status.isSuccess()) {
-                        response.bodyAsChannel().cancel(null)
-                        throw ProviderHttpException(response.status.value)
+                val plan = workflow<JsonObject>("httpPolicy") {
+                    put("cmd", "response")
+                    put("status", response.status.value)
+                    if (response.status.value == 429) {
+                        put("attempt", attempt++)
+                        put("header", response.headers["Retry-After"])
+                        put("now", nowMs())
                     }
-                    RequestAttempt.Success(response.onSuccess())
+                }
+                if (plan["success"]?.jsonPrimitive?.boolean == true) RequestAttempt.Success(response.onSuccess())
+                else {
+                    response.bodyAsChannel().cancel(null)
+                    if ("limited" !in plan) throw ProviderHttpException(response.status.value)
+                    RequestAttempt.Retry(plan["wait"]?.jsonPrimitive?.longOrNull)
                 }
             }
             if (outcome is RequestAttempt.Success) return@withSource outcome.value
@@ -198,4 +175,29 @@ class ScrapeHttp(
             put("path", value)
         }
     }
+}
+
+@kotlinx.serialization.Serializable
+internal data class ReadPlan(val buffer: Int, val maximum: Int, val probe: Boolean) {
+    suspend fun read(receive: suspend (ByteArray, Int) -> Int): ByteArray {
+        val out = ByteArrayOutputStream(buffer)
+        val bytes = ByteArray(buffer)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val left = maximum - out.size()
+            if (probe && left == 0) break
+            val n = receive(bytes, min(bytes.size.toLong(), left.toLong() + 1).toInt())
+            if (n < 0) break
+            if (n > left) throw java.io.IOException("封面数据超过大小上限")
+            out.write(bytes, 0, n)
+        }
+        return out.toByteArray()
+    }
+}
+
+internal fun coverReadPlan(length: String?, limit: Int, verify: Boolean) = workflow<ReadPlan?>("httpPolicy") {
+    put("cmd", "cover")
+    put("length", length)
+    put("limit", limit)
+    put("verify", verify)
 }

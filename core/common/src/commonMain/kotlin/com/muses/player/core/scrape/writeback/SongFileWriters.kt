@@ -14,7 +14,6 @@ import com.muses.player.core.scrape.ports.TagPort
 import com.muses.player.core.webdav.WebDavClient
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -100,11 +99,11 @@ class LocalAudioTagFileWriter(
             val staged = File.createTempFile(".muses-tags-", ".${original.extension}", original.absoluteFile.parentFile)
             try {
                 val revision = localFileRevision(original)
-                if (expectedRevision != null && revisionToken(original, revision) != expectedRevision) {
+                if (expectedRevision != null && revision != expectedRevision) {
                     return@withContext FileWriteResult(false, "review_changed", "审核期间音频文件已变化，已停止保存，请重新读取后再审核。")
                 }
                 original.copyTo(staged, overwrite = true)
-                if (!revision.digest.contentEquals(fileDigest(staged))) throw LocalFileChangedException()
+                if (!matchesReviewedAudioCopy(staged, revision)) throw LocalFileChangedException()
                 val result = tagPort.writeAndVerify(staged, changes, coverBytes)
                 if (!result.ok) return@withContext result
                 ensureLocalFileUnchanged(original, revision)
@@ -121,65 +120,37 @@ class LocalAudioTagFileWriter(
 
 private class LocalFileChangedException : java.io.IOException()
 
-private data class LocalFileRevision(val length: Long, val modified: Long, val digest: ByteArray)
-
-/** 流式计算内容摘要，检测同长度、同时间戳下的外部修改，并响应取消。 */
-private suspend fun fileDigest(file: File): ByteArray {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().buffered().use { input ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-        }
-    }
-    return digest.digest()
+private suspend fun localFileRevision(file: File): String {
+    currentCoroutineContext().ensureActive()
+    val revision = workflow<String?>("fileRevision") { put("file", file.canonicalPath) }
+    currentCoroutineContext().ensureActive()
+    return revision ?: throw LocalFileChangedException()
 }
 
-private suspend fun localFileRevision(file: File): LocalFileRevision {
-    val length = file.length()
-    val modified = file.lastModified()
-    val digest = fileDigest(file)
-    if (!file.isFile || file.length() != length || file.lastModified() != modified) throw LocalFileChangedException()
-    return LocalFileRevision(length, modified, digest)
+suspend fun matchesReviewedAudioCopy(file: File, expectedRevision: String): Boolean {
+    currentCoroutineContext().ensureActive()
+    return workflow<Boolean?>("fileRevision") {
+        put("cmd", "copy")
+        put("file", file.canonicalPath)
+        put("expected", expectedRevision)
+    } == true
 }
 
-/** 授权目录读取到的暂存副本也必须与审核内容一致，不能只核对物理路径。 */
-suspend fun matchesReviewedAudioCopy(file: File, expectedRevision: String): Boolean =
-    fileDigest(file).joinToString("") { "%02x".format(it) } == expectedRevision.substringAfterLast('\n')
-
-private fun revisionToken(file: File, revision: LocalFileRevision): String =
-    listOf(file.canonicalPath, revision.length, revision.modified,
-        revision.digest.joinToString("") { "%02x".format(it) }).joinToString("\n")
-
-/** 审核及草稿跨启动核对本地文件内容；不可直接读取的 URI 和远端文件返回未知。 */
 suspend fun readLocalAudioRevision(song: Song): String? = withContext(Dispatchers.IO) {
     if (song.sourceType != SourceType.LOCAL || song.path.startsWith("content:", true)) return@withContext null
     try {
         val file = if (song.path.startsWith("file:", true)) File(java.net.URI(song.path)) else File(song.path)
         if (!file.isFile) return@withContext null
-        val revision = localFileRevision(file)
-        revisionToken(file, revision)
+        localFileRevision(file)
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { null }
 }
 
 /** 乐观检查只覆盖当前保存过程，不能代替跨进程的条件替换或审核时的版本快照。 */
-private suspend fun ensureLocalFileUnchanged(file: File, expected: LocalFileRevision) {
-    try {
-        val current = localFileRevision(file)
-        if (current.length != expected.length || current.modified != expected.modified ||
-            !current.digest.contentEquals(expected.digest)) throw LocalFileChangedException()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        throw LocalFileChangedException()
-    }
+private suspend fun ensureLocalFileUnchanged(file: File, expected: String) {
+    if (localFileRevision(file) != expected) throw LocalFileChangedException()
 }
 
-/** 原子替换失败（安卓外部存储 EPERM）时改写回退路径；返回是否替换成功。 */
 private fun replaceAtomically(staged: File, original: File, atomicReplace: (File, File) -> Unit): Boolean = try {
     atomicReplace(staged, original); true
 } catch (e: CancellationException) { throw e }
@@ -189,7 +160,7 @@ catch (_: Exception) { false }
  * 原地覆盖写入：SAF 授权目录下允许改写已有文件，只是不允许 rename 替换。
  * 覆盖前先备份原文件，写入失败时回滚，避免半截文件盖掉原音频。
  */
-private suspend fun overwriteInPlace(staged: File, original: File, revision: LocalFileRevision) {
+private suspend fun overwriteInPlace(staged: File, original: File, revision: String) {
     val parent = original.absoluteFile.parentFile
     val backup = File.createTempFile(".muses-backup-", ".${original.extension}", parent)
     try {

@@ -1,5 +1,6 @@
 package com.muses.player.core.media.playback
 
+import kotlinx.serialization.json.*
 import android.content.Context
 import android.os.Bundle
 import android.provider.Settings
@@ -85,19 +86,23 @@ internal class MediaNotificationActions(
             val library = database.invalidationTracker.createFlow("songs")
             combine(currentSong, favorites.changes, library, settings.desktopLyricsEnabled) { song, _, _, lyrics ->
                 val state = song?.let { favoriteDecision(it) }
-                listOf(
+                val buttons = mediaPlan<JsonArray>("buttons") {
+                    put("state", state ?: JsonNull)
+                    put("enabled", lyrics)
+                }
+                buttons.mapIndexed { index, item ->
+                    val row = item.jsonObject
+                    val selected = row.getValue("selected").jsonPrimitive.boolean
+                    val icon = if (index == 0) {
+                        if (selected) R.drawable.ic_notification_liked else R.drawable.ic_notification_like
+                    } else if (selected) R.drawable.ic_notification_lyrics_on else R.drawable.ic_notification_lyrics
                     CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                        .setCustomIconResId(if (state?.get("current")?.jsonPrimitive?.boolean == true) R.drawable.ic_notification_liked else R.drawable.ic_notification_like)
-                        .setDisplayName(state?.get("label")?.jsonPrimitive?.content ?: "标记我喜欢")
-                        .setEnabled(state != null)
-                        .setSessionCommand(likeCommand)
-                        .setSlots(CommandButton.SLOT_OVERFLOW).build(),
-                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                        .setCustomIconResId(if (lyrics) R.drawable.ic_notification_lyrics_on else R.drawable.ic_notification_lyrics)
-                        .setDisplayName(if (lyrics) "关闭桌面歌词" else "开启桌面歌词")
-                        .setSessionCommand(lyricsCommand)
-                        .setSlots(CommandButton.SLOT_OVERFLOW).build(),
-                )
+                        .setCustomIconResId(icon)
+                        .setDisplayName(row.getValue("label").jsonPrimitive.content)
+                        .setEnabled(row.getValue("enabled").jsonPrimitive.boolean)
+                        .setSessionCommand(if (index == 0) likeCommand else lyricsCommand)
+                        .setSlots(CommandButton.SLOT_OVERFLOW).build()
+                }
             }.collect { session.setMediaButtonPreferences(it) }
         }
     }
@@ -116,32 +121,31 @@ internal class MediaNotificationActions(
         scope.launch {
             try {
                 val code = toggleMutex.withLock {
-                    if (customCommand.customAction == ACTION_LYRICS) {
-                        val enabled = settings.desktopLyricsEnabled.first()
-                        if (!enabled && !Settings.canDrawOverlays(context)) {
-                            showMessage("请先在设置中允许悬浮窗权限，再开启桌面歌词")
-                            SessionResult.RESULT_ERROR_PERMISSION_DENIED
-                        } else {
-                            settings.setDesktopLyricsEnabled(!enabled)
+                    val lyrics = customCommand.customAction == ACTION_LYRICS
+                    val enabled = lyrics && settings.desktopLyricsEnabled.first()
+                    val song = if (lyrics) null else songId?.let { songs.getSong(it) ?: OnlineTrackSession.find(it) }
+                    val state = song?.takeIf { session.player.currentMediaItem?.mediaId == songId }?.let { favoriteDecision(it) }
+                    val plan = mediaPlan<JsonObject>("toggle") {
+                        put("lyrics", lyrics)
+                        put("enabled", enabled)
+                        put("permission", lyrics && Settings.canDrawOverlays(context))
+                        put("same", session.player.currentMediaItem?.mediaId == songId)
+                        put("state", state ?: JsonNull)
+                    }
+                    plan["message"]?.let { showMessage(it.jsonPrimitive.content) }
+                    when (plan.getValue("cmd").jsonPrimitive.content) {
+                        "permission" -> SessionResult.RESULT_ERROR_PERMISSION_DENIED
+                        "lyrics" -> {
+                            settings.setDesktopLyricsEnabled(plan.getValue("value").jsonPrimitive.boolean)
                             SessionResult.RESULT_SUCCESS
                         }
-                    } else {
-                        val song = songId?.let { songs.getSong(it) ?: OnlineTrackSession.find(it) }
-                        if (song == null || session.player.currentMediaItem?.mediaId != songId) {
-                            SessionResult.RESULT_ERROR_INVALID_STATE
-                        } else {
-                            val state = favoriteDecision(song)
-                            if (state == null || session.player.currentMediaItem?.mediaId != songId) {
-                                SessionResult.RESULT_ERROR_INVALID_STATE
-                            } else if (state.getValue("fixed").jsonPrimitive.boolean) {
-                                showMessage("曲库歌曲固定为我喜欢")
-                                SessionResult.RESULT_SUCCESS
-                            } else {
-                                val result = favorites.commitSelection(song, state)
-                                if (result.getValue("committed").jsonPrimitive.boolean) SessionResult.RESULT_SUCCESS
-                                else SessionResult.RESULT_ERROR_INVALID_STATE
-                            }
+                        "fixed" -> SessionResult.RESULT_SUCCESS
+                        "commit" -> {
+                            val saved = favorites.commitSelection(requireNotNull(song), requireNotNull(state))
+                            if (saved.getValue("committed").jsonPrimitive.boolean) SessionResult.RESULT_SUCCESS
+                            else SessionResult.RESULT_ERROR_INVALID_STATE
                         }
+                        else -> SessionResult.RESULT_ERROR_INVALID_STATE
                     }
                 }
                 result.set(SessionResult(code))

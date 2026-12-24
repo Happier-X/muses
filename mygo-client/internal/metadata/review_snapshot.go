@@ -3,6 +3,7 @@ package metadata
 // 审核界面与候选详情使用同一份来源和诊断快照。
 func reviewSnapshot(m object) any {
 	s := obj(m, "state")
+	m["messages"] = providerMessages
 	out := singleSnapshot(s, m)
 	for _, k := range []string{"revision", "songTitle", "error", "draftWriteFailed", "lrcApi"} {
 		out[k] = m[k]

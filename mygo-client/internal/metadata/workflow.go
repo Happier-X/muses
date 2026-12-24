@@ -48,6 +48,52 @@ func workflow(data []byte, stage string) any {
 		return nil
 	}
 	switch stage {
+	case "providerPolicy":
+		return providerPolicy(m)
+	case "journalPlan":
+		return journalPlan(m)
+	case "httpPolicy":
+		return httpPolicy(m)
+	case "scanPlan":
+		return scanPlan(m)
+	case "storagePlan":
+		return storagePlan(m)
+	case "credentialPlan":
+		return credentialPlan(m)
+	case "sourceUpdate":
+		return sourceUpdate(m)
+	case "searchPlan":
+		return searchPlan(m)
+	case "mediaPlan":
+		return mediaPlan(m)
+	case "coverStore":
+		return coverStore(m)
+	case "fileRevision":
+		return fileRevision(m)
+	case "tagPlan":
+		return tagPlan(m)
+	case "reviewLifecycle":
+		return reviewLifecycle(m)
+	case "scrapeCommand":
+		return scrapeCommand(m)
+	case "playerCommand":
+		return playerCommand(m)
+	case "downloadMeta":
+		return downloadMeta(m)
+	case "downloadAttempt":
+		return downloadAttempt(m)
+	case "lxRuntime":
+		return lxRuntime(m)
+	case "lxCodec":
+		return lxCodec(m)
+	case "pendingAudio":
+		return pendingAudio(m)
+	case "batchProgress":
+		return batchProgress(m)
+	case "hostRoute":
+		return hostRoute(m)
+	case "writePlan":
+		return writePlan(m)
 	case "syncPlan":
 		return syncPlan(m)
 	case "reviewSnapshot":
@@ -115,46 +161,9 @@ func workflow(data []byte, stage string) any {
 	case "batch":
 		return batch(m)
 	case "sources":
-		var ids []string
-		for _, d := range list(m, "options", "dimensions") {
-			key := "platform"
-			if d == "LYRICS" {
-				key = "lyricsPlatform"
-			}
-			id := wire(get(m, "options", key))
-			for _, raw := range list(m, "ports", val(d)) {
-				source := val(raw)
-				if id == "all" || id == source && !(d == "TEXT" && id == "lrcapi") || d == "LYRICS" && (source == "amll" || id == "tx" && source == "qrc") {
-					ids = append(ids, val(d)+":"+source)
-				}
-			}
-		}
-		return append([]string{}, ids...)
+		return searchPorts(m)
 	case "candidate":
-		hit := obj(m, "hit")
-		if len(hit) == 0 {
-			return nil
-		}
-		switch m["dimension"] {
-		case "COVER":
-			u := str(hit, "remoteUrl")
-			if !strings.HasPrefix(strings.ToLower(u), "http://") && !strings.HasPrefix(strings.ToLower(u), "https://") {
-				return nil
-			}
-			hit["remoteUrl"] = u
-		case "LYRICS":
-			if str(hit, "text") == "" {
-				return nil
-			}
-			hit["text"] = str(hit, "text")
-			t := str(hit, "translationText")
-			if t == "" {
-				hit["translationText"] = nil
-			} else {
-				hit["translationText"] = t
-			}
-		}
-		return hit
+		return searchCandidate(m)
 	case "review", "available", "changes", "default", "single", "aiInput":
 		return reviewFlow(m, stage)
 	}

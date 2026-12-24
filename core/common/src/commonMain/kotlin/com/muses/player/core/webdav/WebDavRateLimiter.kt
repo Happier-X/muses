@@ -1,5 +1,8 @@
 package com.muses.player.core.webdav
 
+import com.muses.player.core.scrape.workflow
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.data.store.platformNowMs
 import kotlinx.coroutines.delay
 
@@ -40,15 +43,14 @@ class WebDavRateLimiter(
     fun reserveBlockingDelayMs(): Long {
         if (intervalMs <= 0L) return 0L
         return synchronized(lock) {
-            val now = nowMs()
-            if (now >= nextAvailableMs) {
-                nextAvailableMs = now + intervalMs
-                0L
-            } else {
-                val nowWait = nextAvailableMs - now
-                nextAvailableMs += intervalMs
-                nowWait
+            val reservation = workflow<List<Long>>("httpPolicy") {
+                put("cmd", "reserve")
+                put("now", nowMs())
+                put("interval", intervalMs)
+                put("next", nextAvailableMs)
             }
+            nextAvailableMs = reservation[1]
+            reservation[0]
         }
     }
 

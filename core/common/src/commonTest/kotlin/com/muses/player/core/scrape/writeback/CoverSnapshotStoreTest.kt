@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
 class CoverSnapshotStoreTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     @Test fun `字节快照重建后可读且校验损坏缺失路径与容量`() = runTest {
         val directory = Files.createTempDirectory("muses-cover-history-").toFile()
         try {

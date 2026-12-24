@@ -1,14 +1,12 @@
 package com.muses.player.core.scrape.writeback
 
 import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.webdav.WebDavClient
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,21 +19,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-fun audioFileHash(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
+fun audioFileHash(file: File): String = workflow<JsonObject>("pendingAudio") {
+    put("cmd", "digest")
+    put("file", file.absolutePath)
+}["hash"]?.jsonPrimitive?.content ?: error("本地音频完整性核验失败")
 
 @Serializable
 data class PendingScrapeUpload(
@@ -84,65 +73,43 @@ class PendingScrapeUploads(private val directory: File) {
     fun file(task: PendingScrapeUpload): File = File(directory, "${task.id}/${task.fileName}")
     fun forSong(songId: String) = state.value.firstOrNull { it.songId == songId }
 
-    suspend fun exportCopy(id: String, save: suspend (File) -> Unit) = withContext(Dispatchers.IO) {
-        var staging: File? = null
-        try {
-            val (copy, expectedHash) = mutex.withLock {
-                check(uploadingState.value != id) { "此任务正在上传，请等待上传结束后再导出" }
-                val task = state.value.firstOrNull { it.id == id } ?: error("待补传任务已不存在")
-                val audio = file(task)
-                check(audio.isFile) { "本地音频完整性核验失败" }
-                // 导出使用独立副本，后续补传可以照常清理原文件。
-                val folder = Files.createTempDirectory(directory.toPath(), ".export-").toFile()
-                staging = folder
-                audio.copyTo(File(folder, audio.name)) to task.preparedHash
-            }
-            check(audioFileHash(copy) == expectedHash) { "本地音频完整性核验失败" }
-            save(copy)
-        } finally {
-            staging?.deleteRecursively()
+    @Serializable
+    private data class Outcome(val tasks: List<PendingScrapeUpload>? = null, val copy: String? = null, val problem: String? = null)
+
+    private fun command(cmd: String, id: String, input: JsonObjectBuilder.() -> Unit = {}): Outcome {
+        val outcome = workflow<Outcome>("pendingAudio") {
+            put("cmd", cmd)
+            put("directory", directory.absolutePath)
+            put("id", id)
+            input()
         }
+        outcome.problem?.let { error(it) }
+        outcome.tasks?.let { state.value = it }
+        return outcome
     }
 
-    private fun persist(tasks: List<PendingScrapeUpload>) {
-        check(directory.isDirectory || directory.mkdirs()) { "无法创建本地待上传目录" }
-        val staging = File(directory, "tasks.json.part")
-        java.io.FileOutputStream(staging).use { output ->
-            output.write(json.encodeToString(tasks).toByteArray(Charsets.UTF_8))
-            output.fd.sync()
+    suspend fun exportCopy(id: String, save: suspend (File) -> Unit) = withContext(Dispatchers.IO) {
+        val copy = mutex.withLock {
+            File(requireNotNull(command("export", id) { put("active", uploadingState.value) }.copy))
         }
-        try {
-            Files.move(staging.toPath(), manifest.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(staging.toPath(), manifest.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
-        state.value = tasks
+        try { save(copy) } finally { copy.delete(); copy.parentFile?.delete() }
     }
 
     suspend fun prepare(songId: String, sourceId: String, sourceUrl: String, url: String,
         title: String, audio: File, originalHash: String,
         metadata: PendingScrapeMetadata = PendingScrapeMetadata()): PendingScrapeUpload = withContext(Dispatchers.IO) {
         mutex.withLock {
-            check(forSong(songId) == null) { "这首歌曲已有待上传的刮削文件，请先补传" }
-            val name = workflow<String>("dav") {
-                put("cmd", "prepare")
-                put("title", title)
+            val id = UUID.randomUUID().toString()
+            val task = PendingScrapeUpload(id, songId, sourceId, sourceUrl, url, title, "", originalHash, "", metadata = metadata)
+            command("prepare", id) {
+                put("task", payload(task))
+                put("file", audio.absolutePath)
                 put("extension", audio.extension)
             }
-            val task = PendingScrapeUpload(UUID.randomUUID().toString(), songId, sourceId, sourceUrl,
-                url, title, name, originalHash, audioFileHash(audio), metadata = metadata)
-            val destination = file(task)
-            check(destination.parentFile.isDirectory || destination.parentFile.mkdirs()) { "无法创建本地待上传目录" }
-            java.io.FileOutputStream(destination).use { output ->
-                audio.inputStream().use { it.copyTo(output) }
-                output.fd.sync()
-            }
-            persist(state.value + task)
-            task
+            state.value.single { it.id == id }
         }
     }
 
-    /** 回读完整音频核验；超时后再次补传先识别上次已保存的结果，不重复 PUT。 */
     suspend fun upload(task: PendingScrapeUpload, client: WebDavClient,
         onUploaded: suspend (PendingScrapeUpload) -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
         uploadMutex.withLock {
@@ -176,19 +143,17 @@ class PendingScrapeUploads(private val directory: File) {
                 }
                 withContext(NonCancellable) {
                     onUploaded(task)
-                    mutex.withLock { persist(state.value.filterNot { it.id == task.id }) }
+                    mutex.withLock { command("done", task.id) }
                     audio.delete()
                 }
                 true
             } catch (e: TimeoutCancellationException) {
-                mutex.withLock { persist(state.value.map { if (it.id == task.id)
-                    it.copy(error = "网盘保存确认超时，本地文件已保留，请稍后补传") else it }) }
+                reportError(task.id, "网盘保存确认超时，本地文件已保留，请稍后补传")
                 false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutex.withLock { persist(state.value.map { if (it.id == task.id)
-                    it.copy(error = e.message ?: "上传未完成，请稍后补传") else it }) }
+                reportError(task.id, e.message ?: "上传未完成，请稍后补传")
                 false
             } finally {
                 probe.delete()
@@ -198,6 +163,7 @@ class PendingScrapeUploads(private val directory: File) {
     }
 
     suspend fun reportError(id: String, message: String) = withContext(Dispatchers.IO) {
-        mutex.withLock { persist(state.value.map { if (it.id == id) it.copy(error = message) else it }) }
+        mutex.withLock { command("error", id) { put("message", message) } }
+        Unit
     }
 }

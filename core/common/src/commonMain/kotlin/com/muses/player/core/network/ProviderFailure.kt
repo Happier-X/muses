@@ -13,32 +13,28 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /** 不携带响应正文、请求参数或鉴权信息的失败类型。 */
-enum class ProviderFailureKind(val message: String) {
-    RATE_LIMITED("请求过于频繁，请稍后重试"),
-    AUTH("鉴权失效或接口拒绝访问，请检查来源配置"),
-    TIMEOUT("请求超时，请稍后重试"),
-    SERVER("来源服务异常，请稍后重试"),
-    RESPONSE("接口返回异常，请稍后重试"),
-    NETWORK("网络连接失败，请检查网络后重试"),
-    UNKNOWN("请求失败，请稍后重试"),
+enum class ProviderFailureKind {
+    RATE_LIMITED, AUTH, TIMEOUT, SERVER, RESPONSE, NETWORK, UNKNOWN;
+
+    val message: String get() = messages.getValue(name)
+
+    companion object {
+        private val messages by lazy { workflow<Map<String, String>>("providerPolicy") { put("cmd", "messages") } }
+    }
 }
 
 class ProviderHttpException(val status: Int) : IOException("http $status")
 class ProviderResponseException : IOException("来源响应内容无效")
 class ProviderTimeoutException : IOException("来源请求超时")
 
-fun providerFailureKind(error: Exception): ProviderFailureKind = when (error) {
-    is ProviderHttpException -> workflow("transport") {
-        put("cmd", "failure")
-        put("status", error.status)
-    }
-    is ProviderTimeoutException, is HttpRequestTimeoutException -> ProviderFailureKind.TIMEOUT
-    is ProviderResponseException, is SerializationException -> ProviderFailureKind.RESPONSE
-    is IOException -> ProviderFailureKind.NETWORK
-    else -> ProviderFailureKind.UNKNOWN
+fun providerFailureKind(error: Exception): ProviderFailureKind = workflow("providerPolicy") {
+    put("cmd", "kind")
+    put("status", (error as? ProviderHttpException)?.status)
+    put("timeout", error is ProviderTimeoutException || error is HttpRequestTimeoutException)
+    put("invalid", error is ProviderResponseException || error is SerializationException)
+    put("network", error is IOException)
 }
 
-/** 只跟随当前来源查询传播，避免把其他歌曲或来源的失败带入本次结果。 */
 private class FailureCapture : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<FailureCapture>
     var failure: Exception? = null
@@ -64,11 +60,18 @@ suspend fun <T> observeProviderRequest(url: String, block: suspend () -> T): T =
     throw e
 } catch (e: Exception) {
     // LRCLIB 的精确查询以 404 表示未收录，仍应继续搜索接口，不能显示为来源失败。
-    val expectedNotFound = e is ProviderHttpException && e.status == 404 &&
-        (currentCoroutineContext()[ExpectedProviderNotFound.Key] != null ||
-            io.ktor.http.Url(url).let { it.host == "lrclib.net" && it.encodedPath == "/api/get" })
-    if (!expectedNotFound) currentCoroutineContext()[FailureCapture]?.let { capture ->
-        synchronized(capture) { if (capture.failure == null) capture.failure = e }
+    val optional = currentCoroutineContext()[ExpectedProviderNotFound.Key] != null
+    val capture = currentCoroutineContext()[FailureCapture]
+    if (capture != null) {
+        val location = (e as? ProviderHttpException)?.let { io.ktor.http.Url(url) }
+        val expected = location != null && workflow<Boolean>("providerPolicy") {
+            put("cmd", "expected")
+            put("status", (e as? ProviderHttpException)?.status)
+            put("optional", optional)
+            put("host", location.host)
+            put("path", location.encodedPath)
+        }
+        if (!expected) synchronized(capture) { if (capture.failure == null) capture.failure = e }
     }
     throw e
 }

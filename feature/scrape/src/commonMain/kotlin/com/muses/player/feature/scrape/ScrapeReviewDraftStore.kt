@@ -54,7 +54,7 @@ class ScrapeReviewDraftStore(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val operations = Channel<suspend () -> Unit>(Channel.UNLIMITED)
-    private val failedWrites = mutableSetOf<String>()
+    private var failedWrites = emptySet<String>()
     init {
         scope.launch {
             for (operation in operations) operation()
@@ -73,16 +73,9 @@ class ScrapeReviewDraftStore(
         return result.await()
     }
 
-    internal fun save(draft: ReviewDraft) {
-        write(draft.songId) {
-            val raw = draft.doc.toString()
-            // 不截断歌词或丢弃候选，超出上限时明确提示。
-            require(raw.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024)
-            dataStore.edit { it[key(draft.songId)] = raw }
-        }
-    }
+    internal fun save(draft: ReviewDraft) = write(draft.songId) { draft.doc.toString() }
 
-    fun clear(songId: String) = write(songId) { dataStore.edit { it.remove(key(songId)) } }
+    fun clear(songId: String) = write(songId) { null }
 
     internal suspend fun awaitPendingWrites(songId: String): Boolean {
         val result = CompletableDeferred<Boolean>()
@@ -90,17 +83,34 @@ class ScrapeReviewDraftStore(
         return result.await()
     }
 
-    private fun write(songId: String, operation: suspend () -> Unit) {
+    private fun write(songId: String, content: () -> String?) {
         operations.trySend {
-            try {
-                operation()
-                failedWrites.remove(songId)
+            val success = try {
+                val raw = content()
+                val target = key(songId, raw?.encodeToByteArray()?.size ?: 0)
+                dataStore.edit { if (raw == null) it.remove(target) else it[target] = raw }
+                true
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { false }
+            failedWrites = try {
+                workflow<Set<String>>("journalPlan") {
+                    put("cmd", "draftResult")
+                    put("failed", payload(failedWrites))
+                    put("id", songId)
+                    put("ok", success)
+                }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                failedWrites.add(songId)
+            } catch (_: Exception) {
+                // 状态同步失败时保留队列，后续写入仍可重试。
+                failedWrites + songId
             }
         }
     }
-    private fun key(songId: String) = stringPreferencesKey("scrape_review_draft_$songId")
+
+    private fun key(songId: String, size: Int = 0) = stringPreferencesKey(requireNotNull(workflow<String?>("journalPlan") {
+        put("cmd", "draft")
+        put("id", songId)
+        put("size", size)
+    }) { "审核草稿过大，未保存" })
 }

@@ -9,6 +9,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
 class LocalCoverBytesTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     @Test
     fun `路径和两种文件地址均能读取包含中文空格及特殊字符的封面`() = runTest {
         val directory = java.nio.file.Files.createTempDirectory("local-cover-").toFile()

@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
-class FlacTagWriteTest {
+class FlacTagWriteTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     // 素材由 FFmpeg 生成：0.2 秒、44.1 kHz、440 Hz 正弦音，封面为 8×8 蓝色图片。
     private fun resource(name: String): ByteArray =
         checkNotNull(javaClass.getResourceAsStream("/metadata/$name")).use { it.readBytes() }

@@ -200,13 +200,19 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         }
         layout.width = width
         layout.height = height
-        layout.x = layout.x.coerceIn(0, (metrics.widthPixels - width).coerceAtLeast(0))
-        layout.y = anchorY.coerceIn(0, (metrics.heightPixels - height).coerceAtLeast(0))
+        place(layout, layout.x, anchorY, width, height)
         applyLock(layout)
         if (view == null) manager.addView(current, layout) else manager.updateViewLayout(current, layout)
         view = current
         params = layout
         current.bind(frame)
+    }
+
+    private fun place(layout: WindowManager.LayoutParams, x: Int, y: Int, w: Int, h: Int) {
+        val screen = context.resources.displayMetrics
+        val position = PlaybackNative.overlayPosition(x, y, w, h, screen.widthPixels, screen.heightPixels)
+        layout.x = (position ushr 32).toInt()
+        layout.y = position.toInt()
     }
 
     private fun action(name: String, value: Long) {
@@ -298,9 +304,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
                         cancel.recycle()
                     }
                     if (moving) {
-                        val m = resources.displayMetrics
-                        layout.x = (initialX + dx).roundToInt().coerceIn(0, (m.widthPixels - width).coerceAtLeast(0))
-                        layout.y = (initialY + dy).roundToInt().coerceIn(0, (m.heightPixels - height).coerceAtLeast(0))
+                        place(layout, (initialX + dx).roundToInt(), (initialY + dy).roundToInt(), width, height)
                         anchorY = layout.y
                         manager.updateViewLayout(this, layout)
                     }

@@ -1,0 +1,125 @@
+package metadata
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+)
+
+func searchPorts(m object) []string {
+	var ids []string
+	for _, d := range list(m, "options", "dimensions") {
+		key := "platform"
+		if d == "LYRICS" {
+			key = "lyricsPlatform"
+		}
+		id := wire(get(m, "options", key))
+		for _, raw := range list(m, "ports", val(d)) {
+			source := val(raw)
+			if id == "all" || id == source && !(d == "TEXT" && id == "lrcapi") || d == "LYRICS" && (source == "amll" || id == "tx" && source == "qrc") {
+				ids = append(ids, val(d)+":"+source)
+			}
+		}
+	}
+	return append([]string{}, ids...)
+}
+func searchCandidate(m object) any {
+	hit := obj(m, "hit")
+	if len(hit) == 0 {
+		return nil
+	}
+	switch m["dimension"] {
+	case "COVER":
+		u := str(hit, "remoteUrl")
+		if !strings.HasPrefix(strings.ToLower(u), "http://") && !strings.HasPrefix(strings.ToLower(u), "https://") {
+			return nil
+		}
+		hit["remoteUrl"] = u
+	case "LYRICS":
+		if str(hit, "text") == "" {
+			return nil
+		}
+		hit["text"] = str(hit, "text")
+		t := str(hit, "translationText")
+		if t == "" {
+			hit["translationText"] = nil
+		} else {
+			hit["translationText"] = t
+		}
+	}
+	return hit
+}
+func searchPlan(m object) any {
+	switch m["cmd"] {
+	case "diagnostic":
+		if m["error"] != nil {
+			return object{"target": m["target"], "status": "FAILED", "failure": m["error"], "imageChecked": m["checked"], "elapsedMs": 0}
+		}
+		dim := obj(m, "result", strings.ToLower(val(m, "target", "dimension")))
+		count := len(list(dim, "items"))
+		var failure any
+		if rows := list(dim, "sourceFailures"); len(rows) > 0 {
+			failure = rows[0]
+		}
+		status := discover(object{"cmd": "diagnostic", "dimension": get(m, "target", "dimension"), "status": dim["status"], "count": strconv.Itoa(count), "checked": m["checked"]})
+		return object{"target": m["target"], "status": status, "failure": failure, "imageChecked": m["checked"], "candidateCount": count, "elapsedMs": 0}
+	case "hits":
+		rows := []any{}
+		for _, v := range list(m, "hits") {
+			row := obj(v)
+			if m["dimension"] == "TEXT" {
+				if str(row, "title") == "" && str(row, "artist") == "" && str(row, "album") == "" {
+					continue
+				}
+				row["source"] = m["provider"]
+			}
+			if hit := searchCandidate(object{"dimension": m["dimension"], "hit": row}); hit != nil {
+				rows = append(rows, hit)
+			}
+		}
+		return rows
+	case "ports":
+		targets := []object{}
+		seen := map[string]bool{}
+		for _, key := range searchPorts(m) {
+			if !seen[key] {
+				d, id, _ := strings.Cut(key, ":")
+				targets = append(targets, object{"dimension": d, "source": id})
+				seen[key] = true
+			}
+		}
+		limit := 50
+		if get(m, "options", "maxCandidates") != nil {
+			limit = max(1, integer(get(m, "options", "maxCandidates")))
+		}
+		out := object{"targets": targets, "limit": limit}
+		for _, dim := range []string{"TEXT", "COVER", "LYRICS"} {
+			indices := []int{}
+			amll := false
+			for i, v := range list(m, "ports", dim) {
+				id := val(v)
+				ok := seen[dim+":"+id]
+				if m["retry"] != nil {
+					ok = slices.Contains(list(m, "retry", dim), v)
+				}
+				if m["target"] != nil {
+					ok = get(m, "target", "dimension") == dim && get(m, "target", "source") == id
+				}
+				if !ok {
+					continue
+				}
+				if dim == "LYRICS" && id == "amll" && m["target"] == nil && m["retry"] == nil {
+					if !amll {
+						indices = append([]int{i}, indices...)
+						amll = true
+					}
+				} else {
+					indices = append(indices, i)
+				}
+			}
+			out[strings.ToLower(dim)] = indices
+		}
+		return out
+	}
+	return nil
+}

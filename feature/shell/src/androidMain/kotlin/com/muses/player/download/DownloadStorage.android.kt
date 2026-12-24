@@ -8,12 +8,9 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.muses.player.core.model.download.DownloadTarget
-import com.muses.player.core.model.download.DownloadTargetKind
 import com.muses.player.core.model.download.DownloadTask
 import com.muses.player.core.data.repository.SettingsRepository
 import java.io.File
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import org.koin.core.context.GlobalContext
 
@@ -42,33 +39,16 @@ private class AndroidDownloadStorage(
     }
 
     override suspend fun save(files: List<File>, target: DownloadTarget, progress: suspend (Long, Long) -> Unit): SavedDownload {
-        val total = files.sumOf { it.length() }
-        var copied = 0L
-        var lastProgress = 0L
+        val copy = DownloadCopy(files, target, settings.downloadDeviceDirectory.first(),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Muses"), progress)
         val warnings = mutableListOf<String>()
-        // 设备下载目录：用户自定义过就走 SAF 目录，否则走 MediaStore 公开下载目录
-        val configured = settings.downloadDeviceDirectory.first().trim()
-        val physicalDirectory = if (target.kind == DownloadTargetKind.DEVICE) {
-            configured.takeIf { it.isNotEmpty() }?.let(::File)
-                ?: File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Muses")
-        } else File(target.directory)
-        val parent = when {
-            target.kind == DownloadTargetKind.LOCAL -> findAuthorizedDirectory(physicalDirectory)
-            target.kind == DownloadTargetKind.DEVICE && configured.isNotEmpty() -> findAuthorizedDirectory(physicalDirectory)
-            else -> null
-        }
+        val physicalDirectory = File(copy.plan.root)
+        val parent = if (copy.plan.grant) findAuthorizedDirectory(physicalDirectory) else null
         var audioUri: Uri? = null
         for ((index, file) in files.withIndex()) {
             var created: Uri? = null
             try {
-            val mime = when (file.extension) {
-                "mp3" -> "audio/mpeg"; "flac" -> "audio/flac"; "m4a" -> "audio/mp4"; "ogg" -> "audio/ogg"
-                "wav" -> "audio/wav"; "aac" -> "audio/aac"; "json" -> "application/json"; "jpg" -> "image/jpeg"
-                "png" -> "image/png"; "webp" -> "image/webp"; "gif" -> "image/gif"
-                // 逐字歌词侧车文件：text/plain 会被 MediaProvider 改写成 .lrc.txt，改用通用类型保持扩展名
-                "lrc" -> "application/octet-stream"
-                else -> "text/plain"
-            }
+            val mime = copy.plan.types[index]
             val uri = if (parent != null) {
                 val tree = parent.first
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent.second))
@@ -88,17 +68,7 @@ private class AndroidDownloadStorage(
                 }) ?: error("无法创建下载文件")
             }
             created = uri
-            resolver.openOutputStream(uri, "w")?.use { output -> file.inputStream().use { input ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    output.write(buffer, 0, count); copied += count
-                    val now = System.nanoTime()
-                    if (now - lastProgress > 250_000_000) { progress(copied, total); lastProgress = now }
-                }
-            } } ?: error("目录没有写入权限")
+            resolver.openOutputStream(uri, "w")?.use { copy.copy(file, it) } ?: error("目录没有写入权限")
             if (parent == null) resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             if (index == 0) audioUri = uri
             } catch (e: Exception) {
@@ -107,27 +77,24 @@ private class AndroidDownloadStorage(
                     if (parent != null) DocumentsContract.deleteDocument(resolver, uri) else resolver.delete(uri, null, null)
                 } }
                 if (index == 0 || e is kotlinx.coroutines.CancellationException) throw e
-                warnings += "${file.extension} 附属信息保存失败，音频已保存"
+                warnings += copy.plan.warnings[index]
             }
         }
         val physical = File(physicalDirectory, files.first().name).absolutePath
         MediaScannerConnection.scanFile(context, arrayOf(physical), null, null)
-        progress(copied, total)
+        copy.finish()
         return SavedDownload(audioUri!!.toString(), physical, warnings)
     }
 
     private fun findAuthorizedDirectory(directory: File): Pair<Uri, Uri> {
-        val path = directory.canonicalPath
-        val permission = resolver.persistedUriPermissions.filter { it.isWritePermission }.mapNotNull { permission ->
-            val id = runCatching { DocumentsContract.getTreeDocumentId(permission.uri) }.getOrNull() ?: return@mapNotNull null
-            val volume = id.substringBefore(':'); val relative = id.substringAfter(':', "")
-            val root = if (volume.equals("primary", true)) "/storage/emulated/0" else "/storage/$volume"
-            val actual = File(root, relative).canonicalPath
-            if (path == actual || path.startsWith("$actual/")) Triple(permission.uri, id, actual) else null
-        }.maxByOrNull { it.third.length } ?: error("该目录未授权写入，请重新选择目录")
+        val grants = resolver.persistedUriPermissions
+            .filter { it.isWritePermission && it.uri.authority == "com.android.externalstorage.documents" }
+            .mapNotNull { p -> runCatching { p.uri to DocumentsContract.getTreeDocumentId(p.uri) }.getOrNull() }
+        val grant = com.muses.player.core.scrape.writeback.storageGrant(directory.canonicalPath, grants.map { it.second },
+            Environment.getExternalStorageDirectory().canonicalPath, false) ?: error("该目录未授权写入，请重新选择目录")
+        val permission = grants[grant.index]
         var current = DocumentsContract.buildDocumentUriUsingTree(permission.first, permission.second)
-        val relative = path.removePrefix(permission.third).trim('/')
-        for (part in relative.split('/').filter { it.isNotEmpty() }) {
+        for (part in grant.parts) {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(permission.first, DocumentsContract.getDocumentId(current))
             val found = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->

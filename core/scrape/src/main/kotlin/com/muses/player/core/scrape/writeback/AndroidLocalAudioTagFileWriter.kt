@@ -27,7 +27,7 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
             val name = physical?.name ?: context.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
-            val extension = name?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() } ?: return@withContext null
+            val extension = audioExtension(name) ?: return@withContext null
             temporary = File.createTempFile("tag-snapshot-", ".$extension", context.cacheDir)
             context.contentResolver.openInputStream(uri)?.use { input -> temporary.outputStream().use { input.copyTo(it) } } ?: return@withContext null
             tagPort.readSnapshot(temporary)
@@ -72,8 +72,8 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
                     if (it.moveToFirst()) it.getString(0) else null
                 }
             }.getOrNull() ?: physical?.name.orEmpty()
-            val extension = name.substringAfterLast('.', "").takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }
-                ?: return@withContext FileWriteResult(false, "write_failed", "无法确认本地音频格式。")
+            val extension = audioExtension(name)
+            ?: return@withContext FileWriteResult(false, "write_failed", "无法确认本地音频格式。")
             val directory = File(context.filesDir, "local-tag-writeback").apply { mkdirs() }
             val original = File.createTempFile("original-", ".$extension", directory)
             val prepared = File.createTempFile("prepared-", ".$extension", directory)
@@ -116,21 +116,13 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
                         verified
                     } catch (e: Exception) {
                         android.util.Log.e("LocalTagWrite", "保存本地标签失败 uri=$uri path=${song.path} writeStarted=$writeStarted", e)
-                        if (!writeStarted) {
-                            original.delete()
-                            return@withContext FileWriteResult(false, "write_failed",
-                                "本地文件未改动，无法取得写入权限，请在音源设置中重新选择歌曲所在目录后重试：${e.message}")
-                        }
-                        val recovery = runCatching { commit(original) }
-                        recovery.exceptionOrNull()?.let { error ->
-                            android.util.Log.e("LocalTagWrite", "恢复原音频失败，备份=${original.absolutePath}", error)
-                        }
-                        val restored = recovery.isSuccess
-                        if (restored) original.delete()
-                        FileWriteResult(false, "write_failed", if (restored) "本地文件保存失败，已恢复原音频：${e.message}"
-                            else "本地文件保存失败：${e.message}；恢复失败，原音频备份已保留在 ${original.absolutePath}")
-                    }
+                        val restored = writeStarted && runCatching { commit(original) }.onFailure {
+                        android.util.Log.e("LocalTagWrite", "恢复原音频失败，备份=${original.absolutePath}", it)
+                    }.isSuccess
+                    if (!writeStarted || restored) original.delete()
+                    recoveryFailure(writeStarted, restored, original.absolutePath, e.message)
                 }
+            }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -142,16 +134,11 @@ class AndroidLocalAudioTagFileWriter(private val context: Context, private val t
 
     /** 目录授权只适用于 Documents URI，不能直接移植到 MediaStore URI 或物理路径。 */
     internal fun findAuthorizedFile(file: File): Uri? {
-        val path = file.canonicalPath
-        val grant = context.contentResolver.persistedUriPermissions
+        val grants = context.contentResolver.persistedUriPermissions
             .filter { it.isReadPermission && it.isWritePermission && it.uri.authority == "com.android.externalstorage.documents" }
-            .mapNotNull { permission ->
-                val id = runCatching { DocumentsContract.getTreeDocumentId(permission.uri) }.getOrNull()
-                    ?: return@mapNotNull null
-                val documentId = externalStorageDocumentId(path, id, android.os.Environment.getExternalStorageDirectory().canonicalPath)
-                    ?: return@mapNotNull null
-                Triple(permission.uri, documentId, id.length)
-            }.maxByOrNull { it.third } ?: return null
-        return DocumentsContract.buildDocumentUriUsingTree(grant.first, grant.second)
+            .mapNotNull { p -> runCatching { p.uri to DocumentsContract.getTreeDocumentId(p.uri) }.getOrNull() }
+        val grant = storageGrant(file.canonicalPath, grants.map { it.second },
+            android.os.Environment.getExternalStorageDirectory().canonicalPath, true) ?: return null
+        return DocumentsContract.buildDocumentUriUsingTree(grants[grant.index].first, grant.document)
     }
 }

@@ -109,23 +109,6 @@ func dav(m object) any {
 		default:
 			return "write"
 		}
-	case "journal":
-		total := 0
-		seen := map[string]bool{}
-		indices := []int{}
-		for i, row := range list(m, "journals") {
-			id := val(row, "id")
-			if seen[id] || get(row, "empty") == true {
-				continue
-			}
-			seen[id] = true
-			total += integer(get(row, "size"))
-			if total > 8<<20 || len(indices) >= 20 {
-				break
-			}
-			indices = append(indices, i)
-		}
-		return indices
 
 	}
 	return nil

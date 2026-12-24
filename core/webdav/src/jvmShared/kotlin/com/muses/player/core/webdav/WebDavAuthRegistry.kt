@@ -6,7 +6,6 @@ import kotlinx.serialization.json.*
 
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SourceRepository
-import com.muses.player.core.model.SourceType
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,47 +35,44 @@ class WebDavAuthRegistry constructor(
 
     suspend fun savedPassword(id: String, url: String, username: String): String = changes.withLock {
         val source = sourceRepository.getSource(id)
-        require(source?.type == SourceType.WEBDAV && source.url == url && source.username == username) {
-            "服务器或用户名已更改，请重新输入密码"
-        }
+        require(workflow<Boolean>("credentialPlan") {
+            put("cmd", "read")
+            put("server", payload(source))
+            put("url", url)
+            put("username", username)
+        }) { "服务器或用户名已更改，请重新输入密码" }
         requireNotNull(credentialsRepository.getPassword(id)) { "请重新输入 WebDAV 密码" }
     }
 
     suspend fun credential(action: String, id: String, token: String, password: String) = changes.withLock {
         require(id.isNotBlank() && token.isNotBlank())
-        if (action == "prepare") {
-            val source = sourceRepository.getSource(id)
-            val old = credentialsRepository.getPassword(id)
-            require(workflow<Boolean>("dav") {
-                put("cmd", "authorize")
-                put("operation", action)
-                put("id", id)
-                put("type", source?.type?.name)
-                put("hasOld", old != null)
-            })
-            pending = Pending(id, token, old, source != null)
-            return@withLock
-        }
-        val previous = pending
-        require(previous != null && workflow<Boolean>("dav") {
-            put("cmd", "authorize")
+        // 只有准备阶段可以读取曲库，后续步骤可能在客户端持有写锁期间调用。
+        val preparing = action == "prepare"
+        val source = if (preparing) sourceRepository.getSource(id) else null
+        val previous = if (preparing) Pending(id, token, credentialsRepository.getPassword(id), source != null)
+            else requireNotNull(pending) { "音源更新已失效" }
+        val operation = requireNotNull(workflow<String?>("credentialPlan") {
+            put("cmd", "change")
             put("operation", action)
+            put("id", id)
+            put("type", source?.type?.name)
             put("valid", previous.token == token && previous.id == id)
+            put("hasOld", previous.old != null)
+            put("applied", previous.applied)
             put("existing", previous.existing)
             put("password", password.isNotEmpty())
         }) { "音源更新已失效" }
         withContext(NonCancellable) {
-            when (action) {
+            when (operation) {
+                "prepare" -> pending = previous
                 "save", "clear" -> {
                     previous.applied = true
-                    if (action == "save") credentialsRepository.savePassword(id, password)
+                    if (operation == "save") credentialsRepository.savePassword(id, password)
                     else credentialsRepository.clearPassword(id)
                 }
-                "commit", "rollback" -> {
-                    if (action == "rollback" && previous.applied) {
-                        if (previous.old == null) credentialsRepository.clearPassword(id)
-                        else credentialsRepository.savePassword(id, previous.old)
-                    }
+                "finish", "restore", "remove" -> {
+                    if (operation == "restore") credentialsRepository.savePassword(id, requireNotNull(previous.old))
+                    if (operation == "remove") credentialsRepository.clearPassword(id)
                     pending = null
                     invalidate()
                 }
@@ -85,7 +81,6 @@ class WebDavAuthRegistry constructor(
         }
     }
 
-    /** 单条注册项（baseUrl 已归一化） */
     private data class RegisteredSource(
         val baseUrl: String,
         val username: String?,
@@ -104,16 +99,15 @@ class WebDavAuthRegistry constructor(
      */
     suspend fun refresh() {
         val sources = sourceRepository.observeSources().first()
-            .filter { it.type == SourceType.WEBDAV && !it.url.isNullOrBlank() }
-        registered = sources.mapNotNull { source ->
-            // 密码缺失/解密失败的源跳过：无凭据的请求只会换来 401，交给播放失败文案兜底
-            val password = runCatching { credentialsRepository.getPassword(source.id) }
-                .getOrNull() ?: return@mapNotNull null
-            RegisteredSource(
-                baseUrl = requireNotNull(source.url),
-                username = source.username,
-                password = password,
-            )
+        val indices = workflow<List<Int>>("credentialPlan") {
+            put("cmd", "servers")
+            put("sources", payload(sources))
+        }
+        registered = indices.mapNotNull { index ->
+            val source = sources[index]
+            val password = runCatching { credentialsRepository.getPassword(source.id) }.getOrNull()
+                ?: return@mapNotNull null
+            RegisteredSource(requireNotNull(source.url), source.username, password)
         }
         loaded = true
     }

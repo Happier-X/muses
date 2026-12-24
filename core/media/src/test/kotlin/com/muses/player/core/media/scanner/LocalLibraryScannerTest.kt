@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
-class LocalLibraryScannerTest {
+class LocalLibraryScannerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
     @Test fun tagBatchKeepsOrderAndChecksDirectory() {
         val context = RuntimeEnvironment.getApplication()
         val scanner = LocalLibraryScanner(context)

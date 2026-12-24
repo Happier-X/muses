@@ -39,12 +39,31 @@ internal class KtorWebDavClient constructor(
             method = HttpMethod.Head
             effectiveAuthHeader(url)?.let { header("Authorization", it) }
         }
-        if (response.status.value == 401 || response.status.value == 403) throw WebDavAuthException("WebDAV 认证失败")
-        return workflow("transport") {
-            put("cmd", "etag")
-            put("status", response.status.value)
+        val plan = responsePolicy(response, head = true)
+        return plan["etag"]?.jsonPrimitive?.contentOrNull
+    }
+
+    private fun responsePolicy(response: HttpResponse, head: Boolean = false, conditional: Boolean = false,
+        upload: Boolean = false, attempt: Int = 0): JsonObject {
+        val status = response.status.value
+        val plan = workflow<JsonObject>("httpPolicy") {
+            put("cmd", "response")
+            put("dav", true)
+            put("head", head)
             put("tag", response.headers["ETag"])
+            put("status", status)
+            put("attempt", attempt)
+            put("conditional", conditional)
+            put("upload", upload)
+            put("header", response.headers["Retry-After"])
+            put("now", System.currentTimeMillis())
         }
+        plan["error"]?.let {
+            val message = it.jsonPrimitive.content
+            if (plan["auth"]?.jsonPrimitive?.boolean == true) throw WebDavAuthException(message)
+            throw WebDavRequestException(status, message)
+        }
+        return plan
     }
 
     override suspend fun putIfMatch(url: String, source: File, eTag: String?) {
@@ -88,28 +107,20 @@ internal class KtorWebDavClient constructor(
                     setBody(ByteArrayContent(source.readBytes(), ContentType.Application.OctetStream))
                 }
             }
-            val status = response.status.value
-            if (dest != null && response.status.isSuccess()) {
-                dest.parentFile?.mkdirs()
-                streamToFile(response, dest)
-                return
-            }
-            response.bodyAsText()
-            if (!conditional && status == 429) {
-                val wait = com.muses.player.core.scrape.http.ScrapeHttp.retryDelay(response.headers["Retry-After"], attempt++)
+            if (dest == null || !response.status.isSuccess()) response.bodyAsText()
+            val plan = responsePolicy(response, conditional = conditional, upload = source != null, attempt = attempt++)
+            if ("limited" in plan) {
+                val wait = plan["wait"]?.jsonPrimitive?.longOrNull
                 val failure = if (wait == null) IOException("http 429") else null
                 errorLogStore.log(ErrorLogStore.Level.WARN, "WebDavClient", "http 429 等待毫秒=$wait", failure)
                 delay(wait ?: throw requireNotNull(failure))
                 continue
             }
-            val message = workflow<String?>("transport") {
-                put("cmd", "dav")
-                put("status", status)
-                put("conditional", conditional)
-                put("upload", source != null)
-            } ?: return
-            if (!conditional && status in listOf(401, 403)) throw WebDavAuthException(message)
-            throw WebDavRequestException(status, message)
+            if (dest != null) {
+                dest.parentFile?.mkdirs()
+                streamToFile(response, dest)
+            }
+            return
         }
     }
 

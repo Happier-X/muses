@@ -23,15 +23,26 @@ class ProviderRequestGate(
 
         /** 每次真实请求（包括重试）均经过此处；取消等待不会预占未来许可。 */
         suspend fun beforeRequest() {
-            val wait = lastStart?.let { (intervalMs - (nowMs() - it)).coerceIn(0L, intervalMs) } ?: 0L
+            val wait = lastStart?.let {
+                workflow<Long>("providerPolicy") {
+                    put("cmd", "delay")
+                    put("last", it)
+                    put("interval", intervalMs)
+                    put("now", nowMs())
+                }
+            } ?: 0L
             if (wait > 0L) delay(wait)
             lastStart = nowMs()
         }
     }
 
     suspend fun <T> withSource(url: String, block: suspend Permit.() -> T): T {
-        val key = providerRequestKey(url)
-        val permit = synchronized(lock) { sources.getOrPut(key) { Permit(if (key == "musicbrainz") maxOf(1000L, intervalMs) else intervalMs, nowMs) } }
+        val plan = providerPermit(url, intervalMs)
+        val permit = synchronized(lock) {
+            sources.getOrPut(plan.getValue("key").jsonPrimitive.content) {
+                Permit(plan.getValue("interval").jsonPrimitive.long, nowMs)
+            }
+        }
         return observeProviderRequest(url) { permit.mutex.withLock { permit.block() } }
     }
 
@@ -41,7 +52,10 @@ class ProviderRequestGate(
     }
 }
 
-internal fun providerRequestKey(url: String): String = workflow("transport") {
-    put("cmd", "provider")
+private fun providerPermit(url: String, interval: Long) = workflow<JsonObject>("providerPolicy") {
+    put("cmd", "permit")
     put("host", Url(url).host)
+    put("interval", interval)
 }
+
+internal fun providerRequestKey(url: String) = providerPermit(url, 0).getValue("key").jsonPrimitive.content

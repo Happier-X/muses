@@ -1,6 +1,7 @@
 package com.muses.player.core.media.scanner
 
-import android.content.ContentUris
+import com.muses.player.core.scrape.workflowRaw
+import kotlinx.serialization.json.*
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.os.ParcelFileDescriptor
@@ -31,12 +32,16 @@ class LocalLibraryScanner constructor(
         fun strings(key: String) = args.getJSONArray(key).let { values ->
             List(values.length()) { values.getString(it) }
         }
-        val files = if (action == "list") emptyList() else strings("files").also { paths ->
-            val prefix = root.canonicalPath.trimEnd(File.separatorChar) + File.separator
-            require(paths.isNotEmpty() && paths.all { File(it).canonicalPath.startsWith(prefix) }) { "音乐路径超出音源目录" }
-        }
+        val files = if (action == "list") emptyList() else strings("files")
+        val plan = requireNotNull(scan<JsonObject?>("request") {
+            put("root", root.canonicalFile.invariantSeparatorsPath)
+            put("operation", action)
+            put("files", Json.encodeToJsonElement(files.map { File(it).canonicalFile.invariantSeparatorsPath }))
+            put("fresh", args.optBoolean("fresh"))
+            put("output", args.optString("output"))
+        }) { "扫描参数无效或音乐路径超出音源目录" }
         if (action == "index") {
-            withTimeoutOrNull(60_000) {
+            withTimeoutOrNull(plan.getValue("timeout").jsonPrimitive.long) {
                 suspendCancellableCoroutine<Unit> { continuation ->
                     val pending = AtomicInteger(files.size)
                     MediaScannerConnection.scanFile(context, files.toTypedArray(), null) { _, _ ->
@@ -48,13 +53,11 @@ class LocalLibraryScanner constructor(
         }
         // 只打开 Go 已创建的文件，取消后不能重新创建缓存。
         val name = args.getString("output")
-        require(name.matches(Regex("muses-scan-[0-9]+")))
         val file = File(context.cacheDir, name)
         require(file.isFile && file.canonicalFile.parentFile == context.cacheDir.canonicalFile)
         val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY)
         return ParcelFileDescriptor.AutoCloseOutputStream(fd).bufferedWriter().use { output ->
-            if (action == "list") return@use queryMediaStore(root.path.trimEnd('/') + "/", output)
-            require(action == "tags" && args.getBoolean("fresh"))
+            if (action == "list") return@use queryMediaStore(root.path.trimEnd('/') + "/", output, plan)
             val fields = strings("fields").toSet()
             val id = args.getString("id")
             for (path in files) {
@@ -73,42 +76,32 @@ class LocalLibraryScanner constructor(
         }
     }
 
-    private suspend fun queryMediaStore(prefix: String, output: Writer): Int {
+    private suspend fun queryMediaStore(prefix: String, output: Writer, plan: JsonObject): Int {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.DATA,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.DURATION,
-        )
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        val columns = plan.getValue("columns").jsonArray.map { it.jsonPrimitive.content }.toTypedArray()
+        val selection = plan.getValue("selection").jsonPrimitive.content
+        val batch = mutableListOf<List<String?>>()
         var count = 0
-
-        requireNotNull(context.contentResolver.query(collection, projection, selection, null, null)) { "系统媒体库不可用" }.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-            val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-
+        fun flush() {
+            if (batch.isEmpty()) return
+            val rows = scan<JsonArray>("rows") {
+                put("rows", Json.encodeToJsonElement(batch))
+                put("prefix", prefix)
+                put("collection", collection.toString())
+                put("unknown", MediaStore.UNKNOWN_STRING)
+            }
+            rows.forEach { output.appendLine(it.toString()) }
+            count += rows.size
+            batch.clear()
+        }
+        requireNotNull(context.contentResolver.query(collection, columns, selection, null, null)) { "系统媒体库不可用" }.use { cursor ->
+            val indices = columns.map(cursor::getColumnIndexOrThrow)
             while (cursor.moveToNext()) {
                 coroutineContext.ensureActive()
-                val data = cursor.getString(dataCol)?.replace('\\', '/') ?: continue
-                if (!data.startsWith(prefix)) continue
-                val row = JSONObject().put("file", data)
-                    .put("path", ContentUris.withAppendedId(collection, cursor.getLong(idCol)).toString())
-                    .put("displayName", cursor.getString(nameCol)).put("storeTitle", cursor.getString(titleCol))
-                    .put("storeArtist", cursor.getString(artistCol)?.takeUnless { it == MediaStore.UNKNOWN_STRING })
-                    .put("storeAlbum", cursor.getString(albumCol)?.takeUnless { it == MediaStore.UNKNOWN_STRING })
-                    .put("durationMs", cursor.getLong(durationCol).coerceAtLeast(0L))
-                output.appendLine(row.toString())
-                count++
+                batch.add(indices.map { cursor.getString(it) })
+                if (batch.size == 128) flush()
             }
+            flush()
         }
         return count
     }
@@ -132,17 +125,26 @@ class LocalLibraryScanner constructor(
 }
 
 /** 只传标准文本和 Go 请求的补充字段，避免将封面二进制转成字符串。 */
+private inline fun <reified T> scan(cmd: String, crossinline args: JsonObjectBuilder.() -> Unit): T =
+    Json.decodeFromString(workflowRaw("scanPlan") { put("cmd", cmd); args() })
+
 internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> = buildMap {
     if (tag == null) return@buildMap
-    for (key in listOf(FieldKey.TITLE, FieldKey.ARTIST, FieldKey.ALBUM, FieldKey.LYRICS)) {
-        runCatching { tag.getFirst(key) }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
-            put(key.name.lowercase(), it)
+    val raw = runCatching { tag.fields.asSequence().toList() }.getOrDefault(emptyList())
+    val plan = scan<JsonObject>("fields") {
+        put("allowed", Json.encodeToJsonElement(fields))
+        put("names", Json.encodeToJsonElement(raw.map { it.id }))
+        putJsonObject("standard") {
+            for (key in listOf(FieldKey.TITLE, FieldKey.ARTIST, FieldKey.ALBUM, FieldKey.LYRICS)) {
+                put(key.name, runCatching { tag.getFirst(key) }.getOrNull())
+            }
         }
     }
-    val raw = runCatching { tag.fields }.getOrNull() ?: return@buildMap
-    for (field in raw) {
-        val key = field.id.orEmpty().trim().lowercase().replace("_", "").replace("-", "").replace(" ", "")
-        if (key !in fields || containsKey(key)) continue
+    plan.getValue("fields").jsonObject.forEach { (key, v) -> put(key, v.jsonPrimitive.content) }
+    plan.getValue("names").jsonArray.forEachIndexed { i, v ->
+        val key = v.jsonPrimitive.content
+        if (key.isEmpty() || containsKey(key)) return@forEachIndexed
+        val field = raw[i]
         val lyric = ((field as? AbstractID3v2Frame)?.body as? FrameBodyUSLT)?.lyric
         val text = lyric ?: runCatching { field.javaClass.getMethod("getContent").invoke(field) as? String }.getOrNull()
             ?: field.toString()

@@ -14,6 +14,7 @@ import kotlin.test.assertEquals
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class WebDavRateLimiterTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
 
     @Test
     fun `默认4rps约250ms间隔_连续acquire产生延迟`() = runTest {

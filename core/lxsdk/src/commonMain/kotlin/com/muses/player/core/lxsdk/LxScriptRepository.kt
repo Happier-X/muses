@@ -129,11 +129,26 @@ class LxScriptRepository(
         val provider = storedScriptsProvider ?: return@withLock
         val stored = provider()
         mutex.withLock {
-            val sourcesById = stored.toMap()
-            scripts.filter { sourcesById[it.scriptId] != it.source }.forEach { it.close() }
-            scripts.removeAll { sourcesById[it.scriptId] != it.source }
-            stored.forEach { (id, source) ->
-                if (scripts.none { it.scriptId == id }) scripts += LoadedLxScript(id, source)
+            val sources = stored.toMap()
+            val plan = workflow<JsonObject>("lxRuntime") {
+                put("cmd", "sync")
+                put("stored", payload(stored.map { it.first }))
+                putJsonArray("running") {
+                    scripts.forEach { script -> addJsonObject {
+                        put("id", script.scriptId)
+                        put("same", sources[script.scriptId] == script.source)
+                    } }
+                }
+            }
+            val keep = plan.getValue("keep").jsonArray.map { it.jsonPrimitive.int }.toSet()
+            val retained = scripts.filterIndexed { index, script ->
+                (index in keep).also { if (!it) script.close() }
+            }
+            scripts.clear()
+            scripts.addAll(retained)
+            for (index in plan.getValue("add").jsonArray) {
+                val (id, source) = stored[index.jsonPrimitive.int]
+                scripts.add(LoadedLxScript(id, source))
             }
         }
         synced = true
@@ -151,7 +166,12 @@ class LxScriptRepository(
      */
     suspend fun loadAll(exclude: Set<String> = emptySet()): List<LoadedLxScript> {
         ensureSynced()
-        val snapshot = mutex.withLock { scripts.filterNot { it.scriptId in exclude } }
+        val all = scripts()
+        val snapshot = workflow<List<Int>>("lxRuntime") {
+            put("cmd", "load")
+            put("stored", payload(all.map { it.scriptId }))
+            put("exclude", payload(exclude))
+        }.map(all::get)
         coroutineScope {
             snapshot.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()
         }
@@ -184,12 +204,14 @@ class LxScriptRepository(
      * 供 UI 提示「该平台当前由哪个脚本提供」；未加载时返回空。
      */
     suspend fun declarationsFor(platform: String): List<Pair<String, LxSourceDeclaration>> {
-        ensureSynced()
-        return mutex.withLock { scripts.toList() }
-            .mapNotNull { script ->
-                val decl = script.sources[platform] ?: return@mapNotNull null
-                (script.meta.name ?: script.scriptId) to decl
-            }
+        val all = scripts()
+        return workflow<List<Int>>("lxRuntime") {
+            put("cmd", "providers")
+            put("declarations", payload(all.map { it.sources[platform] }))
+        }.map { index ->
+            val script = all[index]
+            (script.meta.name ?: script.scriptId) to script.sources.getValue(platform)
+        }
     }
 
     /** 注册（或替换）脚本。不立即加载——首次请求该脚本的源时才加载。 */

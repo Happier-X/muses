@@ -191,15 +191,18 @@ class ScrapeReviewViewModel constructor(
     private var diagnosticSeq = 0
 
     fun startSourceDiagnostics() {
-        if (_state.value == ScrapeReviewState.Writing || _state.value == ScrapeReviewState.Searching ||
-            (_state.value as? ScrapeReviewState.Review)?.retryingFailures == true) return
         val song = currentSong ?: return
-        val kw = _keyword.value
-        if (kw.titleBlank) return
+        val query = workflow<EditCloudMetaQuery?>("reviewLifecycle") {
+            put("cmd", "diagnose")
+            put("id", song.id)
+            put("duration", song.reviewDurationSec())
+            put("keyword", payload(_keyword.value))
+            put("busy", _state.value == ScrapeReviewState.Writing || _state.value == ScrapeReviewState.Searching ||
+                (_state.value as? ScrapeReviewState.Review)?.retryingFailures == true)
+        } ?: return
         stopSourceDiagnostics()
         val seq = ++diagnosticSeq
         val sources = _searchSources.value
-        val query = EditCloudMetaQuery(song.id, kw.title.trim(), kw.artist.trim().ifEmpty { null }, kw.album.trim().ifEmpty { null }, durationSec = song.reviewDurationSec())
         _diagnostics.value = SourceDiagnosticsState(query = query, sources = sources, running = true,
             targets = editCloudMetaSearch.diagnosticTargets(sources.searchOptions()))
         diagnosticJob = workflowScope.launch {
@@ -248,11 +251,13 @@ class ScrapeReviewViewModel constructor(
     private var searchAbortFlag: AtomicBoolean = AtomicBoolean(false)
 
     init {
-        reviewQueue = workflow("discover") {
+        val nav = workflow<JsonObject>("reviewLifecycle") {
             put("cmd", "navigation")
             put("queue", queueCsv)
+            put("id", songId)
         }
-        nextSongId = songId?.let { id -> reviewQueue.dropWhile { it != id }.drop(1).firstOrNull() }
+        reviewQueue = nav.getValue("queue").jsonArray.map { it.jsonPrimitive.content }
+        nextSongId = nav["next"]?.jsonPrimitive?.content
         workflowScope.launch {
             if (songId.isNullOrBlank()) {
                 reviewState = ScrapeReviewState.Empty("缺少歌曲参数")
@@ -419,16 +424,16 @@ class ScrapeReviewViewModel constructor(
                 currentSong = fresh
                 draftFileRevision = revision
                 draftSongBaseline = draftBaseline(fresh)
-                reviewState = when (workflow<String>("discover") {
-                    put("cmd", "review")
+                val decision = workflow<JsonObject>("reviewLifecycle") {
+                    put("cmd", "search")
+                    put("keyword", payload(kw))
                     put("result", payload(result))
-                }) {
-                    "network" -> ScrapeReviewState.Empty("部分来源请求失败，请检查网络后重试", result)
-                    "empty" -> ScrapeReviewState.Empty("暂无匹配")
-                    else -> ScrapeReviewState.Review(fresh, result.text, result.cover, result.lyrics,
-                        keyword = ReviewKeyword(kw.title.trim(), kw.artist.trim(), kw.album.trim()),
-                        nextSongId = nextSongId, sources = sources).select("init")
                 }
+                reviewState = decision["error"]?.let {
+                    ScrapeReviewState.Empty(it.jsonPrimitive.content, result.takeIf { "failures" in decision })
+                } ?: ScrapeReviewState.Review(fresh, result.text, result.cover, result.lyrics,
+                    keyword = workflowJson.decodeFromJsonElement(decision.getValue("keyword")),
+                    nextSongId = nextSongId, sources = sources).select("init")
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (seq != searchSeq) return@launch
@@ -471,27 +476,24 @@ class ScrapeReviewViewModel constructor(
     fun apply(reviewedCover: ByteArray?) {
         stopSourceDiagnostics()
         val s = _state.value as? ScrapeReviewState.Review ?: return
-        if (s.retryingFailures) return
-        if (_aiState.value == ScrapeAiState.Matching) return
-        if (s.checkedFields.isEmpty()) return
-        _applyError.value = null
-        if (!workflow<Boolean>("canApply") {
-            put("song", payload(s.song))
-            put("revision", draftFileRevision)
-            put("changed", s.draftBaselineChanged)
-        }) {
-            reviewState = s.copy(checkedFields = emptySet(), draftBaselineChanged = true)
-            reportApplyError("无法沿用审核时的文件版本，请重新搜索并审核后保存")
-            return
+        fun failed(plan: JsonObject): Boolean {
+            val error = plan["error"] ?: return false
+            reviewState = if (plan["expired"]?.jsonPrimitive?.boolean == true)
+                s.copy(checkedFields = emptySet(), draftBaselineChanged = true) else s
+            reportApplyError(error.jsonPrimitive.content)
+            return true
         }
+        val decision = workflow<JsonObject?>("reviewLifecycle") {
+            put("cmd", "apply")
+            put("state", payload(s))
+            put("matching", _aiState.value == ScrapeAiState.Matching)
+            put("revision", draftFileRevision)
+        } ?: return
+        _applyError.value = null
+        if (failed(decision)) return
         cancelAiMatching()
         val song = s.song
-        val changes = workflow<ScrapeChanges>("changes") { put("state", payload(s)) }
-        if (changes == ScrapeChanges()) {
-            reportApplyError("所选内容与现有信息一致，无需保存")
-            return
-        }
-        // 立即离开审核态，阻止协程调度前的连点重复启动文件写入。
+        val changes = workflowJson.decodeFromJsonElement<ScrapeChanges>(decision.getValue("changes"))
         reviewState = ScrapeReviewState.Writing
         workflowScope.launch {
             try {
@@ -501,13 +503,11 @@ class ScrapeReviewViewModel constructor(
                     changesMap = mapOf(song.id to changes),
                     reviewedCovers = if (reviewedCover != null) mapOf(song.id to reviewedCover) else emptyMap(),
                 )
-                val row = result.results.singleOrNull()
-                if (row?.status != com.muses.player.core.model.scrape.WritebackStatus.SUCCESS) {
-                    reviewState = if (row?.fileResult?.code in setOf("review_changed", "file_changed", "review_check_unsupported"))
-                        s.copy(checkedFields = emptySet(), draftBaselineChanged = true) else s
-                    reportApplyError(row?.error ?: row?.fileResult?.message ?: "文件未保存，请重试")
-                    return@launch
+                val outcome = workflow<JsonObject>("reviewLifecycle") {
+                    put("cmd", "finish")
+                    put("row", payload(result.results.singleOrNull()))
                 }
+                if (failed(outcome)) return@launch
                 lastWrittenSongId = song.id
                 // 写回成功即出队（与批量 confirmWriteback 语义一致，避免队列残留已处理歌曲）
                 try {
@@ -517,7 +517,7 @@ class ScrapeReviewViewModel constructor(
                 } catch (_: Exception) {
                     // 出队失败不阻断成功态（队列页 reloadQueue 有懒清理）
                 }
-                reviewState = ScrapeReviewState.Success(nextSongId, row?.coverSkipped == true)
+                reviewState = ScrapeReviewState.Success(nextSongId, outcome.getValue("coverSkipped").jsonPrimitive.boolean)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

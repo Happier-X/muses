@@ -1,5 +1,6 @@
 package com.muses.player.engine
 
+import com.muses.player.download.HostCommand
 import com.muses.player.core.data.repository.RecommendationStorage
 import com.muses.player.core.data.repository.CredentialsRepository
 import com.muses.player.core.data.repository.SettingsRepository
@@ -17,15 +18,10 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.putJsonArray
@@ -73,126 +69,49 @@ class RpcServer(
                 put("version", EngineHost.version)
             }
         }
-        route("/library/enqueue-untagged") { ex, _ ->
-            require(ex.requestMethod == "POST") { "请从音源扫描触发自动刮削" }
-            scrape().enqueueUntaggedAfterScan(settings, engineDatabase.songDao())
-            emptyJson()
-        }
-        route("/library/playback-source") { _, body ->
-            val songId = body.stringOrNull("songId") ?: error("缺少 songId")
-            engine.playbackSource(songId)
-        }
-        route("/settings/playback") { ex, body ->
-            if (ex.requestMethod == "POST") {
-                val key = body.stringOrNull("key") ?: error("缺少播放设置项")
-                engine.playbackPreferences.update(key, body["value"] as? JsonPrimitive, android = false)
-            } else error("请提交播放设置")
-            buildJsonObject { }
-        }
-        route("/sources/webdav-credential") { ex, body ->
-            require(token.isNotEmpty() && ex.requestMethod == "POST") { "请从客户端管理音源" }
-            webDav.credential(body.stringOrNull("action").orEmpty(), body.stringOrNull("id").orEmpty(),
-                body.stringOrNull("token").orEmpty(), body.stringOrNull("password").orEmpty())
-            emptyJson()
-        }
-        route("/sources/lx-runtime") { _, body ->
-            online.runtimeState(body["includeBuiltins"]?.jsonPrimitive?.booleanOrNull == true)
-        }
-        route("/sources/lx-stage") { ex, body ->
-            if (ex.requestMethod != "POST") error("请从在线音源页校验脚本")
-            online.stage(body.stringOrNull("script").orEmpty(), body.stringOrNull("url"), body.stringOrNull("id"))
-        }
-        route("/sources/lx-rename") { ex, body ->
-            if (ex.requestMethod != "POST") error("请从在线音源页编辑名称")
-            online.rename(body.stringOrNull("id").orEmpty(), body.stringOrNull("name").orEmpty())
-        }
-        route("/sources/lx-delete") { ex, body ->
-            if (ex.requestMethod != "POST") error("请从在线音源页删除脚本")
-            val id = body.stringOrNull("id").orEmpty()
-            val cleanup = body["cleanup"]?.jsonPrimitive?.booleanOrNull == true
-            val result = online.delete(id)
-            if (!cleanup) return@route result
-            val ids = engine.removeSourceSongs(id)
-            buildJsonObject {
-                putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
-                put("message", "删除成功")
+        route("/") { ex, body ->
+            val request = HostCommand(ex.requestURI.path, body, ex.requestMethod)
+            with(request) {
+                when (name) {
+                    "untagged" -> {
+                        scrape().enqueueUntaggedAfterScan(settings, engineDatabase.songDao())
+                        emptyJson()
+                    }
+                    "playbackSource" -> engine.playbackSource(required("songId"))
+                    "playbackSettings" -> {
+                        engine.playbackPreferences.update(required("key"), body["value"] as? JsonPrimitive, android = false)
+                        emptyJson()
+                    }
+                    "credential" -> {
+                        require(token.isNotEmpty() && ex.requestMethod == "POST") { "请从客户端管理音源" }
+                        webDav.credential(required("action"), required("id"), required("token"), text("password").orEmpty())
+                        emptyJson()
+                    }
+                    "deleteWithSongs" -> {
+                        sources(online)
+                        val ids = engine.removeSourceSongs(required("id"))
+                        buildJsonObject {
+                            putJsonArray("songIds") { ids.forEach { add(JsonPrimitive(it)) } }
+                            put("message", "删除成功")
+                        }
+                    }
+                    "queueTrack" -> engine.queueTrack(required("songId"))
+                    "onlineTracks" -> engine.onlineTracks(body)
+                    "storeRecommendations", "editor", "recommendations", "readRecommendations" ->
+                        recommendations(this@RpcServer.recommendations, token.isNotEmpty())
+                    "candidates" -> engine.searchFavorites(pageIds())
+                    "sync" -> sync().request(body)
+                    "scrape" -> scrape().request(body)
+                    "scrapeSnapshot" -> scrape().request()
+                    "review" -> singleReview().request(body)
+                    "downloads", "downloadSnapshot", "downloadSettings" -> downloads(engine.downloadQueue)
+                    "enqueue" -> engine.enqueueDownload(required("songId"))
+                    "favorite" -> engine.favorite(required("songId"), body)
+                    "lyrics" -> engine.lyrics(ex.queryParams["songId"].orEmpty())
+                    else -> sources(online)
+                }
             }
         }
-        route("/sources/lx-import") { ex, body ->
-            if (ex.requestMethod != "POST") error("请从在线音源页导入脚本")
-            online.confirmImport(body.stringOrNull("token").orEmpty(), body.stringOrNull("name").orEmpty())
-        }
-        route("/sources/lx-enabled") { ex, body ->
-            if (ex.requestMethod != "POST") error("请从在线音源页修改启用状态")
-            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: error("无效的开关状态")
-            online.setEnabled(body.stringOrNull("id").orEmpty(), enabled)
-        }
-        route("/sources/lx-builtins") { ex, body ->
-            if (ex.requestMethod == "GET") return@route online.builtinSettings()
-            require(ex.requestMethod == "POST") { "请从设置页修改内置音源" }
-            val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull ?: error("无效的开关状态")
-            online.setBuiltins(enabled)
-        }
-        route("/library/queue-track") { _, body ->
-            val songId = body.stringOrNull("songId") ?: error("缺少曲目编号")
-            engine.queueTrack(songId)
-        }
-        route("/player/online-tracks") { ex, body ->
-            require(ex.requestMethod == "POST") { "无效的在线队列请求" }
-            engine.onlineTracks(body)
-        }
-        route("/explore/recommendations-store") { ex, body ->
-            require(ex.requestMethod == "POST")
-            recommendations.store(requireNotNull(body.stringOrNull("previous")), requireNotNull(body.stringOrNull("snapshot")))
-        }
-        route("/explore/recommendations-editor") { _, _ ->
-            if (token.isEmpty()) recommendations.configuration() else recommendations.configuration(includeKey = true)
-        }
-        route("/explore/recommendations-settings") { ex, body ->
-            if (ex.requestMethod != "POST") recommendations.configuration()
-            else recommendations.saveConfiguration(
-                body.stringOrNull("baseUrl").orEmpty(), body.stringOrNull("model").orEmpty(),
-                body.stringOrNull("apiKey").orEmpty(), body.stringOrNull("serviceName"),
-            )
-        }
-        route("/explore/favorite-candidates") { _, body ->
-            engine.searchFavorites(body["pageIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
-        }
-        route("/settings/sync-storage") { ex, body ->
-            require(ex.requestMethod == "POST") { "请提交同步操作" }
-            sync().request(body)
-        }
-        route("/library/scrape") { ex, body ->
-            if (ex.requestMethod == "POST") {
-                scrape().request(body)
-            } else scrape().request()
-        }
-        route("/library/scrape-review") { ex, body ->
-            require(ex.requestMethod == "POST") { "缺少审核曲目" }
-            singleReview().request(body)
-        }
-        route("/library/downloads") { ex, body ->
-            if (ex.requestMethod == "POST") {
-                engine.downloadQueue.act(
-                    requireNotNull(body.stringOrNull("action")), body.stringOrNull("id"), body.stringOrNull("value").orEmpty(),
-                )
-            } else engine.downloadQueue.snapshot()
-        }
-        route("/library/download-enqueue") { ex, body ->
-            require(ex.requestMethod == "POST") { "请在曲目上添加下载" }
-            engine.enqueueDownload(requireNotNull(body.stringOrNull("songId")) { "缺少曲目编号" })
-        }
-        route("/settings/downloads") { ex, body ->
-            require(ex.requestMethod == "POST") { "请提交下载设置" }
-            engine.downloadQueue.preferences(requireNotNull(body.stringOrNull("action")), body.stringOrNull("value").orEmpty())
-        }
-        route("/library/favorite-selection") { ex, body ->
-            if (ex.requestMethod != "POST") error("请通过播放器操作喜欢标记")
-            val songId = body.stringOrNull("songId") ?: error("缺少 songId")
-            engine.favorite(songId, body)
-        }
-        route("/lyrics") { ex, _ -> engine.lyrics(ex.queryParams["songId"].orEmpty()) }
-
         server.start()
     }
 
@@ -221,11 +140,6 @@ class RpcServer(
     }
 
     private fun emptyJson(): JsonObject = buildJsonObject { }
-
-    private fun JsonObject.stringOrNull(key: String): String? {
-        val element: JsonElement = this[key] ?: return null
-        return element.jsonPrimitive.content
-    }
 
     private fun authorized(ex: HttpExchange): Boolean =
         token.isEmpty() || ex.requestHeaders.getFirst("Authorization") == "Bearer $token"

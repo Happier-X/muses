@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
 class ReviewFileRevisionTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     @Test fun `审核文件版本识别同大小同时间戳的外部改动`() = runTest {
         val file = File.createTempFile("muses-review-", ".mp3")
         try {

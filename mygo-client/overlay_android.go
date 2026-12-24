@@ -30,6 +30,7 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	mediaplan "muses/mygo-client/internal/metadata"
 	"runtime"
 	"strings"
 	"sync"
@@ -251,4 +252,14 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_notificationFavori
 	defer runtime.UnlockOSThread()
 	out := notificationFavorite(jniUTF8(env, path), []byte(jniUTF8(env, data)))
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(out))), C.jint(len(out)))
+}
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_lyricPoll
+func Java_com_muses_player_core_media_playback_PlaybackNative_lyricPoll(env *C.JNIEnv, receiver C.jobject, now, read, cover C.jlong, changed, precise C.jboolean) C.jint {
+	return C.jint(mediaplan.LyricPoll(int64(now), int64(read), int64(cover), changed != 0, precise != 0))
+}
+
+//export Java_com_muses_player_core_media_playback_PlaybackNative_overlayPosition
+func Java_com_muses_player_core_media_playback_PlaybackNative_overlayPosition(env *C.JNIEnv, receiver C.jobject, x, y, w, h, sw, sh C.jint) C.jlong {
+	return C.jlong(mediaplan.OverlayPosition(int(x), int(y), int(w), int(h), int(sw), int(sh)))
 }

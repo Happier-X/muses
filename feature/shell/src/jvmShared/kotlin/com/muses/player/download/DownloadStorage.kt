@@ -1,9 +1,15 @@
 package com.muses.player.download
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.model.download.DownloadTarget
 import com.muses.player.core.model.download.DownloadTask
 import com.muses.player.core.data.repository.SettingsRepository
 import java.io.File
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 
 data class SavedDownload(val location: String, val physicalPath: String? = null, val warnings: List<String> = emptyList(), val skippedExisting: Boolean = false)
 
@@ -24,3 +30,42 @@ interface DownloadStorage {
 expect fun createDownloadStorage(settings: SettingsRepository): DownloadStorage
 
 expect fun keepDownloadsRunning(running: Boolean)
+
+@kotlinx.serialization.Serializable
+internal data class StoragePlan(val root: String, val grant: Boolean, val types: List<String>,
+    val warnings: List<String>, val interval: Long, val buffer: Int)
+
+internal class DownloadCopy(files: List<File>, target: DownloadTarget, configured: String, default: File,
+    private val progress: suspend (Long, Long) -> Unit) {
+    val plan = workflow<StoragePlan>("storagePlan") {
+        put("cmd", "save")
+        put("directory", target.directory)
+        put("kind", target.kind.name)
+        put("configured", configured)
+        put("default", default.absolutePath)
+        put("extensions", payload(files.map { it.extension }))
+    }
+    private val total = files.sumOf { it.length() }
+    private val buffer = ByteArray(plan.buffer)
+    private var copied = 0L
+    private var lastProgress = 0L
+
+    suspend fun copy(file: File, output: java.io.OutputStream) {
+        file.inputStream().use { input ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                copied += count
+                val now = System.nanoTime()
+                if (now - lastProgress > plan.interval) {
+                    progress(copied, total)
+                    lastProgress = now
+                }
+            }
+        }
+    }
+
+    suspend fun finish() = progress(copied, total)
+}

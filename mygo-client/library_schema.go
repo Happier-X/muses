@@ -52,52 +52,28 @@ var compiledRoomSchema = func() roomSchema {
 	return schema
 }()
 
+// 两端使用相同的迁移序列，宿主直接读取随包资源，不从网络接收 SQL。
+//
+//go:embed room/muses-room-migrations.json
+var migrationData []byte
+
 type roomMigration struct {
-	from       int
-	statements []string
+	FromVersion int
+	Statements  []string
 }
 
-// 与 core/common 的 Migrations.kt 保持一致，SQL 逐字对应。
-var roomMigrations = []roomMigration{
-	{from: 1, statements: []string{
-		"CREATE TABLE IF NOT EXISTS `playlists` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
-		"CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` TEXT NOT NULL, `songId` TEXT NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `position`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-		"CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)",
-	}},
-	{from: 2, statements: []string{
-		"ALTER TABLE `songs` ADD COLUMN `replayGainTrackDb` REAL DEFAULT NULL",
-	}},
-	{from: 3, statements: []string{
-		"ALTER TABLE `songs` ADD COLUMN `lyricsFormat` TEXT DEFAULT NULL",
-		"ALTER TABLE `songs` ADD COLUMN `lyricsSource` TEXT DEFAULT NULL",
-		"ALTER TABLE `songs` ADD COLUMN `metaTitle` TEXT DEFAULT NULL",
-		"ALTER TABLE `songs` ADD COLUMN `metaArtist` TEXT DEFAULT NULL",
-		"ALTER TABLE `songs` ADD COLUMN `metaAlbum` TEXT DEFAULT NULL",
-		"ALTER TABLE `songs` ADD COLUMN `metaCover` TEXT DEFAULT NULL",
-	}},
-	{from: 4, statements: []string{
-		"ALTER TABLE `sources` ADD COLUMN `username` TEXT DEFAULT NULL",
-	}},
-	{from: 5, statements: []string{
-		"CREATE TABLE IF NOT EXISTS `songs_new` (`id` TEXT NOT NULL, `sourceId` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `path` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT, `albumTitle` TEXT, `durationMs` INTEGER NOT NULL, `durationSec` INTEGER NOT NULL, `coverUri` TEXT, `lyrics` TEXT, `lyricsFormat` TEXT, `lyricsSource` TEXT, `metaTitle` TEXT, `metaArtist` TEXT, `metaAlbum` TEXT, `metaCover` TEXT, `tagsVersion` INTEGER NOT NULL, PRIMARY KEY(`id`))",
-		"INSERT INTO `songs_new` (`id`,`sourceId`,`sourceType`,`path`,`title`,`artist`,`albumTitle`,`durationMs`,`durationSec`,`coverUri`,`lyrics`,`lyricsFormat`,`lyricsSource`,`metaTitle`,`metaArtist`,`metaAlbum`,`metaCover`,`tagsVersion`) SELECT `id`,`sourceId`,`sourceType`,`path`,`title`,`artist`,`albumTitle`,`durationMs`,`durationSec`,`coverUri`,`lyrics`,`lyricsFormat`,`lyricsSource`,`metaTitle`,`metaArtist`,`metaAlbum`,`metaCover`,`tagsVersion` FROM `songs`",
-		"DROP TABLE `songs`",
-		"ALTER TABLE `songs_new` RENAME TO `songs`",
-		"CREATE INDEX IF NOT EXISTS `index_songs_sourceId` ON `songs` (`sourceId`)",
-		"CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)",
-		"CREATE INDEX IF NOT EXISTS `index_songs_albumTitle` ON `songs` (`albumTitle`)",
-	}},
-	{from: 6, statements: []string{
-		"DROP TABLE IF EXISTS `playlist_songs`",
-		"DROP TABLE IF EXISTS `playlists`",
-	}},
-	{from: 7, statements: []string{
-		"ALTER TABLE `songs` ADD COLUMN `missing` INTEGER NOT NULL DEFAULT 0",
-	}},
-	{from: 8, statements: []string{
-		"ALTER TABLE `songs` ADD COLUMN `audioQuality` TEXT",
-	}},
-}
+var roomMigrations = func() []roomMigration {
+	var steps []roomMigration
+	if json.Unmarshal(migrationData, &steps) != nil || len(steps) != compiledRoomSchema.Database.Version-1 {
+		panic("曲库升级链不完整")
+	}
+	for i, step := range steps {
+		if step.FromVersion != i+1 || len(step.Statements) == 0 {
+			panic("曲库迁移版本无效")
+		}
+	}
+	return steps
+}()
 
 var librarySchemaLock sync.Mutex
 
@@ -208,10 +184,10 @@ func migrateRoomDatabase(ctx context.Context, db *sql.DB, from int) error {
 		return err
 	}
 	for _, migration := range roomMigrations {
-		if migration.from < from {
+		if migration.FromVersion < from {
 			continue
 		}
-		for _, statement := range migration.statements {
+		for _, statement := range migration.Statements {
 			if err := exec(statement); err != nil {
 				return err
 			}

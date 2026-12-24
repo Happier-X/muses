@@ -1,0 +1,64 @@
+[
+  {
+    "fromVersion": 1,
+    "statements": [
+      "CREATE TABLE IF NOT EXISTS `playlists` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+      "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` TEXT NOT NULL, `songId` TEXT NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `position`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+      "CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)"
+    ]
+  },
+  {
+    "fromVersion": 2,
+    "statements": [
+      "ALTER TABLE `songs` ADD COLUMN `replayGainTrackDb` REAL DEFAULT NULL"
+    ]
+  },
+  {
+    "fromVersion": 3,
+    "statements": [
+      "ALTER TABLE `songs` ADD COLUMN `lyricsFormat` TEXT DEFAULT NULL",
+      "ALTER TABLE `songs` ADD COLUMN `lyricsSource` TEXT DEFAULT NULL",
+      "ALTER TABLE `songs` ADD COLUMN `metaTitle` TEXT DEFAULT NULL",
+      "ALTER TABLE `songs` ADD COLUMN `metaArtist` TEXT DEFAULT NULL",
+      "ALTER TABLE `songs` ADD COLUMN `metaAlbum` TEXT DEFAULT NULL",
+      "ALTER TABLE `songs` ADD COLUMN `metaCover` TEXT DEFAULT NULL"
+    ]
+  },
+  {
+    "fromVersion": 4,
+    "statements": [
+      "ALTER TABLE `sources` ADD COLUMN `username` TEXT DEFAULT NULL"
+    ]
+  },
+  {
+    "fromVersion": 5,
+    "statements": [
+      "CREATE TABLE IF NOT EXISTS `songs_new` (`id` TEXT NOT NULL, `sourceId` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `path` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT, `albumTitle` TEXT, `durationMs` INTEGER NOT NULL, `durationSec` INTEGER NOT NULL, `coverUri` TEXT, `lyrics` TEXT, `lyricsFormat` TEXT, `lyricsSource` TEXT, `metaTitle` TEXT, `metaArtist` TEXT, `metaAlbum` TEXT, `metaCover` TEXT, `tagsVersion` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+      "INSERT INTO `songs_new` (`id`,`sourceId`,`sourceType`,`path`,`title`,`artist`,`albumTitle`,`durationMs`,`durationSec`,`coverUri`,`lyrics`,`lyricsFormat`,`lyricsSource`,`metaTitle`,`metaArtist`,`metaAlbum`,`metaCover`,`tagsVersion`) SELECT `id`,`sourceId`,`sourceType`,`path`,`title`,`artist`,`albumTitle`,`durationMs`,`durationSec`,`coverUri`,`lyrics`,`lyricsFormat`,`lyricsSource`,`metaTitle`,`metaArtist`,`metaAlbum`,`metaCover`,`tagsVersion` FROM `songs`",
+      "DROP TABLE `songs`",
+      "ALTER TABLE `songs_new` RENAME TO `songs`",
+      "CREATE INDEX IF NOT EXISTS `index_songs_sourceId` ON `songs` (`sourceId`)",
+      "CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)",
+      "CREATE INDEX IF NOT EXISTS `index_songs_albumTitle` ON `songs` (`albumTitle`)"
+    ]
+  },
+  {
+    "fromVersion": 6,
+    "statements": [
+      "DROP TABLE IF EXISTS `playlist_songs`",
+      "DROP TABLE IF EXISTS `playlists`"
+    ]
+  },
+  {
+    "fromVersion": 7,
+    "statements": [
+      "ALTER TABLE `songs` ADD COLUMN `missing` INTEGER NOT NULL DEFAULT 0"
+    ]
+  },
+  {
+    "fromVersion": 8,
+    "statements": [
+      "ALTER TABLE `songs` ADD COLUMN `audioQuality` TEXT"
+    ]
+  }
+]

@@ -1,5 +1,9 @@
 package com.muses.player.core.scrape.ports
 
+import com.muses.player.core.scrape.workflow
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.*
+
 import com.muses.player.core.model.scrape.FileWriteResult
 import com.muses.player.core.model.scrape.ScrapeChanges
 import java.io.File
@@ -54,11 +58,13 @@ object JaudiotaggerTagPort : TagPort {
             runCatching {
                 if (file.length() > 4L * 1024 * 1024) return@runCatching null
                 val bytes = file.readBytes()
-                if (bytes.size < 10 || String(bytes, 0, 3, Charsets.US_ASCII) != "ID3") return@runCatching null
-                val size = (6..9).fold(0) { total, i -> (total shl 7) or (bytes[i].toInt() and 0x7f) }
-                if (bytes.size < size + 10) return@runCatching null
+                val version = workflow<Int?>("tagPlan") {
+                    put("cmd", "id3")
+                    put("prefix", java.util.Base64.getEncoder().encodeToString(bytes.copyOf(minOf(10, bytes.size))))
+                    put("length", bytes.size)
+                } ?: return@runCatching null
                 val buffer = java.nio.ByteBuffer.wrap(bytes)
-                val tag = when (bytes[3].toInt()) {
+                val tag = when (version) {
                     4 -> org.jaudiotagger.tag.id3.ID3v24Tag(buffer)
                     3 -> org.jaudiotagger.tag.id3.ID3v23Tag(buffer)
                     else -> return@runCatching null
@@ -81,15 +87,32 @@ object JaudiotaggerTagPort : TagPort {
      */
     override fun writeTags(file: File, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {
         // 在读取或修改音频前拒绝错误页、文本和无法识别的封面数据。
-        if (changes.coverUri != "" && coverBytes?.isNotEmpty() == true &&
-            sniffImageMime(coverBytes) == null) {
-            return FileWriteResult(false, "cover_failed", "封面数据格式无法识别，文件未更新。")
+        val plan = workflow<TagPlan>("tagPlan") {
+            put("cmd", "plan")
+            put("changes", payload(changes))
+            coverBytes?.let { put("prefix", java.util.Base64.getEncoder().encodeToString(it.copyOf(minOf(it.size, 256 * 1024)))) }
         }
+        plan.error?.let { return it }
         return try {
             val audioFile = AudioFileIO.read(file)
-            // 无标签时创建并挂上容器默认标签（Mp3→ID3v2.4 等）
             val tag = audioFile.tagOrCreateAndSetDefault
-            applyRequest(tag, changes, coverBytes)
+            for ((name, value) in plan.edits) {
+                val key = FieldKey.valueOf(name)
+                when {
+                    value.isNotEmpty() -> tag.setField(key, value)
+                    key == FieldKey.LYRICS -> runCatching { tag.deleteField(key) }
+                    else -> tag.deleteField(key)
+                }
+            }
+            if (plan.remove) runCatching { tag.deleteArtworkField() }
+            plan.mime?.let { mime ->
+                val art = AndroidSafeArtwork(plan.width, plan.height)
+                art.binaryData = requireNotNull(coverBytes)
+                art.mimeType = mime
+                art.pictureType = 3
+                art.description = ""
+                tag.addField(art)
+            }
             AudioFileIO.write(audioFile)
             FileWriteResult(ok = true)
         } catch (e: Throwable) {
@@ -105,74 +128,20 @@ object JaudiotaggerTagPort : TagPort {
         }
     }
 
-    private fun applyRequest(tag: Tag, request: ScrapeChanges, coverBytes: ByteArray?) {
-        setFieldIfPresent(tag, FieldKey.TITLE, request.title)
-        setFieldIfPresent(tag, FieldKey.ARTIST, request.artist)
-        setFieldIfPresent(tag, FieldKey.ALBUM, request.album)
+    @kotlinx.serialization.Serializable
+    private data class TagPlan(
+        val edits: Map<String, String> = emptyMap(), val remove: Boolean = false, val mime: String? = null,
+        val width: Int = 0, val height: Int = 0, val error: FileWriteResult? = null,
+    )
 
-        if (request.lyrics == "") {
-            runCatching { tag.deleteField(FieldKey.LYRICS) }
-        } else if (!request.lyrics.isNullOrBlank()) {
-            tag.setField(FieldKey.LYRICS, request.lyrics)
-        }
-
-        when {
-            request.coverUri == "" -> runCatching { tag.deleteArtworkField() }
-            coverBytes != null && coverBytes.isNotEmpty() -> {
-                runCatching { tag.deleteArtworkField() }
-                tag.addField(createArtwork(coverBytes))
-            }
-        }
-    }
-
-    /** 由字节签名构造 Artwork；Android 安全实现，绕开 javax.imageio */
-    private fun createArtwork(bytes: ByteArray): Artwork {
-        val artwork = AndroidSafeArtwork()
-        artwork.binaryData = bytes
-        artwork.mimeType = sniffImageMime(bytes)
-        // pictureType 默认 3（Cover front），与 PictureTypes.DEFAULT_ID 一致
-        artwork.pictureType = 3
-        artwork.description = ""
-        return artwork
-    }
-
-    /** 格式签名检查不等同于完整图片解码。 */
-    private fun sniffImageMime(bytes: ByteArray): String? {
-        fun matches(offset: Int, vararg signature: Int) = bytes.size >= offset + signature.size &&
-            signature.indices.all { bytes[offset + it].toInt() and 0xff == signature[it] }
-        return when {
-            matches(0, 0xff, 0xd8, 0xff) -> "image/jpeg"
-            matches(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) -> "image/png"
-            matches(0, 0x47, 0x49, 0x46, 0x38, 0x37, 0x61) ||
-                matches(0, 0x47, 0x49, 0x46, 0x38, 0x39, 0x61) -> "image/gif"
-            matches(0, 0x52, 0x49, 0x46, 0x46) && matches(8, 0x57, 0x45, 0x42, 0x50) -> "image/webp"
-            bytes.size >= 14 && matches(0, 0x42, 0x4d) -> "image/bmp"
-            else -> null
-        }
-    }
-
-    private fun setFieldIfPresent(tag: Tag, key: FieldKey, value: String?) {
-        if (value == null) return
-        if (value.isBlank()) { tag.deleteField(key); return }
-        tag.setField(key, value)
-    }
-
-    /**
-     * Android 安全的 Artwork 实现：
-     * - 不依赖 javax.imageio / java.awt（StandardArtwork 的崩溃根因）
-     * - setImageFromData() 优先用反射调 android.graphics.BitmapFactory 解宽高，失败则 0×0 并返回 true，
-     *   满足 FlacTag/VorbisCommentTag 对 setImageFromData()==true 的校验
-     * - getImage() 保持抛 UnsupportedOperationException，与 AndroidArtwork 一致
-     */
-    private class AndroidSafeArtwork : Artwork {
+    /** 安卓不依赖桌面图形库，封面尺寸由 MyGo 读取。 */
+    private class AndroidSafeArtwork(private var w: Int, private var h: Int) : Artwork {
         private var data: ByteArray? = null
         private var mime: String? = ""
         private var desc: String = ""
         private var linked: Boolean = false
         private var url: String = ""
         private var picType: Int = 3
-        private var w: Int = 0
-        private var h: Int = 0
 
         override fun getBinaryData(): ByteArray? = data
         override fun setBinaryData(data: ByteArray?) { this.data = data }
@@ -213,41 +182,7 @@ object JaudiotaggerTagPort : TagPort {
             throw UnsupportedOperationException("getImage not supported on Android")
         }
 
-        override fun setImageFromData(): Boolean {
-            val bytes = data ?: return true
-            // 尝试通过反射取 BitmapFactory 宽高（Android 真机）；JVM 单测无此则回退 0
-            val decoded = tryDecodeBounds(bytes)
-            if (decoded != null) {
-                w = decoded.first
-                h = decoded.second
-            } else {
-                w = 0
-                h = 0
-            }
-            return true
-        }
-
-        private fun tryDecodeBounds(bytes: ByteArray): Pair<Int, Int>? {
-            return try {
-                val factoryClazz = Class.forName("android.graphics.BitmapFactory")
-                val optionsClazz = Class.forName("android.graphics.BitmapFactory\$Options")
-                val opts = optionsClazz.getDeclaredConstructor().newInstance()
-                optionsClazz.getField("inJustDecodeBounds").setBoolean(opts, true)
-                val method = factoryClazz.getMethod(
-                    "decodeByteArray",
-                    ByteArray::class.java,
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    optionsClazz,
-                )
-                method.invoke(null, bytes, 0, bytes.size, opts)
-                val outW = optionsClazz.getField("outWidth").getInt(opts)
-                val outH = optionsClazz.getField("outHeight").getInt(opts)
-                if (outW > 0 && outH > 0) outW to outH else null
-            } catch (_: Throwable) {
-                null
-            }
-        }
+        override fun setImageFromData(): Boolean = true
 
         // 保留二进制兼容：部分版本 jaudiotagger 的 Artwork 含此重载，Kotlin 编译期不需要但运行时需兼容
         @Suppress("unused")

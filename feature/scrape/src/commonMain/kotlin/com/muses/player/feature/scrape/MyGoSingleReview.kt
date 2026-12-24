@@ -180,7 +180,6 @@ class MyGoSingleReview(
             ))
             put("diagnostics", payload(session.vm.diagnostics.value))
             put("sources", payload(session.vm.searchSources.value))
-            put("messages", payload(com.muses.player.core.network.ProviderFailureKind.entries.associate { it.name to it.message }))
             put("state", when (state) {
                 is ScrapeReviewState.Review -> payload(state)
                 is ScrapeReviewState.Empty -> payload(state.failures)

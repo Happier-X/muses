@@ -3,7 +3,6 @@ package com.muses.player.core.lxsdk.store
 import com.muses.player.core.scrape.workflow
 import com.muses.player.core.data.platform.PlatformDirs
 import com.muses.player.core.data.repository.SettingsRepository
-import com.muses.player.core.lxsdk.LxScriptMetaParser
 import com.muses.player.core.lxsdk.LxScriptRepository
 import com.muses.player.core.lxsdk.http.LxHttpClient
 import kotlinx.coroutines.CancellationException
@@ -59,59 +58,69 @@ class BuiltinLxSourceUpdater(
         mutex.withLock {
             if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
             if (store.list().none { it.isBuiltin }) return@withLock true
-            val previous = runCatching { Json.parseToJsonElement(stateFile().readText()).jsonObject }.getOrNull()
-            val success = previous?.get("success")?.jsonPrimitive?.longOrNull ?: 0L
-            val attempt = previous?.get("attempt")?.jsonPrimitive?.longOrNull ?: 0L
             val now = clock()
-            workflow<Boolean?>("builtin") {
-                put("cmd", "wait")
+            val begin = workflow<JsonObject>("sourceUpdate") {
+                put("cmd", "begin")
                 put("now", now)
-                put("success", success)
-                put("attempt", attempt)
-            }?.let { return@withLock it }
-            _status.value = "正在检查内置音源更新…"
-            try {
-                val directories = Json.parseToJsonElement(get(API)).jsonArray
-                val latest = workflow<String?>("builtin") {
-                    put("cmd", "latest")
-                    put("items", directories)
-                } ?: error("未找到音源版本目录")
-                val entries = Json.parseToJsonElement(get("$API/$latest")).jsonArray
-                val urls = workflow<List<String>>("builtin") {
-                    put("cmd", "urls")
-                    put("items", entries)
+                put("previous", runCatching { Json.parseToJsonElement(stateFile().readText()) }.getOrNull() ?: JsonNull)
+            }
+            begin["wait"]?.jsonPrimitive?.booleanOrNull?.let { return@withLock it }
+            _status.value = begin.getValue("status").jsonPrimitive.content
+            var version: String? = null
+            var updated = 0
+            var matched = 0
+            var failed = false
+            val complete = try {
+                val root = get(API)
+                version = requireNotNull(workflow<String?>("sourceUpdate") {
+                    put("cmd", "directory")
+                    put("raw", root)
+                })
+                val listing = get("$API/$version")
+                val scripts = workflow<List<String>>("sourceUpdate") {
+                    put("cmd", "scripts")
+                    put("raw", listing)
                 }
-                val known = BundledLxScripts.load().associateBy { identity(LxScriptMetaParser.parse(it.source).name.orEmpty()) }
-                var updated = 0
-                var matched = 0
-                var failed = false
-                for (url in urls) {
+                val bundles = com.muses.player.core.scrape.payload(BundledLxScripts.load())
+                for (url in scripts) {
                     if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
                     try {
                         val raw = get(url)
-                        require(raw.length in 1..1_000_000) { "音源脚本大小异常" }
-                        val bundled = known[identity(LxScriptMetaParser.parse(raw).name.orEmpty())] ?: continue
-                        val current = store.get(bundled.id) ?: continue
+                        val candidate = requireNotNull(workflow<JsonObject?>("sourceUpdate") {
+                            put("cmd", "candidate")
+                            put("raw", raw)
+                            put("bundled", bundles)
+                        })
+                        val id = candidate["id"]?.jsonPrimitive?.content ?: continue
+                        val current = store.get(id) ?: continue
                         matched++
-                        val source = sanitize(bundled.id, raw)
-                        if (current.source == source) continue
-                        require(repository.validate(source).sources.isNotEmpty()) { "脚本未声明可用音源" }
+                        val script = requireNotNull(candidate["script"]?.jsonPrimitive?.contentOrNull)
+                        if (script == current.source) continue
+                        require(repository.validate(script).sources.isNotEmpty()) { "脚本未声明可用音源" }
                         if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
-                        if (store.updateBuiltin(current.id, current.source, source, url)) updated++
+                        if (store.updateBuiltin(id, current.source, script, url)) updated++
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { failed = true }
                 }
-                require(matched > 0) { "最新目录未找到已内置的免费音源" }
-                repository.refreshFromStore()
-                persist(now, if (failed) success else now)
-                _status.value = if (failed) "部分音源更新失败，保留旧版，稍后自动重试" else "已检查 $latest，更新 $updated 个音源 · 每周自动更新"
-                !failed
+                if (matched > 0) repository.refreshFromStore()
+                true
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                persist(now, success)
-                _status.value = "更新检查失败，保留现有音源，稍后自动重试"
-                false
+            catch (_: Exception) { false }
+            val result = workflow<JsonObject>("sourceUpdate") {
+                put("cmd", "finish")
+                put("version", version)
+                put("now", now)
+                put("success", begin.getValue("success"))
+                put("matched", matched)
+                put("updated", updated)
+                put("failed", failed)
+                put("complete", complete)
             }
+            val file = stateFile()
+            file.parentFile?.mkdirs()
+            file.writeText(result.getValue("state").toString())
+            _status.value = result.getValue("status").jsonPrimitive.content
+            result.getValue("ok").jsonPrimitive.boolean
         }
     }
 
@@ -120,17 +129,6 @@ class BuiltinLxSourceUpdater(
             """{"timeout":20000,"headers":{"User-Agent":"Muses","Accept":"application/vnd.github+json"}}""")).jsonObject
         require(response["statusCode"]?.jsonPrimitive?.intOrNull == 200) { "更新服务不可用" }
         response.getValue("body").jsonPrimitive.content
-    }
-
-    private fun persist(attempt: Long, success: Long) {
-        val file = stateFile()
-        file.parentFile?.mkdirs()
-        file.writeText(buildJsonObject { put("attempt", attempt); put("success", success) }.toString())
-    }
-
-    private fun identity(name: String): String = workflow("builtin") {
-        put("cmd", "identity")
-        put("name", name)
     }
 
     internal fun sanitize(id: String, source: String): String = requireNotNull(workflow<String?>("builtin") {

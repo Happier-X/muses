@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class ExternalStorageTreePathTest {
+    init { com.muses.player.core.scrape.installMetadataTestHost() }
     private val root = "/storage/emulated/0"
 
     @Test fun `目录授权覆盖中文文件与嵌套目录`() {

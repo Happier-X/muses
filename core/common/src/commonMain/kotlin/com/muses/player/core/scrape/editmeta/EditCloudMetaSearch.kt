@@ -153,15 +153,31 @@ class EditCloudMetaSearch(
         const val AMLL_PORT_ID: String = "amll"
     }
 
-    fun diagnosticTargets(options: SearchOptions = SearchOptions()): List<SourceDiagnosticTarget> =
-        workflow<List<String>>("sources") {
+    @kotlinx.serialization.Serializable
+    private data class Ports(val targets: List<SourceDiagnosticTarget>, val limit: Int,
+        val text: List<Int>, val cover: List<Int>, val lyrics: List<Int>)
+
+    private fun ports(options: SearchOptions, target: SourceDiagnosticTarget? = null, retry: EditCloudMetaResult? = null) =
+        workflow<Ports>("searchPlan") {
+            put("cmd", "ports")
             put("options", payload(options))
+            put("target", payload(target))
+            if (retry != null) putJsonObject("retry") {
+                put("TEXT", payload(retry.text.failedSources))
+                put("COVER", payload(retry.cover.failedSources))
+                put("LYRICS", payload(retry.lyrics.failedSources))
+            }
             putJsonObject("ports") {
                 put("TEXT", payload(textProviders.map { it.id.wire }))
                 put("COVER", payload(coverProviders.map { it.id.wire }))
                 put("LYRICS", payload(lyricsPorts.map { it.id }))
             }
-        }.distinct().map { SourceDiagnosticTarget(it.substringAfter(':'), EditDimKey.valueOf(it.substringBefore(':'))) }
+        }
+
+    fun diagnosticTargets(options: SearchOptions = SearchOptions()) = ports(options).targets
+
+    private fun subset(plan: Ports) = EditCloudMetaSearch(plan.text.map(textProviders::get),
+        plan.cover.map(coverProviders::get), plan.lyrics.map(lyricsPorts::get))
 
     suspend fun diagnose(
         query: EditCloudMetaQuery,
@@ -174,40 +190,28 @@ class EditCloudMetaSearch(
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val started = nowMs()
             var checkingImage = false
+            fun report(result: EditCloudMetaResult? = null, error: EditSourceFailure? = null) =
+                workflow<SourceDiagnosticResult>("searchPlan") {
+                    put("cmd", "diagnostic")
+                    put("target", payload(target))
+                    put("result", payload(result))
+                    put("error", payload(error))
+                    put("checked", checkingImage)
+                }
             val row = try {
-                val result = requestSource {
-                    val engine = EditCloudMetaSearch(
-                        textProviders.filter { target.dimension == EditDimKey.TEXT && it.id.wire == target.source },
-                        coverProviders.filter { target.dimension == EditDimKey.COVER && it.id.wire == target.source },
-                        lyricsPorts.filter { target.dimension == EditDimKey.LYRICS && it.id == target.source },
-                    )
-                    val all = engine.search(query, SearchOptions(maxCandidates = 50, dimensions = setOf(target.dimension)))
-                    val dim = when (target.dimension) {
-                        EditDimKey.TEXT -> all.text
-                        EditDimKey.COVER -> all.cover
-                        EditDimKey.LYRICS -> all.lyrics
-                    }
-                    if (target.dimension == EditDimKey.COVER && all.cover.items.isNotEmpty()) {
-                        diagnosticCoverProbe?.let { probe ->
+                requestSource {
+                    val engine = subset(ports(options, target))
+                    val result = engine.search(query, SearchOptions(dimensions = setOf(target.dimension)))
+                    diagnosticCoverProbe?.let { probe ->
+                        result.cover.items.forEach {
                             checkingImage = true
-                            all.cover.items.forEach { probe(it.remoteUrl) }
+                            probe(it.remoteUrl)
                         }
                     }
-                    val status = workflow<SourceDiagnosticStatus>("discover") {
-                        put("cmd", "diagnostic")
-                        put("dimension", target.dimension.name)
-                        put("status", dim.status.name)
-                        put("count", dim.items.size)
-                        put("checked", checkingImage)
-                    }
-                    SourceDiagnosticResult(target, status, 0, dim.items.size, dim.sourceFailures.firstOrNull(), checkingImage)
+                    report(result)
                 }
-                result
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                SourceDiagnosticResult(target, SourceDiagnosticStatus.FAILED, 0, failure = sourceFailure(target.source, e), imageChecked = checkingImage)
-            }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { report(error = sourceFailure(target.source, e)) }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             onResult(row.copy(elapsedMs = (nowMs() - started).coerceAtLeast(0)))
         }
@@ -258,22 +262,20 @@ class EditCloudMetaSearch(
         }
     }
 
-    private inline fun <reified T> candidate(dimension: EditDimKey, hit: T?): List<T> =
-        if (hit == null) emptyList() else listOfNotNull(workflow<T?>("candidate") {
-            put("dimension", dimension.name)
-            put("hit", payload(hit))
-        })
+    private inline fun <reified T> hits(dim: EditDimKey, rows: List<T>, source: String? = null): List<T> =
+        workflow("searchPlan") {
+            put("cmd", "hits")
+            put("dimension", dim.name)
+            put("hits", payload(rows))
+            put("provider", source)
+        }
 
     suspend fun retryFailed(
         query: EditCloudMetaQuery,
         previous: EditCloudMetaResult,
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
-        val retry = EditCloudMetaSearch(
-            textProviders.filter { it.id.wire in previous.text.failedSources },
-            coverProviders.filter { it.id.wire in previous.cover.failedSources },
-            lyricsPorts.filter { it.id in previous.lyrics.failedSources },
-        ).search(query, signal = signal)
+        val retry = subset(ports(SearchOptions(), retry = previous)).search(query, signal = signal)
         return workflow("discover") {
             put("cmd", "merge")
             put("previous", payload(previous))
@@ -290,34 +292,28 @@ class EditCloudMetaSearch(
             put("cmd", "query")
             put("query", payload(query))
         } ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
-        val max = maxOf(1, options.maxCandidates ?: DEFAULT_MAX_CANDIDATES)
+        val plan = ports(options)
         val tq = OnlineTextQuery(q.songId, q.title, artist = q.artist, album = q.album, durationSec = q.durationSec)
         val cq = com.muses.player.core.scrape.cover.OnlineCoverQuery(q.songId, q.title, q.artist, q.album)
-        val targets = diagnosticTargets(options).toSet()
-        fun selected(id: String, dim: EditDimKey) = SourceDiagnosticTarget(id, dim) in targets
         return coroutineScope {
             val text = async {
-                collect(EditDimKey.TEXT, textProviders.filter { selected(it.id.wire, EditDimKey.TEXT) }, Int.MAX_VALUE, signal,
-                    { it.id.wire }, { hits: List<TextMetaHit> -> rankTextHits(hits, tq, max) }) { provider ->
-                    requestSource { provider.searchCandidates(tq) }
-                        .filter { !it.title.isNullOrBlank() || !it.artist.isNullOrBlank() || !it.album.isNullOrBlank() }
-                        .map { it.copy(source = provider.id) }
+                collect(EditDimKey.TEXT, plan.text.map(textProviders::get), Int.MAX_VALUE, signal, { it.id.wire },
+                    { rows: List<TextMetaHit> -> rankTextHits(rows, tq, plan.limit) }) { provider ->
+                    hits(EditDimKey.TEXT, requestSource { provider.searchCandidates(tq) }, provider.id.name)
                 }
             }
             val cover = async {
-                collect(EditDimKey.COVER, coverProviders.filter { selected(it.id.wire, EditDimKey.COVER) }, max, signal, { it.id.wire }) { provider ->
+                collect(EditDimKey.COVER, plan.cover.map(coverProviders::get), plan.limit, signal, { it.id.wire }) { provider ->
                     val url = requestSource { provider.searchCoverUrl(cq)?.takeIf(String::isNotBlank)
                         ?: q.album?.let { provider.searchCoverUrl(cq.copy(album = null)) } }
-                    candidate(EditDimKey.COVER, url?.let { EditCoverCandidate(it, provider.id) })
+                    hits(EditDimKey.COVER, listOfNotNull(url?.let { EditCoverCandidate(it, provider.id) }))
                 }
             }
             val lyrics = async {
-                val ports = lyricsPorts.filter { selected(it.id, EditDimKey.LYRICS) }
-                val ordered = ports.filter { it.id == AMLL_PORT_ID }.take(1) + ports.filter { it.id != AMLL_PORT_ID }
-                collect(EditDimKey.LYRICS, ordered, max, signal, { it.id }) { port ->
+                collect(EditDimKey.LYRICS, plan.lyrics.map(lyricsPorts::get), plan.limit, signal, { it.id }) { port ->
                     val hit = requestSource { port.searchLyrics(q)?.takeIf { it.text.isNotBlank() }
                         ?: q.album?.takeUnless { port.id == AMLL_PORT_ID }?.let { port.searchLyrics(q.copy(album = null)) } }
-                    candidate(EditDimKey.LYRICS, hit?.let { EditLyricsCandidate(it.text, it.format, port.id, it.translationText) })
+                    hits(EditDimKey.LYRICS, listOfNotNull(hit?.let { EditLyricsCandidate(it.text, it.format, port.id, it.translationText) }))
                 }
             }
             val result = EditCloudMetaResult(text.await(), cover.await(), lyrics.await())

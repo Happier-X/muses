@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** [LxCryptoJvm] 单测：对齐 Node.js（洛雪宿主）的语义 */
-class LxCryptoJvmTest {
+class LxCryptoJvmTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
 
     private val crypto = LxCryptoJvm()
 
