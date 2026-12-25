@@ -1,7 +1,7 @@
 package com.muses.player.core.lyrics.provider
 
 import com.muses.player.core.scrape.hostOptional
-import com.muses.player.core.lyrics.crypto.WyCrypto
+import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.lyrics.http.LyricsHttp
 import kotlinx.serialization.json.JsonObject
 
@@ -18,7 +18,7 @@ internal suspend fun fetchWyEapiLyric(http: LyricsHttp, id: Long): JsonObject? {
     // -1：请求翻译/原文/逐字；0 时部分环境不返回 tlyric
     val payload = """{"id":$id,"cp":false,"tv":-1,"lv":-1,"rv":-1,"kv":-1,"yv":1,"ytv":1,"yrv":-1}"""
     return hostOptional {
-        val params = WyCrypto.buildEapiParams(apiPath, payload)
+        val params = HostApi.Search.wyEapi(apiPath, payload)
         http.postJson(
             "https://interface3.music.163.com/eapi/song/lyric/v1",
             "params=$params",

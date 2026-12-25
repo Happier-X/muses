@@ -3,6 +3,7 @@ package metadata
 import (
 	"encoding/json"
 	"muses/mygo-client/internal/contract"
+	"muses/mygo-client/internal/lyric"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,9 @@ func at(v any, i int, keys ...string) any {
 	}
 	return nil
 }
+
+// QRC 内容由统一歌词模块解密，宿主和 Android 不再各自携带密码表。
+func qrcValue(hex string) any { return lyric.QrcDecode(hex) }
 func uniq(a []any, v any) []any {
 	if !slices.Contains(a, v) {
 		a = append(a, v)
@@ -56,6 +60,8 @@ func workflow(data []byte, stage string) any {
 		}
 	}
 	switch stage {
+	case "wyCrypto":
+		return lyric.WyEapiParams(val(m, "path"), val(m, "payload"))
 	case "overlayControl":
 		return overlayControl(m)
 	case "reviewControl":

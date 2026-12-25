@@ -17,14 +17,14 @@ import (
 
 type object = map[string]any
 type request struct {
-	Ref                                              *contract.OnlineTrackRef
-	Session, SongID, Stage                           string
-	Duration                                         float64
-	Now                                              int64
-	Score                                            int
-	Bypass, Diagnosing, Last, Reset                  bool
-	Action, Source, Title, Artist, Album, Raw, Value string
-	Cover, Candidates                                bool
+	Ref                                                   *contract.OnlineTrackRef
+	Session, SongID, Stage                                string
+	Duration                                              float64
+	Now                                                   int64
+	Score                                                 int
+	Bypass, Diagnosing, Last, Reset                       bool
+	Action, Source, Title, Artist, Album, Raw, Value, Hex string
+	Cover, Candidates                                     bool
 }
 
 func decode(data []byte, dst any) bool {
@@ -330,6 +330,8 @@ func Dispatch(data []byte) []byte {
 	switch r.Action {
 	case "catalog":
 		result = r.catalog(data)
+	case "qrc":
+		result = qrcValue(r.Hex)
 	case "writeback":
 		result = writeback(data, r)
 	case "text":

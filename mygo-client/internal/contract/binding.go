@@ -157,6 +157,8 @@ func (m Method) Domain() string {
 		return "Source"
 	case "catalogBudget", "chains", "discover", "httpPolicy", "lrcHit", "lrcUrl", "lyricPlan", "memo", "negativeCache", "providerPolicy", "requestPlan", "searchPlan":
 		return "Search"
+	case "wyCrypto":
+		return "Search"
 	case "aiInput", "available", "draft", "review", "reviewCommand", "reviewControl", "reviewField", "reviewLifecycle", "reviewSession", "reviewSnapshot":
 		return "Review"
 	case "batch", "batchProgress", "checkSelection", "historyPreview", "scrapeCommand", "scrapePage":

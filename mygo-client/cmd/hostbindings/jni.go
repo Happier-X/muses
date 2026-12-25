@@ -88,6 +88,7 @@ func jniSources(root string) map[string]string {
 }
 
 func writeJNI(dir string, app bool) {
+	writePlatformSources(dir, app)
 	if app {
 		writeModule(dir, "AppModules", moduleList(true))
 	} else {

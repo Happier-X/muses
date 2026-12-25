@@ -12,6 +12,7 @@ func result[T any]() reflect.Type { return reflect.TypeFor[T]() }
 
 // 每行依次定义宿主方法、工作流、命令、具名参数和响应。多种返回结构共用的命令留给调用方解码。无固定命令的请求使用空字符串。
 var Methods = []Method{
+	{"wyEapi","wyCrypto","","path:s! payload:s!",result[string]()},
 	{"scanMerge", "scanPlan", "merge", "standard:j names:j values:j", result[map[string]string]()},
 	{"taskUpload", "taskFlow", "upload", "task:j bytes:n message:s", result[DownloadTask]()},
 	{"resolutionPolicy", "lxRuntime", "policy", "", result[ResolvePolicy]()},

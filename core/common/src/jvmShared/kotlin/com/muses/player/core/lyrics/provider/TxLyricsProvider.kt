@@ -2,7 +2,7 @@ package com.muses.player.core.lyrics.provider
 
 import com.muses.player.core.scrape.hostOptional
 import com.muses.player.core.lyrics.http.LyricsHttp
-import com.muses.player.core.lyrics.provider.qrc.QrcDecoder
+import com.muses.player.core.scrape.NativeApi
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -28,6 +28,6 @@ internal suspend fun fetchTxQrc(http: LyricsHttp, songId: Long): String? {
         val req = body["req"] as? JsonObject ?: return null
         if (req["code"]?.jsonPrimitive?.content != "0") return null
         val hex = (req["data"] as? JsonObject)?.get("lyric")?.jsonPrimitive?.content?.trim()?.takeUnless { it.isEmpty() } ?: return null
-        QrcDecoder.decryptToPlain(hex)
+        NativeApi.qrc(hex)
     }
 }
