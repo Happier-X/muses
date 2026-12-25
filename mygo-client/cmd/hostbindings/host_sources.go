@@ -7415,4 +7415,2777 @@ var hostSources = map[string]map[string]string{
 			"    }.build()\n" +
 			"}\n",
 	},
+	"coreTest": {
+		"WritebackOrchestratorTest": "package com.muses.player.core.scrape.writeback\n" +
+			"\n" +
+			"import androidx.datastore.preferences.core.PreferenceDataStoreFactory\n" +
+			"import com.muses.player.core.data.repository.SongRepository\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import com.muses.player.core.model.SourceType\n" +
+			"import com.muses.player.core.model.scrape.FileWriteResult\n" +
+			"import com.muses.player.core.model.scrape.MetaFieldSource\n" +
+			"import com.muses.player.core.model.scrape.ScrapeCandidate\n" +
+			"import com.muses.player.core.model.scrape.ScrapeChanges\n" +
+			"import com.muses.player.core.model.scrape.WritebackStatus\n" +
+			"import java.io.File\n" +
+			"import kotlin.test.AfterTest\n" +
+			"import kotlin.test.BeforeTest\n" +
+			"import kotlin.test.assertContentEquals\n" +
+			"import kotlin.test.assertEquals\n" +
+			"import kotlin.test.assertFailsWith\n" +
+			"import kotlin.test.assertNotEquals\n" +
+			"import kotlin.test.assertNotNull\n" +
+			"import kotlin.test.assertNull\n" +
+			"import kotlin.test.assertTrue\n" +
+			"import kotlinx.coroutines.CoroutineScope\n" +
+			"import kotlinx.coroutines.CancellationException\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.CompletableDeferred\n" +
+			"import kotlinx.coroutines.async\n" +
+			"import kotlinx.coroutines.cancelAndJoin\n" +
+			"import kotlinx.coroutines.channels.Channel\n" +
+			"import kotlinx.coroutines.delay\n" +
+			"import kotlinx.coroutines.test.runTest\n" +
+			"import org.junit.Test\n" +
+			"\n" +
+			"/**\n" +
+			" * 规格 = src/features/scrape/writeback.ts applyScrapeChanges / revertScrapeJournal 主流程。\n" +
+			" * W3 随实现迁 :core:common commonTest；TagPort 收口后 FakeWriter 捕获 ScrapeChanges/封面字节。\n" +
+			" */\n" +
+			"class WritebackOrchestratorTest {\n" +
+			"    init { com.muses.player.core.scrape.installMetadataTestHost() }\n" +
+			"\n" +
+			"    private var testDir: File? = null\n" +
+			"\n" +
+			"    @BeforeTest\n" +
+			"    fun setUp() {\n" +
+			"        testDir = File(System.getProperty(\"java.io.tmpdir\"), \"wbtest-${System.nanoTime()}\").apply { mkdirs() }\n" +
+			"    }\n" +
+			"\n" +
+			"    @AfterTest\n" +
+			"    fun tearDown() {\n" +
+			"        testDir?.deleteRecursively()\n" +
+			"        testDir = null\n" +
+			"    }\n" +
+			"\n" +
+			"    // ── fakes ──────────────────────────────────────────────\n" +
+			"\n" +
+			"    private class InMemorySongRepository(initial: List<Song>) : SongRepository {\n" +
+			"        val songs = initial.associateBy { it.id }.toMutableMap()\n" +
+			"        val upserts = mutableListOf<Song>()\n" +
+			"        var failUpsert = false\n" +
+			"        val failedReads = mutableSetOf<String>()\n" +
+			"        val failedWrites = mutableSetOf<String>()\n" +
+			"\n" +
+			"        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error(\"本测试不执行下载查重\")\n" +
+			"\n" +
+			"        override suspend fun deleteSourceSongs(sourceId: String) {\n" +
+			"            songs.entries.removeIf { it.value.sourceId == sourceId }\n" +
+			"        }\n" +
+			"\n" +
+			"\n" +
+			"        override suspend fun getSong(id: String): Song? {\n" +
+			"            check(id !in failedReads) { \"模拟单曲读取失败\" }\n" +
+			"            return songs[id]\n" +
+			"        }\n" +
+			"        override suspend fun upsert(song: Song) {\n" +
+			"            check(!failUpsert) { \"模拟曲库写入失败\" }\n" +
+			"            check(song.id !in failedWrites) { \"模拟单曲更新失败\" }\n" +
+			"            songs[song.id] = song\n" +
+			"            upserts.add(song)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun newJournalStore(): RollbackJournalStore {\n" +
+			"        val file = File(testDir!!, \"journal_${System.nanoTime()}.preferences_pb\")\n" +
+			"        val dataStore = PreferenceDataStoreFactory.create(\n" +
+			"            scope = CoroutineScope(Dispatchers.IO),\n" +
+			"        ) { file }\n" +
+			"        return RollbackJournalStore(dataStore)\n" +
+			"    }\n" +
+			"\n" +
+			"    private class FakeWriter(\n" +
+			"        var behavior: (Song) -> FileWriteResult,\n" +
+			"    ) : AudioTagFileWriter {\n" +
+			"        val calls = mutableListOf<String>()\n" +
+			"        val orderLock = Object()\n" +
+			"\n" +
+			"        override suspend fun write(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {\n" +
+			"            synchronized(orderLock) { calls.add(song.id) }\n" +
+			"            return behavior(song)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun song(id: String, sourceType: SourceType = SourceType.LOCAL, title: String = \"T-$id\") = Song(\n" +
+			"        id = id,\n" +
+			"        sourceId = \"src-1\",\n" +
+			"        path = \"/music/$id.mp3\",\n" +
+			"        title = title,\n" +
+			"        artist = \"Artist\",\n" +
+			"        album = \"Album\",\n" +
+			"        sourceType = sourceType,\n" +
+			"    )\n" +
+			"\n" +
+			"    private fun orchestrator(\n" +
+			"        repo: InMemorySongRepository,\n" +
+			"        writer: FakeWriter,\n" +
+			"        historySink: suspend (List<com.muses.player.core.model.scrape.ScrapeHistoryEntry>) -> Unit = { },\n" +
+			"    ) = WritebackOrchestrator(\n" +
+			"        songRepository = repo,\n" +
+			"        journalStore = newJournalStore(),\n" +
+			"        fileWriter = writer,\n" +
+			"        historySink = historySink,\n" +
+			"    )\n" +
+			"\n" +
+			"    private fun candidates(vararg songs: Song) = songs.map { ScrapeCandidate(it.id, it) }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `写回期间其他写回恢复或忽略均不能改文件曲库或记录`() = exclusiveOperation(duringRestore = false)\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `恢复期间其他写回恢复或忽略均不能改文件曲库或记录`() = exclusiveOperation(duringRestore = true)\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `取消正在进行的操作后可以重新写回`() = exclusiveOperation(duringRestore = false, cancelActive = true)\n" +
+			"\n" +
+			"    private fun exclusiveOperation(duringRestore: Boolean, cancelActive: Boolean = false) = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val entered = CompletableDeferred<Unit>()\n" +
+			"        val resume = CompletableDeferred<Unit>()\n" +
+			"        var blockWrites = false\n" +
+			"        var fileCalls = 0\n" +
+			"        val writer = AudioTagFileWriter { _, _, _ ->\n" +
+			"            fileCalls += 1\n" +
+			"            if (blockWrites) {\n" +
+			"                entered.complete(Unit)\n" +
+			"                resume.await()\n" +
+			"            }\n" +
+			"            FileWriteResult(true)\n" +
+			"        }\n" +
+			"        val orch = WritebackOrchestrator(repo, store, writer)\n" +
+			"        val initial = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"首批标题\")))\n" +
+			"        blockWrites = true\n" +
+			"        val active = async {\n" +
+			"            if (duringRestore) orch.revertScrapeJournal(initial.journalId)\n" +
+			"            else orch.applyScrapeChanges(candidates(repo.songs.getValue(original.id)), setOf(original.id),\n" +
+			"                mapOf(original.id to ScrapeChanges(title = \"处理中标题\")))\n" +
+			"        }\n" +
+			"        entered.await()\n" +
+			"        val journal = assertNotNull(store.read())\n" +
+			"        val savedSong = repo.songs.getValue(original.id)\n" +
+			"        val calls = fileCalls\n" +
+			"        assertFailsWith<WritebackInProgressException> {\n" +
+			"            orch.applyScrapeChanges(candidates(savedSong), setOf(original.id),\n" +
+			"                mapOf(original.id to ScrapeChanges(title = \"其他页面标题\")))\n" +
+			"        }\n" +
+			"        assertFailsWith<WritebackInProgressException> { orch.revertScrapeJournal(journal.journalId) }\n" +
+			"        assertFailsWith<WritebackInProgressException> { orch.discardRollbackJournal(journal.journalId) }\n" +
+			"        assertEquals(journal, store.read())\n" +
+			"        assertEquals(savedSong, repo.songs.getValue(original.id))\n" +
+			"        assertEquals(calls, fileCalls)\n" +
+			"        if (cancelActive) active.cancelAndJoin()\n" +
+			"        else {\n" +
+			"            resume.complete(Unit)\n" +
+			"            active.await()\n" +
+			"        }\n" +
+			"        blockWrites = false\n" +
+			"        val retried = orch.applyScrapeChanges(candidates(repo.songs.getValue(original.id)), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"重试标题\")))\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, retried.results.single().status)\n" +
+			"        assertEquals(\"重试标题\", repo.songs.getValue(original.id).title)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `时钟不变时连续写回的旧入口不能恢复或忽略新记录`() = journalIdsDoNotDependOnClock(recreate = false)\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `时钟不变且重建编排器后旧入口仍不能操作新记录`() = journalIdsDoNotDependOnClock(recreate = true)\n" +
+			"\n" +
+			"    private fun journalIdsDoNotDependOnClock(recreate: Boolean) = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        fun create() = WritebackOrchestrator(repo, store, writer, nowMs = { 1_700_000_000_000L })\n" +
+			"        val firstOrchestrator = create()\n" +
+			"        val first = firstOrchestrator.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"第一次标题\")))\n" +
+			"        val secondOrchestrator = if (recreate) create() else firstOrchestrator\n" +
+			"        val second = secondOrchestrator.applyScrapeChanges(candidates(repo.songs.getValue(original.id)),\n" +
+			"            setOf(original.id), mapOf(original.id to ScrapeChanges(title = \"第二次标题\")))\n" +
+			"        assertNotEquals(first.journalId, second.journalId)\n" +
+			"        val journal = assertNotNull(store.read())\n" +
+			"        writer.calls.clear()\n" +
+			"        repo.upserts.clear()\n" +
+			"        assertEquals(0, firstOrchestrator.revertScrapeJournal(first.journalId).reverted)\n" +
+			"        assertEquals(false, firstOrchestrator.discardRollbackJournal(first.journalId))\n" +
+			"        assertTrue(writer.calls.isEmpty())\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertEquals(\"第二次标题\", repo.songs.getValue(original.id).title)\n" +
+			"        assertEquals(journal, store.read())\n" +
+			"        assertEquals(1, secondOrchestrator.revertScrapeJournal(second.journalId).reverted)\n" +
+			"        assertEquals(\"第一次标题\", repo.songs.getValue(original.id).title)\n" +
+			"        assertNull(store.read())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `旧时间戳编号的持久化记录仍可恢复`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val orch = WritebackOrchestrator(repo, store, FakeWriter { FileWriteResult(true) })\n" +
+			"        orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"已保存标题\")))\n" +
+			"        val legacy = assertNotNull(store.read()).copy(journalId = \"journal-1700000000000\")\n" +
+			"        store.write(legacy)\n" +
+			"        val reloaded = WritebackOrchestrator(repo, store, FakeWriter { FileWriteResult(true) })\n" +
+			"        assertEquals(1, reloaded.revertScrapeJournal(legacy.journalId).reverted)\n" +
+			"        assertEquals(original, repo.songs.getValue(original.id))\n" +
+			"        assertNull(store.read())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `放弃撤销记录只对当前记录生效`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val orch = WritebackOrchestrator(repo, store, FakeWriter { FileWriteResult(true) })\n" +
+			"        val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\")))\n" +
+			"        assertEquals(false, orch.discardRollbackJournal(\"wrong-id\"))\n" +
+			"        assertNotNull(store.read())\n" +
+			"        assertEquals(true, orch.discardRollbackJournal(applied.journalId))\n" +
+			"        assertNull(store.read())\n" +
+			"        assertEquals(false, orch.discardRollbackJournal(applied.journalId))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `封面未内嵌的结果标注coverSkipped而内嵌与清空不标注`() = runTest {\n" +
+			"        val cases = listOf(\n" +
+			"            Triple(\"内嵌\", \"https://covers/ok.png\", false),\n" +
+			"            Triple(\"下载失败\", \"https://covers/missing.png\", true),\n" +
+			"            Triple(\"下载异常\", \"https://covers/error.png\", true),\n" +
+			"        )\n" +
+			"        for ((name, url, expectedSkipped) in cases) {\n" +
+			"            val original = song(\"s1\")\n" +
+			"            val repo = InMemorySongRepository(listOf(original))\n" +
+			"            val orch = WritebackOrchestrator(repo, newJournalStore(), FakeWriter { FileWriteResult(true) },\n" +
+			"                coverBytesFetcher = CoverBytesFetcher {\n" +
+			"                    when {\n" +
+			"                        it.endsWith(\"ok.png\") -> byteArrayOf(1, 2, 3)\n" +
+			"                        it.endsWith(\"error.png\") -> throw java.io.IOException(\"封面数据超过大小上限\")\n" +
+			"                        else -> null\n" +
+			"                    }\n" +
+			"                })\n" +
+			"            val result = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"                mapOf(original.id to ScrapeChanges(title = \"新标题\", coverUri = url)))\n" +
+			"            assertEquals(WritebackStatus.SUCCESS, result.results.single().status, name)\n" +
+			"            assertEquals(expectedSkipped, result.results.single().coverSkipped, name)\n" +
+			"        }\n" +
+			"\n" +
+			"        val withCover = song(\"s2\").copy(coverUri = \"https://old/cover.png\")\n" +
+			"        val repo = InMemorySongRepository(listOf(withCover))\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), FakeWriter { FileWriteResult(true) },\n" +
+			"            coverBytesFetcher = CoverBytesFetcher { null })\n" +
+			"        val cleared = orch.applyScrapeChanges(candidates(withCover), setOf(withCover.id),\n" +
+			"            mapOf(withCover.id to ScrapeChanges(coverUri = \"\")))\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, cleared.results.single().status)\n" +
+			"        assertEquals(false, cleared.results.single().coverSkipped)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `封面写回使用审核时的字节而不重新下载`() = runTest {\n" +
+			"        val original = song(\"cover\")\n" +
+			"        val reviewedCover = byteArrayOf(1, 2, 3)\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        var downloads = 0\n" +
+			"        val writer = AudioTagFileWriter { _, _, cover ->\n" +
+			"            assertContentEquals(reviewedCover, cover)\n" +
+			"            FileWriteResult(true)\n" +
+			"        }\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), writer, coverBytesFetcher = CoverBytesFetcher {\n" +
+			"            downloads++\n" +
+			"            byteArrayOf(9)\n" +
+			"        })\n" +
+			"        val result = orch.applyScrapeChanges(\n" +
+			"            candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(coverRemoteUrl = \"https://covers/candidate.png\")),\n" +
+			"            reviewedCovers = mapOf(original.id to reviewedCover),\n" +
+			"        )\n" +
+			"        assertEquals(0, downloads)\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, result.results.single().status)\n" +
+			"        assertEquals(false, result.results.single().coverSkipped)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `批量本地保存最多两首并行且失败不阻断后续和远程串行`() = runTest {\n" +
+			"        val originals = (1..6).map { song(\"l$it\") } + (1..2).map { song(\"w$it\", SourceType.WEBDAV) }\n" +
+			"        val repo = InMemorySongRepository(originals)\n" +
+			"        val written = mutableListOf<String>()\n" +
+			"        var localActive = 0\n" +
+			"        var localPeak = 0\n" +
+			"        var remoteActive = 0\n" +
+			"        var remotePeak = 0\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), AudioTagFileWriter { saved, _, _ ->\n" +
+			"            written.add(saved.id)\n" +
+			"            if (saved.sourceType == SourceType.WEBDAV) {\n" +
+			"                assertEquals(0, localActive)\n" +
+			"                remoteActive++\n" +
+			"                remotePeak = maxOf(remotePeak, remoteActive)\n" +
+			"                delay(5)\n" +
+			"                remoteActive--\n" +
+			"            }\n" +
+			"            val failed = saved.id == \"l2\"\n" +
+			"            FileWriteResult(ok = !failed, code = if (failed) \"write_failed\" else null)\n" +
+			"        }, coverBytesFetcher = CoverBytesFetcher { url ->\n" +
+			"            val id = url.removePrefix(\"https://covers/\")\n" +
+			"            if (id.startsWith(\"l\")) {\n" +
+			"                localActive++\n" +
+			"                localPeak = maxOf(localPeak, localActive)\n" +
+			"                try { delay(10) } finally { localActive-- }\n" +
+			"            }\n" +
+			"            byteArrayOf(1, 2, 3)\n" +
+			"        })\n" +
+			"\n" +
+			"        val result = orch.applyScrapeChanges(\n" +
+			"            originals.map { ScrapeCandidate(it.id, it) },\n" +
+			"            originals.map { it.id }.toSet(),\n" +
+			"            originals.associate { it.id to ScrapeChanges(title = \"新标题\", coverUri = \"https://covers/${it.id}\") },\n" +
+			"        )\n" +
+			"\n" +
+			"        assertEquals(2, localPeak)\n" +
+			"        assertEquals(1, remotePeak)\n" +
+			"        assertEquals(originals.map { it.id }, result.results.map { it.songId })\n" +
+			"        assertEquals(originals.map { it.id }.toSet(), written.toSet())\n" +
+			"        assertEquals(WritebackStatus.FILE_FAILED, result.results.single { it.songId == \"l2\" }.status)\n" +
+			"        assertEquals(originals[1], repo.songs.getValue(\"l2\"))\n" +
+			"        assertTrue(result.results.filter { it.songId != \"l2\" }.all { it.status == WritebackStatus.SUCCESS })\n" +
+			"        assertTrue(orch.getCurrentRollbackJournal()?.entries.orEmpty().none { it.songId == \"l2\" })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `取消批量保存时等待许可的歌曲不再读取封面或写文件`() = runTest {\n" +
+			"        val originals = (1..6).map { song(\"l$it\") }\n" +
+			"        val repo = InMemorySongRepository(originals)\n" +
+			"        val gate = CompletableDeferred<Unit>()\n" +
+			"        val started = Channel<String>(Channel.UNLIMITED)\n" +
+			"        val fetched = mutableListOf<String>()\n" +
+			"        val written = mutableListOf<String>()\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), AudioTagFileWriter { saved, _, _ ->\n" +
+			"            written.add(saved.id)\n" +
+			"            FileWriteResult(true)\n" +
+			"        }, coverBytesFetcher = CoverBytesFetcher { url ->\n" +
+			"            fetched.add(url)\n" +
+			"            started.send(url)\n" +
+			"            gate.await()\n" +
+			"            byteArrayOf(1, 2, 3)\n" +
+			"        })\n" +
+			"\n" +
+			"        val pending = async {\n" +
+			"            orch.applyScrapeChanges(\n" +
+			"                originals.map { ScrapeCandidate(it.id, it) },\n" +
+			"                originals.map { it.id }.toSet(),\n" +
+			"                originals.associate { it.id to ScrapeChanges(coverUri = \"https://covers/${it.id}\") },\n" +
+			"            )\n" +
+			"        }\n" +
+			"        started.receive()\n" +
+			"        started.receive()\n" +
+			"        pending.cancelAndJoin()\n" +
+			"\n" +
+			"        assertEquals(2, fetched.size)\n" +
+			"        assertTrue(written.isEmpty())\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        val entries = assertNotNull(orch.getCurrentRollbackJournal()).entries\n" +
+			"        assertEquals(originals.map { it.id }.toSet(), entries.map { it.songId }.toSet())\n" +
+			"        assertTrue(entries.all { !it.fileSaved })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `本地文件地址封面能内嵌且超限时仅保存文本并保留展示地址`() = runTest {\n" +
+			"        val file = File(testDir!!, \"中文 封面 #%+.png\")\n" +
+			"        val bytes = byteArrayOf(1, 2, 3, 4)\n" +
+			"        file.writeBytes(bytes)\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val captured = mutableListOf<Pair<ScrapeChanges, ByteArray?>>()\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), AudioTagFileWriter { _, changes, cover ->\n" +
+			"            captured.add(changes to cover); FileWriteResult(true)\n" +
+			"        }, coverBytesFetcher = CoverBytesFetcher { error(\"本地封面不能调用网络下载\") })\n" +
+			"        val uri = file.toURI().toASCIIString()\n" +
+			"        orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(coverUri = uri)))\n" +
+			"        assertTrue(bytes.contentEquals(captured.single().second))\n" +
+			"        assertEquals(MetaFieldSource.EMBEDDED, repo.songs.getValue(original.id).metaSources?.cover)\n" +
+			"\n" +
+			"        java.io.RandomAccessFile(file, \"rw\").use {\n" +
+			"            it.setLength(com.muses.player.core.scrape.http.ScrapeHttp.MAX_COVER_BYTES.toLong() + 1)\n" +
+			"        }\n" +
+			"        val current = repo.songs.getValue(original.id)\n" +
+			"        orch.applyScrapeChanges(candidates(current), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\", coverUri = uri)))\n" +
+			"        assertEquals(ScrapeChanges(title = \"新标题\"), captured.last().first)\n" +
+			"        assertNull(captured.last().second)\n" +
+			"        assertEquals(uri, repo.songs.getValue(original.id).coverUri)\n" +
+			"        assertEquals(MetaFieldSource.SCRAPE, repo.songs.getValue(original.id).metaSources?.cover)\n" +
+			"        assertEquals(false, orch.getCurrentRollbackJournal()?.entries?.single()?.coverWritten)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `撤销旧封面下载失败保留真实音频与曲库并允许重试`() = runTest {\n" +
+			"        val image = java.util.Base64.getDecoder().decode(\n" +
+			"            \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=\")\n" +
+			"        for (failure in listOf(\"无数据\", \"空数据\", \"网络异常\", \"错误页\", \"无效签名\")) {\n" +
+			"            val file = File(testDir!!, \"$failure.mp3\")\n" +
+			"            file.outputStream().use { output ->\n" +
+			"                val frame = ByteArray(417)\n" +
+			"                frame[0] = 0xff.toByte(); frame[1] = 0xfb.toByte(); frame[2] = 0x90.toByte()\n" +
+			"                repeat(500) { output.write(frame) }\n" +
+			"            }\n" +
+			"            val original = song(\"s1\").copy(path = file.absolutePath, coverUri = \"https://old/cover.png\")\n" +
+			"            val port = com.muses.player.core.scrape.ports.JaudiotaggerTagPort\n" +
+			"            assertTrue(port.writeAndVerify(file, ScrapeChanges(title = original.title,\n" +
+			"                coverUri = original.coverUri), image).ok)\n" +
+			"            val repo = InMemorySongRepository(listOf(original))\n" +
+			"            var oldCoverAvailable = false\n" +
+			"            val orch = WritebackOrchestrator(repo, newJournalStore(), LocalAudioTagFileWriter(port),\n" +
+			"                coverBytesFetcher = CoverBytesFetcher { url ->\n" +
+			"                    if (url != original.coverUri || oldCoverAvailable) image\n" +
+			"                    else when (failure) {\n" +
+			"                        \"无数据\" -> null\n" +
+			"                        \"空数据\" -> byteArrayOf()\n" +
+			"                        \"错误页\" -> \"<html>封面地址已失效</html>\".toByteArray()\n" +
+			"                        \"无效签名\" -> byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)\n" +
+			"                        else -> throw java.io.IOException(\"模拟旧封面下载失败\")\n" +
+			"                    }\n" +
+			"                })\n" +
+			"            val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"                mapOf(original.id to ScrapeChanges(title = \"新标题\", coverUri = \"https://new/cover.png\")))\n" +
+			"            assertEquals(WritebackStatus.SUCCESS, applied.results.single().status, failure)\n" +
+			"            val savedFile = file.readBytes()\n" +
+			"            val savedSong = repo.songs.getValue(original.id)\n" +
+			"            val savedJournal = orch.getCurrentRollbackJournal()\n" +
+			"            repo.upserts.clear()\n" +
+			"\n" +
+			"            val failed = orch.revertScrapeJournal(applied.journalId)\n" +
+			"            assertEquals(0, failed.reverted, failure)\n" +
+			"            assertEquals(1, failed.failed, failure)\n" +
+			"            assertTrue(savedFile.contentEquals(file.readBytes()), failure)\n" +
+			"            assertEquals(savedSong, repo.songs.getValue(original.id), failure)\n" +
+			"            assertEquals(savedJournal, orch.getCurrentRollbackJournal(), failure)\n" +
+			"            assertTrue(repo.upserts.isEmpty(), failure)\n" +
+			"\n" +
+			"            oldCoverAvailable = true\n" +
+			"            val retried = orch.revertScrapeJournal(applied.journalId)\n" +
+			"            assertEquals(1, retried.reverted, failure)\n" +
+			"            assertEquals(0, retried.failed, failure)\n" +
+			"            assertEquals(original, repo.songs.getValue(original.id), failure)\n" +
+			"            assertEquals(original.title, port.readTags(file)?.title, failure)\n" +
+			"            assertTrue(image.contentEquals(port.readTags(file)?.cover), failure)\n" +
+			"            assertNull(orch.getCurrentRollbackJournal(), failure)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `撤销下载旧封面取消不写文件曲库且保留快照`() = runTest {\n" +
+			"        val original = song(\"s1\").copy(coverUri = \"https://old/cover.png\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        var cancelDownload = false\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), writer,\n" +
+			"            coverBytesFetcher = CoverBytesFetcher {\n" +
+			"                if (cancelDownload) throw CancellationException(\"模拟撤销下载取消\")\n" +
+			"                byteArrayOf(1, 2, 3)\n" +
+			"            })\n" +
+			"        val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\", coverUri = \"https://new/cover.png\")))\n" +
+			"        val journal = orch.getCurrentRollbackJournal()\n" +
+			"        val saved = repo.songs.getValue(original.id)\n" +
+			"        cancelDownload = true\n" +
+			"        writer.calls.clear()\n" +
+			"        repo.upserts.clear()\n" +
+			"        assertFailsWith<CancellationException> { orch.revertScrapeJournal(applied.journalId) }\n" +
+			"        assertTrue(writer.calls.isEmpty())\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertEquals(saved, repo.songs.getValue(original.id))\n" +
+			"        assertEquals(journal, orch.getCurrentRollbackJournal())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `仅撤销标题不写其他文件标签且保留之后的未涉及曲库修改`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val captured = mutableListOf<ScrapeChanges>()\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), AudioTagFileWriter { _, changes, _ ->\n" +
+			"            captured.add(changes); FileWriteResult(true)\n" +
+			"        }, coverBytesFetcher = CoverBytesFetcher { error(\"标题操作不应下载封面\") })\n" +
+			"        val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\")))\n" +
+			"        val later = repo.songs.getValue(original.id).copy(artist = \"后来修改的歌手\", album = \"后来修改的专辑\",\n" +
+			"            coverUri = \"https://later/cover.jpg\", lyrics = \"后来修改的歌词\",\n" +
+			"            lyricsFormat = com.muses.player.core.model.scrape.LyricsFormat.TTML,\n" +
+			"            lyricsSource = com.muses.player.core.model.scrape.LyricsSource.SIDECAR,\n" +
+			"            metaSources = com.muses.player.core.model.scrape.MetaSources(title = MetaFieldSource.EMBEDDED,\n" +
+			"                artist = MetaFieldSource.SCRAPE, album = MetaFieldSource.SCRAPE, cover = MetaFieldSource.SCRAPE))\n" +
+			"        repo.songs[original.id] = later\n" +
+			"        assertEquals(setOf(\"title\"), orch.getCurrentRollbackJournal()?.entries?.single()?.changedFields)\n" +
+			"        assertEquals(1, orch.revertScrapeJournal(applied.journalId).reverted)\n" +
+			"        assertEquals(ScrapeChanges(title = original.title), captured.last())\n" +
+			"        assertEquals(later.copy(title = original.title, metaSources = later.metaSources?.copy(title = null)),\n" +
+			"            repo.songs.getValue(original.id))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `封面未内嵌时撤销只还原展示地址而不改写文件封面`() = runTest {\n" +
+			"        val original = song(\"s1\").copy(coverUri = \"https://old/cover.jpg\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val captured = mutableListOf<ScrapeChanges>()\n" +
+			"        var downloads = 0\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), AudioTagFileWriter { _, changes, _ ->\n" +
+			"            captured.add(changes); FileWriteResult(true)\n" +
+			"        }, coverBytesFetcher = CoverBytesFetcher { downloads++; null })\n" +
+			"        val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\", coverRemoteUrl = \"https://new/cover.jpg\")))\n" +
+			"        val entry = orch.getCurrentRollbackJournal()?.entries?.single()\n" +
+			"        assertEquals(setOf(\"title\", \"cover\"), entry?.changedFields)\n" +
+			"        assertEquals(false, entry?.coverWritten)\n" +
+			"        assertEquals(1, orch.revertScrapeJournal(applied.journalId).reverted)\n" +
+			"        assertEquals(1, downloads)\n" +
+			"        assertEquals(ScrapeChanges(title = original.title), captured.last())\n" +
+			"        assertEquals(original, repo.songs.getValue(original.id))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `仅更新封面展示地址的撤销不产生空文件写入`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), writer,\n" +
+			"            coverBytesFetcher = CoverBytesFetcher { null })\n" +
+			"        val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(coverRemoteUrl = \"https://new/cover.jpg\")))\n" +
+			"        assertEquals(1, writer.calls.size)\n" +
+			"        assertEquals(1, orch.revertScrapeJournal(applied.journalId).reverted)\n" +
+			"        assertEquals(1, writer.calls.size)\n" +
+			"        assertEquals(original, repo.songs.getValue(original.id))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `写回缓存刷新取消后不再更新曲库或处理后续远程歌曲`() = runTest {\n" +
+			"        val originals = listOf(song(\"s1\", SourceType.WEBDAV), song(\"s2\", SourceType.WEBDAV))\n" +
+			"        val repo = InMemorySongRepository(originals)\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        var historyCalled = false\n" +
+			"        var cancelCacheRefresh = true\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), writer,\n" +
+			"            historySink = { historyCalled = true },\n" +
+			"            audioTagCacheInvalidator = {\n" +
+			"                if (cancelCacheRefresh) throw CancellationException(\"模拟缓存刷新取消\")\n" +
+			"            })\n" +
+			"        assertFailsWith<CancellationException> {\n" +
+			"            orch.applyScrapeChanges(originals.map { ScrapeCandidate(it.id, it) },\n" +
+			"                originals.map { it.id }.toSet(), originals.associate { it.id to ScrapeChanges(title = \"新标题\") })\n" +
+			"        }\n" +
+			"        assertEquals(listOf(\"s1\"), writer.calls)\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertTrue(!historyCalled)\n" +
+			"        val entries = orch.getCurrentRollbackJournal()?.entries.orEmpty()\n" +
+			"        assertEquals(listOf(\"s1\", \"s2\"), entries.map { it.songId })\n" +
+			"        assertEquals(true, entries.single { it.songId == \"s1\" }.fileSaved)\n" +
+			"        assertEquals(false, entries.single { it.songId == \"s2\" }.fileSaved)\n" +
+			"        cancelCacheRefresh = false\n" +
+			"        writer.calls.clear()\n" +
+			"        val later = originals[1].copy(title = \"外部修改的标题\")\n" +
+			"        repo.songs[later.id] = later\n" +
+			"        val reverted = orch.revertScrapeJournal(assertNotNull(orch.getCurrentRollbackJournal()).journalId)\n" +
+			"        assertEquals(1, reverted.reverted)\n" +
+			"        assertEquals(1, reverted.failed)\n" +
+			"        assertEquals(1, reverted.unconfirmed)\n" +
+			"        assertEquals(listOf(\"s1\"), writer.calls)\n" +
+			"        assertEquals(later, repo.songs[later.id])\n" +
+			"        assertEquals(listOf(\"s2\"), orch.getCurrentRollbackJournal()?.entries?.map { it.songId })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `未确认的写前快照禁止自动恢复且保留记录`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        val store = newJournalStore()\n" +
+			"        val orch = WritebackOrchestrator(repo, store, writer)\n" +
+			"        val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\")))\n" +
+			"        val journal = assertNotNull(orch.getCurrentRollbackJournal())\n" +
+			"        store.write(journal.copy(entries = journal.entries.map { it.copy(fileSaved = false) }))\n" +
+			"        val later = repo.songs.getValue(original.id).copy(title = \"中断后外部修改\")\n" +
+			"        repo.songs[original.id] = later\n" +
+			"        writer.calls.clear()\n" +
+			"        repo.upserts.clear()\n" +
+			"\n" +
+			"        val result = orch.revertScrapeJournal(applied.journalId)\n" +
+			"        assertEquals(0, result.reverted)\n" +
+			"        assertEquals(1, result.failed)\n" +
+			"        assertEquals(1, result.unconfirmed)\n" +
+			"        assertTrue(writer.calls.isEmpty())\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertEquals(later, repo.songs[original.id])\n" +
+			"        assertEquals(false, orch.getCurrentRollbackJournal()?.entries?.single()?.fileSaved)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `写回历史记录取消会传播且已保存歌曲仍可撤销`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val orch = orchestrator(repo, FakeWriter { FileWriteResult(true) }) {\n" +
+			"            throw CancellationException(\"模拟历史记录取消\")\n" +
+			"        }\n" +
+			"        assertFailsWith<CancellationException> {\n" +
+			"            orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"                mapOf(original.id to ScrapeChanges(title = \"新标题\")))\n" +
+			"        }\n" +
+			"        assertEquals(\"新标题\", repo.songs.getValue(original.id).title)\n" +
+			"        val journal = assertNotNull(orch.getCurrentRollbackJournal())\n" +
+			"        assertEquals(original.title, journal.entries.single().songBefore.title)\n" +
+			"        assertEquals(1, orch.revertScrapeJournal(journal.journalId).reverted)\n" +
+			"        assertEquals(original.title, repo.songs.getValue(original.id).title)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `缓存刷新和历史记录普通异常仍不影响写回成功`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        var historyCalled = false\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), FakeWriter { FileWriteResult(true) },\n" +
+			"            historySink = { historyCalled = true; error(\"模拟历史记录失败\") },\n" +
+			"            audioTagCacheInvalidator = { error(\"模拟缓存刷新失败\") })\n" +
+			"        val result = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\")))\n" +
+			"        assertTrue(historyCalled)\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, result.results.single().status)\n" +
+			"        assertTrue(result.results.single().libraryUpdated)\n" +
+			"        assertEquals(\"新标题\", repo.songs.getValue(original.id).title)\n" +
+			"        assertEquals(original.id, orch.getCurrentRollbackJournal()?.entries?.single()?.songId)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `写文件成功_status_success且库标记embedded`() = runTest {\n" +
+			"        val repo = InMemorySongRepository(listOf(song(\"s1\")))\n" +
+			"        val writer = FakeWriter { FileWriteResult(ok = true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"\n" +
+			"        val result = orch.applyScrapeChanges(\n" +
+			"            candidates = candidates(song(\"s1\")),\n" +
+			"            checkedIds = setOf(\"s1\"),\n" +
+			"            changesMap = mapOf(\"s1\" to ScrapeChanges(title = \"New Title\", lyrics = \"[00:01.00]x\")),\n" +
+			"        )\n" +
+			"\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, result.results.single().status)\n" +
+			"        assertTrue(result.results.single().libraryUpdated)\n" +
+			"\n" +
+			"        val updated = repo.songs.getValue(\"s1\")\n" +
+			"        assertEquals(\"New Title\", updated.title)\n" +
+			"        assertEquals(\"[00:01.00]x\", updated.lyrics)\n" +
+			"        assertEquals(MetaFieldSource.EMBEDDED, updated.metaSources?.title)\n" +
+			"        assertEquals(com.muses.player.core.model.scrape.LyricsSource.EMBEDDED, updated.lyricsSource)\n" +
+			"        assertNotNull(result.journalId)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `文件已保存但曲库异常时保留真实结果历史与撤销快照`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original)).apply { failUpsert = true }\n" +
+			"        val history = mutableListOf<com.muses.player.core.model.scrape.ScrapeHistoryEntry>()\n" +
+			"        val orch = orchestrator(repo, FakeWriter { FileWriteResult(true, message = \"文件保存完成\") }) {\n" +
+			"            history.addAll(it)\n" +
+			"        }\n" +
+			"        val result = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\")))\n" +
+			"        val row = result.results.single()\n" +
+			"        assertEquals(WritebackStatus.FAILED, row.status)\n" +
+			"        assertTrue(row.fileResult.ok)\n" +
+			"        assertTrue(!row.libraryUpdated)\n" +
+			"        assertEquals(\"文件标签已保存，但曲库更新失败，请重试\", row.error)\n" +
+			"        assertEquals(row.error, history.single().failureReason)\n" +
+			"        assertEquals(original, repo.songs.getValue(original.id))\n" +
+			"        assertEquals(original.title, orch.getCurrentRollbackJournal()?.entries?.single()?.songBefore?.title)\n" +
+			"\n" +
+			"        repo.failUpsert = false\n" +
+			"        val reverted = orch.revertScrapeJournal(result.journalId)\n" +
+			"        assertEquals(1, reverted.reverted)\n" +
+			"        assertEquals(original.title, repo.songs.getValue(original.id).title)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `旧候选写回使用当前曲库路径来源和快照且撤销恢复最新旧值`() = runTest {\n" +
+			"        val stale = song(\"s1\", title = \"审核时标题\")\n" +
+			"        val current = stale.copy(title = \"后来更新的标题\", album = \"后来更新的专辑\",\n" +
+			"            path = \"/迁移后的歌曲.mp3\", sourceType = SourceType.WEBDAV)\n" +
+			"        val repo = InMemorySongRepository(listOf(current))\n" +
+			"        val received = mutableListOf<Song>()\n" +
+			"        val history = mutableListOf<com.muses.player.core.model.scrape.ScrapeHistoryEntry>()\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), AudioTagFileWriter { saved, _, _ ->\n" +
+			"            received.add(saved)\n" +
+			"            FileWriteResult(true)\n" +
+			"        }, historySink = { history.addAll(it) })\n" +
+			"        val result = orch.applyScrapeChanges(candidates(stale), setOf(stale.id),\n" +
+			"            mapOf(stale.id to ScrapeChanges(title = \"本次确认标题\")))\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, result.results.single().status)\n" +
+			"        assertEquals(current, received.single())\n" +
+			"        assertEquals(current.title, orch.getCurrentRollbackJournal()?.entries?.single()?.songBefore?.title)\n" +
+			"        assertEquals(current.title, history.single().songTitle)\n" +
+			"        assertEquals(current.album, repo.songs.getValue(stale.id).album)\n" +
+			"        assertEquals(1, orch.revertScrapeJournal(result.journalId).reverted)\n" +
+			"        assertEquals(current, repo.songs.getValue(stale.id))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `写前歌曲删除或读取失败不写该首文件且其余歌曲继续保存`() = runTest {\n" +
+			"        val stale = listOf(song(\"读取失败\"), song(\"已删除\"), song(\"可保存\"))\n" +
+			"        val repo = InMemorySongRepository(stale.filter { it.id != \"已删除\" })\n" +
+			"        repo.failedReads.add(\"读取失败\")\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"        val result = orch.applyScrapeChanges(stale.map { ScrapeCandidate(it.id, it) },\n" +
+			"            stale.map { it.id }.toSet(), stale.associate { it.id to ScrapeChanges(title = \"新标题\") })\n" +
+			"        assertEquals(3, result.results.size)\n" +
+			"        assertEquals(\"song_read_failed\", result.results.single { it.songId == \"读取失败\" }.fileResult.code)\n" +
+			"        assertEquals(\"song_missing\", result.results.single { it.songId == \"已删除\" }.fileResult.code)\n" +
+			"        assertTrue(result.results.filter { it.songId != \"可保存\" }.all {\n" +
+			"            it.status == WritebackStatus.FAILED && !it.fileResult.ok && !it.libraryUpdated\n" +
+			"        })\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, result.results.single { it.songId == \"可保存\" }.status)\n" +
+			"        assertEquals(listOf(\"可保存\"), writer.calls)\n" +
+			"        assertEquals(listOf(\"可保存\"), repo.upserts.map { it.id })\n" +
+			"        assertEquals(listOf(\"可保存\"), orch.getCurrentRollbackJournal()?.entries?.map { it.songId })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `全部歌曲无法读取时保留上次撤销记录且不写文件曲库`() = runTest {\n" +
+			"        val originals = listOf(song(\"s1\"), song(\"s2\"))\n" +
+			"        val repo = InMemorySongRepository(originals)\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"        orch.applyScrapeChanges(candidates(originals.first()), setOf(\"s1\"),\n" +
+			"            mapOf(\"s1\" to ScrapeChanges(title = \"已保存标题\")))\n" +
+			"        val journal = assertNotNull(orch.getCurrentRollbackJournal())\n" +
+			"        writer.calls.clear()\n" +
+			"        repo.upserts.clear()\n" +
+			"        repo.failedReads.add(\"s1\")\n" +
+			"        repo.songs.remove(\"s2\")\n" +
+			"        val result = orch.applyScrapeChanges(originals.map { ScrapeCandidate(it.id, it) },\n" +
+			"            setOf(\"s1\", \"s2\"), originals.associate { it.id to ScrapeChanges(title = \"本次标题\") })\n" +
+			"        assertEquals(\"\", result.journalId)\n" +
+			"        assertEquals(2, result.results.size)\n" +
+			"        assertTrue(result.results.all { it.status == WritebackStatus.FAILED && !it.fileResult.ok })\n" +
+			"        assertTrue(writer.calls.isEmpty())\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertEquals(journal, orch.getCurrentRollbackJournal())\n" +
+			"        assertEquals(\"已保存标题\", repo.songs.getValue(\"s1\").title)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `文件保存后歌曲不在曲库时不误报成功且保留快照`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val orch = orchestrator(repo, FakeWriter {\n" +
+			"            repo.songs.remove(it.id)\n" +
+			"            FileWriteResult(true)\n" +
+			"        })\n" +
+			"        val result = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\")))\n" +
+			"        val row = result.results.single()\n" +
+			"        assertEquals(WritebackStatus.FAILED, row.status)\n" +
+			"        assertTrue(row.fileResult.ok)\n" +
+			"        assertTrue(!row.libraryUpdated)\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertEquals(original.id, orch.getCurrentRollbackJournal()?.entries?.single()?.songId)\n" +
+			"        val reverted = orch.revertScrapeJournal(result.journalId)\n" +
+			"        assertEquals(0, reverted.reverted)\n" +
+			"        assertEquals(1, reverted.failed)\n" +
+			"        assertEquals(original.id, orch.getCurrentRollbackJournal()?.entries?.single()?.songId)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `写文件失败保留曲库原值`() = runTest {\n" +
+			"        val repo = InMemorySongRepository(listOf(song(\"s1\")))\n" +
+			"        val writer = FakeWriter { FileWriteResult(ok = false, code = \"write_failed\", message = \"boom\") }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"\n" +
+			"        val result = orch.applyScrapeChanges(\n" +
+			"            candidates(song(\"s1\")), setOf(\"s1\"),\n" +
+			"            mapOf(\"s1\" to ScrapeChanges(artist = \"New Artist\")),\n" +
+			"        )\n" +
+			"\n" +
+			"        assertEquals(WritebackStatus.FILE_FAILED, result.results.single().status)\n" +
+			"        assertTrue(!result.results.single().libraryUpdated)\n" +
+			"        assertEquals(song(\"s1\"), repo.songs.getValue(\"s1\"))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `待补传结果不覆盖已保存曲库`() = runTest {\n" +
+			"        val original = song(\"s1\", SourceType.WEBDAV)\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val orch = orchestrator(repo, FakeWriter { FileWriteResult(false, \"pending_upload\", \"待上传\") })\n" +
+			"        val result = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"待上传标题\", lyrics = \"待上传歌词\")))\n" +
+			"        assertEquals(original, repo.songs.getValue(original.id))\n" +
+			"        assertTrue(!result.results.single().libraryUpdated)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `恢复标签失败也不只还原数据库`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"        val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"已保存标题\")))\n" +
+			"        writer.behavior = { FileWriteResult(false, \"write_failed\") }\n" +
+			"        val result = orch.revertScrapeJournal(applied.journalId)\n" +
+			"        assertEquals(1, result.failed)\n" +
+			"        assertEquals(\"已保存标题\", repo.songs.getValue(original.id).title)\n" +
+			"        assertNotNull(orch.getCurrentRollbackJournal())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `写回抛异常_status_failed库不更新`() = runTest {\n" +
+			"        val repo = InMemorySongRepository(listOf(song(\"s1\")))\n" +
+			"        val writer = FakeWriter { throw IllegalStateException(\"io broken\") }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"\n" +
+			"        val result = orch.applyScrapeChanges(\n" +
+			"            candidates(song(\"s1\")), setOf(\"s1\"),\n" +
+			"            mapOf(\"s1\" to ScrapeChanges(album = \"X\")),\n" +
+			"        )\n" +
+			"\n" +
+			"        val row = result.results.single()\n" +
+			"        assertEquals(WritebackStatus.FAILED, row.status)\n" +
+			"        assertTrue(!row.libraryUpdated)\n" +
+			"        assertNull(row.fileResult.takeIf { it.ok })\n" +
+			"        assertEquals(\"Album\", repo.songs.getValue(\"s1\").album) // 未被改写\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `未勾选的candidate不参与快照与写回`() = runTest {\n" +
+			"        val s1 = song(\"s1\"); val s2 = song(\"s2\")\n" +
+			"        val repo = InMemorySongRepository(listOf(s1, s2))\n" +
+			"        val writer = FakeWriter { FileWriteResult(ok = true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"\n" +
+			"        val result = orch.applyScrapeChanges(candidates(s1, s2), setOf(\"s1\"), emptyMap())\n" +
+			"\n" +
+			"        assertEquals(1, result.results.size)\n" +
+			"        assertEquals(\"s1\", result.results.single().songId)\n" +
+			"        val journal = orch.getCurrentRollbackJournal()\n" +
+			"        assertEquals(listOf(\"s1\"), journal?.entries?.map { it.songId })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `本地与webdav混排_逐行独立结果`() = runTest {\n" +
+			"        val local = song(\"local-1\", SourceType.LOCAL)\n" +
+			"        val webdav = song(\"wd-1\", SourceType.WEBDAV)\n" +
+			"        val repo = InMemorySongRepository(listOf(local, webdav))\n" +
+			"        // WebDAV 条目抛错不影响本地条目\n" +
+			"        val writer = FakeWriter { if (it.sourceType == SourceType.WEBDAV) throw IllegalStateException(\"dav down\") else FileWriteResult(ok = true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"\n" +
+			"        val result = orch.applyScrapeChanges(\n" +
+			"            candidates(local, webdav), setOf(\"local-1\", \"wd-1\"),\n" +
+			"            mapOf(\"local-1\" to ScrapeChanges(title = \"A\"), \"wd-1\" to ScrapeChanges(title = \"B\")),\n" +
+			"        )\n" +
+			"\n" +
+			"        assertEquals(2, result.results.size)\n" +
+			"        assertEquals(\n" +
+			"            setOf(WritebackStatus.SUCCESS, WritebackStatus.FAILED),\n" +
+			"            result.results.map { it.status }.toSet(),\n" +
+			"        )\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `快照截断到上限200条`() = runTest {\n" +
+			"        val songs = (1..250).map { song(\"s$it\") }\n" +
+			"        val repo = InMemorySongRepository(songs)\n" +
+			"        val writer = FakeWriter { FileWriteResult(ok = true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"\n" +
+			"        orch.applyScrapeChanges(\n" +
+			"            songs.map { ScrapeCandidate(it.id, it) },\n" +
+			"            checkedIds = songs.map { it.id }.toSet(),\n" +
+			"            changesMap = emptyMap(),\n" +
+			"        )\n" +
+			"\n" +
+			"        assertEquals(200, orch.getCurrentRollbackJournal()?.entries?.size)\n" +
+			"        // 保留最新的 200 条（前 50 条被截断）\n" +
+			"        assertEquals(\"s51\", orch.getCurrentRollbackJournal()?.entries?.first()?.songId)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `revert恢复曲库旧值并清空journal`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val writer = FakeWriter { FileWriteResult(ok = true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"\n" +
+			"        val apply = orch.applyScrapeChanges(\n" +
+			"            candidates(original), setOf(\"s1\"),\n" +
+			"            mapOf(\"s1\" to ScrapeChanges(title = \"Changed\", artist = null)),\n" +
+			"        )\n" +
+			"        assertEquals(\"Changed\", repo.songs.getValue(\"s1\").title)\n" +
+			"\n" +
+			"        val revert = orch.revertScrapeJournal(apply.journalId)\n" +
+			"        assertEquals(1, revert.reverted)\n" +
+			"        assertEquals(\"T-s1\", repo.songs.getValue(\"s1\").title)\n" +
+			"        assertNull(orch.getCurrentRollbackJournal())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `撤销全部成功时不会清空期间产生的新记录`() = revertKeepsNewJournal(partialFailure = false)\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `撤销部分失败时不会用剩余项覆盖期间产生的新记录`() = revertKeepsNewJournal(partialFailure = true)\n" +
+			"\n" +
+			"    private fun revertKeepsNewJournal(partialFailure: Boolean) = runTest {\n" +
+			"        for (sameId in listOf(false, true)) {\n" +
+			"            val originals = listOf(song(\"s1\"), song(\"s2\"))\n" +
+			"            val repo = InMemorySongRepository(originals)\n" +
+			"            val store = newJournalStore()\n" +
+			"            val started = CompletableDeferred<Unit>()\n" +
+			"            val resume = CompletableDeferred<Unit>()\n" +
+			"            var reverting = false\n" +
+			"            val writer = AudioTagFileWriter { saved, _, _ ->\n" +
+			"                if (reverting && saved.id == \"s1\") {\n" +
+			"                    started.complete(Unit)\n" +
+			"                    resume.await()\n" +
+			"                }\n" +
+			"                FileWriteResult(ok = !(reverting && partialFailure && saved.id == \"s2\"))\n" +
+			"            }\n" +
+			"            val orch = WritebackOrchestrator(repo, store, writer)\n" +
+			"            val applied = orch.applyScrapeChanges(originals.map { ScrapeCandidate(it.id, it) },\n" +
+			"                originals.map { it.id }.toSet(), originals.associate { it.id to ScrapeChanges(title = \"新标题\") })\n" +
+			"            val before = assertNotNull(store.read())\n" +
+			"            reverting = true\n" +
+			"            val pending = async { orch.revertScrapeJournal(applied.journalId) }\n" +
+			"            started.await()\n" +
+			"            // 同编号但内容已变化时，也必须保留最新快照。\n" +
+			"            val newer = before.copy(\n" +
+			"                journalId = if (sameId) before.journalId else \"期间产生的新记录\",\n" +
+			"                entries = before.entries.map { it.copy(songId = \"新-${it.songId}\") },\n" +
+			"            )\n" +
+			"            store.write(newer)\n" +
+			"            resume.complete(Unit)\n" +
+			"            val result = pending.await()\n" +
+			"            assertEquals(if (partialFailure) 1 else 2, result.reverted)\n" +
+			"            assertEquals(if (partialFailure) 1 else 0, result.failed)\n" +
+			"            assertEquals(\"T-s1\", repo.songs.getValue(\"s1\").title)\n" +
+			"            assertEquals(if (partialFailure) \"新标题\" else \"T-s2\", repo.songs.getValue(\"s2\").title)\n" +
+			"            assertEquals(newer, store.read(), \"同编号=$sameId，部分失败=$partialFailure\")\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `撤销的单曲读取文件或曲库异常不阻断其他歌曲且只重试失败项`() = runTest {\n" +
+			"        for (stage in listOf(\"读取\", \"文件\", \"曲库\")) {\n" +
+			"            val originals = listOf(song(\"s1\"), song(\"s2\"))\n" +
+			"            val repo = InMemorySongRepository(originals)\n" +
+			"            val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"            val orch = orchestrator(repo, writer)\n" +
+			"            val applied = orch.applyScrapeChanges(originals.map { ScrapeCandidate(it.id, it) },\n" +
+			"                originals.map { it.id }.toSet(), originals.associate { it.id to ScrapeChanges(title = \"新标题\") })\n" +
+			"            when (stage) {\n" +
+			"                \"读取\" -> repo.failedReads.add(\"s1\")\n" +
+			"                \"曲库\" -> repo.failedWrites.add(\"s1\")\n" +
+			"                \"文件\" -> writer.behavior = { if (it.id == \"s1\") error(\"模拟文件异常\") else FileWriteResult(true) }\n" +
+			"            }\n" +
+			"            val result = orch.revertScrapeJournal(applied.journalId)\n" +
+			"            assertEquals(1, result.reverted, stage)\n" +
+			"            assertEquals(1, result.failed, stage)\n" +
+			"            assertEquals(\"T-s2\", repo.songs.getValue(\"s2\").title, stage)\n" +
+			"            assertEquals(\"新标题\", repo.songs.getValue(\"s1\").title, stage)\n" +
+			"            assertEquals(listOf(\"s1\"), orch.getCurrentRollbackJournal()?.entries?.map { it.songId }, stage)\n" +
+			"\n" +
+			"            repo.failedReads.clear()\n" +
+			"            repo.failedWrites.clear()\n" +
+			"            writer.behavior = { FileWriteResult(true) }\n" +
+			"            writer.calls.clear()\n" +
+			"            val retried = orch.revertScrapeJournal(applied.journalId)\n" +
+			"            assertEquals(1, retried.reverted, stage)\n" +
+			"            assertEquals(0, retried.failed, stage)\n" +
+			"            assertEquals(listOf(\"s1\"), writer.calls, stage)\n" +
+			"            assertEquals(\"T-s1\", repo.songs.getValue(\"s1\").title, stage)\n" +
+			"            assertNull(orch.getCurrentRollbackJournal(), stage)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `撤销时缓存失效异常不阻断曲库恢复`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), FakeWriter { FileWriteResult(true) },\n" +
+			"            audioTagCacheInvalidator = { error(\"模拟缓存异常\") })\n" +
+			"        val applied = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\")))\n" +
+			"        val result = orch.revertScrapeJournal(applied.journalId)\n" +
+			"        assertEquals(1, result.reverted)\n" +
+			"        assertEquals(0, result.failed)\n" +
+			"        assertEquals(original.title, repo.songs.getValue(original.id).title)\n" +
+			"        assertNull(orch.getCurrentRollbackJournal())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `撤销取消时立即传播且保留原快照`() = runTest {\n" +
+			"        val originals = listOf(song(\"s1\"), song(\"s2\"))\n" +
+			"        val repo = InMemorySongRepository(originals)\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"        val applied = orch.applyScrapeChanges(originals.map { ScrapeCandidate(it.id, it) },\n" +
+			"            originals.map { it.id }.toSet(), originals.associate { it.id to ScrapeChanges(title = \"新标题\") })\n" +
+			"        val journal = orch.getCurrentRollbackJournal()\n" +
+			"        writer.calls.clear()\n" +
+			"        writer.behavior = { throw CancellationException(\"模拟取消\") }\n" +
+			"        assertFailsWith<CancellationException> { orch.revertScrapeJournal(applied.journalId) }\n" +
+			"        assertEquals(listOf(\"s1\"), writer.calls)\n" +
+			"        assertEquals(journal, orch.getCurrentRollbackJournal())\n" +
+			"        assertTrue(repo.songs.values.all { it.title == \"新标题\" })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `revert_journalId不匹配不动作`() = runTest {\n" +
+			"        val repo = InMemorySongRepository(listOf(song(\"s1\")))\n" +
+			"        val writer = FakeWriter { FileWriteResult(ok = true) }\n" +
+			"        val orch = orchestrator(repo, writer)\n" +
+			"        orch.applyScrapeChanges(candidates(song(\"s1\")), setOf(\"s1\"), mapOf(\"s1\" to ScrapeChanges(title = \"C\")))\n" +
+			"\n" +
+			"        val revert = orch.revertScrapeJournal(\"wrong-id\")\n" +
+			"        assertEquals(0, revert.reverted)\n" +
+			"        assertEquals(\"C\", repo.songs.getValue(\"s1\").title)\n" +
+			"        assertNotNull(orch.getCurrentRollbackJournal())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `历史旁路收到条目且changedFields正确归并`() = runTest {\n" +
+			"        val repo = InMemorySongRepository(listOf(song(\"s1\")))\n" +
+			"        val writer = FakeWriter { FileWriteResult(ok = false, code = \"no_password\") }\n" +
+			"        val received = mutableListOf<com.muses.player.core.model.scrape.ScrapeHistoryEntry>()\n" +
+			"        val orch = orchestrator(repo, writer) { entries -> received.addAll(entries) }\n" +
+			"\n" +
+			"        orch.applyScrapeChanges(\n" +
+			"            candidates(song(\"s1\")), setOf(\"s1\"),\n" +
+			"            mapOf(\"s1\" to ScrapeChanges(title = \"T\", coverUri = \"https://c.jpg\", lyrics = \"l\")),\n" +
+			"        )\n" +
+			"\n" +
+			"        assertEquals(1, received.size)\n" +
+			"        val entry = received.single()\n" +
+			"        assertEquals(WritebackStatus.FILE_FAILED, entry.status)\n" +
+			"        // coverRemoteUrl/coverUri → cover；lyrics/lyricsFormat → lyrics\n" +
+			"        assertEquals(setOf(\"title\", \"cover\", \"lyrics\"), entry.changedFields.toSet())\n" +
+			"        // no_password 已知 code → 固定文案\n" +
+			"        assertEquals(\"WebDAV 密码缺失，请到音源设置补全后重试\", entry.failureReason)\n" +
+			"        assertEquals(\"T-s1\", entry.songTitle) // 歌名快照来自 candidate.song\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `仅封面地址字段的网络封面也会下载并内嵌`() = runTest {\n" +
+			"        for (url in listOf(\"https://remote/c.jpg\", \"http://remote/c.jpg\")) {\n" +
+			"            val original = song(\"s1\")\n" +
+			"            val repo = InMemorySongRepository(listOf(original))\n" +
+			"            val bytes = byteArrayOf(1, 2, 3)\n" +
+			"            val fetched = mutableListOf<String>()\n" +
+			"            val captured = mutableListOf<Pair<ScrapeChanges, ByteArray?>>()\n" +
+			"            val orch = WritebackOrchestrator(repo, newJournalStore(),\n" +
+			"                AudioTagFileWriter { _, changes, coverBytes ->\n" +
+			"                    captured.add(changes to coverBytes)\n" +
+			"                    FileWriteResult(true)\n" +
+			"                }, coverBytesFetcher = CoverBytesFetcher { fetched.add(it); bytes })\n" +
+			"            val result = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"                mapOf(original.id to ScrapeChanges(coverUri = url)))\n" +
+			"            assertEquals(listOf(url), fetched)\n" +
+			"            assertEquals(url, captured.single().first.coverUri)\n" +
+			"            assertTrue(bytes.contentEquals(captured.single().second))\n" +
+			"            assertEquals(WritebackStatus.SUCCESS, result.results.single().status)\n" +
+			"            assertEquals(url, repo.songs.getValue(original.id).coverUri)\n" +
+			"            assertEquals(MetaFieldSource.EMBEDDED, repo.songs.getValue(original.id).metaSources?.cover)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `仅封面地址下载失败保留展示地址且不误标内嵌`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val captured = mutableListOf<ScrapeChanges>()\n" +
+			"        val url = \"https://remote/c.jpg\"\n" +
+			"        val fetched = mutableListOf<String>()\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(),\n" +
+			"            AudioTagFileWriter { _, changes, bytes ->\n" +
+			"                captured.add(changes)\n" +
+			"                assertNull(bytes)\n" +
+			"                FileWriteResult(true)\n" +
+			"            }, coverBytesFetcher = CoverBytesFetcher { fetched.add(it); null })\n" +
+			"        orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\", coverUri = url)))\n" +
+			"        assertEquals(listOf(url), fetched)\n" +
+			"        assertNull(captured.single().coverUri)\n" +
+			"        assertEquals(\"新标题\", captured.single().title)\n" +
+			"        assertEquals(url, repo.songs.getValue(original.id).coverUri)\n" +
+			"        assertEquals(MetaFieldSource.SCRAPE, repo.songs.getValue(original.id).metaSources?.cover)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `封面地址下载取消立即传播且不写文件或曲库`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), writer,\n" +
+			"            coverBytesFetcher = CoverBytesFetcher { throw CancellationException(\"模拟下载取消\") })\n" +
+			"        assertFailsWith<CancellationException> {\n" +
+			"            orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"                mapOf(original.id to ScrapeChanges(coverUri = \"https://remote/c.jpg\")))\n" +
+			"        }\n" +
+			"        assertTrue(writer.calls.isEmpty())\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertEquals(original, repo.songs.getValue(original.id))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `远程封面字节成功时传入标签请求`() = runTest {\n" +
+			"        val repo = InMemorySongRepository(listOf(song(\"s1\")))\n" +
+			"        val captured = mutableListOf<Pair<ScrapeChanges, ByteArray?>>()\n" +
+			"        val writer = AudioTagFileWriter { _, changes, coverBytes ->\n" +
+			"            captured.add(changes to coverBytes); FileWriteResult(ok = true)\n" +
+			"        }\n" +
+			"        val fakeFetcher = CoverBytesFetcher { \"https://fake\".toByteArray() }\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), writer, coverBytesFetcher = fakeFetcher)\n" +
+			"\n" +
+			"        orch.applyScrapeChanges(\n" +
+			"            candidates(song(\"s1\")), setOf(\"s1\"),\n" +
+			"            mapOf(\"s1\" to ScrapeChanges(coverUri = \"https://remote/c.jpg\", coverRemoteUrl = \"https://remote/c.jpg\")),\n" +
+			"        )\n" +
+			"\n" +
+			"        assertEquals(1, captured.size)\n" +
+			"        assertTrue(captured.single().second != null)\n" +
+			"        // 库内 coverUri 保留远端地址（非清空）\n" +
+			"        assertEquals(\"https://remote/c.jpg\", repo.songs.getValue(\"s1\").coverUri)\n" +
+			"        assertEquals(MetaFieldSource.EMBEDDED, repo.songs.getValue(\"s1\").metaSources?.cover)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `封面取不到仍保存文本标签并标记待内嵌`() = runTest {\n" +
+			"        val original = song(\"s1\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val captured = mutableListOf<Pair<ScrapeChanges, ByteArray?>>()\n" +
+			"        val writer = AudioTagFileWriter { _, changes, coverBytes ->\n" +
+			"            captured.add(changes to coverBytes); FileWriteResult(ok = true)\n" +
+			"        }\n" +
+			"        // 封面抓取失败：写回不因此中断，文件只需保存文本标签。\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), writer,\n" +
+			"            coverBytesFetcher = CoverBytesFetcher { null })\n" +
+			"        val result = orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新标题\", coverRemoteUrl = \"https://remote/c.jpg\")))\n" +
+			"\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, result.results.single().status)\n" +
+			"        assertEquals(\"新标题\", repo.songs.getValue(original.id).title)\n" +
+			"        assertEquals(\"https://remote/c.jpg\", repo.songs.getValue(original.id).coverUri)\n" +
+			"        assertEquals(MetaFieldSource.SCRAPE, repo.songs.getValue(original.id).metaSources?.cover)\n" +
+			"        assertEquals(MetaFieldSource.EMBEDDED, repo.songs.getValue(original.id).metaSources?.title)\n" +
+			"        // 传给文件写入器的请求里没有封面，避免写入端因缺封面字节失败。\n" +
+			"        assertEquals(null, captured.single().first.coverRemoteUrl)\n" +
+			"        assertEquals(null, captured.single().second)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `显式清空封面照常写入且不依赖封面字节`() = runTest {\n" +
+			"        val original = song(\"s1\").copy(coverUri = \"https://old/c.jpg\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val captured = mutableListOf<Pair<ScrapeChanges, ByteArray?>>()\n" +
+			"        val writer = AudioTagFileWriter { _, changes, coverBytes ->\n" +
+			"            captured.add(changes to coverBytes); FileWriteResult(ok = true)\n" +
+			"        }\n" +
+			"        val orch = WritebackOrchestrator(repo, newJournalStore(), writer,\n" +
+			"            coverBytesFetcher = CoverBytesFetcher { null })\n" +
+			"        orch.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(coverUri = \"\")))\n" +
+			"\n" +
+			"        // 清空请求原样传给写入器（写入端依 coverUri==\"\" 删除封面）\n" +
+			"        assertEquals(\"\", captured.single().first.coverUri)\n" +
+			"        assertEquals(null, repo.songs.getValue(original.id).coverUri)\n" +
+			"        assertEquals(MetaFieldSource.EMBEDDED, repo.songs.getValue(original.id).metaSources?.cover)\n" +
+			"    }\n" +
+			"    @Test fun `审核基准冲突在封面请求和撤销覆盖前拒绝`() = runTest {\n" +
+			"        val original = song(\"review\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val writer = FakeWriter { FileWriteResult(true) }\n" +
+			"        val seed = WritebackOrchestrator(repo, store, writer)\n" +
+			"        seed.applyScrapeChanges(candidates(original), setOf(original.id), mapOf(original.id to ScrapeChanges(title = \"第一次\")))\n" +
+			"        val previous = store.read()\n" +
+			"        val current = repo.songs.getValue(original.id)\n" +
+			"        writer.calls.clear(); repo.upserts.clear()\n" +
+			"        var coverCalls = 0\n" +
+			"        for (changedSong in listOf(current, current.copy(album = \"外部曲库修改\"))) {\n" +
+			"            repo.songs[original.id] = changedSong\n" +
+			"            val checked = WritebackOrchestrator(repo, store, writer,\n" +
+			"                coverBytesFetcher = CoverBytesFetcher { coverCalls++; byteArrayOf(1) },\n" +
+			"                readReviewFileRevision = { \"新文件版本\" })\n" +
+			"            val result = checked.applyScrapeChanges(listOf(ScrapeCandidate(current.id, current, \"旧文件版本\")),\n" +
+			"                setOf(current.id), mapOf(current.id to ScrapeChanges(title = \"过期标题\", coverRemoteUrl = \"https://test/cover\")))\n" +
+			"            assertEquals(\"review_changed\", result.results.single().fileResult.code)\n" +
+			"            assertEquals(previous, store.read())\n" +
+			"        }\n" +
+			"        assertTrue(writer.calls.isEmpty())\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertEquals(0, coverCalls)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `写入器发现审核冲突后未写文件且保留旧撤销记录`() = runTest {\n" +
+			"        val original = song(\"review\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        WritebackOrchestrator(repo, store, FakeWriter { FileWriteResult(true) }).applyScrapeChanges(\n" +
+			"            candidates(original), setOf(original.id), mapOf(original.id to ScrapeChanges(title = \"第一次\")))\n" +
+			"        val previous = store.read()\n" +
+			"        val current = repo.songs.getValue(original.id)\n" +
+			"        repo.upserts.clear()\n" +
+			"        var reviewedCalls = 0\n" +
+			"        for (conflictCode in listOf(\"review_changed\", \"file_changed\")) {\n" +
+			"        val checked = WritebackOrchestrator(repo, store, object : AudioTagFileWriter {\n" +
+			"            override suspend fun write(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult = error(\"不能退回普通写入\")\n" +
+			"            override suspend fun writeReviewed(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?, expectedRevision: String): FileWriteResult {\n" +
+			"                reviewedCalls++\n" +
+			"                assertEquals(\"审核版本\", expectedRevision)\n" +
+			"                return FileWriteResult(false, conflictCode, \"封面读取期间已变化\")\n" +
+			"            }\n" +
+			"        }, readReviewFileRevision = { \"审核版本\" })\n" +
+			"        val result = checked.applyScrapeChanges(listOf(ScrapeCandidate(current.id, current, \"审核版本\")),\n" +
+			"            setOf(current.id), mapOf(current.id to ScrapeChanges(title = \"过期标题\")))\n" +
+			"        assertEquals(conflictCode, result.results.single().fileResult.code)\n" +
+			"        assertEquals(if (conflictCode == \"review_changed\") 1 else 2, reviewedCalls)\n" +
+			"        assertTrue(repo.upserts.isEmpty())\n" +
+			"        assertEquals(previous, store.read())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private class SnapshotWriter : AudioTagFileWriter {\n" +
+			"        var tags = com.muses.player.core.scrape.ports.TagPortTags(title = \"文件原名\", artist = \"歌手\", album = \"原专辑\", cover = byteArrayOf(1, 2, 3))\n" +
+			"        var knownCover = true\n" +
+			"        var onReviewed: suspend () -> Unit = {}\n" +
+			"        var writes = 0\n" +
+			"        override suspend fun captureSnapshot(song: Song) = com.muses.player.core.scrape.ports.AudioFileSnapshot(tags, knownCover)\n" +
+			"        override suspend fun writeReviewed(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?, expectedRevision: String): FileWriteResult {\n" +
+			"            onReviewed()\n" +
+			"            return write(song, changes, coverBytes)\n" +
+			"        }\n" +
+			"        override suspend fun write(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {\n" +
+			"            writes++\n" +
+			"            tags = tags.copy(title = changes.title ?: tags.title, artist = changes.artist ?: tags.artist,\n" +
+			"                album = changes.album ?: tags.album, lyrics = changes.lyrics ?: tags.lyrics,\n" +
+			"                cover = if (changes.coverUri == \"\") null else coverBytes ?: tags.cover)\n" +
+			"            return FileWriteResult(true)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `历史精确恢复单曲原字段与封面且恢复本身可撤销`() = runTest {\n" +
+			"        val original = song(\"history\", title = \"曲库旧名\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val writer = SnapshotWriter()\n" +
+			"        val snapshots = CoverSnapshotStore(File(testDir, \"covers\"))\n" +
+			"        val wb = WritebackOrchestrator(repo, store, writer, coverBytesFetcher = CoverBytesFetcher { byteArrayOf(8, 9) },\n" +
+			"            readReviewFileRevision = { \"文件版本\" }, coverSnapshotStore = snapshots)\n" +
+			"        val first = wb.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"第二版\", coverRemoteUrl = \"https://test/cover\")))\n" +
+			"        val secondSong = repo.songs.getValue(original.id)\n" +
+			"        wb.applyScrapeChanges(candidates(secondSong), setOf(original.id), mapOf(original.id to ScrapeChanges(title = \"第三版\")))\n" +
+			"        assertEquals(2, wb.getRollbackHistory().size)\n" +
+			"        repo.songs[original.id] = repo.songs.getValue(original.id).copy(album = \"后来改动的专辑\")\n" +
+			"        writer.tags = writer.tags.copy(album = \"后来改动的专辑\")\n" +
+			"        val preview = wb.previewHistoricalEntry(first.journalId, original.id)\n" +
+			"        assertEquals(\"文件原名\", preview.entry.songBefore.title)\n" +
+			"        assertEquals(\"第三版\", preview.currentValues.title)\n" +
+			"        val restored = wb.restoreHistoricalEntry(preview)\n" +
+			"        assertEquals(1, restored.reverted)\n" +
+			"        assertEquals(\"文件原名\", writer.tags.title)\n" +
+			"        kotlin.test.assertContentEquals(byteArrayOf(1, 2, 3), writer.tags.cover)\n" +
+			"        assertEquals(\"后来改动的专辑\", repo.songs.getValue(original.id).album)\n" +
+			"        val undo = requireNotNull(wb.getCurrentRollbackJournal())\n" +
+			"        assertEquals(\"第三版\", undo.entries.single().songBefore.title)\n" +
+			"        assertEquals(1, wb.revertScrapeJournal(undo.journalId).reverted)\n" +
+			"        assertEquals(\"第三版\", writer.tags.title)\n" +
+			"        kotlin.test.assertContentEquals(byteArrayOf(8, 9), writer.tags.cover)\n" +
+			"        assertTrue(wb.getRollbackHistory().any { it.journalId == first.journalId })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `损坏主封面或预览后文件变化均不启动历史恢复`() = runTest {\n" +
+			"        val original = song(\"history\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val writer = SnapshotWriter()\n" +
+			"        val directory = File(testDir, \"covers\")\n" +
+			"        var revision = \"版本一\"\n" +
+			"        val wb = WritebackOrchestrator(repo, store, writer, readReviewFileRevision = { revision },\n" +
+			"            coverSnapshotStore = CoverSnapshotStore(directory))\n" +
+			"        val first = wb.applyScrapeChanges(candidates(original), setOf(original.id),\n" +
+			"            mapOf(original.id to ScrapeChanges(title = \"新名\", coverUri = \"\")))\n" +
+			"        val preview = wb.previewHistoricalEntry(first.journalId, original.id)\n" +
+			"        val beforeWrites = writer.writes\n" +
+			"        revision = \"外部修改\"\n" +
+			"        kotlin.test.assertFailsWith<IllegalStateException> { wb.restoreHistoricalEntry(preview) }\n" +
+			"        revision = \"版本一\"\n" +
+			"        File(directory, requireNotNull(preview.entry.coverSnapshot)).writeText(\"损坏\")\n" +
+			"        kotlin.test.assertFailsWith<IllegalStateException> { wb.restoreHistoricalEntry(preview) }\n" +
+			"        assertEquals(beforeWrites, writer.writes)\n" +
+			"        assertEquals(first.journalId, wb.getCurrentRollbackJournal()?.journalId)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `未知封面快照不按无封面清空且保留恢复记录`() = runTest {\n" +
+			"        val original = song(\"unknown\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val writer = SnapshotWriter().apply { knownCover = false }\n" +
+			"        val wb = WritebackOrchestrator(repo, store, writer, readReviewFileRevision = { \"版本\" },\n" +
+			"            coverSnapshotStore = CoverSnapshotStore(File(testDir, \"covers\")))\n" +
+			"        val first = wb.applyScrapeChanges(candidates(original), setOf(original.id), mapOf(original.id to ScrapeChanges(coverUri = \"\")))\n" +
+			"        val writes = writer.writes\n" +
+			"        assertEquals(1, wb.revertScrapeJournal(first.journalId).failed)\n" +
+			"        assertEquals(writes, writer.writes)\n" +
+			"        assertTrue(wb.getCurrentRollbackJournal()?.entries?.isNotEmpty() == true)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `历史恢复开始写入后取消仍确认新的撤销快照`() = runTest {\n" +
+			"        val original = song(\"cancel-history\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val writer = SnapshotWriter()\n" +
+			"        val wb = WritebackOrchestrator(repo, store, writer, readReviewFileRevision = { \"版本\" },\n" +
+			"            coverSnapshotStore = CoverSnapshotStore(File(testDir, \"covers\")))\n" +
+			"        val first = wb.applyScrapeChanges(candidates(original), setOf(original.id), mapOf(original.id to ScrapeChanges(title = \"新名\")))\n" +
+			"        val preview = wb.previewHistoricalEntry(first.journalId, original.id)\n" +
+			"        val started = CompletableDeferred<Unit>()\n" +
+			"        val finish = CompletableDeferred<Unit>()\n" +
+			"        writer.onReviewed = { started.complete(Unit); finish.await() }\n" +
+			"        val operation = async { wb.restoreHistoricalEntry(preview) }\n" +
+			"        started.await()\n" +
+			"        operation.cancel()\n" +
+			"        finish.complete(Unit)\n" +
+			"        operation.join()\n" +
+			"        assertEquals(\"文件原名\", writer.tags.title)\n" +
+			"        val audit = requireNotNull(store.read())\n" +
+			"        assertTrue(audit.journalId != first.journalId)\n" +
+			"        assertTrue(audit.entries.single().fileSaved)\n" +
+			"        assertEquals(\"新名\", audit.entries.single().songBefore.title)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `历史只恢复展示封面时新撤销也不触碰文件封面`() = runTest {\n" +
+			"        val original = song(\"display-cover\").copy(coverUri = \"当前展示地址\")\n" +
+			"        val repo = InMemorySongRepository(listOf(original))\n" +
+			"        val store = newJournalStore()\n" +
+			"        val entry = com.muses.player.core.model.scrape.RollbackEntry(original.id,\n" +
+			"            com.muses.player.core.model.scrape.RollbackSongSnapshot(original.title, original.artist, original.album,\n" +
+			"                \"旧展示地址\", null, null, null, null), \"2026-10-16\", setOf(\"cover\"), coverWritten = false)\n" +
+			"        store.write(com.muses.player.core.model.scrape.RollbackJournal(1, \"display-history\", listOf(entry)))\n" +
+			"        val writer = SnapshotWriter().apply { knownCover = false }\n" +
+			"        val wb = WritebackOrchestrator(repo, store, writer, readReviewFileRevision = { \"版本\" },\n" +
+			"            coverSnapshotStore = CoverSnapshotStore(File(testDir, \"covers\")))\n" +
+			"        assertEquals(1, wb.restoreHistoricalEntry(wb.previewHistoricalEntry(\"display-history\", original.id)).reverted)\n" +
+			"        assertEquals(\"旧展示地址\", repo.songs.getValue(original.id).coverUri)\n" +
+			"        val audit = requireNotNull(store.read())\n" +
+			"        assertEquals(false, audit.entries.single().coverWritten)\n" +
+			"        assertEquals(1, wb.revertScrapeJournal(audit.journalId).reverted)\n" +
+			"        assertEquals(\"当前展示地址\", repo.songs.getValue(original.id).coverUri)\n" +
+			"        assertEquals(0, writer.writes)\n" +
+			"    }\n" +
+			"\n" +
+			"}\n",
+	},
+	"shellTest": {
+		"DownloadManagerTest": "package com.muses.player.download\n" +
+			"\n" +
+			"import com.muses.player.core.media.scanner.*\n" +
+			"\n" +
+			"import androidx.datastore.preferences.core.PreferenceDataStoreFactory\n" +
+			"import com.muses.player.core.data.repository.*\n" +
+			"import com.muses.player.core.download.DownloadQueueStore\n" +
+			"import com.muses.player.core.lxsdk.*\n" +
+			"import com.muses.player.core.lxsdk.crypto.LxCryptoJvm\n" +
+			"import com.muses.player.core.model.*\n" +
+			"import com.muses.player.core.model.download.*\n" +
+			"import com.muses.player.core.model.online.*\n" +
+			"import java.io.File\n" +
+			"import java.nio.ByteBuffer\n" +
+			"import java.nio.ByteOrder\n" +
+			"import java.nio.file.Files\n" +
+			"import java.util.concurrent.TimeUnit\n" +
+			"import kotlinx.coroutines.*\n" +
+			"import kotlinx.coroutines.flow.*\n" +
+			"import kotlinx.serialization.json.jsonArray\n" +
+			"import kotlinx.serialization.json.jsonObject\n" +
+			"import kotlinx.serialization.json.jsonPrimitive\n" +
+			"import okhttp3.mockwebserver.*\n" +
+			"import okio.Buffer\n" +
+			"import kotlin.test.*\n" +
+			"\n" +
+			"class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"    @Test fun `不断变化的试听签名地址不会让下载无限重试`() = runBlocking {\n" +
+			"        for (crossPlatform in listOf(false, true)) {\n" +
+			"            Harness(useDefaultResolver = true,\n" +
+			"                candidateProvider = if (crossPlatform) OnlineTrackCandidateProvider { _, _ -> emptyList() } else null).use { h ->\n" +
+			"                val url = h.server.url(\"/trial\").toString()\n" +
+			"                h.lx.register(\"变化地址\", \"\"\"\n" +
+			"                    let serial = 0;\n" +
+			"                    lx.on('request', () => Promise.resolve('$url?serial=' + (++serial)));\n" +
+			"                    lx.send('inited', {sources: {kw: {actions: ['musicUrl'], qualitys: ['128k']}}});\n" +
+			"                \"\"\".trimIndent())\n" +
+			"                h.server.dispatcher = object : Dispatcher() {\n" +
+			"                    override fun dispatch(request: RecordedRequest) = MockResponse()\n" +
+			"                        .setBody(Buffer().write(wav(44 + 8000 * 2 * 60, 8000)))\n" +
+			"                }\n" +
+			"                h.settings.setDownloadPreferredQuality(\"128k\")\n" +
+			"                h.manager.enqueueSong(h.song().copy(durationMs = 120_000, durationSec = 120))\n" +
+			"                h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"                val failed = h.await(DownloadStatus.FAILED)\n" +
+			"                assertEquals(3, h.server.requestCount)\n" +
+			"                assertTrue(failed.error.orEmpty().contains(\"试听或截短片段\"))\n" +
+			"                assertTrue(h.added.isEmpty())\n" +
+			"            }\n" +
+			"        }\n" +
+			"    }\n" +
+			"    @Test fun `完整文件核验失败后排除试听地址并尝试同平台同档其他脚本`() = runBlocking {\n" +
+			"        Harness(useDefaultResolver = true).use { h ->\n" +
+			"            for ((name, delay) in listOf(\"trial\" to 0, \"full\" to 200)) {\n" +
+			"                val url = h.server.url(\"/$name\").toString()\n" +
+			"                h.lx.register(name, \"\"\"\n" +
+			"                    lx.on('request', () => new Promise(resolve => setTimeout(() => resolve('$url'), $delay)));\n" +
+			"                    lx.send('inited', {sources: {kw: {actions: ['musicUrl'], qualitys: ['320k']}}});\n" +
+			"                \"\"\".trimIndent())\n" +
+			"            }\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = MockResponse()\n" +
+			"                    .setBody(Buffer().write(wav(44 + 8000 * 2 * if (request.path == \"/trial\") 60 else 120, 8000)))\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song().copy(durationMs = 120_000, durationSec = 120))\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(2, h.server.requestCount)\n" +
+			"            assertEquals(120_000L, com.muses.player.core.media.scanner.audioDurationMs(File(done.savedLocation!!)))\n" +
+			"            assertEquals(\"320k\", done.requestedQuality)\n" +
+			"        }\n" +
+			"    }\n" +
+			"    @Test fun `下载完成核验试听片段后同档换源且只保存完整歌曲`() = runBlocking {\n" +
+			"        Harness(candidateProvider = OnlineTrackCandidateProvider { ref, _ -> listOf(ref.copy(platform = \"tx\")) }).use { h ->\n" +
+			"            h.lx.register(\"测试多平台\", \"\"\"\n" +
+			"                lx.send('inited', {sources: {tx: {actions: ['musicUrl'], qualitys: ['320k']}}});\n" +
+			"            \"\"\".trimIndent())\n" +
+			"            val requested = mutableListOf<Pair<String, LxQuality>>()\n" +
+			"            h.resolveTrackOverride = { ref, quality ->\n" +
+			"                requested += ref.platform to quality\n" +
+			"                LxMusicUrl(h.server.url(\"/${ref.platform}/audio\").toString(), quality)\n" +
+			"            }\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest): MockResponse = MockResponse()\n" +
+			"                    .setHeader(\"ETag\", \"\\\"test\\\"\")\n" +
+			"                    .setBody(Buffer().write(wav(44 + 8000 * 2 * if (request.path!!.startsWith(\"/kw/\")) 60 else 120, 8000)))\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song().copy(durationMs = 120_000, durationSec = 120))\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(listOf(\"kw\" to LxQuality.Q_320K, \"tx\" to LxQuality.Q_320K), requested)\n" +
+			"            assertEquals(120_000L, com.muses.player.core.media.scanner.audioDurationMs(File(done.savedLocation!!)))\n" +
+			"            assertEquals(1, h.added.size)\n" +
+			"            assertTrue(h.root.walkTopDown().none { it.name == \"audio.part\" || it.name.startsWith(\"duration-probe.\") })\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `全部是试听片段时失败并且不会保存上传或入库`() = runBlocking {\n" +
+			"        for (crossPlatform in listOf(false, true)) {\n" +
+			"            Harness(candidateProvider = if (crossPlatform) OnlineTrackCandidateProvider { _, _ -> emptyList() } else null).use { h ->\n" +
+			"                h.resolveTrackOverride = { _, quality -> LxMusicUrl(h.server.url(\"/audio/${quality.key}\").toString(), quality) }\n" +
+			"                h.server.dispatcher = object : Dispatcher() {\n" +
+			"                    override fun dispatch(request: RecordedRequest) = MockResponse()\n" +
+			"                        .setBody(Buffer().write(wav(44 + 8000 * 2 * 60, 8000)))\n" +
+			"                }\n" +
+			"                // 曲目对象缺少时长时，仍使用歌曲引用内的原曲时长核验。\n" +
+			"                val song = h.song().copy(durationMs = 0, durationSec = 0,\n" +
+			"                    path = OnlineTrackRef(\"kw\", \"\"\"{\"interval\":\"02:00\"}\"\"\", \"online\").encode())\n" +
+			"                h.manager.enqueueSong(song)\n" +
+			"                h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"                val failed = h.await(DownloadStatus.FAILED)\n" +
+			"                assertTrue(failed.error.orEmpty().contains(\"试听或截短片段\"))\n" +
+			"                assertNull(failed.savedLocation)\n" +
+			"                assertNull(failed.localAudioPath)\n" +
+			"                assertTrue(h.added.isEmpty())\n" +
+			"                assertTrue(!File(h.target.directory).exists() || File(h.target.directory).listFiles()!!.isEmpty())\n" +
+			"                assertTrue(h.root.walkTopDown().none { it.name == \"audio.part\" || it.name == \"audio.fallback\" || it.name.startsWith(\"duration-probe.\") })\n" +
+			"            }\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `其他平台有无损时原平台不可用或假无损均不提前降档`() = runBlocking {\n" +
+			"        for (mode in listOf(\"解析失败\", \"地址失效\", \"假无损\")) {\n" +
+			"            val metadataPlatforms = mutableListOf<String>()\n" +
+			"            val resolver = object : OnlineTrackMetadataResolver by NoOpOnlineTrackMetadataResolver {\n" +
+			"                override suspend fun resolveCover(ref: OnlineTrackRef): String? {\n" +
+			"                    metadataPlatforms += ref.platform\n" +
+			"                    return null\n" +
+			"                }\n" +
+			"            }\n" +
+			"            Harness(candidateProvider = OnlineTrackCandidateProvider { ref, platforms ->\n" +
+			"                assertTrue(\"tx\" in platforms)\n" +
+			"                listOf(ref.copy(platform = \"tx\", musicInfoJson = \"{\\\"id\\\":2}\"))\n" +
+			"            }, metadataResolver = resolver).use { h ->\n" +
+			"                h.lx.register(\"测试多平台\", \"\"\"\n" +
+			"                    const { EVENT_NAMES, send } = globalThis.lx\n" +
+			"                    send(EVENT_NAMES.inited, { sources: { tx: {\n" +
+			"                        name: '测试', type: 'music', actions: ['musicUrl'], qualitys: ['flac','320k']\n" +
+			"                    } } })\n" +
+			"                \"\"\".trimIndent())\n" +
+			"                val requests = mutableListOf<Pair<String, LxQuality>>()\n" +
+			"                h.resolveTrackOverride = { ref, quality ->\n" +
+			"                    requests += ref.platform to quality\n" +
+			"                    if (ref.platform == \"kw\" && mode == \"解析失败\") throw LxResolveException(\"无损不可用\")\n" +
+			"                    LxMusicUrl(h.server.url(\"/${ref.platform}/${quality.key}\").toString(), quality)\n" +
+			"                }\n" +
+			"                val flac = javaClass.getResourceAsStream(\"/audio/sine.flac\")!!.use { it.readBytes() }\n" +
+			"                val mp3 = javaClass.getResourceAsStream(\"/audio/sine.mp3\")!!.use { it.readBytes() }\n" +
+			"                h.server.dispatcher = object : Dispatcher() {\n" +
+			"                    override fun dispatch(request: RecordedRequest): MockResponse = when {\n" +
+			"                        request.path!!.startsWith(\"/tx/\") -> {\n" +
+			"                            assertNull(request.getHeader(\"Range\"))\n" +
+			"                            assertNull(request.getHeader(\"If-Range\"))\n" +
+			"                            MockResponse().setBody(Buffer().write(flac))\n" +
+			"                        }\n" +
+			"                        mode == \"地址失效\" -> MockResponse().setResponseCode(403)\n" +
+			"                        else -> MockResponse().setHeader(\"ETag\", \"\\\"123\\\"\").setBody(Buffer().write(mp3))\n" +
+			"                    }\n" +
+			"                }\n" +
+			"                h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"                h.manager.enqueueSong(h.song())\n" +
+			"                h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"                val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"                assertEquals(listOf(\"kw\" to LxQuality.FLAC, \"tx\" to LxQuality.FLAC), requests)\n" +
+			"                assertTrue(done.actualQualityLabel!!.startsWith(\"FLAC · 无损\"))\n" +
+			"                assertNull(done.qualityWarning)\n" +
+			"                assertEquals(listOf(\"tx\"), metadataPlatforms)\n" +
+			"                assertEquals(\"flac\", File(done.savedLocation!!).extension)\n" +
+			"            }\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `全部平台同档失败后才降档且不会升档`() = runBlocking {\n" +
+			"        Harness(candidateProvider = OnlineTrackCandidateProvider { ref, _ -> listOf(ref.copy(platform = \"tx\")) }).use { h ->\n" +
+			"            h.lx.register(\"测试多平台\", \"\"\"\n" +
+			"                const { EVENT_NAMES, send } = globalThis.lx\n" +
+			"                send(EVENT_NAMES.inited, { sources: { tx: {\n" +
+			"                    name: '测试', type: 'music', actions: ['musicUrl'], qualitys: ['flac','320k']\n" +
+			"                } } })\n" +
+			"            \"\"\".trimIndent())\n" +
+			"            val requests = mutableListOf<Pair<String, LxQuality>>()\n" +
+			"            h.resolveTrackOverride = { ref, quality ->\n" +
+			"                requests += ref.platform to quality\n" +
+			"                if (quality == LxQuality.FLAC) throw LxResolveException(\"无损不可用\")\n" +
+			"                LxMusicUrl(h.server.url(\"/audio\").toString(), quality)\n" +
+			"            }\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(listOf(\"kw\" to LxQuality.FLAC, \"tx\" to LxQuality.FLAC, \"kw\" to LxQuality.Q_320K), requests)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `各平台实际文件均未达标时保留可用音频并显示真实音质`() = runBlocking {\n" +
+			"        Harness(candidateProvider = OnlineTrackCandidateProvider { _, _ -> emptyList() }).use { h ->\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            h.resolveTrackOverride = { _, quality -> LxMusicUrl(h.server.url(\"/audio\").toString(), quality) }\n" +
+			"            val bytes = javaClass.getResourceAsStream(\"/audio/sine.mp3\")!!.use { it.readBytes() }\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(1, h.server.requestCount)\n" +
+			"            assertTrue(done.actualQualityLabel!!.startsWith(\"MP3 · 有损\"))\n" +
+			"            assertNotNull(done.qualityWarning)\n" +
+			"            assertEquals(\"flac\", done.requestedQuality)\n" +
+			"            assertTrue(h.root.walkTopDown().none { it.name == \"audio.fallback\" || it.name.startsWith(\"quality-probe.\") })\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun losslessRequestCannotHideActualMp3AndResultSurvivesReload() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            h.resolveOverride = { LxMusicUrl(h.server.url(\"/audio\").toString(), LxQuality.FLAC) }\n" +
+			"            val bytes = javaClass.getResourceAsStream(\"/audio/sine.mp3\")!!.use { it.readBytes() }\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val completed = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(\"flac\", completed.requestedQuality)\n" +
+			"            assertTrue(completed.actualQualityLabel!!.startsWith(\"MP3 · 有损\"))\n" +
+			"            assertTrue(completed.qualityWarning!!.contains(\"音质未达到所选「无损」\"))\n" +
+			"            assertTrue(completed.qualityWarning in completed.warnings)\n" +
+			"            assertEquals(\"mp3\", File(completed.savedLocation!!).extension)\n" +
+			"            val restored = DownloadQueueStore(h.dataStore).load().single()\n" +
+			"            assertEquals(completed.actualQualityLabel, restored.actualQualityLabel)\n" +
+			"            assertEquals(completed.qualityWarning, restored.qualityWarning)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun realFlacIsVerifiedWithoutLosslessWarning() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            h.resolveOverride = { LxMusicUrl(h.server.url(\"/audio\").toString(), LxQuality.FLAC) }\n" +
+			"            val bytes = javaClass.getResourceAsStream(\"/audio/sine.flac\")!!.use { it.readBytes() }\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val completed = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(completed.actualQualityLabel!!.startsWith(\"FLAC · 无损\"))\n" +
+			"            assertNull(completed.qualityWarning)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun qualityReportDoesNotTreatUnknownOrSixteenBitAsRequestedQuality() {\n" +
+			"        assertTrue(downloadQualityReport(LxQuality.FLAC, \"flac\", null).label.contains(\"未核实\"))\n" +
+			"        assertNotNull(downloadQualityReport(LxQuality.FLAC, \"flac\", null).warning)\n" +
+			"        val sixteenBit = com.muses.player.core.media.scanner.DownloadAudioQuality(true, 16, 44100, 900, \"flac\")\n" +
+			"        assertNotNull(downloadQualityReport(LxQuality.FLAC_24BIT, \"flac\", sixteenBit).warning)\n" +
+			"        assertNull(downloadQualityReport(LxQuality.FLAC, \"flac\", sixteenBit).warning)\n" +
+			"    }\n" +
+			"\n" +
+			"    private suspend fun FavoriteSongsStore.saveForTest(song: Song) {\n" +
+			"        val revision = selectionData(listOf(song)).getValue(\"revision\")\n" +
+			"        val change = kotlinx.serialization.json.Json.parseToJsonElement(\n" +
+			"            \"\"\"{\"revision\":$revision,\"liked\":true,\"replace\":[]}\"\"\"\n" +
+			"        ).jsonObject\n" +
+			"        assertEquals(\"true\", commitSelection(song, change)[\"committed\"].toString())\n" +
+			"        assertEquals(song.path, savedOnlineSongs()[song.id]?.path)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun favoriteDownloadExcludesExistingLibraryAndReusesCrossPlatformQueueTask() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val existing = h.song().copy(id = \"online:wy:existing\", title = \"已入库歌曲\")\n" +
+			"            h.librarySongs += existing.copy(id = \"local:existing\", path = \"/music/old.mp3\", sourceType = SourceType.LOCAL)\n" +
+			"            val favorites = FavoriteSongsStore(h.dataStore)\n" +
+			"            favorites.saveForTest(existing)\n" +
+			"            favorites.saveForTest(h.song().copy(id = \"online:wy:liked\"))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val queuedId = h.store.load().single().id\n" +
+			"            assertFalse(MyGoDownloads(h.manager, h.settings).snapshot().containsKey(\"favoriteCandidates\"))\n" +
+			"            h.store.setDefaultTarget(h.target)\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            val plan = com.muses.player.core.download.FavoriteBatch(\n" +
+			"                listOf(queuedId), setOf(\"online:wy:liked\"), emptyList(), emptySet(), mapOf(queuedId to \"WAITING\")\n" +
+			"            )\n" +
+			"            assertEquals(1, h.manager.startFavorites(plan))\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(queuedId, done.id)\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertEquals(1, h.resolves)\n" +
+			"            assertEquals(1, h.server.requestCount)\n" +
+			"            assertNull(h.manager.libraryDuplicatePrompt.value)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun favoriteDownloadCreatesOnlyMissingTasksAndRepeatedClickDoesNotDuplicateDownload() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val favorites = FavoriteSongsStore(h.dataStore)\n" +
+			"            favorites.saveForTest(h.song().copy(id = \"online:wy:2\"))\n" +
+			"            h.store.setDefaultTarget(h.target)\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())).setBodyDelay(250, TimeUnit.MILLISECONDS))\n" +
+			"            val plan = com.muses.player.core.download.FavoriteBatch(\n" +
+			"                emptyList(), setOf(\"online:wy:2\"), listOf(\"online:wy:2\"), emptySet(), emptyMap()\n" +
+			"            )\n" +
+			"            assertEquals(1, h.manager.startFavorites(plan))\n" +
+			"            withTimeout(5_000) { h.manager.tasks.first { it.any { task -> task.status == DownloadStatus.DOWNLOADING } } }\n" +
+			"            assertEquals(-1, h.manager.startFavorites(plan))\n" +
+			"            val completed = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(h.target, completed.target)\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertEquals(1, h.resolves)\n" +
+			"            assertEquals(1, h.server.requestCount)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun staleFavoriteBatchDoesNotInsertRemovedSong() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val bridge = MyGoDownloads(h.manager, h.settings)\n" +
+			"            val result = bridge.act(\"favoriteBatch\", null,\n" +
+			"                \"\"\"{\"queue\":[],\"selected\":[\"removed\"],\"add\":[\"removed\"],\"remove\":[],\"resume\":{}}\"\"\")\n" +
+			"            assertEquals(\"-1\", result.getValue(\"started\").toString())\n" +
+			"            assertTrue(h.store.load().isEmpty())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    /** [resolveTimeoutMs] 与生产默认一致；「引擎卡死」用例传更小的值来压缩等待 */\n" +
+			"    private class Harness(\n" +
+			"        private val resolveTimeoutMs: Long = 120_000L,\n" +
+			"        private val client: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder().build(),\n" +
+			"        private val uploadConfirmDelayMs: Long = 30_000L,\n" +
+			"        private val uploadCommitTimeoutMs: Long = 120_000L,\n" +
+			"        private val tagPort: com.muses.player.core.scrape.ports.TagPort = com.muses.player.core.scrape.ports.JaudiotaggerTagPort,\n" +
+			"        private val candidateProvider: OnlineTrackCandidateProvider? = null,\n" +
+			"        private val metadataResolver: OnlineTrackMetadataResolver = NoOpOnlineTrackMetadataResolver,\n" +
+			"        private val useDefaultResolver: Boolean = false,\n" +
+			"    ) : java.io.Closeable {\n" +
+			"        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)\n" +
+			"        val root = Files.createTempDirectory(\"muses-download-test\").toFile()\n" +
+			"        val server = MockWebServer().apply { start() }\n" +
+			"        val dataStore = PreferenceDataStoreFactory.create(scope = scope) { File(root, \"queue.preferences_pb\") }\n" +
+			"        val store = DownloadQueueStore(dataStore)\n" +
+			"        val settings = SettingsRepository(dataStore)\n" +
+			"        val added = mutableListOf<Song>()\n" +
+			"        val librarySongs = mutableListOf<Song>()\n" +
+			"        val target = DownloadTarget(DownloadTargetKind.LOCAL, \"local\", File(root, \"target\").absolutePath, \"测试目录\")\n" +
+			"        val source = Source(\"webdav\", \"测试 WebDAV\", SourceType.WEBDAV, server.url(\"/dav/\").toString(), \"/Music\", createdAt = 0, updatedAt = 0)\n" +
+			"        val localSource = Source(\"local\", \"新增本地音源\", SourceType.LOCAL, null, target.directory, createdAt = 0, updatedAt = 0)\n" +
+			"        /** 保存位置失效判定依赖音源列表，测试中直接增删，保存前应读到最新配置 */\n" +
+			"        val sourceList = mutableListOf(source, localSource)\n" +
+			"        val sources = object : SourceRepository {\n" +
+			"            override fun observeSources() = flow { emit(sourceList.toList()) }\n" +
+			"            override suspend fun getSource(id: String) = sourceList.firstOrNull { it.id == id }\n" +
+			"            override suspend fun upsert(source: Source) = Unit\n" +
+			"            override suspend fun deleteById(id: String) = Unit\n" +
+			"        }\n" +
+			"        val songs = object : SongRepository {\n" +
+			"            override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = matchingLibrarySongs(song, librarySongs.toList())\n" +
+			"            override suspend fun deleteSourceSongs(sourceId: String) = error(\"不能删除曲库\")\n" +
+			"            override suspend fun getSong(id: String): Song? = null\n" +
+			"            override suspend fun upsert(song: Song) { added += song }\n" +
+			"        }\n" +
+			"        val credentials = object : CredentialsRepository {\n" +
+			"            override suspend fun savePassword(sourceId: String, password: String) = Unit\n" +
+			"            override suspend fun getPassword(sourceId: String) = \"测试密码\"\n" +
+			"            override suspend fun clearPassword(sourceId: String) = Unit\n" +
+			"        }\n" +
+			"        var resolves = 0\n" +
+			"        val lx = LxScriptRepository(LxCryptoJvm())\n" +
+			"        /** 覆盖直链解析行为（默认恒定成功），用于模拟音源后端超时/拒绝 */\n" +
+			"        var resolveOverride: (suspend (LxQuality) -> LxMusicUrl)? = null\n" +
+			"        var resolveTrackOverride: (suspend (OnlineTrackRef, LxQuality) -> LxMusicUrl)? = null\n" +
+			"        private val host = lazy {\n" +
+			"            ProcessBuilder(checkNotNull(System.getProperty(\"muses.test.transfer\")), File(root, \"cache\").absolutePath)\n" +
+			"                .redirectError(ProcessBuilder.Redirect.INHERIT).start()\n" +
+			"        }\n" +
+			"        private val reader by lazy { host.value.inputStream.bufferedReader(Charsets.UTF_8) }\n" +
+			"        fun transfer(data: ByteArray): ByteArray = synchronized(host) {\n" +
+			"            host.value.outputStream.apply { write(data); write(10); flush() }\n" +
+			"            checkNotNull(reader.readLine()).encodeToByteArray()\n" +
+			"        }\n" +
+			"        val manager = DownloadManager(store, settings, sources, credentials, songs, lx,\n" +
+			"            metadataResolver, null, object : DownloadStorage by createDownloadStorage(settings) {\n" +
+			"                override val cacheDirectory = File(root, \"cache\")\n" +
+			"                override val stagingDirectory = File(root, \"cache\")\n" +
+			"            }, transfer = ::transfer, resolveTimeoutMs = resolveTimeoutMs, scope = scope, client = client, resolveAudio = if (useDefaultResolver) null else { ref, quality ->\n" +
+			"                resolves++\n" +
+			"                resolveTrackOverride?.invoke(ref, quality) ?: resolveOverride?.invoke(quality)\n" +
+			"                    ?: LxMusicUrl(server.url(\"/audio\").toString(), LxQuality.Q_128K)\n" +
+			"            }, uploadConfirmDelayMs = uploadConfirmDelayMs, uploadCommitTimeoutMs = uploadCommitTimeoutMs,\n" +
+			"                tagPort = tagPort, candidateProvider = candidateProvider)\n" +
+			"        fun song(id: String = \"online:kw:1\") = Song(id, \"online\", OnlineTrackRef(\"kw\", \"{}\", \"online\").encode(),\n" +
+			"            \"测试歌曲\", \"测试歌手\", \"测试专辑\", 1000, 1, lyrics = \"[00:00.00]测试歌词\", sourceType = SourceType.ONLINE)\n" +
+			"        suspend fun await(status: DownloadStatus): DownloadTask = kotlinx.coroutines.withTimeoutOrNull(15_000) {\n" +
+			"            manager.tasks.first { list -> list.any { it.status == status } }.first { it.status == status }\n" +
+			"        } ?: error(\"等待 $status 超时，当前任务为 \" + store.load().map { Triple(it.status, it.failureStage, it.error) })\n" +
+			"        override fun close() {\n" +
+			"            scope.cancel()\n" +
+			"            if (host.isInitialized()) {\n" +
+			"                host.value.outputStream.close()\n" +
+			"                host.value.waitFor(3, TimeUnit.SECONDS)\n" +
+			"                host.value.destroy()\n" +
+			"            }\n" +
+			"            server.close()\n" +
+			"            root.deleteRecursively()\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun enqueueDoesNotResolveOrDownloadAndDeduplicates() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.manager.enqueueSong(h.song()); h.manager.enqueueSong(h.song())\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertEquals(DownloadStatus.WAITING, h.store.load().single().status)\n" +
+			"            assertEquals(0, h.resolves); assertEquals(0, h.server.requestCount)\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            h.manager.enqueueSong(h.song(\"online:kw:2\"))\n" +
+			"            assertEquals(listOf(\"320k\", \"flac\"), h.store.load().map { it.quality })\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun existingMp3IsQueuedWithoutPromptButConfirmedBeforeDownloadingFlac() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.librarySongs += h.song().copy(id = \"local:mp3\", path = \"/Music/song.mp3\", sourceId = \"local\", sourceType = SourceType.LOCAL, audioQuality = \"HQ\")\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val task = h.store.load().single()\n" +
+			"            assertNull(h.manager.libraryDuplicatePrompt.value)\n" +
+			"            assertEquals(DownloadStatus.WAITING, task.status)\n" +
+			"            h.manager.start(setOf(task.id), h.target).join()\n" +
+			"            val prompt = withTimeout(5_000) { h.manager.libraryDuplicatePrompt.first { it != null }!! }\n" +
+			"            assertEquals(0, h.resolves)\n" +
+			"            assertEquals(0, h.server.requestCount)\n" +
+			"            val duplicate = MyGoDownloads(h.manager, h.settings).pendingDuplicate()\n" +
+			"            assertEquals(\"flac\", duplicate.getValue(\"quality\").jsonPrimitive.content)\n" +
+			"            assertEquals(\"local:mp3\", duplicate.getValue(\"songIds\").jsonArray.single().jsonPrimitive.content)\n" +
+			"            h.manager.respondToLibraryDuplicate(prompt.id, false)\n" +
+			"            h.await(DownloadStatus.PAUSED)\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertNull(h.manager.libraryDuplicatePrompt.value)\n" +
+			"\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.start(setOf(task.id), h.target).join()\n" +
+			"            val confirmed = withTimeout(5_000) { h.manager.libraryDuplicatePrompt.first { it != null }!! }\n" +
+			"            h.settings.setDownloadPreferredQuality(\"128k\")\n" +
+			"            assertEquals(\"flac\", confirmed.quality)\n" +
+			"            h.manager.respondToLibraryDuplicate(confirmed.id, true)\n" +
+			"            h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(1, h.resolves)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun libraryDuplicateMatchingPreservesVersionsAndArtistsAcrossSources() {\n" +
+			"        val incoming = Song(\"online:1\", \"online\", \"\", \"歌曲（Live）\", \"甲 / 乙\", sourceType = SourceType.ONLINE)\n" +
+			"        val same = incoming.copy(id = \"webdav:1\", path = \"https://example.com/song.mp3\", artist = \"乙、甲\", sourceType = SourceType.WEBDAV)\n" +
+			"        assertEquals(listOf(same), matchingLibrarySongs(incoming, listOf(same,\n" +
+			"            same.copy(id = \"other\", artist = \"丙\"), same.copy(id = \"studio\", title = \"歌曲\"), incoming)))\n" +
+			"        assertTrue(matchingLibrarySongs(incoming.copy(artist = null), listOf(same)).isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun cancelDownloadKeepsQueuedTaskAndOldLibraryFile() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val oldFile = File(h.root, \"old.mp3\").apply { writeText(\"原音频\") }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val task = h.store.load().single()\n" +
+			"            // 入队之后曲库新增同曲，开始下载时仍能查到。\n" +
+			"            h.librarySongs += h.song().copy(id = \"local:old\", path = oldFile.absolutePath, sourceType = SourceType.LOCAL)\n" +
+			"            h.manager.start(setOf(task.id), h.target).join()\n" +
+			"            val prompt = withTimeout(5_000) { h.manager.libraryDuplicatePrompt.first { it != null }!! }\n" +
+			"            h.manager.respondToLibraryDuplicate(prompt.id, false)\n" +
+			"            h.await(DownloadStatus.PAUSED)\n" +
+			"            assertEquals(task.id, h.store.load().single().id)\n" +
+			"            assertEquals(\"原音频\", oldFile.readText())\n" +
+			"            assertEquals(0, h.resolves)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun startEmbedsMetadataAndSavesOnlyAudio() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val coverBytes = java.util.Base64.getDecoder().decode(\n" +
+			"                \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZ0AAAAASUVORK5CYII=\")\n" +
+			"            val cover = File(h.root, \"cover.png\").apply { writeBytes(coverBytes) }\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song().copy(coverUri = cover.toPath().toUri().toString()))\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val completed = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(\"128k\", completed.requestedQuality)\n" +
+			"            val directory = File(h.target.directory)\n" +
+			"            val audio = directory.listFiles().orEmpty().single()\n" +
+			"            assertEquals(\"wav\", audio.extension)\n" +
+			"            assertEquals(\"测试歌手 - 测试歌曲.wav\", audio.name)\n" +
+			"            val tags = com.muses.player.core.scrape.ports.JaudiotaggerTagPort.readTags(audio)!!\n" +
+			"            assertEquals(\"测试歌曲\", tags.title)\n" +
+			"            assertEquals(\"测试歌手\", tags.artist)\n" +
+			"            assertEquals(\"测试专辑\", tags.album)\n" +
+			"            assertTrue(tags.lyrics!!.contains(\"测试歌词\"))\n" +
+			"            assertContentEquals(coverBytes, tags.cover)\n" +
+			"            assertEquals(1, h.added.size)\n" +
+			"            val expectedId = java.security.MessageDigest.getInstance(\"SHA-256\")\n" +
+			"                .digest(\"local|${completed.savedLocation!!}\".toByteArray())\n" +
+			"                .joinToString(\"\") { \"%02x\".format(it) }\n" +
+			"            assertEquals(expectedId, h.added.single().id)\n" +
+			"            assertEquals(1, h.server.requestCount)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun newWaitingSongIsNotStartedByExistingBatch() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())).setBodyDelay(500, TimeUnit.MILLISECONDS))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val first = h.store.load().single()\n" +
+			"            h.manager.start(setOf(first.id), h.target).join()\n" +
+			"            h.manager.enqueueSong(h.song(\"online:kw:2\"))\n" +
+			"            h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(DownloadStatus.WAITING, h.store.load().last().status)\n" +
+			"            assertEquals(1, h.resolves)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun htmlResponseFailsWithoutSavingAndCanRetry() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.enqueue(MockResponse().setBody(\"<html>音源拒绝</html>\"))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val id = h.store.load().single().id\n" +
+			"            h.manager.start(setOf(id), h.target).join()\n" +
+			"            h.await(DownloadStatus.FAILED)\n" +
+			"            assertFalse(File(h.target.directory).exists()); assertTrue(h.added.isEmpty())\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.start(setOf(id), h.target).join()\n" +
+			"            assertEquals(DownloadStatus.COMPLETED, h.await(DownloadStatus.COMPLETED).status)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun pauseCancelsActiveNetworkAndContinueUsesValidatedRange() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val payload = wav(512 * 1024)\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest): MockResponse {\n" +
+			"                    val offset = request.getHeader(\"Range\")?.removePrefix(\"bytes=\")?.removeSuffix(\"-\")?.toInt()\n" +
+			"                    return if (offset == null) MockResponse().setHeader(\"ETag\", \"\\\"test-audio\\\"\")\n" +
+			"                        .setBody(Buffer().write(payload)).throttleBody(16384, 100, TimeUnit.MILLISECONDS)\n" +
+			"                    else MockResponse().setResponseCode(206).setHeader(\"ETag\", \"\\\"test-audio\\\"\")\n" +
+			"                        .setHeader(\"Content-Range\", \"bytes $offset-${payload.lastIndex}/${payload.size}\")\n" +
+			"                        .setBody(Buffer().write(payload, offset, payload.size - offset))\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song()); val id = h.store.load().single().id\n" +
+			"            h.manager.start(setOf(id), h.target).join()\n" +
+			"            withTimeout(5000) { h.manager.tasks.first { it.any { t -> t.downloadedBytes > 0 } } }\n" +
+			"            h.manager.pause(id).join()\n" +
+			"            assertEquals(DownloadStatus.PAUSED, h.store.load().single().status)\n" +
+			"            assertFalse(File(h.target.directory).exists())\n" +
+			"            h.manager.start(setOf(id), h.target).join(); h.await(DownloadStatus.COMPLETED)\n" +
+			"            h.server.takeRequest(2, TimeUnit.SECONDS)\n" +
+			"            val resumed = h.server.takeRequest(2, TimeUnit.SECONDS)!!\n" +
+			"            assertNotNull(resumed.getHeader(\"Range\")); assertEquals(\"\\\"test-audio\\\"\", resumed.getHeader(\"If-Range\"))\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun staleBatchCannotStartChangedTask() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val task = h.store.load().single()\n" +
+			"            val bridge = MyGoDownloads(h.manager, h.settings)\n" +
+			"            bridge.act(\"startBatch\", null, \"\"\"{\"${task.id}\":\"PENDING_UPLOAD\"}\"\"\")\n" +
+			"            assertTrue(h.manager.scheduledTaskIds().isEmpty())\n" +
+			"            assertEquals(task, h.store.load().single())\n" +
+			"            assertEquals(0, h.server.requestCount)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun snapshotOnlyReportsLiveDownloadState() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val snapshot = MyGoDownloads(h.manager, h.settings).snapshot()\n" +
+			"            assertTrue(snapshot.getValue(\"scheduledTaskIds\").jsonArray.isEmpty())\n" +
+			"            assertFalse(\"tasks\" in snapshot)\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun restartRecoveryNeverStartsQueueAndPreservesTarget() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.store.setDefaultTarget(h.target)\n" +
+			"            h.store.update { it.map { t -> t.copy(status = DownloadStatus.DOWNLOADING, downloadedBytes = 42) } }\n" +
+			"            val recreated = DownloadQueueStore(h.dataStore)\n" +
+			"            recreated.recoverInterrupted()\n" +
+			"            assertEquals(DownloadStatus.PAUSED, recreated.load().single().status)\n" +
+			"            assertEquals(42, recreated.load().single().downloadedBytes)\n" +
+			"            assertEquals(h.target, recreated.defaultTarget.first())\n" +
+			"            assertEquals(0, h.server.requestCount)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun downloadSettingsValidateQualityAndRespectAuthorization() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val bridge = MyGoDownloads(h.manager, h.settings)\n" +
+			"            h.manager.saveDefaultTarget(h.target)\n" +
+			"            bridge.preferences(\"quality\", \"flac\")\n" +
+			"            assertEquals(\"flac\", h.settings.downloadPreferredQuality.first())\n" +
+			"            assertFailsWith<IllegalArgumentException> { bridge.preferences(\"quality\", \"bad\") }\n" +
+			"            val key = \"LOCAL:${h.target.sourceId}:${h.target.directory}\"\n" +
+			"            assertFailsWith<IllegalStateException> { bridge.preferences(\"target\", \"$key/other\") }\n" +
+			"            bridge.preferences(\"target\", key) { false }\n" +
+			"            bridge.preferences(\"target\", \"DEVICE::\") { false }\n" +
+			"            assertEquals(h.target, h.manager.currentDefaultTarget())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun staleTargetCannotReplaceCurrentDirectory() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val bridge = MyGoDownloads(h.manager, h.settings)\n" +
+			"            h.manager.saveDefaultTarget(h.target)\n" +
+			"            val key = \"LOCAL:${h.target.sourceId}:${h.target.directory}\"\n" +
+			"            h.sourceList.clear()\n" +
+			"            assertFailsWith<IllegalStateException> { bridge.preferences(\"target\", key) }\n" +
+			"            assertEquals(h.target, h.manager.currentDefaultTarget())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun deletedSourceTargetFallsBackToConfiguredTarget() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val id = h.store.load().single().id\n" +
+			"            // 队列里存着旧 WebDAV 音源，之后该音源被删；用户已在设置里把保存位置改成新加的本地音源\n" +
+			"            assertTrue(h.manager.configureTask(id, target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, \"/Music\", \"旧 WebDAV\")))\n" +
+			"            h.manager.saveDefaultTarget(h.target)\n" +
+			"            h.sourceList.removeAll { it.id == h.source.id }\n" +
+			"            h.manager.start(setOf(id), h.target).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(File(h.target.directory, \"测试歌手 - 测试歌曲.wav\").isFile, done.error.orEmpty())\n" +
+			"            assertEquals(h.target, done.target)\n" +
+			"            assertTrue(done.warnings.any { it.contains(\"原保存位置\") }, done.warnings.toString())\n" +
+			"            // 不应再请求已删的 WebDAV 音源（GET 音频一次，无上传）\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            assertTrue(requests.none { it.method == \"PUT\" }, requests.map { it.method }.toString())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun downloadFallsBackToDeviceDirectoryWhenEverySourceIsGone() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val device = File(h.root, \"device\")\n" +
+			"            h.settings.setDownloadDeviceDirectory(device.absolutePath)\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val id = h.store.load().single().id\n" +
+			"            assertTrue(h.manager.configureTask(id, target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, \"/Music\")))\n" +
+			"            h.manager.saveDefaultTarget(h.target)\n" +
+			"            h.sourceList.clear()\n" +
+			"            h.manager.start(setOf(id), h.target).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(File(device, \"测试歌手 - 测试歌曲.wav\").isFile, done.error.orEmpty())\n" +
+			"            assertEquals(DownloadTargetKind.DEVICE, done.target!!.kind)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun uploadStreamsOnlyAudioWithoutOverwritingExistingFiles() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                    \"GET\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    \"PUT\" -> MockResponse().setResponseCode(201)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\", \"测试 WebDAV\")).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(done.savedLocation!!.contains(\"/dav/Music/\"))\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            val puts = requests.filter { it.method == \"PUT\" }\n" +
+			"            assertEquals(1, puts.size)\n" +
+			"            assertTrue(puts.all { it.getHeader(\"If-None-Match\") == \"*\" && it.bodySize > 0 })\n" +
+			"            assertEquals(1, h.added.size)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun uploadWaitsForGatewayCommitBeyondDownloadReadTimeout() = runBlocking {\n" +
+			"        val client = okhttp3.OkHttpClient.Builder().readTimeout(50, TimeUnit.MILLISECONDS).build()\n" +
+			"        Harness(client = client).use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                    \"GET\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    \"PUT\" -> MockResponse().setResponseCode(201).setHeadersDelay(300, TimeUnit.MILLISECONDS)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id),\n" +
+			"                DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            assertEquals(DownloadStatus.COMPLETED, h.await(DownloadStatus.COMPLETED).status)\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            assertEquals(1, requests.count { it.method == \"PUT\" })\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun slowUploadResponseIsConfirmedWithoutRepeatingPut() = runBlocking {\n" +
+			"        Harness(uploadConfirmDelayMs = 100).use { h ->\n" +
+			"            val uploaded = java.util.concurrent.atomic.AtomicReference<ByteArray>()\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest): MockResponse = when {\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    request.method == \"GET\" && request.path == \"/audio\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    request.method == \"GET\" -> MockResponse().setBody(Buffer().write(uploaded.get()))\n" +
+			"                    request.method == \"PUT\" -> {\n" +
+			"                        uploaded.set(request.body.readByteArray())\n" +
+			"                        MockResponse().setResponseCode(201).setHeadersDelay(2, TimeUnit.SECONDS)\n" +
+			"                    }\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id),\n" +
+			"                DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(done.warnings.any { it.contains(\"响应较慢\") }, done.warnings.toString())\n" +
+			"            assertNull(done.transferMessage)\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            assertEquals(1, requests.count { it.method == \"PUT\" })\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun waitingForUploadCommitCanBePaused() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                    \"GET\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    \"PUT\" -> MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val id = h.store.load().single().id\n" +
+			"            h.manager.start(setOf(id), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            withTimeout(5000) {\n" +
+			"                h.manager.tasks.first { tasks -> tasks.any { it.transferMessage == \"等待服务器保存\" } }\n" +
+			"                h.manager.pause(id).join()\n" +
+			"            }\n" +
+			"            assertEquals(DownloadStatus.PENDING_UPLOAD, h.store.load().single().status)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun stalledUploadCommitFailsAndAllowsNextTaskToFinish() = runBlocking {\n" +
+			"        Harness(uploadConfirmDelayMs = 30, uploadCommitTimeoutMs = 400).use { h ->\n" +
+			"            val puts = java.util.concurrent.atomic.AtomicInteger()\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when {\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    request.method == \"GET\" && request.path == \"/audio\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    request.method == \"GET\" -> MockResponse().setResponseCode(404)\n" +
+			"                    request.method == \"PUT\" && puts.incrementAndGet() == 1 -> MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)\n" +
+			"                    request.method == \"PUT\" -> MockResponse().setResponseCode(201)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song(\"first\"))\n" +
+			"            h.manager.enqueueSong(h.song(\"second\").copy(title = \"下一首歌曲\"))\n" +
+			"            h.manager.start(h.store.load().map { it.id }.toSet(),\n" +
+			"                DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val failed = h.await(DownloadStatus.PENDING_UPLOAD)\n" +
+			"            assertEquals(DownloadStatus.UPLOADING, failed.failureStage)\n" +
+			"            assertTrue(failed.error.orEmpty().contains(\"等待服务器保存超时\"))\n" +
+			"            assertEquals(failed.transferTotalBytes, failed.transferredBytes)\n" +
+			"            assertEquals(DownloadStatus.COMPLETED, h.await(DownloadStatus.COMPLETED).status)\n" +
+			"            assertEquals(2, puts.get())\n" +
+			"            assertEquals(1, h.added.size)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun pendingUploadSurvivesNewManagerAndDoesNotResolveAgain() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            val payload = javaClass.getResourceAsStream(\"/audio/sine.mp3\")!!.use { it.readBytes() }\n" +
+			"            var uploadAllowed = false\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                    \"GET\" -> MockResponse().setBody(Buffer().write(payload))\n" +
+			"                    \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    \"PUT\" -> MockResponse().setResponseCode(if (uploadAllowed) 201 else 503)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val target = DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")\n" +
+			"            h.manager.start(h.store.load().map { it.id }.toSet(), target).join()\n" +
+			"            val pending = h.await(DownloadStatus.PENDING_UPLOAD)\n" +
+			"            assertNotNull(pending.qualityWarning)\n" +
+			"            assertTrue(pending.actualQualityLabel!!.startsWith(\"MP3 · 有损\"))\n" +
+			"            uploadAllowed = true\n" +
+			"            val restored = DownloadManager(h.store, h.settings, h.sources, h.credentials, h.songs, h.lx,\n" +
+			"                NoOpOnlineTrackMetadataResolver, null, object : DownloadStorage by createDownloadStorage(h.settings) {\n" +
+			"                    override val cacheDirectory = File(h.root, \"cache\")\n" +
+			"                    override val stagingDirectory = File(h.root, \"cache\")\n" +
+			"                }, transfer = h::transfer, scope = h.scope, resolveAudio = { _, _ -> error(\"补传不能重新解析或下载\") })\n" +
+			"            restored.start(setOf(pending.id), target).join()\n" +
+			"            val completed = withTimeout(5000) {\n" +
+			"                restored.tasks.first { it.singleOrNull()?.status == DownloadStatus.COMPLETED }.single()\n" +
+			"            }\n" +
+			"            assertNull(completed.localAudioPath)\n" +
+			"            assertEquals(pending.actualQualityLabel, completed.actualQualityLabel)\n" +
+			"            assertEquals(pending.qualityWarning, completed.qualityWarning)\n" +
+			"            assertTrue(completed.qualityWarning in completed.warnings)\n" +
+			"            assertEquals(1, h.resolves)\n" +
+			"            assertEquals(1, h.added.size)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun successfulScrapeRetryUpdatesEmbeddedMarkers() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val original = File(h.root, \"original.mp3\").apply { writeText(\"原始音频\") }\n" +
+			"            val prepared = File(h.root, \"prepared.mp3\").apply { writeText(\"已内嵌的音频\") }\n" +
+			"            val queue = com.muses.player.core.scrape.writeback.PendingScrapeUploads(File(h.root, \"scrape-uploads\"))\n" +
+			"            val task = queue.prepare(\"library-song\", h.source.id, h.source.url!!, h.server.url(\"/dav/song.mp3\").toString(),\n" +
+			"                \"新标题\", prepared, com.muses.player.core.scrape.writeback.audioFileHash(original),\n" +
+			"                com.muses.player.core.scrape.writeback.PendingScrapeMetadata(title = \"新标题\", lyrics = \"内嵌歌词\", lyricsFormat = \"ttml\"))\n" +
+			"            var song = Song(\"library-song\", h.source.id, task.url, \"旧标题\", lyrics = \"旧歌词\",\n" +
+			"                sourceType = SourceType.WEBDAV,\n" +
+			"                metaSources = com.muses.player.core.model.scrape.MetaSources(title = com.muses.player.core.model.scrape.MetaFieldSource.SCRAPE),\n" +
+			"                lyricsSource = com.muses.player.core.model.scrape.LyricsSource.SCRAPE)\n" +
+			"            val repository = object : SongRepository by h.songs {\n" +
+			"                override suspend fun getSong(id: String) = song\n" +
+			"                override suspend fun upsert(value: Song) { song = value }\n" +
+			"            }\n" +
+			"            val remote = object : com.muses.player.core.webdav.WebDavClient {\n" +
+			"                var bytes = original.readBytes()\n" +
+			"                override fun authenticate(username: String, password: String) = Unit\n" +
+			"                override suspend fun get(url: String, dest: File) = dest.apply { writeBytes(bytes) }\n" +
+			"                override suspend fun strongETag(url: String) = \"\\\"original\\\"\"\n" +
+			"                override suspend fun put(url: String, source: File) { bytes = source.readBytes() }\n" +
+			"                override suspend fun putIfMatch(url: String, source: File, eTag: String?) {\n" +
+			"                    assertEquals(\"\\\"original\\\"\", eTag); put(url, source)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            var invalidated: String? = null\n" +
+			"            val manager = DownloadManager(h.store, h.settings, h.sources, h.credentials, repository, h.lx,\n" +
+			"                NoOpOnlineTrackMetadataResolver, null, createDownloadStorage(h.settings), transfer = h::transfer, scope = h.scope,\n" +
+			"                scrapeUploads = queue, scrapeUploadClient = remote,\n" +
+			"                uploadedAudioInvalidator = com.muses.player.core.scrape.writeback.UploadedAudioInvalidator { invalidated = it })\n" +
+			"            manager.retryScrapeUploads(setOf(task.id)).join()\n" +
+			"            assertTrue(queue.tasks.value.isEmpty())\n" +
+			"            assertEquals(\"新标题\", song.title)\n" +
+			"            assertEquals(\"内嵌歌词\", song.lyrics)\n" +
+			"            assertEquals(com.muses.player.core.model.scrape.LyricsFormat.TTML, song.lyricsFormat)\n" +
+			"            assertEquals(com.muses.player.core.model.scrape.MetaFieldSource.EMBEDDED, song.metaSources?.title)\n" +
+			"            assertEquals(com.muses.player.core.model.scrape.LyricsSource.EMBEDDED, song.lyricsSource)\n" +
+			"            assertEquals(task.url, invalidated)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun verifiedUploadCompletesBeforeCommitDeadlineWithoutAnotherPut() = runBlocking {\n" +
+			"        Harness(uploadConfirmDelayMs = 30, uploadCommitTimeoutMs = 800).use { h ->\n" +
+			"            val uploaded = java.util.concurrent.atomic.AtomicReference<ByteArray>()\n" +
+			"            val puts = java.util.concurrent.atomic.AtomicInteger()\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when {\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    request.method == \"GET\" && request.path == \"/audio\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    request.method == \"GET\" -> MockResponse().setBody(Buffer().write(uploaded.get()))\n" +
+			"                    request.method == \"PUT\" -> {\n" +
+			"                        puts.incrementAndGet()\n" +
+			"                        uploaded.set(request.body.readByteArray())\n" +
+			"                        MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)\n" +
+			"                    }\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(h.store.load().map { it.id }.toSet(),\n" +
+			"                DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val completed = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(completed.warnings.any { it.contains(\"已核验远端文件完整\") })\n" +
+			"            assertEquals(1, puts.get())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun lockedUploadHasClearErrorWithoutRepeatingPut() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                    \"GET\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    \"PUT\" -> MockResponse().setResponseCode(423)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id),\n" +
+			"                DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val failed = h.await(DownloadStatus.PENDING_UPLOAD)\n" +
+			"            assertTrue(failed.error.orEmpty().contains(\"HTTP 423\"))\n" +
+			"            assertTrue(failed.error.orEmpty().contains(\"锁定\"))\n" +
+			"            assertEquals(DownloadStatus.UPLOADING, failed.failureStage)\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            assertEquals(1, requests.count { it.method == \"PUT\" })\n" +
+			"            assertTrue(h.added.isEmpty())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun uploadResponseDisconnectConfirmsRemoteContentWithoutRepeatingPut() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            var uploaded: ByteArray? = null\n" +
+			"            var audioPuts = 0\n" +
+			"            var checks = 0\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest): MockResponse = when {\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    request.method == \"GET\" && request.path == \"/audio\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    request.method == \"GET\" -> if (++checks == 1) MockResponse().setResponseCode(404)\n" +
+			"                        else MockResponse().setBody(Buffer().write(uploaded!!))\n" +
+			"                    request.method == \"PUT\" && request.path!!.endsWith(\".wav\") -> {\n" +
+			"                        audioPuts++\n" +
+			"                        uploaded = request.body.readByteArray()\n" +
+			"                        MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)\n" +
+			"                    }\n" +
+			"                    else -> MockResponse().setResponseCode(201)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id),\n" +
+			"                DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(1, audioPuts)\n" +
+			"            assertEquals(2, checks)\n" +
+			"            assertTrue(done.warnings.any { it.contains(\"已核验\") })\n" +
+			"            assertEquals(1, h.added.size)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun uploadResponseDisconnectDoesNotAcceptDifferentContentOfSameSize() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            var uploaded: ByteArray? = null\n" +
+			"            var recover = false\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest): MockResponse = when {\n" +
+			"                    request.method == \"HEAD\" && recover && request.path!!.endsWith(\".wav\") -> MockResponse().setResponseCode(200)\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    request.method == \"GET\" && request.path == \"/audio\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    request.method == \"GET\" && recover -> MockResponse().setBody(Buffer().write(uploaded!!))\n" +
+			"                    request.method == \"GET\" -> MockResponse().setBody(Buffer().write(uploaded!!.copyOf().apply { this[0] = 0 }))\n" +
+			"                    request.method == \"PUT\" && recover -> MockResponse().setResponseCode(201)\n" +
+			"                    else -> {\n" +
+			"                        uploaded = request.body.readByteArray()\n" +
+			"                        MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)\n" +
+			"                    }\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id),\n" +
+			"                DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val failed = h.await(DownloadStatus.PENDING_UPLOAD)\n" +
+			"            assertEquals(DownloadStatus.UPLOADING, failed.failureStage)\n" +
+			"            assertTrue(h.added.isEmpty())\n" +
+			"            recover = true\n" +
+			"            h.manager.start(setOf(failed.id), failed.target!!).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(done.warnings.any { it.contains(\"上次上传\") })\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun retryNeverTreatsIncompleteUploadAsSameQualityCompletedFile() = runBlocking {\n" +
+			"        Harness(uploadConfirmDelayMs = 30, uploadCommitTimeoutMs = 400).use { h ->\n" +
+			"            val uploaded = java.util.concurrent.atomic.AtomicReference<ByteArray>()\n" +
+			"            val recovering = java.util.concurrent.atomic.AtomicBoolean()\n" +
+			"            val puts = java.util.concurrent.atomic.AtomicInteger()\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when {\n" +
+			"                    request.method == \"HEAD\" && recovering.get() -> MockResponse().setResponseCode(200).setHeader(\"ETag\", \"partial\")\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    request.method == \"GET\" && request.path == \"/audio\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    request.method == \"GET\" -> MockResponse().setBody(Buffer().write(uploaded.get()))\n" +
+			"                    request.method == \"PUT\" -> {\n" +
+			"                        puts.incrementAndGet()\n" +
+			"                        val bytes = request.body.readByteArray()\n" +
+			"                        uploaded.set(bytes.copyOf(bytes.size / 2))\n" +
+			"                        MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)\n" +
+			"                    }\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(h.store.load().map { it.id }.toSet(), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val first = h.await(DownloadStatus.PENDING_UPLOAD)\n" +
+			"            recovering.set(true)\n" +
+			"            h.manager.start(setOf(first.id), first.target!!).join()\n" +
+			"            val retry = withTimeout(5000) {\n" +
+			"                h.manager.tasks.first { tasks -> tasks.any { it.status == DownloadStatus.PENDING_UPLOAD && it.error.orEmpty().contains(\"未通过完整性核验\") } }\n" +
+			"                    .single()\n" +
+			"            }\n" +
+			"            assertFalse(retry.skippedExisting)\n" +
+			"            assertTrue(h.added.isEmpty())\n" +
+			"            assertEquals(1, puts.get())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun uploadRedirectDoesNotCountRequestBodyTwice() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                    \"GET\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    \"PUT\" -> if (request.path!!.startsWith(\"/dav/\")) {\n" +
+			"                        MockResponse().setResponseCode(307)\n" +
+			"                            .setHeader(\"Location\", h.server.url(\"/received/${request.path!!.substringAfterLast('/')}\"))\n" +
+			"                    } else MockResponse().setResponseCode(201).setHeadersDelay(300, TimeUnit.MILLISECONDS)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            val progress = java.util.concurrent.CopyOnWriteArrayList<DownloadTask>()\n" +
+			"            val observer = h.scope.launch(start = CoroutineStart.UNDISPATCHED) {\n" +
+			"                h.manager.tasks.collect { tasks -> tasks.filter { it.status == DownloadStatus.UPLOADING }.forEach { progress += it } }\n" +
+			"            }\n" +
+			"            try {\n" +
+			"                h.manager.enqueueSong(h.song())\n" +
+			"                h.manager.start(setOf(h.store.load().single().id),\n" +
+			"                    DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"                val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"                val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"                val puts = requests.filter { it.method == \"PUT\" }\n" +
+			"            assertEquals(2, puts.size)\n" +
+			"                assertTrue(progress.isNotEmpty())\n" +
+			"                assertTrue(progress.all { it.transferredBytes <= it.transferTotalBytes!! })\n" +
+			"                assertEquals(puts.filter { it.path!!.startsWith(\"/received/\") }.sumOf { it.bodySize }, done.transferTotalBytes)\n" +
+			"                assertEquals(done.transferTotalBytes, done.transferredBytes)\n" +
+			"            } finally { observer.cancelAndJoin() }\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun pendingUploadReusesPreparedAudioWithoutDownloadingAgain() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val payload = wav()\n" +
+			"            var uploadAllowed = false\n" +
+			"            val seenAgent = java.util.concurrent.CopyOnWriteArrayList<String>()\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest): MockResponse {\n" +
+			"                    if (request.method == \"GET\") seenAgent += request.getHeader(\"User-Agent\").orEmpty()\n" +
+			"                    return when (request.method) {\n" +
+			"                        // 残留分片越界：续传请求会被拒绝，必须丢掉分片重下\n" +
+			"                        \"GET\" -> if (request.getHeader(\"Range\") != null) MockResponse().setResponseCode(416)\n" +
+			"                        else MockResponse().setHeader(\"ETag\", \"\\\"part-1\\\"\").setBody(Buffer().write(payload))\n" +
+			"                        \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                        \"PUT\" -> if (uploadAllowed) MockResponse().setResponseCode(201) else MockResponse().setResponseCode(405)\n" +
+			"                        else -> MockResponse().setResponseCode(405)\n" +
+			"                    }\n" +
+			"                }\n" +
+			"            }\n" +
+			"            val target = DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val id = h.store.load().single().id\n" +
+			"            h.manager.start(setOf(id), target).join()\n" +
+			"            val pending = h.await(DownloadStatus.PENDING_UPLOAD)\n" +
+			"            assertNotNull(pending.localAudioPath)\n" +
+			"            // 已完成的音频持久保留，不再留下重复的下载分片和续传校验器。\n" +
+			"            val part = File(File(h.root, \"cache\"), id + File.separator + \"audio.part\")\n" +
+			"            assertFalse(part.exists())\n" +
+			"            assertTrue(File(pending.localAudioPath!!).isFile)\n" +
+			"            // 音源直链必须带音源生态 UA：okhttp 默认 UA 会被网易 CDN 403\n" +
+			"            assertTrue(seenAgent.any { it == \"lx-music\" } && seenAgent.none { it.startsWith(\"okhttp\") })\n" +
+			"            assertNull(h.store.load().single().resumeValidator)\n" +
+			"\n" +
+			"            uploadAllowed = true\n" +
+			"            h.manager.start(setOf(id), target).join()\n" +
+			"            assertEquals(DownloadStatus.COMPLETED, h.await(DownloadStatus.COMPLETED).status)\n" +
+			"            assertEquals(1, h.resolves)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun filenameCannotEscapeDirectory() {\n" +
+			"        val track = DownloadTrack(\"1\", \"online\", \"\", \"../../CON:*?\", \"../歌手\")\n" +
+			"        val name = downloadBaseName(track)\n" +
+			"        assertFalse(name.contains('/')); assertFalse(name.contains('\\\\')); assertFalse(name.contains(':'))\n" +
+			"        assertEquals(\"_CON\", downloadBaseName(track.copy(title = \"CON\", artist = null)))\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun wav(size: Int = 16384, sampleRate: Int = 44100): ByteArray {\n" +
+			"        val bytes = ByteArray(size)\n" +
+			"        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)\n" +
+			"        buffer.put(\"RIFF\".toByteArray()); buffer.putInt(size - 8); buffer.put(\"WAVEfmt \".toByteArray())\n" +
+			"        buffer.putInt(16); buffer.putShort(1); buffer.putShort(1); buffer.putInt(sampleRate); buffer.putInt(sampleRate * 2)\n" +
+			"        buffer.putShort(2); buffer.putShort(16); buffer.put(\"data\".toByteArray()); buffer.putInt(size - 44)\n" +
+			"        return bytes\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun localExistingAudioIsNeverOverwritten() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.manager.enqueueSong(h.song()); val task = h.store.load().single()\n" +
+			"            val directory = File(h.target.directory).apply { mkdirs() }\n" +
+			"            val existing = File(directory, downloadBaseName(task.track) + \".wav\").apply { writeText(\"用户已有文件\") }\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.start(setOf(task.id), h.target).join(); h.await(DownloadStatus.FAILED)\n" +
+			"            assertEquals(\"用户已有文件\", existing.readText())\n" +
+			"            assertTrue(h.added.isEmpty())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun webdavSameQualityIsMarkedAndSkipped() = runBlocking {\n" +
+			"        for (existingRate in listOf(44100, 48000)) Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when {\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(if (request.path!!.endsWith(\".wav\")) 200 else 404)\n" +
+			"                    request.method == \"GET\" -> MockResponse().setBody(Buffer().write(wav(sampleRate = if (request.path == \"/audio\") 44100 else existingRate)))\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(done.skippedExisting)\n" +
+			"            assertTrue(done.warnings.any { it.contains(\"同名\") })\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            assertTrue(requests.none { it.method == \"PUT\" || it.method == \"DELETE\" })\n" +
+			"            assertTrue(h.added.isEmpty())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun webdavHigherActualQualityOverwritesSameFile() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when {\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(if (request.path!!.endsWith(\".wav\")) 200 else 404).setHeader(\"ETag\", \"\\\"old\\\"\")\n" +
+			"                    request.method == \"GET\" -> MockResponse().setBody(Buffer().write(wav(sampleRate = if (request.path == \"/audio\") 44100 else 22050)))\n" +
+			"                    request.method == \"PUT\" -> MockResponse().setResponseCode(201)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertFalse(done.skippedExisting)\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            val put = requests.single { it.method == \"PUT\" }\n" +
+			"            assertEquals(\"\\\"old\\\"\", put.getHeader(\"If-Match\"))\n" +
+			"            assertNull(put.getHeader(\"If-None-Match\"))\n" +
+			"            assertEquals(1, h.added.size)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun completedSongCanBeRequeuedForHigherRequestedQuality() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val completed = h.await(DownloadStatus.COMPLETED)\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val queued = h.store.load().single()\n" +
+			"            assertEquals(DownloadStatus.WAITING, queued.status)\n" +
+			"            assertEquals(\"flac\", queued.quality)\n" +
+			"            assertNotEquals(completed.id, queued.id)\n" +
+			"            assertTrue(File(completed.savedLocation!!).isFile)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun crossedLosslessMetricsAndDifferentLossyCodecsDoNotAutoUpgrade() {\n" +
+			"        val lossless = com.muses.player.core.media.scanner.DownloadAudioQuality(true, 16, 96000, 1000, \"flac\")\n" +
+			"        assertFalse(lossless.copy(bitDepth = 24, sampleRate = 44100).higherThan(lossless))\n" +
+			"        assertFalse(lossless.copy(bitDepth = 0).higherThan(lossless))\n" +
+			"        val lossy = lossless.copy(lossless = false, codec = \"mp3\", bitrate = 320)\n" +
+			"        assertFalse(lossy.copy(codec = \"aac\", bitrate = 512).higherThan(lossy))\n" +
+			"        assertTrue(lossless.higherThan(lossy))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun webdavUnknownExistingQualityIsSkipped() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when {\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(if (request.path!!.endsWith(\".wav\")) 200 else 404)\n" +
+			"                    request.path == \"/audio\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    request.method == \"GET\" -> MockResponse().setBody(\"无法读取的音频\")\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            assertTrue(h.await(DownloadStatus.COMPLETED).skippedExisting)\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            assertTrue(requests.none { it.method == \"PUT\" || it.method == \"DELETE\" })\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun crossFormatUpgradeRemovesOldFileOnlyAfterSuccessfulPut() = runBlocking {\n" +
+			"        for (putSucceeds in listOf(false, true)) Harness().use { h ->\n" +
+			"            var saved = false\n" +
+			"            val old = ByteBuffer.allocate(128).order(ByteOrder.BIG_ENDIAN).apply {\n" +
+			"                put(\"fLaC\".toByteArray()); put(0x80.toByte()); put(0); put(0); put(34)\n" +
+			"                putShort(4096); putShort(4096); put(ByteArray(6))\n" +
+			"                putLong((22050L shl 44) or (15L shl 36) or 16384L)\n" +
+			"                put(ByteArray(16))\n" +
+			"            }.array()\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when {\n" +
+			"                    request.method == \"HEAD\" -> MockResponse().setResponseCode(if (request.path!!.endsWith(\".flac\")) 200 else 404).setHeader(\"ETag\", \"\\\"old\\\"\")\n" +
+			"                    request.method == \"GET\" && request.path == \"/audio\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    request.method == \"GET\" -> MockResponse().setBody(Buffer().write(old)).setHeader(\"ETag\", \"\\\"old\\\"\")\n" +
+			"                    request.method == \"PUT\" -> { saved = putSucceeds; MockResponse().setResponseCode(if (putSucceeds) 201 else 500) }\n" +
+			"                    request.method == \"DELETE\" -> { assertTrue(saved); MockResponse().setResponseCode(204) }\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val result = h.await(if (putSucceeds) DownloadStatus.COMPLETED else DownloadStatus.PENDING_UPLOAD)\n" +
+			"            assertFalse(result.skippedExisting)\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            assertEquals(if (putSucceeds) 1 else 0, requests.count { it.method == \"DELETE\" })\n" +
+			"            if (putSucceeds) assertEquals(\"\\\"old\\\"\", requests.single { it.method == \"DELETE\" }.getHeader(\"If-Match\"))\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun webdavReceivesEmbeddedLyricsWithoutSidecars() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                    \"GET\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    \"PUT\" -> MockResponse().setResponseCode(if (request.path!!.endsWith(\".wav\")) 201 else 500)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"            val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"            val put = requests.filter { it.method == \"PUT\" }.single()\n" +
+			"            val received = File(h.root, \"received.wav\").apply { writeBytes(put.body.readByteArray()) }\n" +
+			"            val tags = com.muses.player.core.scrape.ports.JaudiotaggerTagPort.readTags(received)!!\n" +
+			"            assertEquals(\"测试歌曲\", tags.title)\n" +
+			"            assertTrue(tags.lyrics!!.contains(\"测试歌词\"))\n" +
+			"            assertTrue(done.savedLocation!!.endsWith(\".wav\")); assertEquals(1, h.added.size)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun failedMetadataEmbeddingRestoresOriginalAudioAndStillUploads() = runBlocking {\n" +
+			"        for (throwException in listOf(false, true)) {\n" +
+			"            val failingTags = object : com.muses.player.core.scrape.ports.TagPort by com.muses.player.core.scrape.ports.JaudiotaggerTagPort {\n" +
+			"                override fun writeTags(file: File, changes: com.muses.player.core.model.scrape.ScrapeChanges, coverBytes: ByteArray?): com.muses.player.core.model.scrape.FileWriteResult {\n" +
+			"                    file.writeText(\"模拟写标签时损坏临时副本\")\n" +
+			"                    if (throwException) error(\"标签写入异常\")\n" +
+			"                    return com.muses.player.core.model.scrape.FileWriteResult(ok = false)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            Harness(tagPort = failingTags).use { h ->\n" +
+			"                val original = wav()\n" +
+			"                h.server.dispatcher = object : Dispatcher() {\n" +
+			"                    override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                        \"GET\" -> MockResponse().setBody(Buffer().write(original))\n" +
+			"                        \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                        \"PUT\" -> MockResponse().setResponseCode(201)\n" +
+			"                        else -> MockResponse().setResponseCode(405)\n" +
+			"                    }\n" +
+			"                }\n" +
+			"                h.manager.enqueueSong(h.song())\n" +
+			"                h.manager.start(h.store.load().map { it.id }.toSet(), DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\")).join()\n" +
+			"                val completed = h.await(DownloadStatus.COMPLETED)\n" +
+			"                assertTrue(completed.warnings.any { it.contains(\"内嵌失败\") && it.contains(\"稍后刮削\") })\n" +
+			"                val requests = (1..h.server.requestCount).map { h.server.takeRequest(2, TimeUnit.SECONDS)!! }\n" +
+			"                val uploaded = requests.filter { it.method == \"PUT\" }.single()\n" +
+			"                assertContentEquals(original, uploaded.body.readByteArray())\n" +
+			"                assertNull(h.added.single().lyrics)\n" +
+			"            }\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun completedSongIsNotEnqueuedAgainUntilRemoved() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val id = h.store.load().single().id\n" +
+			"            h.manager.start(setOf(id), h.target).join()\n" +
+			"            h.await(DownloadStatus.COMPLETED)\n" +
+			"            // 已下载过：再次添加不产生新任务，也不重新发起解析\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertEquals(1, h.resolves)\n" +
+			"            // 移出队列后可以重新添加（用户显式要求重下）\n" +
+			"            h.manager.remove(id).join()\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertEquals(DownloadStatus.WAITING, h.store.load().single().status)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun resolveFailureFallsBackToLowerQuality() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            // 模拟截图里的情形：脚本后端超时。档位回退由仓库内部完成，这里要求失败原因可直接读\n" +
+			"            h.resolveOverride = { quality ->\n" +
+			"                if (quality.rank >= LxQuality.FLAC.rank) {\n" +
+			"                    throw IllegalStateException(\"后端聚合失败: Request timeout has expired [url=https://yy.example/lx/api/]\")\n" +
+			"                }\n" +
+			"                LxMusicUrl(h.server.url(\"/audio\").toString(), quality)\n" +
+			"            }\n" +
+			"            h.settings.setDownloadPreferredQuality(LxQuality.FLAC_24BIT.key)\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val failed = h.await(DownloadStatus.FAILED)\n" +
+			"            assertEquals(\"下载失败：音源响应超时，请稍后重试或改用较低音质\", failed.error)\n" +
+			"            assertEquals(1, h.resolves)\n" +
+			"            assertTrue(h.added.isEmpty())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun wedgedResolverFailsInsteadOfHangingForever() = runBlocking {\n" +
+			"        Harness(resolveTimeoutMs = 500).use { h ->\n" +
+			"            // 脚本引擎卡住不再回调：任务要落到「失败 + 可重试」，不能永远停在准备下载\n" +
+			"            h.resolveOverride = { kotlinx.coroutines.awaitCancellation() }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            val failed = h.await(DownloadStatus.FAILED)\n" +
+			"            assertEquals(\"下载失败：音源响应超时，请稍后重试或改用较低音质\", failed.error)\n" +
+			"            assertEquals(0, h.server.requestCount)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun customDeviceDirectoryIsUsedForDeviceTarget() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val custom = File(h.root, \"自定义下载目录\")\n" +
+			"            h.settings.setDownloadDeviceDirectory(custom.absolutePath)\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), DownloadTarget()).join()\n" +
+			"            h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertTrue(custom.listFiles().orEmpty().any { it.extension == \"wav\" })\n" +
+			"            assertEquals(\"wav\", custom.listFiles().orEmpty().single().extension)\n" +
+			"            // 自定义目录不是音源，不写入曲库\n" +
+			"            assertTrue(h.added.isEmpty())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun deletedDownloadedFileAllowsReenqueue() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val custom = File(h.root, \"device-dir\")\n" +
+			"            h.settings.setDownloadDeviceDirectory(custom.absolutePath)\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val first = h.store.load().single().id\n" +
+			"            h.manager.start(setOf(first), DownloadTarget()).join()\n" +
+			"            val done = h.await(DownloadStatus.COMPLETED)\n" +
+			"\n" +
+			"            // 文件还在：再次添加被拒绝，队列不变\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertEquals(first, h.store.load().single().id)\n" +
+			"\n" +
+			"            // 用户把文件删了：旧记录被替换，可以重新下载\n" +
+			"            assertTrue(File(done.savedLocation!!).delete())\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertNotEquals(first, h.store.load().single().id)\n" +
+			"            assertEquals(DownloadStatus.WAITING, h.store.load().single().status)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun savedFileCheckRequiresOriginalWebDavSource() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val target = DownloadTarget(DownloadTargetKind.WEBDAV, h.source.id, \"/Music\")\n" +
+			"            val location = h.server.url(\"/dav/Music/song.mp3\").toString()\n" +
+			"            h.store.update { tasks -> tasks.map { it.copy(status = DownloadStatus.COMPLETED, target = target, savedLocation = location) } }\n" +
+			"            h.sourceList.clear()\n" +
+			"            h.sourceList.add(h.source.copy(id = \"other\"))\n" +
+			"            h.sourceList.add(h.source.copy(url = h.server.url(\"/da\").toString()))\n" +
+			"            h.server.enqueue(MockResponse().setResponseCode(404))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            assertEquals(0, h.server.requestCount)\n" +
+			"            assertEquals(DownloadStatus.COMPLETED, h.store.load().single().status)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun deletedWebdavFileAllowsReenqueue() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = when (request.method) {\n" +
+			"                    \"GET\" -> MockResponse().setBody(Buffer().write(wav()))\n" +
+			"                    \"HEAD\" -> MockResponse().setResponseCode(404)\n" +
+			"                    \"PUT\" -> MockResponse().setResponseCode(201)\n" +
+			"                    else -> MockResponse().setResponseCode(405)\n" +
+			"                }\n" +
+			"            }\n" +
+			"            val target = DownloadTarget(DownloadTargetKind.WEBDAV, \"webdav\", \"/Music\", \"测试 WebDAV\")\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val first = h.store.load().single().id\n" +
+			"            h.manager.start(setOf(first), target).join()\n" +
+			"            h.await(DownloadStatus.COMPLETED)\n" +
+			"\n" +
+			"            // 远端查不到该文件（HEAD 404）时允许重新入队\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            assertEquals(1, h.store.load().size)\n" +
+			"            assertNotEquals(first, h.store.load().single().id)\n" +
+			"            assertEquals(DownloadStatus.WAITING, h.store.load().single().status)\n" +
+			"        }\n" +
+			"    }\n" +
+			"}\n",
+	},
 }

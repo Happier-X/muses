@@ -51,6 +51,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
         }
+        commonTest.get().kotlin.srcDir(rootProject.tasks.named("generateMygoCoreTest"))
         // S1：桌面凭据 DPAPI 经 JNA（仅 jvmMain 可见，不进 commonMain；VLCJ 同理零渗入）
         jvmMain.dependencies {
             implementation(libs.jna)
