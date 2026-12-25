@@ -67,3 +67,17 @@ func TestAdaptersMatchOperations(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedHostControllers(t *testing.T) {
+	for _, scope := range []string{"core", "review", "scripts", "shell"} {
+		sources := hostSources[scope]
+		if len(sources) == 0 {
+			t.Fatal(scope)
+		}
+		for name, source := range sources {
+			if strings.HasSuffix(name, ".kt") || !strings.HasPrefix(source, "package ") {
+				t.Fatal(scope, name)
+			}
+		}
+	}
+}

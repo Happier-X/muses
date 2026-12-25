@@ -117,6 +117,9 @@ internal suspend fun DownloadAction.execute(manager: DownloadManager, requestedI
 		panic(scope)
 	}
 	renderServices(files, scope)
+	for name, source := range hostSources[scope] {
+		files[name] = source
+	}
 	return files
 }
 func writeAdapters(dir, scope string) {

@@ -183,4 +183,9 @@ func writeModels(dir string) {
 			panic(err)
 		}
 	}
+	for name, source := range hostSources["core"] {
+		if err := os.WriteFile(filepath.Join(dir, name+".kt"), []byte(source), 0644); err != nil {
+			panic(err)
+		}
+	}
 }
