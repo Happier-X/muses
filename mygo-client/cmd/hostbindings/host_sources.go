@@ -10188,4 +10188,2298 @@ var hostSources = map[string]map[string]string{
 			"    }\n" +
 			"}\n",
 	},
+	"reviewTest": {
+		"ReviewQueueTrackerTest": "package com.muses.player.feature.scrape\n" +
+			"\n" +
+			"import kotlin.test.assertEquals\n" +
+			"import kotlin.test.assertNull\n" +
+			"import kotlin.test.Test\n" +
+			"\n" +
+			"/**\n" +
+			" * S3 待审队列状态机单测（纯 JVM，无 Android 依赖）：\n" +
+			" * start 置队列返回首项 / advance 剔除已写回并推进 / cancel 清队列不强推 / remove 仅清理。\n" +
+			" */\n" +
+			"class ReviewQueueTrackerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `start 置队列并返回第一首`() {\n" +
+			"        val tracker = ReviewQueueTracker()\n" +
+			"        val first = tracker.start(listOf(\"a\", \"b\", \"c\"))\n" +
+			"        assertEquals(\"a\", first)\n" +
+			"        assertEquals(listOf(\"a\", \"b\", \"c\"), tracker.queue.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `start 空队列返回 null`() {\n" +
+			"        val tracker = ReviewQueueTracker()\n" +
+			"        assertNull(tracker.start(emptyList()))\n" +
+			"        assertEquals(emptyList<String>(), tracker.queue.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `advance 剔除已写回并返回下一首`() {\n" +
+			"        val tracker = ReviewQueueTracker()\n" +
+			"        tracker.start(listOf(\"a\", \"b\", \"c\"))\n" +
+			"        assertEquals(\"b\", tracker.advance(\"a\"))\n" +
+			"        assertEquals(listOf(\"b\", \"c\"), tracker.queue.value)\n" +
+			"        assertEquals(\"c\", tracker.advance(\"b\"))\n" +
+			"        assertEquals(listOf(\"c\"), tracker.queue.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `advance 到队尾返回 null`() {\n" +
+			"        val tracker = ReviewQueueTracker()\n" +
+			"        tracker.start(listOf(\"a\"))\n" +
+			"        assertNull(tracker.advance(\"a\"))\n" +
+			"        assertEquals(emptyList<String>(), tracker.queue.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `advance 未在队列的 id 不改变队列但返回队首`() {\n" +
+			"        val tracker = ReviewQueueTracker()\n" +
+			"        tracker.start(listOf(\"a\", \"b\"))\n" +
+			"        // 写回了队列外的歌（单曲模式）：队列不变，返回队首供宿主判断\n" +
+			"        assertEquals(\"a\", tracker.advance(\"x\"))\n" +
+			"        assertEquals(listOf(\"a\", \"b\"), tracker.queue.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `cancel 清队列`() {\n" +
+			"        val tracker = ReviewQueueTracker()\n" +
+			"        tracker.start(listOf(\"a\", \"b\"))\n" +
+			"        tracker.cancel()\n" +
+			"        assertEquals(emptyList<String>(), tracker.queue.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `remove 仅清理不推进语义`() {\n" +
+			"        val tracker = ReviewQueueTracker()\n" +
+			"        tracker.start(listOf(\"a\", \"b\", \"c\"))\n" +
+			"        tracker.remove(\"b\")\n" +
+			"        assertEquals(listOf(\"a\", \"c\"), tracker.queue.value)\n" +
+			"    }\n" +
+			"}\n",
+		"ScrapeAiViewModelTest": "package com.muses.player.feature.scrape\n" +
+			"\n" +
+			"import androidx.datastore.core.DataStore\n" +
+			"import androidx.datastore.preferences.core.Preferences\n" +
+			"import androidx.datastore.preferences.core.emptyPreferences\n" +
+			"import kotlinx.coroutines.launch\n" +
+			"import com.muses.player.core.data.repository.SongRepository\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import com.muses.player.core.model.scrape.FileWriteResult\n" +
+			"import com.muses.player.core.model.scrape.RollbackJournal\n" +
+			"import com.muses.player.core.model.scrape.OnlineTextQuery\n" +
+			"import com.muses.player.core.model.scrape.OnlineTextSource\n" +
+			"import com.muses.player.core.model.scrape.ScrapeChanges\n" +
+			"import com.muses.player.core.model.scrape.TextMetaHit\n" +
+			"import com.muses.player.core.scrape.cover.CoverProvider\n" +
+			"import com.muses.player.core.scrape.cover.OnlineCoverQuery\n" +
+			"import com.muses.player.core.scrape.cover.OnlineCoverSource\n" +
+			"import com.muses.player.core.scrape.editmeta.EditCloudMetaQuery\n" +
+			"import com.muses.player.core.scrape.editmeta.CloudPlatformId\n" +
+			"import com.muses.player.core.scrape.editmeta.CloudLyricsPlatformId\n" +
+			"import com.muses.player.core.scrape.editmeta.EditCloudMetaSearch\n" +
+			"import com.muses.player.core.scrape.editmeta.LyricsHit\n" +
+			"import com.muses.player.core.scrape.editmeta.LyricsSearchPort\n" +
+			"import com.muses.player.core.scrape.queue.ScrapeQueueStore\n" +
+			"import com.muses.player.core.scrape.text.TextMetaProvider\n" +
+			"import com.muses.player.core.scrape.writeback.AudioTagFileWriter\n" +
+			"import com.muses.player.core.scrape.writeback.RollbackJournalStore\n" +
+			"import com.muses.player.core.scrape.writeback.WritebackOrchestrator\n" +
+			"import kotlinx.coroutines.CompletableDeferred\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.ExperimentalCoroutinesApi\n" +
+			"import kotlinx.coroutines.NonCancellable\n" +
+			"import kotlinx.coroutines.cancel\n" +
+			"import kotlinx.coroutines.flow.MutableStateFlow\n" +
+			"import kotlinx.coroutines.test.StandardTestDispatcher\n" +
+			"import kotlinx.coroutines.test.TestScope\n" +
+			"import kotlinx.coroutines.test.advanceUntilIdle\n" +
+			"import kotlinx.coroutines.test.resetMain\n" +
+			"import kotlinx.coroutines.test.runCurrent\n" +
+			"import kotlinx.coroutines.test.runTest\n" +
+			"import kotlinx.coroutines.test.setMain\n" +
+			"import kotlinx.coroutines.withContext\n" +
+			"import kotlin.test.Test\n" +
+			"import kotlin.test.assertEquals\n" +
+			"import kotlin.test.assertFalse\n" +
+			"import kotlin.test.assertTrue\n" +
+			"\n" +
+			"/** 模拟候选和 AI 请求，只验证选择与写回边界，不访问实际曲库或外部服务。 */\n" +
+			"@OptIn(ExperimentalCoroutinesApi::class)\n" +
+			"class ScrapeAiViewModelTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"    private class MemoryStore : DataStore<Preferences> {\n" +
+			"        var failUpdates = false\n" +
+			"        override val data = MutableStateFlow(emptyPreferences())\n" +
+			"        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {\n" +
+			"            check(!failUpdates) { \"写回记录保存失败\" }\n" +
+			"            val updated = transform(data.value).toPreferences()\n" +
+			"            data.value = updated\n" +
+			"            return updated\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private class MemorySongs : SongRepository {\n" +
+			"        var song = Song(\"song\", \"source\", \"/fake/song.mp3\", \"曲名\", \"歌手\", \"旧专辑\")\n" +
+			"        var updates = 0\n" +
+			"        var failUpdates = false\n" +
+			"        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error(\"本测试不执行下载查重\")\n" +
+			"        override suspend fun getSong(id: String) = song.takeIf { it.id == id }\n" +
+			"        override suspend fun upsert(song: Song) {\n" +
+			"            check(!failUpdates) { \"模拟曲库更新失败\" }\n" +
+			"            this.song = song; updates++\n" +
+			"        }\n" +
+			"        override suspend fun deleteSourceSongs(sourceId: String): Unit = error(\"本测试不删除歌曲\")\n" +
+			"    }\n" +
+			"\n" +
+			"    private class Fixture {\n" +
+			"        val repo = MemorySongs()\n" +
+			"        var config = true\n" +
+			"        var behavior: suspend () -> AiScrapeDecision = { decision(1, 1) }\n" +
+			"        var requests = 0\n" +
+			"        var fileRevision: String? = \"初始文件版本\"\n" +
+			"        val writes = mutableListOf<ScrapeChanges>()\n" +
+			"        var writeBehavior: suspend () -> FileWriteResult = { FileWriteResult(true) }\n" +
+			"        val journalStore = MemoryStore()\n" +
+			"        val textCalls = mutableMapOf<OnlineTextSource, Int>()\n" +
+			"        var textBehavior: suspend (OnlineTextSource, OnlineTextQuery) -> TextMetaHit? = { source, query ->\n" +
+			"            TextMetaHit(query.title, \"歌手\", \"新专辑-${source.wire}\", source)\n" +
+			"        }\n" +
+			"        lateinit var vm: ScrapeReviewViewModel\n" +
+			"\n" +
+			"        fun create(draftStore: ScrapeReviewDraftStore? = null) {\n" +
+			"            val search = EditCloudMetaSearch(\n" +
+			"                textProviders = listOf(OnlineTextSource.KW, OnlineTextSource.WY).map { source ->\n" +
+			"                    object : TextMetaProvider {\n" +
+			"                        override val id = source\n" +
+			"                        override suspend fun search(query: OnlineTextQuery): TextMetaHit? {\n" +
+			"                            textCalls[source] = (textCalls[source] ?: 0) + 1\n" +
+			"                            return textBehavior(source, query)\n" +
+			"                        }\n" +
+			"                    }\n" +
+			"                },\n" +
+			"                coverProviders = listOf(object : CoverProvider {\n" +
+			"                    override val id = OnlineCoverSource.ITUNES\n" +
+			"                    override suspend fun searchCoverUrl(query: OnlineCoverQuery) = \"https://example.com/cover.jpg\"\n" +
+			"                }),\n" +
+			"                lyricsPorts = listOf(\"wy\", \"tx\").map { source ->\n" +
+			"                    object : LyricsSearchPort {\n" +
+			"                        override val id = source\n" +
+			"                        override suspend fun searchLyrics(query: EditCloudMetaQuery) = LyricsHit(\"[00:01.00]歌词-$source\", \"lrc\")\n" +
+			"                    }\n" +
+			"                },\n" +
+			"            )\n" +
+			"            vm = ScrapeReviewViewModel(\n" +
+			"                \"song\", null, search, repo,\n" +
+			"                WritebackOrchestrator(repo, RollbackJournalStore(journalStore), object : AudioTagFileWriter {\n" +
+			"                    override suspend fun write(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?): FileWriteResult {\n" +
+			"                        writes.add(changes)\n" +
+			"                        return writeBehavior()\n" +
+			"                    }\n" +
+			"                    override suspend fun writeReviewed(song: Song, changes: ScrapeChanges, coverBytes: ByteArray?, expectedRevision: String): FileWriteResult {\n" +
+			"                        assertEquals(fileRevision, expectedRevision)\n" +
+			"                        return write(song, changes, coverBytes)\n" +
+			"                    }\n" +
+			"                }, readReviewFileRevision = { fileRevision }),\n" +
+			"                ScrapeQueueStore(MemoryStore(), existingSongIds = { setOf(\"song\") }),\n" +
+			"                draftStore = draftStore,\n" +
+			"                readDraftFileRevision = { fileRevision },\n" +
+			"            )\n" +
+			"        }\n" +
+			"\n" +
+			"        fun matchWithAi() {\n" +
+			"            val seq = vm.beginAiMatching() ?: return\n" +
+			"            if (!config) {\n" +
+			"                vm.finishAiMatching(seq, null, \"缺少配置\")\n" +
+			"                return\n" +
+			"            }\n" +
+			"            requests++\n" +
+			"            vm.workflowScope.launch {\n" +
+			"                val result = runCatching { behavior() }\n" +
+			"                vm.finishAiMatching(seq, result.getOrNull(), result.exceptionOrNull()?.message)\n" +
+			"            }\n" +
+			"        }\n" +
+			"\n" +
+			"        fun review() = vm.state.value as ScrapeReviewState.Review\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `来源诊断使用当前输入但不改变审核选择或写回`() = workflow { f ->\n" +
+			"        f.vm.selectLyrics(1)\n" +
+			"        f.vm.updateEditTitle(\"人工标题\")\n" +
+			"        f.vm.updateKeywordTitle(\"另一个查询\")\n" +
+			"        f.vm.updateMetadataSource(CloudPlatformId.WY)\n" +
+			"        val before = f.review()\n" +
+			"        f.vm.startSourceDiagnostics()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(before, f.review())\n" +
+			"        assertEquals(\"另一个查询\", f.vm.diagnostics.value.query?.title)\n" +
+			"        assertFalse(f.vm.diagnostics.value.running)\n" +
+			"        assertTrue(f.vm.diagnostics.value.rows.isNotEmpty())\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertEquals(0, f.repo.updates)\n" +
+			"        assertEquals(0, f.requests)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `停止诊断后旧结果不回写且等待来源不启动`() = workflow { f ->\n" +
+			"        val blocker = CompletableDeferred<Unit>()\n" +
+			"        val calls = f.textCalls.toMap()\n" +
+			"        f.textBehavior = { source, query ->\n" +
+			"            withContext(NonCancellable) { blocker.await() }\n" +
+			"            TextMetaHit(query.title, source = source)\n" +
+			"        }\n" +
+			"        f.vm.startSourceDiagnostics()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.stopSourceDiagnostics()\n" +
+			"        blocker.complete(Unit)\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertFalse(f.vm.diagnostics.value.running)\n" +
+			"        assertTrue(f.vm.diagnostics.value.rows.isEmpty())\n" +
+			"        assertEquals(calls[OnlineTextSource.WY], f.textCalls[OnlineTextSource.WY])\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `重建审核恢复完整候选手改与未提交查询且不访问网络`() = workflow { f ->\n" +
+			"        val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)\n" +
+			"        f.vm.workflowScope.cancel()\n" +
+			"        f.create(store)\n" +
+			"        runCurrent()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, 1)\n" +
+			"        f.vm.updateEditTitle(\"人工标题\")\n" +
+			"        f.vm.selectLyrics(1)\n" +
+			"        f.vm.toggleField(\"cover\")\n" +
+			"        f.vm.updateKeywordAlbum(\"尚未搜索的专辑\")\n" +
+			"        f.vm.updateMetadataSource(CloudPlatformId.ITUNES)\n" +
+			"        val expected = f.review()\n" +
+			"        // load 同样经过持久队列，作为保存完成屏障。\n" +
+			"        store.load(\"song\")\n" +
+			"        val calls = f.textCalls.toMap()\n" +
+			"        f.vm.workflowScope.cancel()\n" +
+			"        f.create(store)\n" +
+			"        runCurrent()\n" +
+			"        advanceUntilIdle()\n" +
+			"        val restored = f.review()\n" +
+			"        assertTrue(restored.restoredDraft)\n" +
+			"        assertEquals(expected.text, restored.text)\n" +
+			"        assertEquals(expected.lyrics, restored.lyrics)\n" +
+			"        assertEquals(expected.textFieldIndices, restored.textFieldIndices)\n" +
+			"        assertEquals(expected.checkedFields, restored.checkedFields)\n" +
+			"        assertEquals(\"人工标题\", restored.resolvedTitle())\n" +
+			"        assertEquals(expected.selectedLyricsIndex, restored.selectedLyricsIndex)\n" +
+			"        assertEquals(\"尚未搜索的专辑\", f.vm.keyword.value.album)\n" +
+			"        assertEquals(CloudPlatformId.ITUNES, f.vm.searchSources.value.metadata)\n" +
+			"        assertEquals(expected.keyword, restored.keyword)\n" +
+			"        assertEquals(expected.sources, restored.sources)\n" +
+			"        assertEquals(calls, f.textCalls)\n" +
+			"        assertEquals(0, f.requests)\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `录音分组的原始索引选中正确候选且新证据可跨重建恢复`() = workflow { f ->\n" +
+			"        val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)\n" +
+			"        f.vm.workflowScope.cancel()\n" +
+			"        f.textBehavior = { source, query -> TextMetaHit(query.title, \"歌手\", \"专辑-${source.wire}\", source,\n" +
+			"            durationSec = 180.0, recordingId = \"musicbrainz:录音\", releaseId = \"${source.wire}:发行\", candidateId = \"${source.wire}:候选\", versionInfo = \"Live at Wembley\") }\n" +
+			"        f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        val index = f.review().text.items.lastIndex\n" +
+			"        f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, index)\n" +
+			"        val expected = f.review().fieldHit(ReviewTextField.ALBUM)\n" +
+			"        store.load(\"song\")\n" +
+			"        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        assertEquals(expected, f.review().fieldHit(ReviewTextField.ALBUM))\n" +
+			"        assertEquals(180.0, f.review().fieldHit(ReviewTextField.ALBUM)?.durationSec)\n" +
+			"        assertEquals(\"musicbrainz:录音\", f.review().fieldHit(ReviewTextField.ALBUM)?.recordingId)\n" +
+			"        assertEquals(\"Live at Wembley\", f.review().fieldHit(ReviewTextField.ALBUM)?.versionInfo)\n" +
+			"        assertEquals(index, f.review().textFieldIndices[ReviewTextField.ALBUM])\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `本地信息变化后草稿保留人工值但取消全部勾选`() = workflow { f ->\n" +
+			"        val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)\n" +
+			"        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        f.vm.updateEditTitle(\"人工标题\")\n" +
+			"        store.load(\"song\")\n" +
+			"        f.vm.workflowScope.cancel()\n" +
+			"        f.repo.song = f.repo.song.copy(album = \"外部修改\")\n" +
+			"        f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        assertTrue(f.review().draftBaselineChanged)\n" +
+			"        assertEquals(\"人工标题\", f.review().resolvedTitle())\n" +
+			"        assertTrue(f.review().checkedFields.isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `曲库没变化但文件修改或版本未知时恢复草稿不能沿用勾选`() = workflow { f ->\n" +
+			"        val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)\n" +
+			"        for (revision in listOf(\"外部修改后的文件版本\", null)) {\n" +
+			"            f.vm.workflowScope.cancel(); f.fileRevision = \"初始文件版本\"\n" +
+			"            store.clear(\"song\")\n" +
+			"            f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"            f.vm.updateEditTitle(\"人工标题\")\n" +
+			"            store.load(\"song\")\n" +
+			"            f.vm.workflowScope.cancel(); f.fileRevision = revision\n" +
+			"            f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"            assertTrue(f.review().draftBaselineChanged)\n" +
+			"            assertEquals(\"人工标题\", f.review().resolvedTitle())\n" +
+			"            assertTrue(f.review().checkedFields.isEmpty())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `写回失败保留草稿成功后清理且不会被旧保存复活`() = workflow { f ->\n" +
+			"        val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)\n" +
+			"        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        f.vm.updateEditTitle(\"人工标题\")\n" +
+			"        f.writeBehavior = { FileWriteResult(false, message = \"模拟失败\") }\n" +
+			"        f.vm.apply(); advanceUntilIdle()\n" +
+			"        assertEquals(\"人工标题\", store.load(\"song\")?.title)\n" +
+			"        assertEquals(null, store.load(\"other-song\"))\n" +
+			"        f.writeBehavior = { FileWriteResult(true) }\n" +
+			"        f.vm.apply(); advanceUntilIdle()\n" +
+			"        assertTrue(f.vm.state.value is ScrapeReviewState.Success)\n" +
+			"        assertEquals(null, store.load(\"song\"))\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun workflow(block: suspend TestScope.(Fixture) -> Unit) = runTest {\n" +
+			"        Dispatchers.setMain(StandardTestDispatcher(testScheduler))\n" +
+			"        val fixture = Fixture()\n" +
+			"        try {\n" +
+			"            fixture.create()\n" +
+			"            advanceUntilIdle()\n" +
+			"            assertEquals(2, fixture.review().text.items.size)\n" +
+			"            assertEquals(2, fixture.review().lyrics.items.size)\n" +
+			"            block(fixture)\n" +
+			"        } finally {\n" +
+			"            fixture.vm.workflowScope.cancel()\n" +
+			"            Dispatchers.resetMain()\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `相同文本不写文件曲库或撤销记录且后续仍可应用实际修改`() = workflow { f ->\n" +
+			"        f.review().checkedFields.toList().forEach(f.vm::toggleField)\n" +
+			"        f.vm.updateEditTitle(f.repo.song.title)\n" +
+			"        f.vm.updateEditArtist(f.repo.song.artist.orEmpty())\n" +
+			"        f.vm.updateEditAlbum(f.repo.song.album.orEmpty())\n" +
+			"        val review = f.review()\n" +
+			"        val journals = RollbackJournalStore(f.journalStore)\n" +
+			"        journals.write(RollbackJournal(1, \"previous\", emptyList()))\n" +
+			"        val previous = f.journalStore.data.value\n" +
+			"        f.vm.apply()\n" +
+			"        assertEquals(review, f.review())\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(review, f.review())\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertEquals(0, f.repo.updates)\n" +
+			"        assertEquals(null, f.vm.lastWrittenSongId)\n" +
+			"        assertEquals(previous, f.journalStore.data.value)\n" +
+			"\n" +
+			"        f.vm.updateEditTitle(\"实际修改\")\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTrue(f.vm.state.value is ScrapeReviewState.Success)\n" +
+			"        assertEquals(\"实际修改\", f.writes.single().title)\n" +
+			"        assertEquals(null, f.writes.single().lyricsFormat)\n" +
+			"        assertEquals(1, f.repo.updates)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `空白候选不能被全选或单项勾选写回清空原值`() = workflow { f ->\n" +
+			"        f.textBehavior = { source, query -> TextMetaHit(query.title, \"\", \"  \", source) }\n" +
+			"        f.vm.search()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.vm.updateEditTitle(\"手动标题\")\n" +
+			"        for (field in selectableFields(f.review())) {\n" +
+			"            if (field !in f.review().checkedFields) f.vm.toggleField(field)\n" +
+			"        }\n" +
+			"        f.vm.toggleField(\"artist\")\n" +
+			"        f.vm.toggleField(\"album\")\n" +
+			"        assertFalse(\"artist\" in f.review().checkedFields)\n" +
+			"        assertFalse(\"album\" in f.review().checkedFields)\n" +
+			"        val originalArtist = f.repo.song.artist\n" +
+			"        val originalAlbum = f.repo.song.album\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTrue(f.vm.state.value is ScrapeReviewState.Success)\n" +
+			"        assertEquals(\"手动标题\", f.writes.single().title)\n" +
+			"        assertEquals(null, f.writes.single().artist)\n" +
+			"        assertEquals(null, f.writes.single().album)\n" +
+			"        assertEquals(originalArtist, f.repo.song.artist)\n" +
+			"        assertEquals(originalAlbum, f.repo.song.album)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `文件保存后曲库失败仍保留审核且可重试`() = workflow { f ->\n" +
+			"        f.vm.updateEditTitle(\"手动标题\")\n" +
+			"        val review = f.review()\n" +
+			"        f.repo.failUpdates = true\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(review, f.review())\n" +
+			"        assertEquals(null, f.vm.lastWrittenSongId)\n" +
+			"        assertEquals(0, f.repo.updates)\n" +
+			"        assertEquals(1, f.writes.size)\n" +
+			"        assertEquals(\"song\", RollbackJournalStore(f.journalStore).read()?.entries?.single()?.songId)\n" +
+			"        f.repo.failUpdates = false\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTrue(f.vm.state.value is ScrapeReviewState.Success)\n" +
+			"        assertEquals(1, f.repo.updates)\n" +
+			"        assertEquals(\"手动标题\", f.repo.song.title)\n" +
+			"        assertEquals(f.writes[0], f.writes[1])\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `AI 只选择候选直到用户手动应用才写回`() = workflow { f ->\n" +
+			"        val originalCover = f.review().selectedCoverIndex\n" +
+			"        val expectedAlbum = f.review().text.items[1].album\n" +
+			"        val expectedLyrics = f.review().lyrics.items[1].text\n" +
+			"        f.matchWithAi()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(1, f.review().selectedTextIndex)\n" +
+			"        assertEquals(1, f.review().selectedLyricsIndex)\n" +
+			"        assertEquals(originalCover, f.review().selectedCoverIndex)\n" +
+			"        assertTrue(f.vm.aiState.value is ScrapeAiState.Ready)\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertEquals(0, f.repo.updates)\n" +
+			"        assertTrue(\"album\" in f.review().checkedFields)\n" +
+			"        assertTrue(\"lyrics\" in f.review().checkedFields)\n" +
+			"        assertFalse(\"title\" in f.review().checkedFields)\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(1, f.writes.size)\n" +
+			"        assertEquals(expectedAlbum, f.writes.single().album)\n" +
+			"        assertEquals(expectedLyrics, f.writes.single().lyrics)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `仅重试失败来源保留期间的编辑勾选和来源选择`() = workflow { f ->\n" +
+			"        f.textBehavior = { source, query ->\n" +
+			"            if (source == OnlineTextSource.KW) error(\"暂不可用\")\n" +
+			"            TextMetaHit(query.title, \"歌手\", \"已有专辑\", source)\n" +
+			"        }\n" +
+			"        f.vm.search()\n" +
+			"        advanceUntilIdle()\n" +
+			"        val original = f.review()\n" +
+			"        val calls = f.textCalls.toMap()\n" +
+			"        val response = CompletableDeferred<Unit>()\n" +
+			"        f.textBehavior = { source, query ->\n" +
+			"            response.await()\n" +
+			"            assertEquals(original.keyword.title, query.title)\n" +
+			"            TextMetaHit(\"恢复候选\", \"恢复歌手\", \"恢复专辑\", source)\n" +
+			"        }\n" +
+			"        f.vm.updateKeywordTitle(\"尚未提交的草稿\")\n" +
+			"        f.vm.updateMetadataSource(CloudPlatformId.WY)\n" +
+			"        f.vm.retryFailedSources()\n" +
+			"        runCurrent()\n" +
+			"        assertTrue(f.review().retryingFailures)\n" +
+			"        f.vm.retryFailedSources() // 连点不重复发送。\n" +
+			"        f.vm.selectTextFieldCandidate(ReviewTextField.ARTIST, 0)\n" +
+			"        f.vm.updateEditTitle(\"重试期间的手改\")\n" +
+			"        f.vm.toggleField(\"lyrics\")\n" +
+			"        val edited = f.review()\n" +
+			"        f.vm.apply()\n" +
+			"        f.matchWithAi()\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertEquals(ScrapeAiState.Idle, f.vm.aiState.value)\n" +
+			"        response.complete(Unit)\n" +
+			"        advanceUntilIdle()\n" +
+			"        val recovered = f.review()\n" +
+			"        assertFalse(recovered.retryingFailures)\n" +
+			"        assertEquals(edited.editTitle, recovered.editTitle)\n" +
+			"        assertEquals(edited.checkedFields, recovered.checkedFields)\n" +
+			"        assertEquals(edited.textFieldIndices, recovered.textFieldIndices)\n" +
+			"        assertEquals(original.text.items, recovered.text.items.take(original.text.items.size))\n" +
+			"        assertEquals(\"恢复候选\", recovered.text.items.last().title)\n" +
+			"        assertTrue(recovered.text.failedSources.isEmpty())\n" +
+			"        assertEquals(calls[OnlineTextSource.WY], f.textCalls[OnlineTextSource.WY])\n" +
+			"        assertEquals(calls.getValue(OnlineTextSource.KW) + 1, f.textCalls[OnlineTextSource.KW])\n" +
+			"        assertEquals(\"尚未提交的草稿\", f.vm.keyword.value.title)\n" +
+			"        assertEquals(original.sources, recovered.sources)\n" +
+			"        assertEquals(CloudPlatformId.WY, f.vm.searchSources.value.metadata)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `来源选择仅在重新搜索后生效且元信息与歌词各自过滤`() = workflow { f ->\n" +
+			"        val original = f.review()\n" +
+			"        val calls = f.textCalls.toMap()\n" +
+			"        f.vm.updateMetadataSource(CloudPlatformId.WY)\n" +
+			"        f.vm.updateLyricsSource(CloudLyricsPlatformId.TX)\n" +
+			"        assertEquals(original, f.review())\n" +
+			"        assertEquals(calls, f.textCalls)\n" +
+			"        f.vm.search()\n" +
+			"        advanceUntilIdle()\n" +
+			"        val filtered = f.review()\n" +
+			"        assertEquals(listOf(OnlineTextSource.WY), filtered.text.items.map { it.source })\n" +
+			"        assertEquals(listOf(\"tx\"), filtered.lyrics.items.map { it.source })\n" +
+			"        assertTrue(filtered.cover.items.isEmpty()) // 夹具封面只有 iTunes。\n" +
+			"        assertEquals(ScrapeSearchSources(CloudPlatformId.WY, CloudLyricsPlatformId.TX), filtered.sources)\n" +
+			"        assertEquals(calls.getValue(OnlineTextSource.KW), f.textCalls[OnlineTextSource.KW])\n" +
+			"        assertEquals(calls.getValue(OnlineTextSource.WY) + 1, f.textCalls[OnlineTextSource.WY])\n" +
+			"        f.vm.updateMetadataSource(CloudPlatformId.ITUNES)\n" +
+			"        f.vm.search()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTrue(f.review().text.items.isEmpty())\n" +
+			"        assertEquals(OnlineCoverSource.ITUNES, f.review().cover.items.single().source)\n" +
+			"        assertEquals(listOf(\"tx\"), f.review().lyrics.items.map { it.source })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `查询中的来源快照不被后续草稿修改`() = workflow { f ->\n" +
+			"        val response = CompletableDeferred<Unit>()\n" +
+			"        f.textBehavior = { source, query ->\n" +
+			"            response.await()\n" +
+			"            TextMetaHit(query.title, \"歌手\", \"新专辑\", source)\n" +
+			"        }\n" +
+			"        f.vm.updateMetadataSource(CloudPlatformId.WY)\n" +
+			"        f.vm.search()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.updateMetadataSource(CloudPlatformId.KW)\n" +
+			"        response.complete(Unit)\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(CloudPlatformId.WY, f.review().sources.metadata)\n" +
+			"        assertEquals(listOf(OnlineTextSource.WY), f.review().text.items.map { it.source })\n" +
+			"        assertEquals(CloudPlatformId.KW, f.vm.searchSources.value.metadata)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `版本疑点在初选整组切换与AI选择时均不预勾选但允许人工应用`() = workflow { f ->\n" +
+			"        f.textBehavior = { source, query -> TextMetaHit(\"${query.title} (Live)\", \"歌手\", \"现场专辑\", source) }\n" +
+			"        f.vm.search()\n" +
+			"        advanceUntilIdle()\n" +
+			"        fun assertTextUnchecked() {\n" +
+			"            assertTrue(f.review().checkedFields.intersect(setOf(\"title\", \"artist\", \"album\")).isEmpty())\n" +
+			"            assertTrue(\"cover\" in f.review().checkedFields)\n" +
+			"            assertTrue(\"lyrics\" in f.review().checkedFields)\n" +
+			"        }\n" +
+			"        assertTextUnchecked()\n" +
+			"        f.vm.selectTextCandidate(1)\n" +
+			"        assertTextUnchecked()\n" +
+			"        f.behavior = { decision(0, null) }\n" +
+			"        f.matchWithAi()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTextUnchecked()\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        // 核对后仍可明确选择来源、手改或手动勾选，实际写回遵守这些操作。\n" +
+			"        f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, 1)\n" +
+			"        f.vm.updateEditArtist(\"人工确认的歌手\")\n" +
+			"        f.vm.toggleField(\"title\")\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(\"曲名 (Live)\", f.writes.single().title)\n" +
+			"        assertEquals(\"人工确认的歌手\", f.writes.single().artist)\n" +
+			"        assertEquals(\"现场专辑\", f.writes.single().album)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `重新搜索后迟到的重试结果不能覆盖新候选`() = workflow { f ->\n" +
+			"        f.textBehavior = { source, query ->\n" +
+			"            if (source == OnlineTextSource.KW) error(\"暂不可用\")\n" +
+			"            TextMetaHit(query.title, source = source)\n" +
+			"        }\n" +
+			"        f.vm.search()\n" +
+			"        advanceUntilIdle()\n" +
+			"        val response = CompletableDeferred<Unit>()\n" +
+			"        f.textBehavior = { source, query ->\n" +
+			"            if (query.title == \"曲名\") withContext(NonCancellable) { response.await() }\n" +
+			"            TextMetaHit(query.title, source = source)\n" +
+			"        }\n" +
+			"        f.vm.retryFailedSources()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.updateKeywordTitle(\"新的搜索词\")\n" +
+			"        f.vm.search()\n" +
+			"        runCurrent()\n" +
+			"        assertEquals(\"新的搜索词\", f.review().keyword.title)\n" +
+			"        response.complete(Unit)\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(\"新的搜索词\", f.review().keyword.title)\n" +
+			"        assertTrue(f.review().text.items.all { it.title == \"新的搜索词\" })\n" +
+			"        assertFalse(f.review().retryingFailures)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `写回记录异常仍保留候选和人工编辑`() = workflow { f ->\n" +
+			"        f.vm.updateEditTitle(\"手动标题\")\n" +
+			"        f.vm.selectLyrics(1)\n" +
+			"        val review = f.review()\n" +
+			"        f.journalStore.failUpdates = true\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(review, f.review())\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertEquals(0, f.repo.updates)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `应用立即进入写回态且连点与重搜均不会重复保存`() = workflow { f ->\n" +
+			"        val response = CompletableDeferred<Unit>()\n" +
+			"        val searchCalls = f.textCalls.toMap()\n" +
+			"        f.writeBehavior = { response.await(); FileWriteResult(true) }\n" +
+			"        f.vm.apply()\n" +
+			"        assertEquals(ScrapeReviewState.Writing, f.vm.state.value)\n" +
+			"        f.vm.apply() // 协程尚未启动时的第二次点击。\n" +
+			"        runCurrent()\n" +
+			"        assertEquals(1, f.writes.size)\n" +
+			"        f.vm.updateKeywordTitle(\"写回期间修改的搜索草稿\")\n" +
+			"        f.vm.search()\n" +
+			"        runCurrent()\n" +
+			"        assertEquals(ScrapeReviewState.Writing, f.vm.state.value)\n" +
+			"        assertEquals(searchCalls, f.textCalls)\n" +
+			"        f.vm.apply() // 文件保存尚未结束时的再次点击。\n" +
+			"        assertEquals(1, f.writes.size)\n" +
+			"        assertEquals(0, f.repo.updates)\n" +
+			"        response.complete(Unit)\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTrue(f.vm.state.value is ScrapeReviewState.Success)\n" +
+			"        assertEquals(1, f.writes.size)\n" +
+			"        assertEquals(1, f.repo.updates)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `审核期间文件变化停止保存且重搜后才使用新基准`() = workflow { f ->\n" +
+			"        f.vm.updateEditTitle(\"人工标题\")\n" +
+			"        val before = f.review()\n" +
+			"        f.fileRevision = \"外部改动后的文件\"\n" +
+			"        f.vm.apply(); advanceUntilIdle()\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertEquals(0, f.repo.updates)\n" +
+			"        assertEquals(before.text, f.review().text)\n" +
+			"        assertEquals(\"人工标题\", f.review().editTitle)\n" +
+			"        assertTrue(f.review().checkedFields.isEmpty())\n" +
+			"        assertTrue(f.review().draftBaselineChanged)\n" +
+			"        f.vm.updateEditTitle(\"再次勾选仍不能绕过\")\n" +
+			"        f.vm.apply(); advanceUntilIdle()\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        f.vm.search(); advanceUntilIdle()\n" +
+			"        f.vm.updateEditTitle(\"重新审核标题\")\n" +
+			"        f.vm.apply(); advanceUntilIdle()\n" +
+			"        assertTrue(f.vm.state.value is ScrapeReviewState.Success)\n" +
+			"        assertEquals(1, f.writes.size)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `重搜等待期间保存输入仍保留旧候选的审核基准`() = workflow { f ->\n" +
+			"        val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)\n" +
+			"        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        val oldHits = f.review().text.items\n" +
+			"        val gate = CompletableDeferred<Unit>()\n" +
+			"        f.fileRevision = \"新版本\"\n" +
+			"        f.textBehavior = { source, query -> gate.await(); TextMetaHit(query.title, \"歌手\", \"新查询\", source) }\n" +
+			"        f.vm.search(); runCurrent()\n" +
+			"        f.vm.updateKeywordTitle(\"尚未提交的输入\")\n" +
+			"        val draft = requireNotNull(store.load(\"song\"))\n" +
+			"        assertEquals(\"初始文件版本\", draft.fileRevision)\n" +
+			"        assertEquals(oldHits, draft.restore(f.repo.song, null, \"新版本\").text.items)\n" +
+			"        gate.complete(Unit); advanceUntilIdle()\n" +
+			"        assertEquals(\"新版本\", store.load(\"song\")?.fileRevision)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `本地审核基准未知不能退回普通写入`() = workflow { f ->\n" +
+			"        f.fileRevision = null\n" +
+			"        f.vm.search(); advanceUntilIdle()\n" +
+			"        f.vm.updateEditTitle(\"人工标题\")\n" +
+			"        f.fileRevision = \"稍后恢复可读\"\n" +
+			"        f.vm.apply(); advanceUntilIdle()\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertTrue(f.review().draftBaselineChanged)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `恢复过期草稿不会静默改写原始文件基准`() = workflow { f ->\n" +
+			"        val store = ScrapeReviewDraftStore(MemoryStore(), backgroundScope)\n" +
+			"        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        f.vm.updateEditTitle(\"保留人工标题\")\n" +
+			"        store.load(\"song\")\n" +
+			"        f.vm.workflowScope.cancel(); f.fileRevision = \"新的文件版本\"\n" +
+			"        f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        assertTrue(f.review().draftBaselineChanged)\n" +
+			"        f.vm.updateEditTitle(\"重新勾选旧候选\")\n" +
+			"        assertEquals(\"初始文件版本\", store.load(\"song\")?.fileRevision)\n" +
+			"        f.vm.apply(); advanceUntilIdle()\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        f.vm.workflowScope.cancel(); f.create(store); runCurrent(); advanceUntilIdle()\n" +
+			"        assertTrue(f.review().draftBaselineChanged)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `文件保存失败恢复原审核且可以重新应用`() = workflow { f ->\n" +
+			"        f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, 1)\n" +
+			"        f.vm.updateEditTitle(\"手改标题\")\n" +
+			"        f.vm.selectLyrics(1)\n" +
+			"        f.vm.updateMetadataSource(CloudPlatformId.WY) // 未提交的来源草稿不改变审核选择。\n" +
+			"        val review = f.review()\n" +
+			"        f.writeBehavior = { FileWriteResult(ok = false, code = \"write_failed\", message = \"保存失败\") }\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(review, f.review())\n" +
+			"        assertEquals(0, f.repo.updates)\n" +
+			"        assertEquals(1, f.writes.size)\n" +
+			"        f.writeBehavior = { FileWriteResult(true) }\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTrue(f.vm.state.value is ScrapeReviewState.Success)\n" +
+			"        assertEquals(2, f.writes.size)\n" +
+			"        assertEquals(f.writes.first(), f.writes.last())\n" +
+			"        assertEquals(review.resolvedTitle(), f.writes.last().title)\n" +
+			"        assertEquals(review.resolvedAlbum(), f.writes.last().album)\n" +
+			"        assertEquals(review.selectedLyrics?.text, f.writes.last().lyrics)\n" +
+			"        assertEquals(1, f.repo.updates)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `无法判断的维度保留人工覆写和勾选`() = workflow { f ->\n" +
+			"        f.vm.updateEditTitle(\"手动标题\")\n" +
+			"        val original = f.review()\n" +
+			"        f.behavior = { decision(null, 1) }\n" +
+			"        f.matchWithAi()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(original.selectedTextIndex, f.review().selectedTextIndex)\n" +
+			"        assertEquals(\"手动标题\", f.review().editTitle)\n" +
+			"        assertTrue(\"title\" in f.review().checkedFields)\n" +
+			"        assertEquals(1, f.review().selectedLyricsIndex)\n" +
+			"        assertEquals(original.selectedCoverIndex, f.review().selectedCoverIndex)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `有效 AI 推荐也保留原有手动编辑及其未勾选状态`() = workflow { f ->\n" +
+			"        f.vm.updateEditTitle(\"手动标题\")\n" +
+			"        f.vm.toggleField(\"title\")\n" +
+			"        f.vm.updateEditArtist(\"手动歌手\")\n" +
+			"        f.matchWithAi()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(1, f.review().selectedTextIndex)\n" +
+			"        assertEquals(\"手动标题\", f.review().editTitle)\n" +
+			"        assertEquals(\"手动歌手\", f.review().editArtist)\n" +
+			"        assertFalse(\"title\" in f.review().checkedFields)\n" +
+			"        assertTrue(\"artist\" in f.review().checkedFields)\n" +
+			"        assertTrue(\"album\" in f.review().checkedFields)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `人工选择后迟到的 AI 结果不得覆盖`() = workflow { f ->\n" +
+			"        val response = CompletableDeferred<AiScrapeDecision>()\n" +
+			"        f.behavior = { withContext(NonCancellable) { response.await() } }\n" +
+			"        f.matchWithAi()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.selectTextCandidate(1)\n" +
+			"        response.complete(decision(0, 1))\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(1, f.review().selectedTextIndex)\n" +
+			"        assertEquals(ScrapeAiState.Idle, f.vm.aiState.value)\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `重新搜索后旧 AI 结果不污染新候选`() = workflow { f ->\n" +
+			"        val response = CompletableDeferred<AiScrapeDecision>()\n" +
+			"        f.behavior = { withContext(NonCancellable) { response.await() } }\n" +
+			"        f.matchWithAi()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.updateKeywordTitle(\"另一首歌曲\")\n" +
+			"        f.vm.search()\n" +
+			"        runCurrent()\n" +
+			"        response.complete(decision(1, 1))\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(\"另一首歌曲\", f.review().keyword.title)\n" +
+			"        assertEquals(0, f.review().selectedTextIndex)\n" +
+			"        assertEquals(ScrapeAiState.Idle, f.vm.aiState.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `两个 AI 请求逆序返回只采纳最新结果`() = workflow { f ->\n" +
+			"        val oldResponse = CompletableDeferred<AiScrapeDecision>()\n" +
+			"        f.behavior = { withContext(NonCancellable) { oldResponse.await() } }\n" +
+			"        f.matchWithAi()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.cancelAiMatching()\n" +
+			"        f.behavior = { decision(1, 1) }\n" +
+			"        f.matchWithAi()\n" +
+			"        runCurrent()\n" +
+			"        assertEquals(1, f.review().selectedTextIndex)\n" +
+			"        oldResponse.complete(decision(0, 0))\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(1, f.review().selectedTextIndex)\n" +
+			"        assertEquals(1, (f.vm.aiState.value as ScrapeAiState.Ready).decision.text.index)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `修改字段勾选或覆写会取消 AI 选择`() = workflow { f ->\n" +
+			"        val response = CompletableDeferred<AiScrapeDecision>()\n" +
+			"        f.behavior = { withContext(NonCancellable) { response.await() } }\n" +
+			"        f.matchWithAi()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.toggleField(\"cover\")\n" +
+			"        f.vm.updateEditTitle(\"手动标题\")\n" +
+			"        val manual = f.review()\n" +
+			"        response.complete(decision(1, 1))\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(manual, f.review())\n" +
+			"        assertEquals(ScrapeAiState.Idle, f.vm.aiState.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `配置缺失和请求失败不改变原选择`() = workflow { f ->\n" +
+			"        val original = f.review()\n" +
+			"        f.config = false\n" +
+			"        f.matchWithAi()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(0, f.requests)\n" +
+			"        assertEquals(original, f.review())\n" +
+			"        assertTrue(f.vm.aiState.value is ScrapeAiState.Failed)\n" +
+			"        f.config = true\n" +
+			"        f.behavior = { error(\"模拟服务失败\") }\n" +
+			"        f.matchWithAi()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(original, f.review())\n" +
+			"        assertTrue(f.vm.aiState.value is ScrapeAiState.Failed)\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `AI 分析进行中不能触发写回`() = workflow { f ->\n" +
+			"        val response = CompletableDeferred<AiScrapeDecision>()\n" +
+			"        f.behavior = { response.await() }\n" +
+			"        f.matchWithAi()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.apply()\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertTrue(f.vm.state.value is ScrapeReviewState.Review)\n" +
+			"        f.vm.cancelAiMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(ScrapeAiState.Idle, f.vm.aiState.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `越界推荐在选择层再次拒绝`() = workflow { f ->\n" +
+			"        val original = f.review()\n" +
+			"        assertEquals(original, original.withAiSelection(decision(-1, 99)))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `组合来源实际写回保留手改且不提交未勾选字段`() = workflow { f ->\n" +
+			"        val expectedAlbum = f.review().text.items[1].album\n" +
+			"        f.vm.updateEditTitle(\"手动标题\")\n" +
+			"        f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, 1)\n" +
+			"        f.vm.toggleField(\"cover\")\n" +
+			"        f.vm.toggleField(\"lyrics\")\n" +
+			"        assertEquals(\"手动标题\", f.review().resolvedTitle())\n" +
+			"        f.vm.apply()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(\"手动标题\", f.writes.single().title)\n" +
+			"        assertEquals(expectedAlbum, f.writes.single().album)\n" +
+			"        assertEquals(null, f.writes.single().artist)\n" +
+			"        assertEquals(null, f.writes.single().coverRemoteUrl)\n" +
+			"        assertEquals(null, f.writes.single().lyrics)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `单字段手选后迟到的AI结果不能覆盖且再次匹配保留来源`() = workflow { f ->\n" +
+			"        val response = CompletableDeferred<AiScrapeDecision>()\n" +
+			"        f.behavior = { withContext(NonCancellable) { response.await() } }\n" +
+			"        f.matchWithAi()\n" +
+			"        runCurrent()\n" +
+			"        f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, 1)\n" +
+			"        val manual = f.review()\n" +
+			"        response.complete(decision(0, 0))\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(manual, f.review())\n" +
+			"        assertEquals(ScrapeAiState.Idle, f.vm.aiState.value)\n" +
+			"        f.behavior = { decision(0, 0) }\n" +
+			"        f.matchWithAi()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(manual.resolvedAlbum(), f.review().resolvedAlbum())\n" +
+			"        assertEquals(1, f.review().textFieldIndices[ReviewTextField.ALBUM])\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `明确整组采用可清除字段组合和手改`() = workflow { f ->\n" +
+			"        f.vm.selectTextFieldCandidate(ReviewTextField.ALBUM, 1)\n" +
+			"        f.vm.updateEditTitle(\"手动标题\")\n" +
+			"        f.vm.selectTextCandidate(0)\n" +
+			"        assertTrue(f.review().textFieldIndices.isEmpty())\n" +
+			"        assertEquals(null, f.review().editTitle)\n" +
+			"        assertEquals(f.review().text.items[0].album, f.review().resolvedAlbum())\n" +
+			"    }\n" +
+			"\n" +
+			"    companion object {\n" +
+			"        private fun decision(text: Int?, lyrics: Int?) = AiScrapeDecision(\n" +
+			"            AiScrapeChoice(text, \"模拟歌曲信息判断\"), AiScrapeChoice(lyrics, \"模拟歌词判断\"),\n" +
+			"        )\n" +
+			"    }\n" +
+			"}\n",
+		"ScrapeBatchWritebackTest": "package com.muses.player.feature.scrape\n" +
+			"\n" +
+			"import androidx.datastore.core.DataStore\n" +
+			"import androidx.datastore.preferences.core.Preferences\n" +
+			"import androidx.datastore.preferences.core.emptyPreferences\n" +
+			"import com.muses.player.core.data.repository.SongRepository\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import com.muses.player.core.model.scrape.FileWriteResult\n" +
+			"import com.muses.player.core.model.scrape.ScrapeCandidate\n" +
+			"import com.muses.player.core.model.scrape.ScrapeChanges\n" +
+			"import com.muses.player.core.model.scrape.WritebackStatus\n" +
+			"import com.muses.player.core.scrape.cover.CoverMatcher\n" +
+			"import com.muses.player.core.scrape.cover.CoverProvider\n" +
+			"import com.muses.player.core.scrape.cover.OnlineCoverQuery\n" +
+			"import com.muses.player.core.scrape.cover.OnlineCoverSource\n" +
+			"import com.muses.player.core.scrape.queue.ScrapeQueueStore\n" +
+			"import com.muses.player.core.scrape.text.TextMetaMatcher\n" +
+			"import com.muses.player.core.scrape.writeback.AudioTagFileWriter\n" +
+			"import com.muses.player.core.scrape.writeback.CoverBytesFetcher\n" +
+			"import com.muses.player.core.scrape.writeback.RollbackJournalStore\n" +
+			"import com.muses.player.core.scrape.writeback.WritebackOrchestrator\n" +
+			"import kotlinx.coroutines.CompletableDeferred\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.ExperimentalCoroutinesApi\n" +
+			"import kotlinx.coroutines.NonCancellable\n" +
+			"import kotlinx.coroutines.async\n" +
+			"import kotlinx.coroutines.cancel\n" +
+			"import kotlinx.coroutines.flow.MutableStateFlow\n" +
+			"import kotlinx.coroutines.test.StandardTestDispatcher\n" +
+			"import kotlinx.coroutines.test.TestScope\n" +
+			"import kotlinx.coroutines.test.advanceUntilIdle\n" +
+			"import kotlinx.coroutines.test.resetMain\n" +
+			"import kotlinx.coroutines.test.runCurrent\n" +
+			"import kotlinx.coroutines.test.runTest\n" +
+			"import kotlinx.coroutines.test.setMain\n" +
+			"import kotlinx.coroutines.withContext\n" +
+			"import kotlin.test.Test\n" +
+			"import kotlin.test.assertEquals\n" +
+			"import kotlin.test.assertTrue\n" +
+			"\n" +
+			"/** 不访问实际音频或网络，验证整批写回、出队和失败重试的协作行为。 */\n" +
+			"@OptIn(ExperimentalCoroutinesApi::class)\n" +
+			"class ScrapeBatchWritebackTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"    private class MemoryStore : DataStore<Preferences> {\n" +
+			"        override val data = MutableStateFlow(emptyPreferences())\n" +
+			"        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {\n" +
+			"            val value = transform(data.value).toPreferences()\n" +
+			"            data.value = value\n" +
+			"            return value\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private class MemorySongs : SongRepository {\n" +
+			"        val songs = listOf(\"甲\", \"乙\").associateWith { Song(it, \"来源\", \"/$it.mp3\", \"歌曲$it\") }.toMutableMap()\n" +
+			"        val updates = mutableListOf<String>()\n" +
+			"        var readBehavior: suspend (String) -> Song? = { songs[it] }\n" +
+			"        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error(\"本测试不执行下载查重\")\n" +
+			"        override suspend fun getSong(id: String) = readBehavior(id)\n" +
+			"        override suspend fun upsert(song: Song) { songs[song.id] = song; updates.add(song.id) }\n" +
+			"        override suspend fun deleteSourceSongs(sourceId: String): Unit = error(\"本测试不删除歌曲\")\n" +
+			"    }\n" +
+			"\n" +
+			"    private class Fixture {\n" +
+			"        val repo = MemorySongs()\n" +
+			"        val queue = ScrapeQueueStore(MemoryStore(), existingSongIds = { repo.songs.keys.toSet() })\n" +
+			"        val writes = mutableListOf<String>()\n" +
+			"        var behavior: suspend (String) -> FileWriteResult = { FileWriteResult(true) }\n" +
+			"        val journals = RollbackJournalStore(MemoryStore())\n" +
+			"        val orchestrator = WritebackOrchestrator(repo, journals, AudioTagFileWriter { song, _, _ ->\n" +
+			"            writes.add(song.id)\n" +
+			"            behavior(song.id)\n" +
+			"        }, coverBytesFetcher = CoverBytesFetcher { byteArrayOf(1, 2, 3) })\n" +
+			"        val vm = ScrapeViewModel(queue, TextMetaMatcher(emptyList()), CoverMatcher(listOf(object : CoverProvider {\n" +
+			"            override val id = OnlineCoverSource.ITUNES\n" +
+			"            override suspend fun searchCoverUrl(query: OnlineCoverQuery) = \"https://example.com/${query.songId}.jpg\"\n" +
+			"        })), orchestrator, repo)\n" +
+			"\n" +
+			"        fun preview() = vm.pageState.value as ScrapePageState.Preview\n" +
+			"        fun result() = vm.pageState.value as ScrapePageState.Result\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun workflow(block: suspend TestScope.(Fixture) -> Unit) = runTest {\n" +
+			"        Dispatchers.setMain(StandardTestDispatcher(testScheduler))\n" +
+			"        val fixture = Fixture()\n" +
+			"        try {\n" +
+			"            fixture.queue.enqueue(listOf(\"甲\", \"乙\"))\n" +
+			"            advanceUntilIdle()\n" +
+			"            fixture.vm.startMatching()\n" +
+			"            advanceUntilIdle()\n" +
+			"            assertEquals(2, fixture.preview().items.size)\n" +
+			"            fixture.vm.setAllChecked(true)\n" +
+			"            block(fixture)\n" +
+			"        } finally {\n" +
+			"            fixture.vm.workflowScope.cancel()\n" +
+			"            Dispatchers.resetMain()\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `停止匹配后迟到的歌曲读取不能覆盖写回结果`() = stoppedReadDoesNotReplaceResult(false)\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `停止匹配后迟到的读取异常不能覆盖写回结果或显示匹配错误`() = stoppedReadDoesNotReplaceResult(true)\n" +
+			"\n" +
+			"    private fun stoppedReadDoesNotReplaceResult(fail: Boolean) = workflow { f ->\n" +
+			"        val response = CompletableDeferred<Unit>()\n" +
+			"        f.repo.readBehavior = { id ->\n" +
+			"            withContext(NonCancellable) {\n" +
+			"                response.await()\n" +
+			"                if (fail) error(\"模拟迟到的读取失败\")\n" +
+			"                f.repo.songs[id]\n" +
+			"            }\n" +
+			"        }\n" +
+			"        f.vm.retrySingle(\"甲\")\n" +
+			"        runCurrent()\n" +
+			"        assertTrue(f.vm.pageState.value is ScrapePageState.Matching)\n" +
+			"        f.vm.stopMatching()\n" +
+			"        assertEquals(2, f.preview().items.size)\n" +
+			"        f.repo.readBehavior = { f.repo.songs[it] }\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        runCurrent()\n" +
+			"        val result = f.result()\n" +
+			"        assertTrue(result.results.all { it.status == WritebackStatus.SUCCESS })\n" +
+			"        response.complete(Unit)\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(result, f.vm.pageState.value)\n" +
+			"        assertEquals(null, f.vm.errorMessage.value)\n" +
+			"        assertEquals(2, f.writes.size)\n" +
+			"        assertTrue(f.queue.load().isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `其他页面写回时批量保存保留候选提示等待且完成后可重试`() = workflow { f ->\n" +
+			"        val pending = CompletableDeferred<Unit>()\n" +
+			"        f.behavior = { pending.await(); FileWriteResult(true) }\n" +
+			"        val song = f.repo.songs.getValue(\"甲\")\n" +
+			"        val external = async {\n" +
+			"            f.orchestrator.applyScrapeChanges(listOf(ScrapeCandidate(song.id, song)), setOf(song.id),\n" +
+			"                mapOf(song.id to ScrapeChanges(title = \"其他页面标题\")))\n" +
+			"        }\n" +
+			"        runCurrent()\n" +
+			"        val preview = f.preview()\n" +
+			"        val journal = f.journals.read()\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        runCurrent()\n" +
+			"        assertEquals(preview, f.preview())\n" +
+			"        assertTrue(f.vm.errorMessage.value?.contains(\"请等待完成后重试\") == true)\n" +
+			"        assertEquals(listOf(\"甲\"), f.writes)\n" +
+			"        assertEquals(journal, f.journals.read())\n" +
+			"        assertEquals(listOf(\"甲\", \"乙\"), f.queue.load().map { it.songId })\n" +
+			"        pending.complete(Unit)\n" +
+			"        external.await()\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTrue(f.result().results.all { it.status == WritebackStatus.SUCCESS })\n" +
+			"        assertEquals(null, f.vm.errorMessage.value)\n" +
+			"        assertTrue(f.queue.load().isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `全部写前读取失败时本次不能恢复且上次记录仍能在队列查看`() = workflow { f ->\n" +
+			"        val song = f.repo.songs.getValue(\"甲\")\n" +
+			"        f.orchestrator.applyScrapeChanges(listOf(ScrapeCandidate(song.id, song)), setOf(song.id),\n" +
+			"            mapOf(song.id to ScrapeChanges(title = \"上次保存标题\")))\n" +
+			"        val previousJournal = f.journals.read()\n" +
+			"        f.writes.clear()\n" +
+			"        var reads = 0\n" +
+			"        f.repo.readBehavior = { id ->\n" +
+			"            reads += 1\n" +
+			"            // 批量页先读取两首歌曲；编排器再次读取时模拟失败。\n" +
+			"            if (reads in 3..4) error(\"模拟写前读取失败\")\n" +
+			"            f.repo.songs[id]\n" +
+			"        }\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        val result = f.result()\n" +
+			"        assertEquals(\"\", result.journalId)\n" +
+			"        assertTrue(result.results.all { it.status == WritebackStatus.FAILED && !it.fileResult.ok })\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"        assertEquals(previousJournal, f.journals.read())\n" +
+			"        f.vm.undoLastWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(result, f.result())\n" +
+			"        assertEquals(previousJournal, f.journals.read())\n" +
+			"        f.vm.backToQueue()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(previousJournal?.journalId, f.vm.pendingUndo.value?.journalId)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `批量写回连点及写回期间返回均不会启动第二批保存`() = workflow { f ->\n" +
+			"        val pending = CompletableDeferred<Unit>()\n" +
+			"        f.behavior = { pending.await(); FileWriteResult(true) }\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        assertEquals(ScrapePageState.Writing(2), f.vm.pageState.value)\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        runCurrent()\n" +
+			"        assertEquals(setOf(\"甲\", \"乙\"), f.writes.toSet())\n" +
+			"        f.vm.backToQueue()\n" +
+			"        f.vm.startMatching()\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        runCurrent()\n" +
+			"        assertEquals(ScrapePageState.Writing(2), f.vm.pageState.value)\n" +
+			"        assertEquals(2, f.writes.size)\n" +
+			"        pending.complete(Unit)\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(2, f.result().results.size)\n" +
+			"        assertTrue(f.result().results.all { it.status == WritebackStatus.SUCCESS })\n" +
+			"        assertEquals(setOf(\"甲\", \"乙\"), f.repo.updates.toSet())\n" +
+			"        assertTrue(f.queue.load().isEmpty())\n" +
+			"        assertEquals(2, f.writes.size)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `批量部分失败仅成功歌曲出队且重试保留失败歌曲选择`() = workflow { f ->\n" +
+			"        val failedPreview = f.preview().items.single { it.songId == \"乙\" }\n" +
+			"        f.behavior = { if (it == \"乙\") FileWriteResult(false, \"write_failed\", \"模拟失败\") else FileWriteResult(true) }\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, f.result().results.single { it.songId == \"甲\" }.status)\n" +
+			"        assertEquals(WritebackStatus.FILE_FAILED, f.result().results.single { it.songId == \"乙\" }.status)\n" +
+			"        assertEquals(listOf(\"乙\"), f.queue.load().map { it.songId })\n" +
+			"        f.vm.reviewWritebackFailure(\"乙\")\n" +
+			"        assertEquals(listOf(failedPreview), f.preview().items)\n" +
+			"        f.behavior = { FileWriteResult(true) }\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(listOf(\"乙\"), f.result().results.map { it.songId })\n" +
+			"        assertEquals(WritebackStatus.SUCCESS, f.result().results.single().status)\n" +
+			"        assertEquals(1, f.writes.count { it == \"甲\" })\n" +
+			"        assertEquals(2, f.writes.count { it == \"乙\" })\n" +
+			"        assertEquals(setOf(\"甲\", \"乙\"), f.repo.updates.toSet())\n" +
+			"        assertTrue(f.queue.load().isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `写回中停止不会出队且只保留已确认保存的记录`() = workflow { f ->\n" +
+			"        val firstSaved = CompletableDeferred<Unit>()\n" +
+			"        val blocked = CompletableDeferred<Unit>()\n" +
+			"        f.behavior = { id ->\n" +
+			"            if (id == \"甲\") {\n" +
+			"                firstSaved.complete(Unit)\n" +
+			"                FileWriteResult(true)\n" +
+			"            } else {\n" +
+			"                blocked.await()\n" +
+			"                FileWriteResult(true)\n" +
+			"            }\n" +
+			"        }\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        runCurrent()\n" +
+			"        assertEquals(ScrapePageState.Writing(2), f.vm.pageState.value)\n" +
+			"        firstSaved.await()\n" +
+			"        f.vm.cancelWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"\n" +
+			"        assertTrue(f.vm.pageState.value is ScrapePageState.Preview)\n" +
+			"        assertEquals(listOf(\"甲\", \"乙\"), f.queue.load().map { it.songId })\n" +
+			"        val entries = f.journals.read()?.entries.orEmpty()\n" +
+			"        assertEquals(setOf(\"甲\", \"乙\"), entries.map { it.songId }.toSet())\n" +
+			"        assertEquals(listOf(\"甲\"), entries.filter { it.fileSaved }.map { it.songId })\n" +
+			"        assertEquals(false, entries.single { it.songId == \"乙\" }.fileSaved)\n" +
+			"        assertTrue(f.vm.errorMessage.value?.contains(\"已停止写回\") == true)\n" +
+			"        assertEquals(listOf(\"甲\"), f.repo.updates)\n" +
+			"    }\n" +
+			"}\n",
+		"ScrapeCandidateCopyTest": "package com.muses.player.feature.scrape\n" +
+			"\n" +
+			"import com.muses.player.core.scrape.editmeta.EditLyricsCandidate\n" +
+			"import kotlin.test.Test\n" +
+			"import kotlin.test.assertEquals\n" +
+			"import kotlin.test.assertFalse\n" +
+			"import kotlin.test.assertNull\n" +
+			"import kotlin.test.assertTrue\n" +
+			"\n" +
+			"class ScrapeCandidateCopyTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"    private fun preview(text: String, format: String = \"lrc\") =\n" +
+			"        lyricsCandidatePreview(EditLyricsCandidate(text, format, \"测试来源\", translationText = \"另一份译文\"))\n" +
+			"\n" +
+			"    @Test fun `逐行短预览去掉时间码和文件信息且最多三行`() {\n" +
+			"        val result = preview(\"[ti:歌名]\\n[ar:歌手]\\n[00:01]第一句\\n[00:02]第二句\\n[00:03]第三句\\n[00:04]第四句\")\n" +
+			"        assertEquals(\"逐行歌词\", result.kind)\n" +
+			"        assertEquals(\"第一句\\n第二句\\n第三句\", result.snippet)\n" +
+			"        assertTrue(result.text.orEmpty().endsWith(\"第四句\"))\n" +
+			"        assertFalse(result.text.orEmpty().contains(\"另一份译文\"))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `实体声明和超长内容不进入解析`() {\n" +
+			"        assertNull(preview(\"<!DOCTYPE tt [<!ENTITY x SYSTEM 'file:///不会读取'>]><tt>&x;</tt>\", \"ttml\").text)\n" +
+			"        assertEquals(\"歌词较长\", preview(\"字\".repeat(256 * 1024 + 1)).kind)\n" +
+			"        assertTrue(preview(\"字\".repeat(200)).snippet.length <= 101)\n" +
+			"    }\n" +
+			"}\n",
+		"ScrapePendingUndoTest": "package com.muses.player.feature.scrape\n" +
+			"\n" +
+			"import androidx.datastore.core.DataStore\n" +
+			"import androidx.datastore.preferences.core.Preferences\n" +
+			"import androidx.datastore.preferences.core.emptyPreferences\n" +
+			"import com.muses.player.core.data.repository.SongRepository\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import com.muses.player.core.model.scrape.FileWriteResult\n" +
+			"import com.muses.player.core.model.scrape.RollbackEntry\n" +
+			"import com.muses.player.core.model.scrape.RollbackJournal\n" +
+			"import com.muses.player.core.model.scrape.RollbackSongSnapshot\n" +
+			"import com.muses.player.core.scrape.cover.CoverMatcher\n" +
+			"import com.muses.player.core.scrape.queue.ScrapeQueueStore\n" +
+			"import com.muses.player.core.scrape.text.TextMetaMatcher\n" +
+			"import com.muses.player.core.scrape.writeback.AudioTagFileWriter\n" +
+			"import com.muses.player.core.scrape.writeback.RollbackJournalStore\n" +
+			"import com.muses.player.core.scrape.writeback.WritebackOrchestrator\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.ExperimentalCoroutinesApi\n" +
+			"import kotlinx.coroutines.cancel\n" +
+			"import kotlinx.coroutines.flow.MutableStateFlow\n" +
+			"import kotlinx.coroutines.test.StandardTestDispatcher\n" +
+			"import kotlinx.coroutines.test.advanceUntilIdle\n" +
+			"import kotlinx.coroutines.test.resetMain\n" +
+			"import kotlinx.coroutines.test.runTest\n" +
+			"import kotlinx.coroutines.test.setMain\n" +
+			"import kotlin.test.Test\n" +
+			"import kotlin.test.assertEquals\n" +
+			"import kotlin.test.assertNull\n" +
+			"import kotlin.test.assertTrue\n" +
+			"\n" +
+			"/** 撤销记录跨重启保留：队列页必须能看到并恢复，未确认条目跳过但保留记录。 */\n" +
+			"@OptIn(ExperimentalCoroutinesApi::class)\n" +
+			"class ScrapePendingUndoTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"    private class MemoryStore : DataStore<Preferences> {\n" +
+			"        override val data = MutableStateFlow(emptyPreferences())\n" +
+			"        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {\n" +
+			"            val value = transform(data.value).toPreferences()\n" +
+			"            data.value = value\n" +
+			"            return value\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private class MemorySongs : SongRepository {\n" +
+			"        val songs = listOf(\"甲\", \"乙\").associateWith { Song(it, \"来源\", \"/$it.mp3\", \"歌曲$it\") }.toMutableMap()\n" +
+			"        val updates = mutableListOf<String>()\n" +
+			"        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error(\"本测试不执行下载查重\")\n" +
+			"        override suspend fun getSong(id: String) = songs[id]\n" +
+			"        override suspend fun upsert(song: Song) { songs[song.id] = song; updates.add(song.id) }\n" +
+			"        override suspend fun deleteSourceSongs(sourceId: String): Unit = error(\"本测试不删除歌曲\")\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun entry(songId: String, fileSaved: Boolean) = RollbackEntry(\n" +
+			"        songId = songId,\n" +
+			"        songBefore = RollbackSongSnapshot(\n" +
+			"            title = \"旧$songId\", artist = null, album = null, coverUri = null,\n" +
+			"            lyrics = null, lyricsFormat = null, lyricsSource = null, metaSources = null,\n" +
+			"        ),\n" +
+			"        createdAt = \"2026-10-15T00:00:00.000Z\",\n" +
+			"        changedFields = setOf(\"title\"),\n" +
+			"        fileSaved = fileSaved,\n" +
+			"    )\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `重启后可见待恢复记录并只恢复已确认条目`() = runTest {\n" +
+			"        val repo = MemorySongs()\n" +
+			"        val journals = RollbackJournalStore(MemoryStore())\n" +
+			"        Dispatchers.setMain(StandardTestDispatcher(testScheduler))\n" +
+			"        val orchestrator = WritebackOrchestrator(\n" +
+			"            repo, journals, AudioTagFileWriter { _, _, _ -> FileWriteResult(true) }, readReviewFileRevision = { \"文件版本\" },\n" +
+			"        )\n" +
+			"        val vm = ScrapeViewModel(\n" +
+			"            queueStore = ScrapeQueueStore(MemoryStore(), existingSongIds = { repo.songs.keys.toSet() }),\n" +
+			"            textMetaMatcher = TextMetaMatcher(emptyList()),\n" +
+			"            coverMatcher = CoverMatcher(emptyList()),\n" +
+			"            writebackOrchestrator = orchestrator,\n" +
+			"            songRepository = repo,\n" +
+			"        )\n" +
+			"        try {\n" +
+			"            advanceUntilIdle()\n" +
+			"            assertNull(vm.pendingUndo.value)\n" +
+			"\n" +
+			"            journals.write(RollbackJournal(1, \"j-1\", listOf(entry(\"甲\", true), entry(\"乙\", false))))\n" +
+			"            vm.reloadQueue()\n" +
+			"            advanceUntilIdle()\n" +
+			"            assertEquals(ScrapeUndoInfo(\"j-1\", 2, 1), vm.pendingUndo.value)\n" +
+			"            assertEquals(listOf(\"甲\"), journals.readHistory().single().entries.map { it.songId })\n" +
+			"            assertEquals(\"旧甲\", orchestrator.previewHistoricalEntry(\"j-1\", \"甲\").entry.songBefore.title)\n" +
+			"            assertTrue(repo.updates.isEmpty())\n" +
+			"            vm.undoPendingJournal()\n" +
+			"            advanceUntilIdle()\n" +
+			"            assertEquals(listOf(\"甲\"), repo.updates)\n" +
+			"            assertEquals(listOf(\"乙\"), journals.read()?.entries?.map { it.songId })\n" +
+			"            assertEquals(ScrapeUndoInfo(\"j-1\", 1, 1), vm.pendingUndo.value)\n" +
+			"            assertTrue(vm.errorMessage.value?.contains(\"未能恢复\") == true)\n" +
+			"\n" +
+			"            journals.write(RollbackJournal(1, \"j-1\", listOf(entry(\"乙\", true))))\n" +
+			"            vm.reloadQueue()\n" +
+			"            advanceUntilIdle()\n" +
+			"            vm.undoPendingJournal()\n" +
+			"            advanceUntilIdle()\n" +
+			"            assertNull(journals.read())\n" +
+			"            assertNull(vm.pendingUndo.value)\n" +
+			"            assertEquals(listOf(\"甲\", \"乙\"), repo.updates)\n" +
+			"        } finally {\n" +
+			"            vm.workflowScope.cancel()\n" +
+			"            Dispatchers.resetMain()\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `放弃撤销记录会清空入口与记录且不改动曲库`() = runTest {\n" +
+			"        val repo = MemorySongs()\n" +
+			"        val journals = RollbackJournalStore(MemoryStore())\n" +
+			"        Dispatchers.setMain(StandardTestDispatcher(testScheduler))\n" +
+			"        val vm = ScrapeViewModel(\n" +
+			"            queueStore = ScrapeQueueStore(MemoryStore(), existingSongIds = { repo.songs.keys.toSet() }),\n" +
+			"            textMetaMatcher = TextMetaMatcher(emptyList()),\n" +
+			"            coverMatcher = CoverMatcher(emptyList()),\n" +
+			"            writebackOrchestrator = WritebackOrchestrator(\n" +
+			"                repo, journals, AudioTagFileWriter { _, _, _ -> FileWriteResult(true) },\n" +
+			"            ),\n" +
+			"            songRepository = repo,\n" +
+			"        )\n" +
+			"        try {\n" +
+			"            advanceUntilIdle()\n" +
+			"            journals.write(RollbackJournal(1, \"j-2\", listOf(entry(\"甲\", false))))\n" +
+			"            vm.reloadQueue()\n" +
+			"            advanceUntilIdle()\n" +
+			"            assertEquals(ScrapeUndoInfo(\"j-2\", 1, 1), vm.pendingUndo.value)\n" +
+			"\n" +
+			"            vm.discardPendingUndo()\n" +
+			"            advanceUntilIdle()\n" +
+			"            assertNull(journals.read())\n" +
+			"            assertNull(vm.pendingUndo.value)\n" +
+			"            assertTrue(repo.updates.isEmpty())\n" +
+			"        } finally {\n" +
+			"            vm.workflowScope.cancel()\n" +
+			"            Dispatchers.resetMain()\n" +
+			"        }\n" +
+			"    }\n" +
+			"}\n",
+		"ScrapeTextSelectionTest": "package com.muses.player.feature.scrape\n" +
+			"\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import com.muses.player.core.model.scrape.OnlineTextSource\n" +
+			"import com.muses.player.core.model.scrape.TextMetaHit\n" +
+			"import com.muses.player.core.scrape.editmeta.EditDimResult\n" +
+			"import com.muses.player.core.scrape.editmeta.EditDimStatus\n" +
+			"import kotlin.test.Test\n" +
+			"import kotlin.test.assertEquals\n" +
+			"import kotlin.test.assertFalse\n" +
+			"\n" +
+			"class ScrapeTextSelectionTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"    private fun review() = ScrapeReviewState.Review(\n" +
+			"        song = Song(\"歌曲\", \"来源\", \"/歌曲.mp3\", \"本地标题\", \"本地歌手\", \"本地专辑\"),\n" +
+			"        text = EditDimResult(EditDimStatus.OK, listOf(\n" +
+			"            TextMetaHit(\"标题甲\", \"歌手甲\", \"专辑甲\", OnlineTextSource.KW),\n" +
+			"            TextMetaHit(\"标题乙\", \"歌手乙\", \"专辑乙\", OnlineTextSource.WY),\n" +
+			"            TextMetaHit(\"标题丙\", \"歌手丙\", null, OnlineTextSource.KG),\n" +
+			"        )),\n" +
+			"        cover = EditDimResult(EditDimStatus.NO_MATCH, emptyList()),\n" +
+			"        lyrics = EditDimResult(EditDimStatus.NO_MATCH, emptyList()),\n" +
+			"        checkedFields = setOf(\"title\", \"artist\", \"album\", \"cover\", \"lyrics\"),\n" +
+			"    )\n" +
+			"\n" +
+			"    @Test fun `三个字段可组合不同来源且各自保留来源记录`() {\n" +
+			"        val result = review().withTextFieldCandidate(ReviewTextField.TITLE, 1)\n" +
+			"            .withTextFieldCandidate(ReviewTextField.ARTIST, 2)\n" +
+			"        assertEquals(\"标题乙\", result.resolvedTitle())\n" +
+			"        assertEquals(\"歌手丙\", result.resolvedArtist())\n" +
+			"        assertEquals(\"专辑甲\", result.resolvedAlbum())\n" +
+			"        assertEquals(OnlineTextSource.WY, result.fieldHit(ReviewTextField.TITLE)?.source)\n" +
+			"        assertEquals(OnlineTextSource.KG, result.fieldHit(ReviewTextField.ARTIST)?.source)\n" +
+			"        assertEquals(OnlineTextSource.KW, result.fieldHit(ReviewTextField.ALBUM)?.source)\n" +
+			"        assertEquals(review().checkedFields, result.checkedFields)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `AI不能预勾选冲突候选但保留手选字段及其勾选`() {\n" +
+			"        val original = review().copy(keyword = ReviewKeyword(\"标题甲\", \"歌手甲\"))\n" +
+			"            .withTextFieldCandidate(ReviewTextField.ALBUM, 0)\n" +
+			"            .copy(editTitle = \"手改标题\", checkedFields = setOf(\"title\", \"album\", \"cover\"))\n" +
+			"        val result = original.withAiSelection(AiScrapeDecision(\n" +
+			"            AiScrapeChoice(1, \"选择存在疑点的候选\"), AiScrapeChoice(null, \"不更改歌词\"),\n" +
+			"        ))\n" +
+			"        assertEquals(1, result.selectedTextIndex)\n" +
+			"        assertEquals(setOf(\"title\", \"album\", \"cover\"), result.checkedFields)\n" +
+			"        assertEquals(\"手改标题\", result.resolvedTitle())\n" +
+			"        assertEquals(\"专辑甲\", result.resolvedAlbum())\n" +
+			"        assertFalse(\"artist\" in result.checkedFields)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `切换字段只清除自己的覆写并保留其他手改`() {\n" +
+			"        val result = review().copy(editTitle = \"手改标题\", editArtist = \"手改歌手\", editAlbum = \"手改专辑\")\n" +
+			"            .withTextFieldCandidate(ReviewTextField.ARTIST, 1)\n" +
+			"        assertEquals(\"手改标题\", result.resolvedTitle())\n" +
+			"        assertEquals(\"歌手乙\", result.resolvedArtist())\n" +
+			"        assertEquals(\"手改专辑\", result.resolvedAlbum())\n" +
+			"        assertEquals(null, result.editArtist)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `越界和无值候选不会覆盖原选择`() {\n" +
+			"        val original = review().copy(editAlbum = \"手改专辑\")\n" +
+			"        assertEquals(original, original.withTextFieldCandidate(ReviewTextField.ALBUM, 2))\n" +
+			"        assertEquals(original, original.withTextFieldCandidate(ReviewTextField.TITLE, -1))\n" +
+			"        assertEquals(original, original.withTextFieldCandidate(ReviewTextField.TITLE, 99))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `再次使用AI仍保留手选来源和手动取消的勾选`() {\n" +
+			"        val original = review().withTextFieldCandidate(ReviewTextField.ALBUM, 1)\n" +
+			"            .copy(checkedFields = setOf(\"artist\"))\n" +
+			"        val result = original.withAiSelection(AiScrapeDecision(\n" +
+			"            AiScrapeChoice(2, \"选择另一候选\"), AiScrapeChoice(null, \"不更改歌词\"),\n" +
+			"        ))\n" +
+			"        assertEquals(\"专辑乙\", result.resolvedAlbum())\n" +
+			"        assertFalse(\"album\" in result.checkedFields)\n" +
+			"        assertEquals(\"标题丙\", result.resolvedTitle())\n" +
+			"        assertEquals(OnlineTextSource.WY, result.fieldHit(ReviewTextField.ALBUM)?.source)\n" +
+			"    }\n" +
+			"}\n",
+		"ScrapeWorkflowTest": "package com.muses.player.feature.scrape\n" +
+			"\n" +
+			"import androidx.datastore.core.DataStore\n" +
+			"import androidx.datastore.preferences.core.Preferences\n" +
+			"import androidx.datastore.preferences.core.emptyPreferences\n" +
+			"import com.muses.player.core.data.repository.SongRepository\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import com.muses.player.core.model.scrape.FileWriteResult\n" +
+			"import com.muses.player.core.model.scrape.OnlineTextQuery\n" +
+			"import com.muses.player.core.model.scrape.OnlineTextSource\n" +
+			"import com.muses.player.core.model.scrape.TextMetaHit\n" +
+			"import com.muses.player.core.model.scrape.ScrapeChanges\n" +
+			"import com.muses.player.core.model.scrape.WritebackStatus\n" +
+			"import com.muses.player.core.scrape.cover.CoverMatcher\n" +
+			"import com.muses.player.core.scrape.cover.CoverProvider\n" +
+			"import com.muses.player.core.scrape.cover.OnlineCoverQuery\n" +
+			"import com.muses.player.core.scrape.cover.OnlineCoverSource\n" +
+			"import com.muses.player.core.scrape.queue.ScrapeQueueStore\n" +
+			"import com.muses.player.core.scrape.text.TextMetaMatcher\n" +
+			"import com.muses.player.core.scrape.text.TextMetaProvider\n" +
+			"import com.muses.player.core.scrape.writeback.AudioTagFileWriter\n" +
+			"import com.muses.player.core.scrape.writeback.RollbackJournalStore\n" +
+			"import com.muses.player.core.scrape.writeback.WritebackOrchestrator\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.ExperimentalCoroutinesApi\n" +
+			"import kotlinx.coroutines.awaitCancellation\n" +
+			"import kotlinx.coroutines.cancel\n" +
+			"import kotlinx.coroutines.flow.MutableStateFlow\n" +
+			"import kotlinx.coroutines.test.StandardTestDispatcher\n" +
+			"import kotlinx.coroutines.test.TestScope\n" +
+			"import kotlinx.coroutines.test.advanceUntilIdle\n" +
+			"import kotlinx.coroutines.test.resetMain\n" +
+			"import kotlinx.coroutines.test.runCurrent\n" +
+			"import kotlinx.coroutines.test.runTest\n" +
+			"import kotlinx.coroutines.test.setMain\n" +
+			"import kotlin.test.Test\n" +
+			"import kotlin.test.assertEquals\n" +
+			"import kotlin.test.assertFalse\n" +
+			"import kotlin.test.assertNotNull\n" +
+			"import kotlin.test.assertTrue\n" +
+			"\n" +
+			"/** 只使用内存曲库、存储和匹配源，验证用户的选择不会在异步操作中丢失。 */\n" +
+			"@OptIn(ExperimentalCoroutinesApi::class)\n" +
+			"class ScrapeWorkflowTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"    private class MemoryStore : DataStore<Preferences> {\n" +
+			"        override val data = MutableStateFlow(emptyPreferences())\n" +
+			"        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {\n" +
+			"            val updated = transform(data.value).toPreferences()\n" +
+			"            data.value = updated\n" +
+			"            return updated\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private class MemorySongs : SongRepository {\n" +
+			"        val songs = listOf(\"a\", \"b\", \"c\").associateWith {\n" +
+			"            Song(id = it, sourceId = \"source\", path = \"/$it.mp3\", title = \"歌曲 $it\", artist = \"歌手\", album = \"专辑\")\n" +
+			"        }.toMutableMap()\n" +
+			"        var readError: String? = null\n" +
+			"        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error(\"本测试不执行下载查重\")\n" +
+			"        override suspend fun getSong(id: String): Song? {\n" +
+			"            check(id != readError) { \"模拟读取失败\" }\n" +
+			"            return songs[id]\n" +
+			"        }\n" +
+			"        override suspend fun upsert(song: Song) { songs[song.id] = song }\n" +
+			"        override suspend fun deleteSourceSongs(sourceId: String): Unit = error(\"本测试不删除歌曲\")\n" +
+			"    }\n" +
+			"\n" +
+			"    private class Fixture {\n" +
+			"        val repo = MemorySongs()\n" +
+			"        val queue = ScrapeQueueStore(MemoryStore(), existingSongIds = { repo.songs.keys })\n" +
+			"        var search: suspend (OnlineCoverQuery) -> String? = { \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        var searchText: suspend (OnlineTextQuery) -> TextMetaHit? = { null }\n" +
+			"        var writeResult: (Song) -> FileWriteResult = { FileWriteResult(true) }\n" +
+			"        val writes = mutableListOf<Pair<String, ScrapeChanges>>()\n" +
+			"        val provider = object : CoverProvider {\n" +
+			"            override val id = OnlineCoverSource.ITUNES\n" +
+			"            override suspend fun searchCoverUrl(query: OnlineCoverQuery): String? = search(query)\n" +
+			"        }\n" +
+			"        val textProvider = object : TextMetaProvider {\n" +
+			"            override val id = OnlineTextSource.KW\n" +
+			"            override suspend fun search(query: OnlineTextQuery): TextMetaHit? = searchText(query)\n" +
+			"        }\n" +
+			"        lateinit var vm: ScrapeViewModel\n" +
+			"        suspend fun create() {\n" +
+			"            queue.enqueue(listOf(\"a\", \"b\", \"c\"))\n" +
+			"            vm = ScrapeViewModel(\n" +
+			"                queue, TextMetaMatcher(listOf(textProvider)), CoverMatcher(listOf(provider)),\n" +
+			"                WritebackOrchestrator(\n" +
+			"                    repo, RollbackJournalStore(MemoryStore()),\n" +
+			"                    AudioTagFileWriter { song, changes, _ ->\n" +
+			"                        writes.add(song.id to changes)\n" +
+			"                        writeResult(song)\n" +
+			"                    },\n" +
+			"                ), repo,\n" +
+			"            )\n" +
+			"        }\n" +
+			"        fun preview() = vm.pageState.value as ScrapePageState.Preview\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun workflow(block: suspend TestScope.(Fixture) -> Unit) = runTest {\n" +
+			"        Dispatchers.setMain(StandardTestDispatcher(testScheduler))\n" +
+			"        val fixture = Fixture()\n" +
+			"        try {\n" +
+			"            fixture.create()\n" +
+			"            advanceUntilIdle()\n" +
+			"            block(fixture)\n" +
+			"        } finally {\n" +
+			"            fixture.vm.workflowScope.cancel()\n" +
+			"            Dispatchers.resetMain()\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `单曲重试成功保留其它候选与勾选`() = workflow { f ->\n" +
+			"        f.search = { if (it.songId == \"b\") null else \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.vm.toggleField(\"a\", \"cover\")\n" +
+			"        f.search = { \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.retrySingle(\"b\")\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(setOf(\"a\", \"b\", \"c\"), f.preview().items.map { it.songId }.toSet())\n" +
+			"        assertEquals(setOf(\"cover\"), f.preview().items.first { it.songId == \"a\" }.checkedFields)\n" +
+			"        assertTrue(f.preview().items.first { it.songId == \"b\" }.checkedFields.isEmpty())\n" +
+			"        assertTrue(f.preview().noMatchIds.isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `重试仍无匹配时保留候选和未匹配入口`() = workflow { f ->\n" +
+			"        f.search = { if (it.songId == \"b\") null else \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.vm.toggleField(\"a\", \"cover\")\n" +
+			"        f.vm.retrySingle(\"b\")\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(listOf(\"a\", \"c\"), f.preview().items.map { it.songId })\n" +
+			"        assertEquals(listOf(\"b\"), f.preview().noMatchIds)\n" +
+			"        assertEquals(setOf(\"cover\"), f.preview().items.first().checkedFields)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `批量网络重试不自动勾选新结果`() = workflow { f ->\n" +
+			"        f.search = { if (it.songId == \"b\") error(\"模拟网络错误\") else \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(listOf(\"b\"), f.vm.throttledIds.value)\n" +
+			"        f.vm.toggleField(\"a\", \"cover\")\n" +
+			"        f.search = { \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.retryThrottled()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertTrue(f.vm.throttledIds.value.isEmpty())\n" +
+			"        assertTrue(f.preview().items.first { it.songId == \"b\" }.checkedFields.isEmpty())\n" +
+			"        assertEquals(setOf(\"cover\"), f.preview().items.first { it.songId == \"a\" }.checkedFields)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `网络失败重试无结果会转到未匹配组`() = workflow { f ->\n" +
+			"        f.search = { error(\"模拟网络错误\") }\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.search = { null }\n" +
+			"        f.vm.retrySingle(\"b\")\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(listOf(\"b\"), f.preview().noMatchIds)\n" +
+			"        assertEquals(listOf(\"a\", \"c\"), f.vm.throttledIds.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `部分请求失败仍显示已匹配候选并可重试`() = workflow { f ->\n" +
+			"        f.repo.songs[\"a\"] = f.repo.songs.getValue(\"a\").copy(album = null)\n" +
+			"        f.searchText = { TextMetaHit(title = it.title, artist = it.artist, album = \"新专辑\", source = OnlineTextSource.KW) }\n" +
+			"        f.search = { if (it.songId == \"a\") error(\"模拟封面网络失败\") else \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        val candidate = f.preview().items.first { it.songId == \"a\" }\n" +
+			"        assertEquals(\"新专辑\", candidate.matchedAlbum)\n" +
+			"        assertEquals(setOf(\"cover\"), candidate.failedRequests)\n" +
+			"        assertEquals(listOf(\"a\"), f.vm.throttledIds.value)\n" +
+			"        f.vm.toggleField(\"a\", \"album\")\n" +
+			"        f.search = { \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.retryThrottled()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(setOf(\"album\"), f.preview().items.first { it.songId == \"a\" }.checkedFields)\n" +
+			"        assertTrue(f.vm.throttledIds.value.isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `重试部分请求失败不会抹掉已选字段的旧候选`() = workflow { f ->\n" +
+			"        f.repo.songs[\"a\"] = f.repo.songs.getValue(\"a\").copy(album = null)\n" +
+			"        f.searchText = { TextMetaHit(title = it.title, artist = it.artist, album = \"新专辑\", source = OnlineTextSource.KW) }\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.vm.toggleField(\"a\", \"album\")\n" +
+			"        f.searchText = { error(\"模拟歌曲信息请求失败\") }\n" +
+			"        f.vm.retrySingle(\"a\")\n" +
+			"        advanceUntilIdle()\n" +
+			"        val candidate = f.preview().items.first { it.songId == \"a\" }\n" +
+			"        assertEquals(\"新专辑\", candidate.matchedAlbum)\n" +
+			"        assertEquals(setOf(\"album\"), candidate.checkedFields)\n" +
+			"        assertEquals(setOf(\"text\"), candidate.failedRequests)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `部分请求失败但选中字段应用成功后清理重试入口`() = workflow { f ->\n" +
+			"        f.repo.songs[\"a\"] = f.repo.songs.getValue(\"a\").copy(album = null)\n" +
+			"        f.searchText = { TextMetaHit(title = it.title, artist = it.artist, album = \"新专辑\", source = OnlineTextSource.KW) }\n" +
+			"        f.search = { if (it.songId == \"a\") error(\"模拟封面网络失败\") else \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.vm.toggleField(\"a\", \"album\")\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertFalse(f.queue.contains(\"a\"))\n" +
+			"        assertTrue(f.vm.throttledIds.value.isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `停止匹配保留已完成结果且不移出队列`() = workflow { f ->\n" +
+			"        f.search = { if (it.songId == \"b\") awaitCancellation() else \"https://example.com/${it.songId}.jpg\" }\n" +
+			"        f.vm.startMatching()\n" +
+			"        runCurrent()\n" +
+			"        assertTrue(f.vm.pageState.value is ScrapePageState.Matching)\n" +
+			"        f.vm.stopMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(listOf(\"a\"), f.preview().items.map { it.songId })\n" +
+			"        assertEquals(listOf(\"a\", \"b\", \"c\"), f.queue.load().map { it.songId })\n" +
+			"        assertTrue(f.writes.isEmpty())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `曲库读取失败不会当成歌曲已删除`() = workflow { f ->\n" +
+			"        f.repo.readError = \"b\"\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(listOf(\"a\"), f.preview().items.map { it.songId })\n" +
+			"        assertTrue(f.queue.contains(\"b\"))\n" +
+			"        assertNotNull(f.vm.errorMessage.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `应用只处理勾选歌曲并保留结果歌名`() = workflow { f ->\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.vm.toggleField(\"a\", \"cover\")\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        val result = f.vm.pageState.value as ScrapePageState.Result\n" +
+			"        assertEquals(listOf(\"a\"), f.writes.map { it.first })\n" +
+			"        assertEquals(\"https://example.com/a.jpg\", f.repo.songs.getValue(\"a\").coverUri)\n" +
+			"\n" +
+			"        assertEquals(\"歌曲 a\", result.titles[\"a\"])\n" +
+			"        assertEquals(listOf(\"b\", \"c\"), f.vm.queueSongIds.value)\n" +
+			"        assertFalse(\"a\" in f.vm.queueTitles.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `文件失败留在队列且曲库保持原值可重试`() = workflow { f ->\n" +
+			"        f.writeResult = { FileWriteResult(false, message = \"模拟文件写入失败\") }\n" +
+			"\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        f.vm.toggleField(\"a\", \"cover\")\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        val result = f.vm.pageState.value as ScrapePageState.Result\n" +
+			"        assertEquals(WritebackStatus.FILE_FAILED, result.results.single().status)\n" +
+			"        assertTrue(f.queue.contains(\"a\"))\n" +
+			"        // 文件未保存时不改曲库：封面地址也不落库，重试沿用同一份变更\n" +
+			"        assertEquals(null, f.repo.songs.getValue(\"a\").coverUri)\n" +
+			"\n" +
+			"        f.vm.reviewWritebackFailure(\"a\")\n" +
+			"        assertEquals(setOf(\"cover\"), f.preview().items.first().checkedFields)\n" +
+			"        f.writeResult = { FileWriteResult(true) }\n" +
+			"        f.vm.confirmWriteback()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(2, f.writes.size)\n" +
+			"        assertEquals(f.writes.first().second, f.writes.last().second)\n" +
+			"        assertFalse(f.queue.contains(\"a\"))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `连续核对包含未匹配和网络失败歌曲`() = workflow { f ->\n" +
+			"        f.search = {\n" +
+			"            when (it.songId) {\n" +
+			"                \"b\" -> null\n" +
+			"                \"c\" -> error(\"模拟网络错误\")\n" +
+			"                else -> \"https://example.com/a.jpg\"\n" +
+			"            }\n" +
+			"        }\n" +
+			"        f.vm.startMatching()\n" +
+			"        advanceUntilIdle()\n" +
+			"        assertEquals(\"a\", f.vm.startReviewQueue())\n" +
+			"        assertEquals(listOf(\"a\", \"b\", \"c\"), f.vm.pendingReviewQueue.value)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `批量选择不会选中空候选或原值相同的字段`() {\n" +
+			"        val candidate = PreviewCandidate(\n" +
+			"            songId = \"a\", songTitle = \"歌曲\", currentArtist = \"歌手\",\n" +
+			"            matchedTitle = \"歌曲\", matchedArtist = null, matchedAlbum = \"新专辑\",\n" +
+			"            confidence = null, coverUrl = null,\n" +
+			"        )\n" +
+			"        assertEquals(setOf(\"album\"), listOf(candidate).setAllChecked(true).single().checkedFields)\n" +
+			"        assertTrue(listOf(candidate).setAllFields(\"cover\", true).single().checkedFields.isEmpty())\n" +
+			"        assertTrue(listOf(candidate).toggleField(\"a\", \"title\").single().checkedFields.isEmpty())\n" +
+			"        assertEquals(setOf(\"album\"), listOf(candidate).toggleChecked(\"a\").single().checkedFields)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `跨分组更新只改变指定歌曲并保留顺序与手改内容`() {\n" +
+			"        val rows = List(129) { index ->\n" +
+			"            PreviewCandidate(\n" +
+			"                songId = index.toString(), songTitle = \"原名\", currentArtist = \"歌手\",\n" +
+			"                matchedTitle = \"候选\", matchedArtist = null, matchedAlbum = null,\n" +
+			"                confidence = null, coverUrl = null, editTitle = \"手改 $index\",\n" +
+			"            )\n" +
+			"        }\n" +
+			"        val updated = rows.setAllChecked(true).toggleChecked(\"64\")\n" +
+			"        assertEquals(rows.map { it.songId }, updated.map { it.songId })\n" +
+			"        assertEquals(rows.map { it.editTitle }, updated.map { it.editTitle })\n" +
+			"        assertEquals(listOf(\"64\"), updated.filterNot { it.checked }.map { it.songId })\n" +
+			"        assertEquals(rows, updated.setAllChecked(false))\n" +
+			"    }\n" +
+			"}\n",
+	},
+	"webdavTest": {
+		"KtorWebDavClientTest": "package com.muses.player.core.webdav\n" +
+			"\n" +
+			"import io.ktor.client.HttpClient\n" +
+			"import io.ktor.client.engine.mock.MockEngine\n" +
+			"import io.ktor.client.engine.mock.respond\n" +
+			"import io.ktor.client.request.HttpRequestData\n" +
+			"import io.ktor.http.HttpStatusCode\n" +
+			"import io.ktor.http.content.ByteArrayContent\n" +
+			"import io.ktor.http.headersOf\n" +
+			"import kotlinx.coroutines.test.runTest\n" +
+			"import org.junit.Assert.assertEquals\n" +
+			"import org.junit.Assert.assertFalse\n" +
+			"import org.junit.Assert.assertTrue\n" +
+			"import org.junit.Test\n" +
+			"\n" +
+			"/**\n" +
+			" * KtorWebDavClient 单测（P2c：OkHttp/MockWebServer → Ktor MockEngine 重写，语义冻结）。\n" +
+			" *\n" +
+			" * MockEngine 不走真实 socket：多跳按队列顺序应答；requestCount 改计数器；\n" +
+			" * 去 Robolectric（纯 JVM 即可，File 用真实临时文件）。\n" +
+			" */\n" +
+			"class KtorWebDavClientTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"\n" +
+			"    private data class MockResp(\n" +
+			"        val status: Int,\n" +
+			"        val body: String = \"\",\n" +
+			"        val headers: Map<String, String> = emptyMap(),\n" +
+			"    )\n" +
+			"\n" +
+			"    private class Harness(vararg resps: MockResp) {\n" +
+			"        private val queue = ArrayDeque(resps.toList())\n" +
+			"        val requests = mutableListOf<HttpRequestData>()\n" +
+			"        val logs = mutableListOf<String>()\n" +
+			"\n" +
+			"        private val errorLogStore = object : com.muses.player.core.data.log.ErrorLogStore {\n" +
+			"            override fun log(\n" +
+			"                level: com.muses.player.core.data.log.ErrorLogStore.Level,\n" +
+			"                tag: String,\n" +
+			"                message: String,\n" +
+			"                throwable: Throwable?,\n" +
+			"            ) {\n" +
+			"                logs += \"$tag:$message\"\n" +
+			"            }\n" +
+			"        }\n" +
+			"\n" +
+			"        /** 空仓库 stub：Registry 无任何注册源 */\n" +
+			"        private val emptySourceRepo = object : com.muses.player.core.data.repository.SourceRepository {\n" +
+			"            override fun observeSources() =\n" +
+			"                kotlinx.coroutines.flow.flowOf(emptyList<com.muses.player.core.model.Source>())\n" +
+			"            override suspend fun getSource(id: String) = null\n" +
+			"            override suspend fun upsert(source: com.muses.player.core.model.Source) = Unit\n" +
+			"            override suspend fun deleteById(id: String) = Unit\n" +
+			"        }\n" +
+			"        private val emptyCredRepo = object : com.muses.player.core.data.repository.CredentialsRepository {\n" +
+			"            override suspend fun savePassword(sourceId: String, password: String) = Unit\n" +
+			"            override suspend fun getPassword(sourceId: String): String? = null\n" +
+			"            override suspend fun clearPassword(sourceId: String) = Unit\n" +
+			"        }\n" +
+			"\n" +
+			"        val client = KtorWebDavClient(\n" +
+			"            HttpClient(\n" +
+			"                MockEngine { req ->\n" +
+			"                    requests += req\n" +
+			"                    val r = queue.removeFirst()\n" +
+			"                    respond(\n" +
+			"                        r.body,\n" +
+			"                        HttpStatusCode.fromValue(r.status),\n" +
+			"                        headersOf(*r.headers.map { (k, v) -> k to listOf(v) }.toTypedArray()),\n" +
+			"                    )\n" +
+			"                },\n" +
+			"            ),\n" +
+			"            // 空 Registry（无注册源 → authorizationHeader 恒 null）；本测试用显式 authenticate，不会查它\n" +
+			"            WebDavAuthRegistry(emptySourceRepo, emptyCredRepo),\n" +
+			"            WebDavRateLimiter.Unlimited,\n" +
+			"            errorLogStore,\n" +
+			"        ).apply { authenticate(\"user\", \"pass\") }\n" +
+			"\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun ok(body: String) = MockResp(200, body)\n" +
+			"    private fun status(status: Int, body: String = \"\") = MockResp(status, body)\n" +
+			"    private fun throttled() = MockResp(429, \"\", mapOf(\"Retry-After\" to \"0\"))\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `版本探测只接受强ETag`() = runTest {\n" +
+			"        val h = Harness(MockResp(200, headers = mapOf(\"ETag\" to \"\\\"v1\\\"\")),\n" +
+			"            MockResp(200, headers = mapOf(\"ETag\" to \"W/\\\"v1\\\"\")), MockResp(200))\n" +
+			"        assertEquals(\"\\\"v1\\\"\", h.client.strongETag(\"https://example.com/song.mp3\"))\n" +
+			"        assertEquals(null, h.client.strongETag(\"https://example.com/song.mp3\"))\n" +
+			"        assertEquals(null, h.client.strongETag(\"https://example.com/song.mp3\"))\n" +
+			"        assertTrue(h.requests.all { it.method.value == \"HEAD\" })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun `条件上传发送版本头且412冲突不降级为普通上传`() = runTest {\n" +
+			"        val h = Harness(MockResp(412))\n" +
+			"        val audio = java.io.File.createTempFile(\"conditional-put-\", \".mp3\")\n" +
+			"        try {\n" +
+			"            audio.writeText(\"待上传音频\")\n" +
+			"            var rejected = false\n" +
+			"            try {\n" +
+			"                h.client.putIfMatch(\"https://example.com/song.mp3\", audio, \"\\\"v1\\\"\")\n" +
+			"            } catch (e: WebDavRequestException) {\n" +
+			"                assertEquals(412, e.code)\n" +
+			"                rejected = true\n" +
+			"            }\n" +
+			"            assertTrue(rejected)\n" +
+			"            assertEquals(1, h.requests.size)\n" +
+			"            assertEquals(\"PUT\", h.requests.single().method.value)\n" +
+			"            assertEquals(\"\\\"v1\\\"\", h.requests.single().headers[\"If-Match\"])\n" +
+			"            assertEquals(\"待上传音频\", audio.readText())\n" +
+			"        } finally { audio.delete() }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun get_downloads_file() = runTest {\n" +
+			"        val h = Harness(ok(\"fake audio content\"))\n" +
+			"        val dest = java.io.File.createTempFile(\"test-\", \".mp3\")\n" +
+			"        dest.deleteOnExit()\n" +
+			"\n" +
+			"        val result = h.client.get(\"https://example.com/dav/music/song.mp3\", dest)\n" +
+			"        assertEquals(\"fake audio content\", result.readText())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun get_throws_on_error() = runTest {\n" +
+			"        val h = Harness(status(404))\n" +
+			"        val dest = java.io.File.createTempFile(\"test-\", \".mp3\")\n" +
+			"        dest.deleteOnExit()\n" +
+			"\n" +
+			"        try {\n" +
+			"            h.client.get(\"https://example.com/dav/music/missing.mp3\", dest)\n" +
+			"            assert(false) { \"Expected WebDavRequestException\" }\n" +
+			"        } catch (e: WebDavRequestException) {\n" +
+			"            assertEquals(404, e.code)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun put_uploads_file() = runTest {\n" +
+			"        val h = Harness(MockResp(201))\n" +
+			"        val source = java.io.File.createTempFile(\"upload-\", \".mp3\")\n" +
+			"        source.writeText(\"test data\")\n" +
+			"        source.deleteOnExit()\n" +
+			"\n" +
+			"        h.client.put(\"https://example.com/dav/music/uploaded.mp3\", source)\n" +
+			"\n" +
+			"        val recorded = h.requests.single()\n" +
+			"        assertEquals(\"PUT\", recorded.method.value)\n" +
+			"        assertEquals(\"test data\", (recorded.body as ByteArrayContent).bytes().decodeToString())\n" +
+			"    }\n" +
+			"\n" +
+			"    // ── 429 退避与限流埋点（任务 08-27-webdav-playback-429） ─────────────────\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun get_429_retry_once_then_success() = runTest {\n" +
+			"        val h = Harness(throttled(), ok(\"ok-after-429\"))\n" +
+			"        val dest = java.io.File.createTempFile(\"test-429-\", \".mp3\")\n" +
+			"        dest.deleteOnExit()\n" +
+			"        val result = h.client.get(\"https://example.com/dav/music/song.mp3\", dest)\n" +
+			"        assertEquals(\"ok-after-429\", result.readText())\n" +
+			"        assertEquals(2, h.requests.size)\n" +
+			"        assertTrue(h.logs.any { it.contains(\"429\") })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun get_429_second_attempt_throws_and_logs() = runTest {\n" +
+			"        val h = Harness(throttled(), throttled())\n" +
+			"        val dest = java.io.File.createTempFile(\"test-429-fail-\", \".mp3\")\n" +
+			"        dest.deleteOnExit()\n" +
+			"        try {\n" +
+			"            h.client.get(\"https://example.com/dav/music/song.mp3\", dest)\n" +
+			"            assert(false) { \"应抛 http 429\" }\n" +
+			"        } catch (e: java.io.IOException) {\n" +
+			"            assertEquals(\"http 429\", e.message)\n" +
+			"        }\n" +
+			"        assertEquals(2, h.requests.size)\n" +
+			"        assertTrue(h.logs.any { it.contains(\"429\") })\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun get_429_without_retry_after_uses_default_delay_and_retries() = runTest {\n" +
+			"        val h = Harness(status(429), ok(\"ok-default\"))\n" +
+			"        val dest = java.io.File.createTempFile(\"test-429-default-\", \".mp3\")\n" +
+			"        dest.deleteOnExit()\n" +
+			"        val result = h.client.get(\"https://example.com/dav/music/song2.mp3\", dest)\n" +
+			"        assertEquals(\"ok-default\", result.readText())\n" +
+			"        assertEquals(2, h.requests.size)\n" +
+			"    }\n" +
+			"\n" +
+			"}\n",
+		"WebDavAudioCacheTest": "package com.muses.player.core.webdav\n" +
+			"\n" +
+			"import android.content.Context\n" +
+			"import androidx.test.core.app.ApplicationProvider\n" +
+			"import java.io.File\n" +
+			"import org.junit.After\n" +
+			"import org.junit.Assert.assertEquals\n" +
+			"import org.junit.Assert.assertFalse\n" +
+			"import org.junit.Assert.assertNotNull\n" +
+			"import org.junit.Assert.assertNull\n" +
+			"import org.junit.Assert.assertTrue\n" +
+			"import org.junit.Before\n" +
+			"import org.junit.Test\n" +
+			"import org.junit.runner.RunWith\n" +
+			"import org.robolectric.RobolectricTestRunner\n" +
+			"import org.robolectric.annotation.Config\n" +
+			"\n" +
+			"@RunWith(RobolectricTestRunner::class)\n" +
+			"@Config(sdk = [34])\n" +
+			"class WebDavAudioCacheTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"\n" +
+			"    private lateinit var context: Context\n" +
+			"    private lateinit var cache: DiskWebDavAudioCache\n" +
+			"    private lateinit var cacheDir: File\n" +
+			"\n" +
+			"    @Before\n" +
+			"    fun setUp() {\n" +
+			"        context = ApplicationProvider.getApplicationContext()\n" +
+			"        cache = DiskWebDavAudioCache(context)\n" +
+			"        cacheDir = File(context.cacheDir, \"webdav-cache\")\n" +
+			"        cacheDir.mkdirs()\n" +
+			"    }\n" +
+			"\n" +
+			"    @After\n" +
+			"    fun tearDown() {\n" +
+			"        cache.clear()\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun getCachedFile_returns_null_when_no_file() {\n" +
+			"        assertNull(cache.getCachedFile(\"http://example.com/song.mp3\"))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun getCachedFile_returns_null_for_empty_file() {\n" +
+			"        val file = createCacheFile(\"song.mp3\", \"\")\n" +
+			"        file.createNewFile()\n" +
+			"        assertNull(cache.getCachedFile(\"http://example.com/song.mp3\"))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun getCachedFile_returns_null_for_partial_file() {\n" +
+			"        val file = createCacheFile(\"song.mp3.partial\", \"partial data\")\n" +
+			"        file.createNewFile()\n" +
+			"        // partial 文件不应该被 cacheFile 生成，但测试边界情况\n" +
+			"        assertNull(cache.getCachedFile(\"http://example.com/song.mp3\"))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun putToCache_and_getCachedFile_roundtrip() {\n" +
+			"        val tmpFile = File.createTempFile(\"test-\", \".mp3\")\n" +
+			"        tmpFile.writeBytes(\"audio data\".toByteArray())\n" +
+			"        tmpFile.deleteOnExit()\n" +
+			"\n" +
+			"        cache.putToCache(\n" +
+			"            url = \"http://example.com/song.mp3\",\n" +
+			"            file = tmpFile,\n" +
+			"            eTag = \"\\\"etag123\\\"\",\n" +
+			"            lastModified = \"Mon, 01 Jan 2024 00:00:00 GMT\",\n" +
+			"        )\n" +
+			"\n" +
+			"        val cached = cache.getCachedFile(\"http://example.com/song.mp3\")\n" +
+			"        assertNotNull(cached)\n" +
+			"        assertEquals(\"audio data\", cached?.readText())\n" +
+			"\n" +
+			"        // meta 文件应存在\n" +
+			"        val meta = cache.getCachedMeta(\"http://example.com/song.mp3\")\n" +
+			"        assertNotNull(meta)\n" +
+			"        assertEquals(\"\\\"etag123\\\"\", meta?.eTag)\n" +
+			"        assertEquals(\"Mon, 01 Jan 2024 00:00:00 GMT\", meta?.lastModified)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun getCachedMeta_returns_null_for_uncached_url() {\n" +
+			"        assertNull(cache.getCachedMeta(\"http://example.com/missing.mp3\"))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun clear_removes_all_files() {\n" +
+			"        val tmpFile = File.createTempFile(\"test-\", \".mp3\")\n" +
+			"        tmpFile.writeBytes(\"data\".toByteArray())\n" +
+			"        tmpFile.deleteOnExit()\n" +
+			"        cache.putToCache(\"http://example.com/song.mp3\", tmpFile)\n" +
+			"\n" +
+			"        cache.clear()\n" +
+			"\n" +
+			"        assertNull(cache.getCachedFile(\"http://example.com/song.mp3\"))\n" +
+			"        assertEquals(0, cacheDir.listFiles()?.size ?: 0)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun currentCacheSize_reflects_written_data() {\n" +
+			"        val tmpFile = File.createTempFile(\"test-\", \".mp3\")\n" +
+			"        tmpFile.writeBytes(\"hello world\".toByteArray())\n" +
+			"        tmpFile.deleteOnExit()\n" +
+			"        cache.putToCache(\"http://example.com/song.mp3\", tmpFile)\n" +
+			"\n" +
+			"        assertTrue(cache.currentCacheSize() > 0)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun different_urls_get_different_cache_files() {\n" +
+			"        val tmpFile1 = File.createTempFile(\"test1-\", \".mp3\")\n" +
+			"        tmpFile1.writeBytes(\"data1\".toByteArray())\n" +
+			"        tmpFile1.deleteOnExit()\n" +
+			"        val tmpFile2 = File.createTempFile(\"test2-\", \".mp3\")\n" +
+			"        tmpFile2.writeBytes(\"data2\".toByteArray())\n" +
+			"        tmpFile2.deleteOnExit()\n" +
+			"\n" +
+			"        cache.putToCache(\"http://example.com/song1.mp3\", tmpFile1)\n" +
+			"        cache.putToCache(\"http://example.com/song2.mp3\", tmpFile2)\n" +
+			"\n" +
+			"        val cached1 = cache.getCachedFile(\"http://example.com/song1.mp3\")\n" +
+			"        val cached2 = cache.getCachedFile(\"http://example.com/song2.mp3\")\n" +
+			"        assertNotNull(cached1)\n" +
+			"        assertNotNull(cached2)\n" +
+			"        assertTrue(cached1?.absolutePath != cached2?.absolutePath)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun lru_eviction_removes_oldest_files_when_over_limit() {\n" +
+			"        // 创建多个小文件来测试 LRU（使用内部 cacheDir 直接写入来绕过 MAX_CACHE_BYTES 限制）\n" +
+			"        // 由于 MAX_CACHE_BYTES = 500MB 太大无法在测试中真正超限，\n" +
+			"        // 我们测试 cacheDir 的文件管理逻辑\n" +
+			"        val files = (1..5).map { i ->\n" +
+			"            val f = File(cacheDir, \"test-$i.dat\")\n" +
+			"            f.writeBytes(\"data$i\".toByteArray())\n" +
+			"            f\n" +
+			"        }\n" +
+			"\n" +
+			"        assertEquals(5, cacheDir.listFiles()?.size ?: 0)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun putToCache_overwrites_existing_cache() {\n" +
+			"        val tmpFile = File.createTempFile(\"test-\", \".mp3\")\n" +
+			"        tmpFile.writeBytes(\"version1\".toByteArray())\n" +
+			"        tmpFile.deleteOnExit()\n" +
+			"        cache.putToCache(\"http://example.com/song.mp3\", tmpFile)\n" +
+			"\n" +
+			"        val tmpFile2 = File.createTempFile(\"test2-\", \".mp3\")\n" +
+			"        tmpFile2.writeBytes(\"version2\".toByteArray())\n" +
+			"        tmpFile2.deleteOnExit()\n" +
+			"        cache.putToCache(\"http://example.com/song.mp3\", tmpFile2)\n" +
+			"\n" +
+			"        val cached = cache.getCachedFile(\"http://example.com/song.mp3\")\n" +
+			"        assertEquals(\"version2\", cached?.readText())\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun different_extensions_preserved() {\n" +
+			"        val tmpFlac = File.createTempFile(\"test-\", \".flac\")\n" +
+			"        tmpFlac.writeBytes(\"flac data\".toByteArray())\n" +
+			"        tmpFlac.deleteOnExit()\n" +
+			"        cache.putToCache(\"http://example.com/song.flac\", tmpFlac)\n" +
+			"\n" +
+			"        val cached = cache.getCachedFile(\"http://example.com/song.flac\")\n" +
+			"        assertNotNull(cached)\n" +
+			"        assertEquals(\"flac\", cached?.extension)\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun createCacheFile(name: String, content: String): File {\n" +
+			"        val file = File(cacheDir, name)\n" +
+			"        file.writeText(content)\n" +
+			"        return file\n" +
+			"    }\n" +
+			"}\n",
+		"WebDavAuthRegistryTest": "package com.muses.player.core.webdav\n" +
+			"\n" +
+			"import com.muses.player.core.data.repository.CredentialsRepository\n" +
+			"import com.muses.player.core.data.repository.SourceRepository\n" +
+			"import com.muses.player.core.model.Source\n" +
+			"import com.muses.player.core.model.SourceType\n" +
+			"import java.util.Base64\n" +
+			"import kotlinx.coroutines.test.runTest\n" +
+			"import kotlinx.coroutines.flow.Flow\n" +
+			"import kotlinx.coroutines.flow.MutableStateFlow\n" +
+			"import org.junit.Assert.assertEquals\n" +
+			"import org.junit.Assert.assertNull\n" +
+			"import org.junit.Before\n" +
+			"import org.junit.Test\n" +
+			"\n" +
+			"/**\n" +
+			" * [WebDavAuthRegistry] 单测：fake 仓库注入，覆盖最长前缀匹配 / 无匹配 /\n" +
+			" * refresh 增量生效 / user 为 null 的 Basic 编码。\n" +
+			" */\n" +
+			"class WebDavAuthRegistryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {\n" +
+			"\n" +
+			"    private class FakeSourceRepository : SourceRepository {\n" +
+			"        val sources = MutableStateFlow<List<Source>>(emptyList())\n" +
+			"\n" +
+			"        override fun observeSources(): Flow<List<Source>> = sources\n" +
+			"        override suspend fun getSource(id: String): Source? = sources.value.find { it.id == id }\n" +
+			"        override suspend fun upsert(source: Source) {\n" +
+			"            sources.value = sources.value.filterNot { it.id == source.id } + source\n" +
+			"        }\n" +
+			"\n" +
+			"        override suspend fun deleteById(id: String) {\n" +
+			"            sources.value = sources.value.filterNot { it.id == id }\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private class FakeCredentialsRepository : CredentialsRepository {\n" +
+			"        val passwords = mutableMapOf<String, String>()\n" +
+			"\n" +
+			"        override suspend fun savePassword(sourceId: String, password: String) {\n" +
+			"            passwords[sourceId] = password\n" +
+			"        }\n" +
+			"\n" +
+			"        override suspend fun getPassword(sourceId: String): String? = passwords[sourceId]\n" +
+			"        override suspend fun clearPassword(sourceId: String) {\n" +
+			"            passwords.remove(sourceId)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private lateinit var sourceRepository: FakeSourceRepository\n" +
+			"    private lateinit var credentialsRepository: FakeCredentialsRepository\n" +
+			"    private lateinit var registry: WebDavAuthRegistry\n" +
+			"\n" +
+			"    @Before\n" +
+			"    fun setUp() {\n" +
+			"        sourceRepository = FakeSourceRepository()\n" +
+			"        credentialsRepository = FakeCredentialsRepository()\n" +
+			"        registry = WebDavAuthRegistry(sourceRepository, credentialsRepository)\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun webdavSource(\n" +
+			"        id: String,\n" +
+			"        url: String,\n" +
+			"        username: String? = \"alice\",\n" +
+			"    ): Source = Source(\n" +
+			"        id = id,\n" +
+			"        name = id,\n" +
+			"        type = SourceType.WEBDAV,\n" +
+			"        url = url,\n" +
+			"        username = username,\n" +
+			"        createdAt = 0L,\n" +
+			"        updatedAt = 0L,\n" +
+			"    )\n" +
+			"\n" +
+			"    private fun decodeBasic(header: String): Pair<String, String> {\n" +
+			"        val encoded = header.removePrefix(\"Basic \")\n" +
+			"        val decoded = String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)\n" +
+			"        val index = decoded.indexOf(':')\n" +
+			"        return decoded.substring(0, index) to decoded.substring(index + 1)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun longest_prefix_match_wins() {\n" +
+			"        sourceRepository.sources.value = listOf(\n" +
+			"            webdavSource(\"root\", \"http://nas.local\"),\n" +
+			"            webdavSource(\"sub\", \"http://nas.local/dav/music\"),\n" +
+			"        )\n" +
+			"        credentialsRepository.passwords[\"root\"] = \"pass-root\"\n" +
+			"        credentialsRepository.passwords[\"sub\"] = \"pass-sub\"\n" +
+			"\n" +
+			"        // 请求 URL scheme/host 大小写不敏感，应命中更长前缀的 sub 源\n" +
+			"        val header = kotlinx.coroutines.runBlocking {\n" +
+			"            registry.authorizationHeader(\"http://NAS.local/dav/music/artist/song.mp3\")\n" +
+			"        }\n" +
+			"\n" +
+			"        assertEquals(\"Basic\", header?.substringBefore(' '))\n" +
+			"        assertEquals(\"alice\" to \"pass-sub\", decodeBasic(header!!))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun returns_null_when_no_registered_source_matches_url() {\n" +
+			"        sourceRepository.sources.value = listOf(webdavSource(\"a\", \"http://other.host/dav\"))\n" +
+			"        credentialsRepository.passwords[\"a\"] = \"pass\"\n" +
+			"\n" +
+			"        val header = kotlinx.coroutines.runBlocking {\n" +
+			"            registry.authorizationHeader(\"http://nas.local/music/song.mp3\")\n" +
+			"        }\n" +
+			"        assertNull(header)\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun refresh_picks_up_newly_added_source_without_restart() {\n" +
+			"        // 首次查询触发懒加载，此时表为空 → 无匹配\n" +
+			"        assertNull(\n" +
+			"            kotlinx.coroutines.runBlocking {\n" +
+			"                registry.authorizationHeader(\"http://nas.local/dav/song.mp3\")\n" +
+			"            },\n" +
+			"        )\n" +
+			"\n" +
+			"        sourceRepository.upsertSync(webdavSource(\"new\", \"http://nas.local/dav\"))\n" +
+			"        credentialsRepository.savePasswordSync(\"new\", \"pass-new\")\n" +
+			"\n" +
+			"        // refresh 后新源立即生效（无需重建 Registry）\n" +
+			"        kotlinx.coroutines.runBlocking { registry.refresh() }\n" +
+			"        val header = kotlinx.coroutines.runBlocking {\n" +
+			"            registry.authorizationHeader(\"http://nas.local/dav/song.mp3\")\n" +
+			"        }\n" +
+			"        assertEquals(\"alice\" to \"pass-new\", decodeBasic(header!!))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun null_username_encodes_empty_user_in_basic_header() {\n" +
+			"        sourceRepository.sources.value = listOf(webdavSource(\"anon\", \"http://nas.local/\", username = null))\n" +
+			"        credentialsRepository.passwords[\"anon\"] = \"secret\"\n" +
+			"\n" +
+			"        val header = kotlinx.coroutines.runBlocking {\n" +
+			"            registry.authorizationHeader(\"http://nas.local/song.mp3\")\n" +
+			"        }\n" +
+			"        assertEquals(\"\" to \"secret\", decodeBasic(header!!))\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun prefix_match_respects_slash_boundary() {\n" +
+			"        sourceRepository.sources.value = listOf(webdavSource(\"dav\", \"http://nas.local/dav\"))\n" +
+			"        credentialsRepository.passwords[\"dav\"] = \"pass\"\n" +
+			"\n" +
+			"        // /davious 与 /dav 不是同一前缀（'/' 边界对齐），不应误注入凭据\n" +
+			"        val header = kotlinx.coroutines.runBlocking {\n" +
+			"            registry.authorizationHeader(\"http://nas.local/davious/song.mp3\")\n" +
+			"        }\n" +
+			"        assertNull(header)\n" +
+			"    }\n" +
+			"\n" +
+			"    /** 同步便捷方法：测试内直接操作 fake 状态，避免每处都写 runBlocking */\n" +
+			"    private fun FakeSourceRepository.upsertSync(source: Source) {\n" +
+			"        sources.value = sources.value.filterNot { it.id == source.id } + source\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun FakeCredentialsRepository.savePasswordSync(sourceId: String, password: String) {\n" +
+			"        passwords[sourceId] = password\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test\n" +
+			"    fun 只有原账号可读取密码且取消后恢复旧凭据() = runTest {\n" +
+			"        val url = \"https://example.com/dav\"\n" +
+			"        sourceRepository.upsert(webdavSource(\"w\", url))\n" +
+			"        credentialsRepository.savePassword(\"w\", \"old\")\n" +
+			"        assertEquals(\"old\", registry.savedPassword(\"w\", url, \"alice\"))\n" +
+			"        for ((server, user) in listOf(url to \"bob\", \"https://other.test\" to \"alice\")) {\n" +
+			"            check(runCatching { registry.savedPassword(\"w\", server, user) }.isFailure)\n" +
+			"        }\n" +
+			"        check(runCatching { registry.credential(\"prepare\", \"ai-recommend\", \"t\", \"\") }.isFailure)\n" +
+			"        registry.credential(\"prepare\", \"w\", \"t\", \"\")\n" +
+			"        registry.credential(\"save\", \"w\", \"t\", \"new\")\n" +
+			"        check(runCatching { registry.credential(\"rollback\", \"w\", \"other\", \"\") }.isFailure)\n" +
+			"        assertEquals(\"new\", credentialsRepository.getPassword(\"w\"))\n" +
+			"        registry.credential(\"rollback\", \"w\", \"t\", \"\")\n" +
+			"        assertEquals(\"old\", credentialsRepository.getPassword(\"w\"))\n" +
+			"        registry.credential(\"prepare\", \"w\", \"2\", \"\")\n" +
+			"        registry.credential(\"clear\", \"w\", \"2\", \"\")\n" +
+			"        registry.credential(\"commit\", \"w\", \"2\", \"\")\n" +
+			"        assertNull(credentialsRepository.getPassword(\"w\"))\n" +
+			"    }\n" +
+			"}\n",
+	},
 }

@@ -48,6 +48,7 @@ kotlin {
         // 源集由 withHostTest 创建，此处 getByName 挂依赖
         val androidHostTest = getByName("androidHostTest").apply {
             kotlin.srcDir("../common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
+            kotlin.srcDir(rootProject.tasks.named("generateMygoWebdavTest"))
             dependencies {
                 implementation(libs.junit)
                 // Ktor MockEngine（WebDavClient 429 单测，不再走真实 socket）
