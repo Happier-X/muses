@@ -25,9 +25,11 @@ kotlin {
         // KtorWebDavClient/AuthRegistry（java.io/java.net/runBlocking）一份代码双端编译
         val jvmShared = create("jvmShared") {
             dependsOn(commonMain.get())
+            kotlin.srcDir(rootProject.tasks.named("generateMygoWebdav"))
         }
         jvmMain.get().dependsOn(jvmShared)
         androidMain.get().dependsOn(jvmShared)
+        androidMain.get().kotlin.srcDir(rootProject.tasks.named("generateMygoWebdavAndroid"))
 
         commonMain.dependencies {
             api(project(":core:common"))

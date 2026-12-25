@@ -76,6 +76,8 @@ kotlin {
         }
         jvmMain.get().dependsOn(jvmShared)
         androidMain.get().dependsOn(jvmShared)
+        jvmMain.get().kotlin.srcDir(rootProject.tasks.named("generateMygoCoreJvm"))
+        androidMain.get().kotlin.srcDir(rootProject.tasks.named("generateMygoCoreAndroid"))
     }
 }
 

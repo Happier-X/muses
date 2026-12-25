@@ -114,7 +114,9 @@ internal suspend fun DownloadAction.execute(manager: DownloadManager, requestedI
 ` + effects(downloadEffects, "HostNotice.DownloadAction.fail()") + `}
 `
 	default:
-		panic(scope)
+		if _, ok := hostSources[scope]; !ok {
+			panic(scope)
+		}
 	}
 	renderServices(files, scope)
 	for name, source := range hostSources[scope] {

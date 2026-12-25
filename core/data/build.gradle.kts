@@ -2,7 +2,10 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+val generatedData = rootProject.layout.buildDirectory.dir("generated/mygo/data")
+
 android {
+    sourceSets["main"].kotlin.srcDir(generatedData.get().asFile)
     sourceSets["test"].kotlin.srcDir("../common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
     namespace = "com.muses.player.core.data"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -23,6 +26,7 @@ android {
         }
     }
 }
+tasks.named("preBuild") { dependsOn(rootProject.tasks.named("generateMygoData")) }
 
 // AGP 9 内置 Kotlin：jvmTarget 默认取 compileOptions.targetCompatibility
 

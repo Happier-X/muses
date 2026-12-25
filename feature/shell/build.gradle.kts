@@ -32,6 +32,7 @@ kotlin {
             }
         }
         jvmMain.get().dependsOn(jvmShared)
+        jvmMain.get().kotlin.srcDir(rootProject.tasks.named("generateMygoShellJvm"))
         jvmTest.get().kotlin.srcDir("../../core/common/src/jvmTest/kotlin/com/muses/player/core/lyrics/fixture")
         jvmTest.dependencies {
             implementation(kotlin("test"))
@@ -41,5 +42,6 @@ kotlin {
             implementation(libs.datastore.preferences)
         }
         androidMain.get().dependsOn(jvmShared)
+        androidMain.get().kotlin.srcDir(rootProject.tasks.named("generateMygoShellAndroid"))
     }
 }

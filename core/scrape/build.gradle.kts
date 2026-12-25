@@ -10,7 +10,10 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+val generatedScrape = rootProject.layout.buildDirectory.dir("generated/mygo/scrapeAndroid")
+
 android {
+    sourceSets["main"].kotlin.srcDir(generatedScrape.get().asFile)
     namespace = "com.muses.player.core.scrape"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
@@ -23,6 +26,7 @@ android {
         targetCompatibility = JavaVersion.toVersion(libs.versions.jvmTarget.get())
     }
 }
+tasks.named("preBuild") { dependsOn(rootProject.tasks.named("generateMygoScrapeAndroid")) }
 
 // AGP 9 内置 Kotlin：jvmTarget 默认取 compileOptions.targetCompatibility
 

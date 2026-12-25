@@ -5,9 +5,132 @@ import (
 	"path/filepath"
 )
 
-// Android 平台适配层随 MyGo 宿主生成，避免在源码中重复维护播放和活动绑定。
+// 平台适配层随 MyGo 宿主生成，Android 构建只消费生成结果。
 var platformSources = map[bool]map[string]string{
 	true: {
+		"BuiltinLxUpdateWorker.kt": "package com.muses.player\n" +
+			"\n" +
+			"import android.content.Context\n" +
+			"import androidx.work.*\n" +
+			"import com.muses.player.core.lxsdk.store.BuiltinLxSourceUpdater\n" +
+			"import org.koin.core.component.KoinComponent\n" +
+			"import org.koin.core.component.inject\n" +
+			"import java.util.concurrent.TimeUnit\n" +
+			"\n" +
+			"/** 有网络时每周检查内置音源；关闭开关时更新器直接跳过。 */\n" +
+			"class BuiltinLxUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), KoinComponent {\n" +
+			"    private val updater: BuiltinLxSourceUpdater by inject()\n" +
+			"    override suspend fun doWork(): Result = if (updater.checkIfDue()) Result.success() else Result.retry()\n" +
+			"\n" +
+			"    companion object {\n" +
+			"        fun schedule(context: Context) {\n" +
+			"            val request = PeriodicWorkRequestBuilder<BuiltinLxUpdateWorker>(7, TimeUnit.DAYS)\n" +
+			"                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())\n" +
+			"                .setInitialDelay(7, TimeUnit.DAYS)\n" +
+			"                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.HOURS)\n" +
+			"                .build()\n" +
+			"            WorkManager.getInstance(context).enqueueUniquePeriodicWork(\"builtin-lx-weekly-update\", ExistingPeriodicWorkPolicy.KEEP, request)\n" +
+			"        }\n" +
+			"    }\n" +
+			"}\n",
+		"MusesApplication.kt": "package com.muses.player\n" +
+			"\n" +
+			"import android.app.Application\n" +
+			"import androidx.work.Configuration\n" +
+			"import com.muses.player.core.data.log.CrashHandler\n" +
+			"import com.muses.player.core.data.platform.PlatformDirs\n" +
+			"import com.muses.player.di.appModules\n" +
+			"import org.jaudiotagger.tag.TagOptionSingleton\n" +
+			"import org.koin.android.ext.koin.androidContext\n" +
+			"import org.koin.core.context.startKoin\n" +
+			"\n" +
+			"const val OPEN_SETTINGS_ACTION = \"com.muses.player.OPEN_SETTINGS\"\n" +
+			"\n" +
+			"/**\n" +
+			" * 应用入口（P2a Hilt→Koin：改 `startKoin`，字段注入改懒委托；\n" +
+			" * Worker 工厂接线删除，WorkManager 回默认配置——仍经 Configuration.Provider\n" +
+			" * 手动初始化，manifest 保持移除默认 Initializer 不变）。\n" +
+			" */\n" +
+			"open class MusesApplication : Application(), Configuration.Provider {\n" +
+			"\n" +
+			"    override fun onCreate() {\n" +
+			"        super.onCreate()\n" +
+			"        dev.mygo.MusesCatalog.initialize(org.json.JSONObject()\n" +
+			"            .put(\"files\", filesDir.absolutePath)\n" +
+			"            .put(\"database\", getDatabasePath(\"muses.db\").absolutePath)\n" +
+			"            .toString().encodeToByteArray())\n" +
+			"        com.muses.player.core.media.playback.Listening.request = { dev.mygo.MusesCatalog.request(it) }\n" +
+			"        com.muses.player.core.lyrics.parser.GoLyrics.request = { dev.mygo.MusesCatalog.request(it) }\n" +
+			"        com.muses.player.core.scrape.GoMetadata.request = { dev.mygo.MusesCatalog.request(it) }\n" +
+			"        // 平台目录初始化：必须在任何可能访问平台目录的功能之前。\n" +
+			"        // 修正既有缺陷——PlatformDirs.android.kt 的文档声称「DatabaseModule 装配处调用」，\n" +
+			"        // 但全仓从未有调用点（Android 侧此前无消费者）。lxsdk 的音源脚本目录是首个消费者，\n" +
+			"        // 未初始化会崩：IllegalArgumentException: initPlatformDirs 未初始化就调用 appDataDir。\n" +
+			"        PlatformDirs.initPlatformDirs(filesDir, cacheDir)\n" +
+			"        startKoin {\n" +
+			"            androidContext(this@MusesApplication)\n" +
+			"            modules(appModules)\n" +
+			"        }\n" +
+			"        // 强制 jaudiotagger 走 Android 分支，避免 StandardArtwork 触发 javax.imageio.ImageIO（Android 不存在）\n" +
+			"        try {\n" +
+			"            TagOptionSingleton.getInstance().setAndroid(true)\n" +
+			"        } catch (_: Throwable) {\n" +
+			"            // 兜底：初始化失败不阻断启动，TagWriter 侧已有 SafeArtwork 兜底\n" +
+			"        }\n" +
+			"        // crash handler 必须最先安装，install 内部已 try-catch，不会把正常启动变成崩溃\n" +
+			"        CrashHandler.install(this)\n" +
+			"        BuiltinLxUpdateWorker.schedule(this)\n" +
+			"    }\n" +
+			"\n" +
+			"    override val workManagerConfiguration: Configuration\n" +
+			"        get() = Configuration.Builder().build()\n" +
+			"}\n",
+		"LocalMusic.kt": "package dev.mygo\n" +
+			"import com.muses.player.core.scrape.HostNotice\n" +
+			"import android.content.Intent\n" +
+			"import androidx.activity.result.contract.ActivityResultContract\n" +
+			"import androidx.activity.result.contract.ActivityResultContracts\n" +
+			"import android.net.Uri\n" +
+			"import android.os.Environment\n" +
+			"import android.provider.DocumentsContract\n" +
+			"import java.util.UUID\n" +
+			"import kotlinx.coroutines.CompletableDeferred\n" +
+			"\n" +
+			"internal suspend fun MyGoActivity.pickLocalMusicDirectory(): String? {\n" +
+			"    val uri = awaitResult(ActivityResultContracts.OpenDocumentTree(), null) ?: return null\n" +
+			"    val path = requireNotNull(resolveLocalFolderPath(uri)) { HostNotice.SelectStorage.text }\n" +
+			"    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)\n" +
+			"    return path\n" +
+			"}\n" +
+			"\n" +
+			"internal suspend fun <I, O> MyGoActivity.awaitResult(contract: ActivityResultContract<I, O>, input: I): O {\n" +
+			"    val result = CompletableDeferred<O>()\n" +
+			"    val launcher = activityResultRegistry.register(\"muses-picker-${UUID.randomUUID()}\", contract) {\n" +
+			"        result.complete(it)\n" +
+			"    }\n" +
+			"    try {\n" +
+			"        launcher.launch(input)\n" +
+			"        return result.await()\n" +
+			"    } finally {\n" +
+			"        launcher.unregister()\n" +
+			"    }\n" +
+			"}\n" +
+			"\n" +
+			"/** DocumentsContract 文档 id 转物理路径（externalstorage provider 标准格式）。 */\n" +
+			"internal fun resolveLocalFolderPath(treeUri: Uri): String? =\n" +
+			"    runCatching {\n" +
+			"        com.muses.player.core.scrape.HostApi.Storage.localFolder(\n" +
+			"            treeUri.authority,\n" +
+			"            DocumentsContract.getTreeDocumentId(treeUri),\n" +
+			"            Environment.getExternalStorageDirectory().absolutePath,\n" +
+			"        )\n" +
+			"    }.getOrNull()\n" +
+			"\n" +
+			"internal fun MyGoActivity.requireMusicPermission(path: String) {\n" +
+			"    require(contentResolver.persistedUriPermissions.any {\n" +
+			"        it.isReadPermission && resolveLocalFolderPath(it.uri)?.trimEnd('/') == path.trimEnd('/')\n" +
+			"    }) { HostNotice.MusicPermission.text }\n" +
+			"}\n",
 		"Muses.kt": "package dev.mygo\n" +
 			"import com.muses.player.core.scrape.HostNotice\n" +
 			"import com.muses.player.core.scrape.http.read\n" +
@@ -333,188 +456,479 @@ var platformSources = map[bool]map[string]string{
 			"    override fun addListener(listener: AudioOutput.Listener) { listeners.add(listener) }\n" +
 			"    override fun removeListener(listener: AudioOutput.Listener) { listeners.remove(listener) }\n" +
 			"}\n",
-		"LocalMusic.kt": "package dev.mygo\n" +
-			"import com.muses.player.core.scrape.HostNotice\n" +
-			"import android.content.Intent\n" +
-			"import androidx.activity.result.contract.ActivityResultContract\n" +
-			"import androidx.activity.result.contract.ActivityResultContracts\n" +
-			"import android.net.Uri\n" +
-			"import android.os.Environment\n" +
-			"import android.provider.DocumentsContract\n" +
-			"import java.util.UUID\n" +
-			"import kotlinx.coroutines.CompletableDeferred\n" +
-			"\n" +
-			"internal suspend fun MyGoActivity.pickLocalMusicDirectory(): String? {\n" +
-			"    val uri = awaitResult(ActivityResultContracts.OpenDocumentTree(), null) ?: return null\n" +
-			"    val path = requireNotNull(resolveLocalFolderPath(uri)) { HostNotice.SelectStorage.text }\n" +
-			"    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)\n" +
-			"    return path\n" +
-			"}\n" +
-			"\n" +
-			"internal suspend fun <I, O> MyGoActivity.awaitResult(contract: ActivityResultContract<I, O>, input: I): O {\n" +
-			"    val result = CompletableDeferred<O>()\n" +
-			"    val launcher = activityResultRegistry.register(\"muses-picker-${UUID.randomUUID()}\", contract) {\n" +
-			"        result.complete(it)\n" +
-			"    }\n" +
-			"    try {\n" +
-			"        launcher.launch(input)\n" +
-			"        return result.await()\n" +
-			"    } finally {\n" +
-			"        launcher.unregister()\n" +
-			"    }\n" +
-			"}\n" +
-			"\n" +
-			"/** DocumentsContract 文档 id 转物理路径（externalstorage provider 标准格式）。 */\n" +
-			"internal fun resolveLocalFolderPath(treeUri: Uri): String? =\n" +
-			"    runCatching {\n" +
-			"        com.muses.player.core.scrape.HostApi.Storage.localFolder(\n" +
-			"            treeUri.authority,\n" +
-			"            DocumentsContract.getTreeDocumentId(treeUri),\n" +
-			"            Environment.getExternalStorageDirectory().absolutePath,\n" +
-			"        )\n" +
-			"    }.getOrNull()\n" +
-			"\n" +
-			"internal fun MyGoActivity.requireMusicPermission(path: String) {\n" +
-			"    require(contentResolver.persistedUriPermissions.any {\n" +
-			"        it.isReadPermission && resolveLocalFolderPath(it.uri)?.trimEnd('/') == path.trimEnd('/')\n" +
-			"    }) { HostNotice.MusicPermission.text }\n" +
-			"}\n",
 	},
 	false: {
-		"LocalLibraryScanner.kt": "package com.muses.player.core.media.scanner\n" +
-			"\n" +
+		"DesktopLyricsOverlay.kt": "package com.muses.player.core.media.playback\n" +
 			"import com.muses.player.core.scrape.HostNotice\n" +
-			"import com.muses.player.core.scrape.HostApi\n" +
-			"\n" +
-			"import kotlinx.serialization.json.*\n" +
 			"import android.content.Context\n" +
-			"import android.media.MediaScannerConnection\n" +
-			"import android.os.ParcelFileDescriptor\n" +
-			"import android.provider.MediaStore\n" +
-			"import org.jaudiotagger.audio.AudioFileIO\n" +
-			"import com.muses.player.core.media.playback.PlaybackNative\n" +
-			"import org.jaudiotagger.tag.Tag\n" +
-			"import org.jaudiotagger.tag.id3.AbstractID3v2Frame\n" +
-			"import org.jaudiotagger.tag.id3.framebody.FrameBodyUSLT\n" +
-			"import java.io.File\n" +
-			"import java.io.Writer\n" +
-			"import org.json.JSONObject\n" +
-			"import java.util.concurrent.atomic.AtomicInteger\n" +
-			"import kotlin.coroutines.resume\n" +
-			"import kotlinx.coroutines.suspendCancellableCoroutine\n" +
-			"import kotlinx.coroutines.withTimeoutOrNull\n" +
-			"import kotlinx.coroutines.ensureActive\n" +
-			"import kotlin.coroutines.coroutineContext\n" +
+			"import android.graphics.Bitmap\n" +
+			"import android.graphics.Canvas\n" +
+			"import android.graphics.PixelFormat\n" +
+			"import android.hardware.input.InputManager\n" +
+			"import android.os.*\n" +
+			"import android.provider.Settings\n" +
+			"import android.view.*\n" +
+			"import android.view.accessibility.AccessibilityManager\n" +
+			"import com.muses.player.core.lyrics.DesktopLyricsSnapshot\n" +
+			"import com.muses.player.core.lyrics.overlayPayload\n" +
+			"import kotlinx.coroutines.*\n" +
+			"import com.muses.player.core.scrape.*\n" +
 			"\n" +
-			"/** 安卓负责媒体索引和文件解码，MyGo 决定扫描格式、字段优先级、歌词和音质。 */\n" +
-			"class LocalLibraryScanner constructor(\n" +
-			"    private val context: Context,\n" +
-			") {\n" +
-			"\n" +
-			"    suspend fun request(args: JSONObject): Int {\n" +
-			"        val root = File(args.getString(\"path\")).absoluteFile\n" +
-			"        val action = args.getString(\"action\")\n" +
-			"        fun strings(key: String) = args.getJSONArray(key).let { values ->\n" +
-			"            List(values.length()) { values.getString(it) }\n" +
-			"        }\n" +
-			"        val files = if (action == \"list\") emptyList() else strings(\"files\")\n" +
-			"        val plan = requireNotNull(HostApi.Library.scannerRequest(\n" +
-			"            root = root.canonicalFile.invariantSeparatorsPath,\n" +
-			"            operation = action,\n" +
-			"            files = files.map { File(it).canonicalFile.invariantSeparatorsPath },\n" +
-			"            fresh = args.optBoolean(\"fresh\"),\n" +
-			"            output = args.optString(\"output\"),\n" +
-			"        )) { HostNotice.ScanInput.text }\n" +
-			"        if (action == \"index\") {\n" +
-			"            withTimeoutOrNull(plan.timeout) {\n" +
-			"                suspendCancellableCoroutine<Unit> { continuation ->\n" +
-			"                    val pending = AtomicInteger(files.size)\n" +
-			"                    MediaScannerConnection.scanFile(context, files.toTypedArray(), null) { _, _ ->\n" +
-			"                        if (pending.decrementAndGet() == 0 && continuation.isActive) continuation.resume(Unit)\n" +
-			"                    }\n" +
-			"                }\n" +
-			"            } ?: HostNotice.IndexTimeout.fail()\n" +
-			"            return files.size\n" +
-			"        }\n" +
-			"        // 只打开 Go 已创建的文件，取消后不能重新创建缓存。\n" +
-			"        val name = args.getString(\"output\")\n" +
-			"        val file = File(context.cacheDir, name)\n" +
-			"        require(file.isFile && file.canonicalFile.parentFile == context.cacheDir.canonicalFile)\n" +
-			"        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY)\n" +
-			"        return ParcelFileDescriptor.AutoCloseOutputStream(fd).bufferedWriter().use { output ->\n" +
-			"            if (action == \"list\") return@use queryMediaStore(root.path.trimEnd('/') + \"/\", output, plan)\n" +
-			"            val fields = strings(\"fields\").toSet()\n" +
-			"            val id = args.getString(\"id\")\n" +
-			"            for (path in files) {\n" +
-			"                coroutineContext.ensureActive()\n" +
-			"                val row = JSONObject().put(\"file\", path)\n" +
-			"                try {\n" +
-			"                    readMetadata(path, fields, row, id)\n" +
-			"                } catch (e: kotlinx.coroutines.CancellationException) {\n" +
-			"                    throw e\n" +
-			"                } catch (_: Exception) {\n" +
-			"                    // 单个文件解码失败仍输出路径，Go 使用系统标签。\n" +
-			"                }\n" +
-			"                output.appendLine(row.toString())\n" +
+			"@androidx.annotation.Keep\n" +
+			"open class SystemThumbnailDecoder {\n" +
+			"    // 供 Go 调用。仅在需要系统内容权限、原生降采样或特殊格式解码时进入。\n" +
+			"    fun decodeSystemThumbnail(uri: ByteArray, raw: ByteArray): ByteArray? = runCatching {\n" +
+			"        fun decode(options: android.graphics.BitmapFactory.Options): Bitmap? {\n" +
+			"            if (raw.isNotEmpty()) return android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, options)\n" +
+			"            val context = org.koin.core.context.GlobalContext.get().get<Context>()\n" +
+			"            val source = android.net.Uri.parse(uri.decodeToString())\n" +
+			"            require(source.scheme == \"content\")\n" +
+			"            return context.contentResolver.openInputStream(source)?.use {\n" +
+			"                android.graphics.BitmapFactory.decodeStream(it, null, options)\n" +
 			"            }\n" +
-			"            files.size\n" +
 			"        }\n" +
-			"    }\n" +
-			"\n" +
-			"    private suspend fun queryMediaStore(prefix: String, output: Writer, plan: com.muses.player.core.scrape.ScanRequest): Int {\n" +
-			"        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI\n" +
-			"        val columns = plan.columns.toTypedArray()\n" +
-			"        val selection = requireNotNull(plan.selection)\n" +
-			"        val batch = mutableListOf<List<String?>>()\n" +
-			"        var count = 0\n" +
-			"        fun flush() {\n" +
-			"            if (batch.isEmpty()) return\n" +
-			"            val rows = HostApi.Library.scannerRows(\n" +
-			"                rows = batch,\n" +
-			"                prefix = prefix,\n" +
-			"                collection = collection.toString(),\n" +
-			"                unknown = MediaStore.UNKNOWN_STRING,\n" +
-			"            )\n" +
-			"            rows.forEach { output.appendLine(it.toString()) }\n" +
-			"            count += rows.size\n" +
-			"            batch.clear()\n" +
+			"        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }\n" +
+			"        decode(opts)\n" +
+			"        opts.inSampleSize = OverlayNative.sample(opts.outWidth, opts.outHeight)\n" +
+			"        require(opts.inSampleSize > 0)\n" +
+			"        opts.inJustDecodeBounds = false\n" +
+			"        val image = decode(opts) ?: return@runCatching null\n" +
+			"        try {\n" +
+			"            val bytes = java.io.ByteArrayOutputStream()\n" +
+			"            check(image.compress(Bitmap.CompressFormat.PNG, 100, bytes))\n" +
+			"            bytes.toByteArray()\n" +
+			"        } finally {\n" +
+			"            image.recycle()\n" +
 			"        }\n" +
-			"        requireNotNull(context.contentResolver.query(collection, columns, selection, null, null)) { HostNotice.MediaStore.text }.use { cursor ->\n" +
-			"            val indices = columns.map(cursor::getColumnIndexOrThrow)\n" +
-			"            while (cursor.moveToNext()) {\n" +
-			"                coroutineContext.ensureActive()\n" +
-			"                batch.add(indices.map { cursor.getString(it) })\n" +
-			"                if (batch.size == 128) flush()\n" +
-			"            }\n" +
-			"            flush()\n" +
-			"        }\n" +
-			"        return count\n" +
-			"    }\n" +
-			"\n" +
-			"    private fun readMetadata(path: String, fields: Set<String>, row: JSONObject, sourceId: String) {\n" +
-			"        val audio = AudioFileIO.read(File(path))\n" +
-			"        val metadata = audio.audioHeader.scanHeader()\n" +
-			"        row.put(\"metadata\", metadata.put(\"fields\", JSONObject(scanTextFields(audio.tag, fields))))\n" +
-			"        runCatching { audio.tag?.firstArtwork?.binaryData }.getOrNull()?.let { bytes ->\n" +
-			"            val uri = PlaybackNative.cacheCover(\"$sourceId|$path\".encodeToByteArray(), bytes, true).decodeToString()\n" +
-			"            if (uri.isNotEmpty()) row.put(\"coverUri\", uri)\n" +
-			"        }\n" +
-			"    }\n" +
+			"    }.getOrNull()\n" +
 			"}\n" +
 			"\n" +
-			"/** 只传标准文本和 Go 请求的补充字段，避免将封面二进制转成字符串。 */\n" +
-			"internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> {\n" +
-			"    if (tag == null) return emptyMap()\n" +
-			"    val raw = runCatching { tag.fields.asSequence().toList() }.getOrDefault(emptyList())\n" +
-			"    val plan = HostApi.Library.scannerFields(fields, raw.map { it.id }, tag.standardText())\n" +
-			"    val values = plan.names.mapIndexed { i, key ->\n" +
-			"        if (key.isEmpty()) return@mapIndexed null\n" +
-			"        val field = raw[i]\n" +
-			"        val lyric = ((field as? AbstractID3v2Frame)?.body as? FrameBodyUSLT)?.lyric\n" +
-			"        lyric ?: runCatching { field.javaClass.getMethod(\"getContent\").invoke(field) as? String }.getOrNull()\n" +
-			"            ?: field.toString()\n" +
+			"/** 由播放服务持有，不获取焦点；关闭或服务停止时立即移除窗口。 */\n" +
+			"class DesktopLyricsOverlay(private val context: Context, private val onClose: () -> Unit,\n" +
+			"    private val onLock: () -> Unit, private val onPrevious: () -> Unit,\n" +
+			"    private val onPlayPause: () -> Unit, private val onNext: () -> Unit,\n" +
+			"    private val onColor: (Long) -> Unit, private val onFontSize: (Int) -> Unit) {\n" +
+			"    private val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager\n" +
+			"    private val preferences = context.getSharedPreferences(\"desktop_lyrics_window\", Context.MODE_PRIVATE)\n" +
+			"    private val handler = Handler(Looper.getMainLooper())\n" +
+			"    private val renderer = CoroutineScope(Dispatchers.Default.limitedParallelism(1))\n" +
+			"    private var preparation: Job? = null\n" +
+			"    private var view: Surface? = null\n" +
+			"    private var params: WindowManager.LayoutParams? = null\n" +
+			"    private var anchorY = 0\n" +
+			"    private var locked = false\n" +
+			"    private var controls = OverlayControls(false, false, 0, 22)\n" +
+			"    private var accent = 0\n" +
+			"    private var color = 0L\n" +
+			"    private var page: DesktopLyricsSnapshot? = null\n" +
+			"    private var service: DesktopLyricsSnapshot? = null\n" +
+			"    private var session = 0L\n" +
+			"    private var revision = 0L\n" +
+			"    private var generation = 0L\n" +
+			"    private var lastSpec: OverlayInput? = null\n" +
+			"    private fun changeControls(action: String, size: Int = controls.size) {\n" +
+			"        controls = HostApi.Media.overlayControls(actionName = action, visible = controls.visible, editing = controls.editing, size = size)\n" +
 			"    }\n" +
-			"    return HostApi.Library.scanMerge(plan.fields, plan.names, values)\n" +
+			"    private val hideControls = Runnable { changeControls(\"hide\"); refresh() }\n" +
+			"\n" +
+			"    fun setAccentColor(argb: Int?) { accent = argb ?: 0; refresh() }\n" +
+			"    fun setStyle(size: Int, color: Long) {\n" +
+			"        changeControls(\"resize\", size)\n" +
+			"        this.color = color\n" +
+			"        refresh()\n" +
+			"    }\n" +
+			"    fun setLocked(value: Boolean) {\n" +
+			"        if (locked == value) return\n" +
+			"        locked = value\n" +
+			"        handler.removeCallbacks(hideControls)\n" +
+			"        params?.let { applyLock(it); view?.let { v -> manager.updateViewLayout(v, it) } }\n" +
+			"        hideControls.run()\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun applyLock(layout: WindowManager.LayoutParams) {\n" +
+			"        layout.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or\n" +
+			"            if (locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0\n" +
+			"        layout.alpha = if (!locked) 1f else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)\n" +
+			"            context.getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch else 0.8f\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun scheduleHide() {\n" +
+			"        handler.removeCallbacks(hideControls)\n" +
+			"        if (controls.timeout == 0) return\n" +
+			"        val timeout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)\n" +
+			"            context.getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis(controls.timeout,\n" +
+			"                AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_ICONS)\n" +
+			"        else controls.timeout\n" +
+			"        handler.postDelayed(hideControls, timeout.toLong())\n" +
+			"    }\n" +
+			"\n" +
+			"    suspend fun update(id: String, shared: DesktopLyricsSnapshot, fallback: DesktopLyricsSnapshot,\n" +
+			"        position: Long, translation: Boolean, playing: Boolean, current: () -> Boolean) {\n" +
+			"        if (!Settings.canDrawOverlays(context)) { hide(); return }\n" +
+			"        val now = SystemClock.uptimeMillis()\n" +
+			"        if (page != shared || service != fallback || session == 0L) {\n" +
+			"            val token = generation\n" +
+			"            var pending = 0L\n" +
+			"            try {\n" +
+			"                withContext(Dispatchers.Default) {\n" +
+			"                    pending = OverlayNative.open(overlayPayload(id, shared, fallback))\n" +
+			"                }\n" +
+			"                if (token != generation || !current()) return\n" +
+			"                check(pending != 0L) { HostNotice.OverlayRead.text }\n" +
+			"                if (session != 0L) OverlayNative.release(session)\n" +
+			"                session = pending\n" +
+			"                pending = 0L\n" +
+			"                page = shared\n" +
+			"                service = fallback\n" +
+			"                revision = 0\n" +
+			"            } finally {\n" +
+			"                if (pending != 0L) OverlayNative.release(pending)\n" +
+			"            }\n" +
+			"        }\n" +
+			"        val next = OverlayNative.tick(session, position, now, playing, translation)\n" +
+			"        val metrics = context.resources.displayMetrics\n" +
+			"        if (revision != next || params?.width != windowWidth(metrics)) {\n" +
+			"            revision = next\n" +
+			"            refresh()\n" +
+			"        } else if (!playing) view?.invalidate()\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun windowWidth(m: android.util.DisplayMetrics) =\n" +
+			"        OverlayNative.width(m.widthPixels, m.density)\n" +
+			"\n" +
+			"    private fun refresh() {\n" +
+			"        val handle = session.takeIf { it != 0L } ?: return\n" +
+			"        val m = context.resources.displayMetrics\n" +
+			"        val spec = OverlayInput(windowWidth(m), m.density.toDouble(), m.scaledDensity.toDouble(),\n" +
+			"            controls.size, color, accent.toLong() and 0xffffffffL, controls.visible, controls.editing, handle, revision)\n" +
+			"        if (lastSpec == spec) return\n" +
+			"        lastSpec = spec\n" +
+			"        preparation?.cancel()\n" +
+			"        preparation = renderer.launch {\n" +
+			"            var frameId = 0L\n" +
+			"            try {\n" +
+			"                val bytes = OverlayNative.prepare(handle, workflowJson.encodeToString(OverlayInput.serializer(), spec).encodeToByteArray())\n" +
+			"                if (bytes.isEmpty()) return@launch\n" +
+			"                val frame = workflowJson.decodeFromString(OverlayLayout.serializer(), bytes.decodeToString())\n" +
+			"                frameId = frame.ID\n" +
+			"                withContext(Dispatchers.Main.immediate) {\n" +
+			"                    if (lastSpec == spec && Settings.canDrawOverlays(context)) {\n" +
+			"                        install(frame)\n" +
+			"                        frameId = 0\n" +
+			"                    }\n" +
+			"                }\n" +
+			"            } catch (e: CancellationException) {\n" +
+			"                throw e\n" +
+			"            } catch (e: Exception) {\n" +
+			"                android.util.Log.w(\"Muses\", HostNotice.OverlayUpdate.text, e)\n" +
+			"                withContext(Dispatchers.Main.immediate) { hide() }\n" +
+			"            } finally {\n" +
+			"                if (frameId != 0L) OverlayNative.release(frameId)\n" +
+			"            }\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun install(frame: OverlayLayout) {\n" +
+			"        val metrics = context.resources.displayMetrics\n" +
+			"        val width = frame.Width\n" +
+			"        val height = frame.Height\n" +
+			"        val current = view ?: Surface()\n" +
+			"        val layout = params ?: WindowManager.LayoutParams(width, height,\n" +
+			"            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,\n" +
+			"            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {\n" +
+			"            gravity = Gravity.TOP or Gravity.LEFT\n" +
+			"            x = preferences.getInt(\"x\", (12 * metrics.density).toInt())\n" +
+			"            anchorY = preferences.getInt(\"y\", (metrics.heightPixels * 0.18f).toInt())\n" +
+			"        }\n" +
+			"        layout.width = width\n" +
+			"        layout.height = height\n" +
+			"        place(layout, layout.x, anchorY, width, height)\n" +
+			"        applyLock(layout)\n" +
+			"        if (view == null) manager.addView(current, layout) else manager.updateViewLayout(current, layout)\n" +
+			"        view = current\n" +
+			"        params = layout\n" +
+			"        current.bind(frame)\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun place(layout: WindowManager.LayoutParams, x: Int, y: Int, w: Int, h: Int) {\n" +
+			"        val screen = context.resources.displayMetrics\n" +
+			"        val position = PlaybackNative.overlayPosition(x, y, w, h, screen.widthPixels, screen.heightPixels)\n" +
+			"        layout.x = (position ushr 32).toInt()\n" +
+			"        layout.y = position.toInt()\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun action(name: String, value: Long) {\n" +
+			"        when (name) {\n" +
+			"            \"toggle\", \"style\" -> { changeControls(name); refresh() }\n" +
+			"            \"close\" -> { hide(); onClose() }\n" +
+			"            \"lock\" -> { setLocked(true); onLock() }\n" +
+			"            \"prev\" -> onPrevious()\n" +
+			"            \"play\" -> onPlayPause()\n" +
+			"            \"next\" -> onNext()\n" +
+			"            \"color\" -> onColor(value)\n" +
+			"            \"size\" -> onFontSize(value.toInt())\n" +
+			"        }\n" +
+			"        scheduleHide()\n" +
+			"    }\n" +
+			"\n" +
+			"    // Android 只承载透明位图、系统无障碍点击区域和窗口拖动。\n" +
+			"    private inner class Surface : OverlayView(this@DesktopLyricsOverlay.context) {\n" +
+			"        var frameId = 0L\n" +
+			"        private var animated = false\n" +
+			"        private lateinit var bitmap: Bitmap\n" +
+			"        init { setWillNotDraw(false) }\n" +
+			"\n" +
+			"        fun bind(frame: OverlayLayout) {\n" +
+			"            if (frameId != 0L) OverlayNative.release(frameId)\n" +
+			"            frameId = frame.ID\n" +
+			"            animated = frame.Animated\n" +
+			"            val w = frame.Width\n" +
+			"            val h = frame.Height\n" +
+			"            if (!::bitmap.isInitialized || bitmap.width != w || bitmap.height != h) {\n" +
+			"                bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)\n" +
+			"            }\n" +
+			"            bindControls(frame, this@DesktopLyricsOverlay::action)\n" +
+			"            invalidate()\n" +
+			"        }\n" +
+			"\n" +
+			"        override fun onDraw(canvas: Canvas) {\n" +
+			"            if (frameId == 0L) return\n" +
+			"            OverlayNative.paint(frameId, bitmap, SystemClock.uptimeMillis())\n" +
+			"            canvas.drawBitmap(bitmap, 0f, 0f, null)\n" +
+			"            if (animated) postInvalidateDelayed(30L)\n" +
+			"        }\n" +
+			"\n" +
+			"        override fun dispatchTouchEvent(event: MotionEvent): Boolean {\n" +
+			"            val layout = params ?: return false\n" +
+			"            val touch = handle(event, layout)\n" +
+			"            if (touch.begin) this@DesktopLyricsOverlay.handler.removeCallbacks(hideControls)\n" +
+			"            if (touch.move) {\n" +
+			"                layout.x = touch.x\n" +
+			"                layout.y = touch.y\n" +
+			"                anchorY = layout.y\n" +
+			"                manager.updateViewLayout(this, layout)\n" +
+			"            }\n" +
+			"            if (touch.save) preferences.edit().putInt(\"x\", layout.x).putInt(\"y\", anchorY).apply()\n" +
+			"            if (touch.end) scheduleHide()\n" +
+			"            return true\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    fun hide() {\n" +
+			"        preparation?.cancel()\n" +
+			"        handler.removeCallbacks(hideControls)\n" +
+			"        view?.let {\n" +
+			"            runCatching { manager.removeViewImmediate(it) }\n" +
+			"            it.releaseInput()\n" +
+			"            if (it.frameId != 0L) OverlayNative.release(it.frameId)\n" +
+			"        }\n" +
+			"        view = null\n" +
+			"        params = null\n" +
+			"        generation++\n" +
+			"        if (session != 0L) OverlayNative.release(session)\n" +
+			"        session = 0L\n" +
+			"        page = null\n" +
+			"        service = null\n" +
+			"        lastSpec = null\n" +
+			"        controls = controls.copy(visible = false, editing = false, timeout = 0)\n" +
+			"    }\n" +
+			"}\n",
+		"Listening.kt": "package com.muses.player.core.media.playback\n" +
+			"\n" +
+			"import com.muses.player.core.scrape.HostNotice\n" +
+			"\n" +
+			"import com.muses.player.core.scrape.NativeApi\n" +
+			"\n" +
+			"import android.os.SystemClock\n" +
+			"import android.util.Log\n" +
+			"import com.muses.player.core.model.playback.RecentPlayEntry\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.withContext\n" +
+			"import kotlinx.serialization.json.*\n" +
+			"import java.util.TimeZone\n" +
+			"\n" +
+			"/** 只传递 Media3 事件和本地时区，播放记录的读写、计时、去重与合并由 Go 处理。 */\n" +
+			"object Listening {\n" +
+			"    lateinit var request: (ByteArray) -> ByteArray\n" +
+			"    private val events = Dispatchers.IO.limitedParallelism(1)\n" +
+			"\n" +
+			"    suspend fun online(ids: Collection<String>): List<RecentPlayEntry> =\n" +
+			"        if (ids.isEmpty()) emptyList() else withContext(Dispatchers.IO) {\n" +
+			"            NativeApi.listenOnline(send = request, ids = ids.toList()).orEmpty()\n" +
+			"        }\n" +
+			"\n" +
+			"    suspend fun removeSongs(ids: Collection<String>) = withContext(events) {\n" +
+			"        check(NativeApi.listenRemove(send = request, ids = ids.toList()))\n" +
+			"    }\n" +
+			"\n" +
+			"    suspend fun event(action: String, playing: Boolean = false, requested: Boolean = false, entry: RecentPlayEntry? = null) {\n" +
+			"        val elapsed = SystemClock.elapsedRealtime()\n" +
+			"        withContext(events) {\n" +
+			"            val offset = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000\n" +
+			"            if (!NativeApi.listenEvent(send = request, action = action, playing = playing, requested = requested, elapsedMs = elapsed, offsetMinutes = offset, entry = entry)) Log.w(\"Muses\", HostNotice.ListeningWrite.text)\n" +
+			"        }\n" +
+			"    }\n" +
+			"}\n",
+		"MediaNotificationActions.kt": "package com.muses.player.core.media.playback\n" +
+			"import com.muses.player.core.scrape.HostNotice\n" +
+			"import com.muses.player.core.data.repository.GoLibrary\n" +
+			"import com.muses.player.core.scrape.HostApi\n" +
+			"import kotlinx.serialization.json.*\n" +
+			"import android.content.Context\n" +
+			"import android.provider.Settings\n" +
+			"import android.widget.Toast\n" +
+			"import androidx.media3.common.Player\n" +
+			"import androidx.media3.common.util.UnstableApi\n" +
+			"import androidx.media3.session.MediaSession\n" +
+			"import com.muses.player.core.data.repository.FavoriteSongsStore\n" +
+			"import com.muses.player.core.data.repository.SettingsRepository\n" +
+			"import com.muses.player.core.data.repository.SongRepository\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import com.muses.player.core.model.online.OnlineTrackSession\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.withContext\n" +
+			"import kotlinx.serialization.json.Json\n" +
+			"import kotlinx.serialization.json.boolean\n" +
+			"import kotlinx.serialization.json.jsonObject\n" +
+			"import kotlinx.serialization.json.jsonPrimitive\n" +
+			"import kotlinx.coroutines.CoroutineScope\n" +
+			"import kotlinx.coroutines.flow.combine\n" +
+			"import kotlinx.coroutines.flow.collectLatest\n" +
+			"import kotlinx.coroutines.flow.distinctUntilChanged\n" +
+			"import kotlinx.coroutines.flow.first\n" +
+			"import kotlinx.coroutines.flow.MutableStateFlow\n" +
+			"import kotlinx.coroutines.launch\n" +
+			"\n" +
+			"/** 通知按钮只读取权威歌曲信息，避免把通知歌词当作歌曲标题收藏。 */\n" +
+			"@UnstableApi\n" +
+			"internal class MediaNotificationActions(\n" +
+			"    private val context: Context,\n" +
+			"    private val scope: CoroutineScope,\n" +
+			"    private val favorites: FavoriteSongsStore,\n" +
+			"    private val songs: SongRepository,\n" +
+			"    private val settings: SettingsRepository,\n" +
+			") : MediaCallback(scope) {\n" +
+			"    private val currentSong = MutableStateFlow<Song?>(null)\n" +
+			"    private suspend fun favoriteDecision(song: Song) = withContext(Dispatchers.IO) {\n" +
+			"        val path = context.getDatabasePath(\"muses.db\").absolutePath.encodeToByteArray()\n" +
+			"        val snapshot = favorites.selectionData(listOf(song)).toString().encodeToByteArray()\n" +
+			"        val reply = PlaybackNative.notificationFavorite(path, snapshot)\n" +
+			"        if (reply.isEmpty()) null else Json.parseToJsonElement(reply.decodeToString()).jsonObject\n" +
+			"    }\n" +
+			"\n" +
+			"    fun bind(session: MediaSession) {\n" +
+			"        val ids = MutableStateFlow(session.player.currentMediaItem?.mediaId)\n" +
+			"        session.player.addListener(object : Player.Listener {\n" +
+			"            override fun onEvents(player: Player, events: Player.Events) {\n" +
+			"                ids.value = player.currentMediaItem?.mediaId\n" +
+			"            }\n" +
+			"        })\n" +
+			"        scope.launch {\n" +
+			"            combine(ids, OnlineTrackSession.changes) { id, _ -> id to id?.let { OnlineTrackSession.find(it) } }\n" +
+			"                .distinctUntilChanged()\n" +
+			"                .collectLatest { (id, online) ->\n" +
+			"                    currentSong.value = null\n" +
+			"                    currentSong.value = id?.let { songs.getSong(it) ?: online }\n" +
+			"                }\n" +
+			"        }\n" +
+			"        scope.launch {\n" +
+			"            val library = GoLibrary.changes\n" +
+			"            combine(currentSong, favorites.changes, library, settings.desktopLyricsEnabled) { song, _, _, lyrics ->\n" +
+			"                val state = song?.let { favoriteDecision(it) }\n" +
+			"                val buttons = HostApi.Media.mediaButtons(state = state ?: JsonNull, enabled = lyrics)\n" +
+			"                buttons.map(NotificationBindings::button)\n" +
+			"            }.collect { session.setMediaButtonPreferences(it) }\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    override suspend fun toggle(session: MediaSession, lyrics: Boolean, id: String?): Int {\n" +
+			"        fun current() = session.player.currentMediaItem?.mediaId == id\n" +
+			"        val enabled = lyrics && settings.desktopLyricsEnabled.first()\n" +
+			"        val song = if (lyrics || id == null) null else songs.getSong(id) ?: OnlineTrackSession.find(id)\n" +
+			"        val state = song?.takeIf { current() }?.let { favoriteDecision(it) }\n" +
+			"        val plan = HostApi.Media.mediaToggle(lyrics, enabled, lyrics && Settings.canDrawOverlays(context), current(), state ?: JsonNull)\n" +
+			"        plan.message?.let(::showMessage)\n" +
+			"        return plan.applyEffects({ settings.setDesktopLyricsEnabled(it) }) {\n" +
+			"            favorites.commitSelection(requireNotNull(song), requireNotNull(state)).getValue(\"committed\").jsonPrimitive.boolean\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    override fun failure(error: Exception) {\n" +
+			"        android.util.Log.w(\"MediaNotificationActions\", HostNotice.NotificationAction.text, error)\n" +
+			"        showMessage(HostNotice.Retry.text)\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun showMessage(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()\n" +
+			"}\n",
+		"OnlineResolvingDataSourceFactory.kt": "package com.muses.player.core.media.playback\n" +
+			"\n" +
+			"import com.muses.player.core.scrape.HostNotice\n" +
+			"\n" +
+			"import com.muses.player.core.model.online.parseOnlineTrack\n" +
+			"\n" +
+			"import android.net.Uri\n" +
+			"import androidx.media3.datasource.DataSource\n" +
+			"import androidx.media3.datasource.DataSpec\n" +
+			"import androidx.media3.datasource.ResolvingDataSource\n" +
+			"import com.muses.player.core.model.online.OnlineTrackRef\n" +
+			"import com.muses.player.core.model.online.OnlineTrackResolver\n" +
+			"import com.muses.player.core.model.online.OnlinePlaybackHttp\n" +
+			"import java.io.IOException\n" +
+			"import java.io.InterruptedIOException\n" +
+			"import kotlinx.coroutines.CancellationException\n" +
+			"import kotlinx.coroutines.runBlocking\n" +
+			"import kotlinx.coroutines.withTimeoutOrNull\n" +
+			"\n" +
+			"/**\n" +
+			" * 在线曲目直链解析数据源：MediaItem 保留 `muslx://` 引用，\n" +
+			" * 在 **DataSource 真正打开时才**换取 HTTP 直链。\n" +
+			" *\n" +
+			" * ## 为什么必须这样做（而不是入队前批量解析）\n" +
+			" * 初版实现在入队前对**整队**逐首解析，实测 20 首队列需串行等待约 30 秒才开始播放\n" +
+			" * （每首含一次脚本调用 + 一次网络请求），用户点播放后长期无反应 = 功能不可用。\n" +
+			" * 且在线直链**带时效签名**，预解析的地址在真正播到时可能已失效。\n" +
+			" *\n" +
+			" * 交给 Media3 的 [ResolvingDataSource] 后：\n" +
+			" * - 点播放立即出声（只为当前曲解析一次）；\n" +
+			" * - 切歌/重试/拖动时按需解析，每次 open 都是新鲜直链，天然规避过期；\n" +
+			" * - 队列语义与本地曲目完全一致（MediaItem 仍持有稳定 `muslx://` 标识）。\n" +
+			" *\n" +
+			" * 线程：`resolveDataSpec` 在 Media3 的加载线程调用（非主线程），\n" +
+			" * 故可用 [runBlocking] 桥接 suspend 解析器；带超时兜底避免加载线程被脚本挂死。\n" +
+			" */\n" +
+			"class OnlineResolvingDataSourceFactory(\n" +
+			"    private val upstreamFactory: DataSource.Factory,\n" +
+			"    private val resolver: OnlineTrackResolver,\n" +
+			"    /** 单次解析超时；超时视为打开失败，交 Media3 播放错误链处理 */\n" +
+			"    private val resolveTimeoutMs: Long = 60_000L,\n" +
+			"    /** 解析失败/超时的上报（供 R2 埋点） */\n" +
+			"    private val onResolveError: (trackUri: String, error: Throwable?) -> Unit = { _, _ -> },\n" +
+			") : DataSource.Factory {\n" +
+			"\n" +
+			"    override fun createDataSource(): DataSource =\n" +
+			"        ResolvingDataSource(upstreamFactory.createDataSource()) { dataSpec ->\n" +
+			"            val trackUri = dataSpec.uri.toString()\n" +
+			"            val ref = parseOnlineTrack(trackUri) ?: return@ResolvingDataSource dataSpec\n" +
+			"            val resolved = try {\n" +
+			"                runBlocking { withTimeoutOrNull(resolveTimeoutMs) { resolver.resolve(ref) } }\n" +
+			"            } catch (e: InterruptedException) {\n" +
+			"                // Media3 取消加载会中断线程；保留中断语义，不作为音源故障上报。\n" +
+			"                Thread.currentThread().interrupt()\n" +
+			"                throw InterruptedIOException(HostNotice.StreamInterrupted.text).apply { initCause(e) }\n" +
+			"            } catch (e: CancellationException) {\n" +
+			"                throw InterruptedIOException(HostNotice.StreamCancelled.text).apply { initCause(e) }\n" +
+			"            } catch (e: Exception) {\n" +
+			"                onResolveError(trackUri, e)\n" +
+			"                throw IOException(\"在线音源直链解析失败：${HostNotice.Unknown.detail(e)}\", e)\n" +
+			"            }\n" +
+			"            if (resolved == null) {\n" +
+			"                val timeout = IOException(\"在线音源直链解析超时（${resolveTimeoutMs} ms）\")\n" +
+			"                onResolveError(trackUri, timeout)\n" +
+			"                throw timeout\n" +
+			"            }\n" +
+			"            dataSpec.withUri(Uri.parse(resolved.url))\n" +
+			"                .withRequestHeaders(OnlinePlaybackHttp.requestHeaders(dataSpec.httpRequestHeaders))\n" +
+			"        }\n" +
 			"}\n",
 		"OnlineSessionLyricsLoader.kt": "package com.muses.player.core.media.playback\n" +
 			"\n" +
@@ -590,110 +1004,33 @@ var platformSources = map[bool]map[string]string{
 			"    catch (_: Exception) { null }\n" +
 			"\n" +
 			"}\n",
-		"OnlineResolvingDataSourceFactory.kt": "package com.muses.player.core.media.playback\n" +
+		"PlaybackAudioOutput.kt": "package com.muses.player.core.media.playback\n" +
 			"\n" +
-			"import com.muses.player.core.scrape.HostNotice\n" +
+			"import android.content.Context\n" +
+			"import android.content.Intent\n" +
+			"import androidx.media3.common.util.UnstableApi\n" +
+			"import androidx.media3.exoplayer.audio.AudioOutputProvider\n" +
 			"\n" +
-			"import com.muses.player.core.model.online.parseOnlineTrack\n" +
-			"\n" +
-			"import android.net.Uri\n" +
-			"import androidx.media3.datasource.DataSource\n" +
-			"import androidx.media3.datasource.DataSpec\n" +
-			"import androidx.media3.datasource.ResolvingDataSource\n" +
-			"import com.muses.player.core.model.online.OnlineTrackRef\n" +
-			"import com.muses.player.core.model.online.OnlineTrackResolver\n" +
-			"import com.muses.player.core.model.online.OnlinePlaybackHttp\n" +
-			"import java.io.IOException\n" +
-			"import java.io.InterruptedIOException\n" +
-			"import kotlinx.coroutines.CancellationException\n" +
-			"import kotlinx.coroutines.runBlocking\n" +
-			"import kotlinx.coroutines.withTimeoutOrNull\n" +
-			"\n" +
-			"/**\n" +
-			" * 在线曲目直链解析数据源：MediaItem 保留 `muslx://` 引用，\n" +
-			" * 在 **DataSource 真正打开时才**换取 HTTP 直链。\n" +
-			" *\n" +
-			" * ## 为什么必须这样做（而不是入队前批量解析）\n" +
-			" * 初版实现在入队前对**整队**逐首解析，实测 20 首队列需串行等待约 30 秒才开始播放\n" +
-			" * （每首含一次脚本调用 + 一次网络请求），用户点播放后长期无反应 = 功能不可用。\n" +
-			" * 且在线直链**带时效签名**，预解析的地址在真正播到时可能已失效。\n" +
-			" *\n" +
-			" * 交给 Media3 的 [ResolvingDataSource] 后：\n" +
-			" * - 点播放立即出声（只为当前曲解析一次）；\n" +
-			" * - 切歌/重试/拖动时按需解析，每次 open 都是新鲜直链，天然规避过期；\n" +
-			" * - 队列语义与本地曲目完全一致（MediaItem 仍持有稳定 `muslx://` 标识）。\n" +
-			" *\n" +
-			" * 线程：`resolveDataSpec` 在 Media3 的加载线程调用（非主线程），\n" +
-			" * 故可用 [runBlocking] 桥接 suspend 解析器；带超时兜底避免加载线程被脚本挂死。\n" +
-			" */\n" +
-			"class OnlineResolvingDataSourceFactory(\n" +
-			"    private val upstreamFactory: DataSource.Factory,\n" +
-			"    private val resolver: OnlineTrackResolver,\n" +
-			"    /** 单次解析超时；超时视为打开失败，交 Media3 播放错误链处理 */\n" +
-			"    private val resolveTimeoutMs: Long = 60_000L,\n" +
-			"    /** 解析失败/超时的上报（供 R2 埋点） */\n" +
-			"    private val onResolveError: (trackUri: String, error: Throwable?) -> Unit = { _, _ -> },\n" +
-			") : DataSource.Factory {\n" +
-			"\n" +
-			"    override fun createDataSource(): DataSource =\n" +
-			"        ResolvingDataSource(upstreamFactory.createDataSource()) { dataSpec ->\n" +
-			"            val trackUri = dataSpec.uri.toString()\n" +
-			"            val ref = parseOnlineTrack(trackUri) ?: return@ResolvingDataSource dataSpec\n" +
-			"            val resolved = try {\n" +
-			"                runBlocking { withTimeoutOrNull(resolveTimeoutMs) { resolver.resolve(ref) } }\n" +
-			"            } catch (e: InterruptedException) {\n" +
-			"                // Media3 取消加载会中断线程；保留中断语义，不作为音源故障上报。\n" +
-			"                Thread.currentThread().interrupt()\n" +
-			"                throw InterruptedIOException(HostNotice.StreamInterrupted.text).apply { initCause(e) }\n" +
-			"            } catch (e: CancellationException) {\n" +
-			"                throw InterruptedIOException(HostNotice.StreamCancelled.text).apply { initCause(e) }\n" +
-			"            } catch (e: Exception) {\n" +
-			"                onResolveError(trackUri, e)\n" +
-			"                throw IOException(\"在线音源直链解析失败：${HostNotice.Unknown.detail(e)}\", e)\n" +
-			"            }\n" +
-			"            if (resolved == null) {\n" +
-			"                val timeout = IOException(\"在线音源直链解析超时（${resolveTimeoutMs} ms）\")\n" +
-			"                onResolveError(trackUri, timeout)\n" +
-			"                throw timeout\n" +
-			"            }\n" +
-			"            dataSpec.withUri(Uri.parse(resolved.url))\n" +
-			"                .withRequestHeaders(OnlinePlaybackHttp.requestHeaders(dataSpec.httpRequestHeaders))\n" +
-			"        }\n" +
+			"/** 由应用变体提供 PCM 输出，媒体会话和播放控制继续由共享服务管理。 */\n" +
+			"@UnstableApi\n" +
+			"interface PlaybackAudioOutput {\n" +
+			"    fun createAudioOutput(context: Context): AudioOutputProvider\n" +
+			"    fun playbackLaunchIntent(context: Context): Intent\n" +
 			"}\n",
-		"Listening.kt": "package com.muses.player.core.media.playback\n" +
+		"PlaybackQueueOrder.kt": "@file:Suppress(\"UnsafeOptInUsageError\")\n" +
 			"\n" +
-			"import com.muses.player.core.scrape.HostNotice\n" +
+			"package com.muses.player.core.media.playback\n" +
 			"\n" +
-			"import com.muses.player.core.scrape.NativeApi\n" +
+			"import androidx.media3.common.C\n" +
+			"import androidx.media3.common.Player\n" +
+			"import androidx.media3.common.Timeline\n" +
 			"\n" +
-			"import android.os.SystemClock\n" +
-			"import android.util.Log\n" +
-			"import com.muses.player.core.model.playback.RecentPlayEntry\n" +
-			"import kotlinx.coroutines.Dispatchers\n" +
-			"import kotlinx.coroutines.withContext\n" +
-			"import kotlinx.serialization.json.*\n" +
-			"import java.util.TimeZone\n" +
-			"\n" +
-			"/** 只传递 Media3 事件和本地时区，播放记录的读写、计时、去重与合并由 Go 处理。 */\n" +
-			"object Listening {\n" +
-			"    lateinit var request: (ByteArray) -> ByteArray\n" +
-			"    private val events = Dispatchers.IO.limitedParallelism(1)\n" +
-			"\n" +
-			"    suspend fun online(ids: Collection<String>): List<RecentPlayEntry> =\n" +
-			"        if (ids.isEmpty()) emptyList() else withContext(Dispatchers.IO) {\n" +
-			"            NativeApi.listenOnline(send = request, ids = ids.toList()).orEmpty()\n" +
-			"        }\n" +
-			"\n" +
-			"    suspend fun removeSongs(ids: Collection<String>) = withContext(events) {\n" +
-			"        check(NativeApi.listenRemove(send = request, ids = ids.toList()))\n" +
-			"    }\n" +
-			"\n" +
-			"    suspend fun event(action: String, playing: Boolean = false, requested: Boolean = false, entry: RecentPlayEntry? = null) {\n" +
-			"        val elapsed = SystemClock.elapsedRealtime()\n" +
-			"        withContext(events) {\n" +
-			"            val offset = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000\n" +
-			"            if (!NativeApi.listenEvent(send = request, action = action, playing = playing, requested = requested, elapsedMs = elapsed, offsetMinutes = offset, entry = entry)) Log.w(\"Muses\", HostNotice.ListeningWrite.text)\n" +
-			"        }\n" +
+			"/** 按实际播放顺序返回媒体索引；关闭循环遍历，保证每个队列项只出现一次。 */\n" +
+			"internal fun Timeline.playbackQueueIndices(shuffleEnabled: Boolean): List<Int> = buildList {\n" +
+			"    var index = getFirstWindowIndex(shuffleEnabled)\n" +
+			"    while (index != C.INDEX_UNSET && size < windowCount) {\n" +
+			"        add(index)\n" +
+			"        index = getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffleEnabled)\n" +
 			"    }\n" +
 			"}\n",
 		"PlaybackService.kt": "package com.muses.player.core.media.playback\n" +
@@ -1386,281 +1723,19 @@ var platformSources = map[bool]map[string]string{
 			"        super.onDestroy()\n" +
 			"    }\n" +
 			"}\n",
-		"DesktopLyricsOverlay.kt": "package com.muses.player.core.media.playback\n" +
-			"import com.muses.player.core.scrape.HostNotice\n" +
-			"import android.content.Context\n" +
-			"import android.graphics.Bitmap\n" +
-			"import android.graphics.Canvas\n" +
-			"import android.graphics.PixelFormat\n" +
-			"import android.hardware.input.InputManager\n" +
-			"import android.os.*\n" +
-			"import android.provider.Settings\n" +
-			"import android.view.*\n" +
-			"import android.view.accessibility.AccessibilityManager\n" +
-			"import com.muses.player.core.lyrics.DesktopLyricsSnapshot\n" +
-			"import com.muses.player.core.lyrics.overlayPayload\n" +
-			"import kotlinx.coroutines.*\n" +
-			"import com.muses.player.core.scrape.*\n" +
+		"PlaybackSourceMetadata.kt": "package com.muses.player.core.media.playback\n" +
+			"import com.muses.player.core.scrape.HostApi\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import kotlinx.serialization.json.*\n" +
 			"\n" +
-			"@androidx.annotation.Keep\n" +
-			"open class SystemThumbnailDecoder {\n" +
-			"    // 供 Go 调用。仅在需要系统内容权限、原生降采样或特殊格式解码时进入。\n" +
-			"    fun decodeSystemThumbnail(uri: ByteArray, raw: ByteArray): ByteArray? = runCatching {\n" +
-			"        fun decode(options: android.graphics.BitmapFactory.Options): Bitmap? {\n" +
-			"            if (raw.isNotEmpty()) return android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, options)\n" +
-			"            val context = org.koin.core.context.GlobalContext.get().get<Context>()\n" +
-			"            val source = android.net.Uri.parse(uri.decodeToString())\n" +
-			"            require(source.scheme == \"content\")\n" +
-			"            return context.contentResolver.openInputStream(source)?.use {\n" +
-			"                android.graphics.BitmapFactory.decodeStream(it, null, options)\n" +
-			"            }\n" +
-			"        }\n" +
-			"        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }\n" +
-			"        decode(opts)\n" +
-			"        opts.inSampleSize = OverlayNative.sample(opts.outWidth, opts.outHeight)\n" +
-			"        require(opts.inSampleSize > 0)\n" +
-			"        opts.inJustDecodeBounds = false\n" +
-			"        val image = decode(opts) ?: return@runCatching null\n" +
-			"        try {\n" +
-			"            val bytes = java.io.ByteArrayOutputStream()\n" +
-			"            check(image.compress(Bitmap.CompressFormat.PNG, 100, bytes))\n" +
-			"            bytes.toByteArray()\n" +
-			"        } finally {\n" +
-			"            image.recycle()\n" +
-			"        }\n" +
-			"    }.getOrNull()\n" +
+			"/** 请求元数据随媒体会话传递，且不会被通知歌词的展示元数据替换清掉。 */\n" +
+			"internal fun queueStart(songs: List<Song>, id: String?, position: Long? = null): Pair<Int, Long> {\n" +
+			"    val result = HostApi.Library.startQueue(items = songs.map { it.id }, id = id, restore = position != null, position = position)\n" +
+			"    return result.index to result.position\n" +
 			"}\n" +
 			"\n" +
-			"/** 由播放服务持有，不获取焦点；关闭或服务停止时立即移除窗口。 */\n" +
-			"class DesktopLyricsOverlay(private val context: Context, private val onClose: () -> Unit,\n" +
-			"    private val onLock: () -> Unit, private val onPrevious: () -> Unit,\n" +
-			"    private val onPlayPause: () -> Unit, private val onNext: () -> Unit,\n" +
-			"    private val onColor: (Long) -> Unit, private val onFontSize: (Int) -> Unit) {\n" +
-			"    private val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager\n" +
-			"    private val preferences = context.getSharedPreferences(\"desktop_lyrics_window\", Context.MODE_PRIVATE)\n" +
-			"    private val handler = Handler(Looper.getMainLooper())\n" +
-			"    private val renderer = CoroutineScope(Dispatchers.Default.limitedParallelism(1))\n" +
-			"    private var preparation: Job? = null\n" +
-			"    private var view: Surface? = null\n" +
-			"    private var params: WindowManager.LayoutParams? = null\n" +
-			"    private var anchorY = 0\n" +
-			"    private var locked = false\n" +
-			"    private var controls = OverlayControls(false, false, 0, 22)\n" +
-			"    private var accent = 0\n" +
-			"    private var color = 0L\n" +
-			"    private var page: DesktopLyricsSnapshot? = null\n" +
-			"    private var service: DesktopLyricsSnapshot? = null\n" +
-			"    private var session = 0L\n" +
-			"    private var revision = 0L\n" +
-			"    private var generation = 0L\n" +
-			"    private var lastSpec: OverlayInput? = null\n" +
-			"    private fun changeControls(action: String, size: Int = controls.size) {\n" +
-			"        controls = HostApi.Media.overlayControls(actionName = action, visible = controls.visible, editing = controls.editing, size = size)\n" +
-			"    }\n" +
-			"    private val hideControls = Runnable { changeControls(\"hide\"); refresh() }\n" +
-			"\n" +
-			"    fun setAccentColor(argb: Int?) { accent = argb ?: 0; refresh() }\n" +
-			"    fun setStyle(size: Int, color: Long) {\n" +
-			"        changeControls(\"resize\", size)\n" +
-			"        this.color = color\n" +
-			"        refresh()\n" +
-			"    }\n" +
-			"    fun setLocked(value: Boolean) {\n" +
-			"        if (locked == value) return\n" +
-			"        locked = value\n" +
-			"        handler.removeCallbacks(hideControls)\n" +
-			"        params?.let { applyLock(it); view?.let { v -> manager.updateViewLayout(v, it) } }\n" +
-			"        hideControls.run()\n" +
-			"    }\n" +
-			"\n" +
-			"    private fun applyLock(layout: WindowManager.LayoutParams) {\n" +
-			"        layout.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or\n" +
-			"            if (locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0\n" +
-			"        layout.alpha = if (!locked) 1f else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)\n" +
-			"            context.getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch else 0.8f\n" +
-			"    }\n" +
-			"\n" +
-			"    private fun scheduleHide() {\n" +
-			"        handler.removeCallbacks(hideControls)\n" +
-			"        if (controls.timeout == 0) return\n" +
-			"        val timeout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)\n" +
-			"            context.getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis(controls.timeout,\n" +
-			"                AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_ICONS)\n" +
-			"        else controls.timeout\n" +
-			"        handler.postDelayed(hideControls, timeout.toLong())\n" +
-			"    }\n" +
-			"\n" +
-			"    suspend fun update(id: String, shared: DesktopLyricsSnapshot, fallback: DesktopLyricsSnapshot,\n" +
-			"        position: Long, translation: Boolean, playing: Boolean, current: () -> Boolean) {\n" +
-			"        if (!Settings.canDrawOverlays(context)) { hide(); return }\n" +
-			"        val now = SystemClock.uptimeMillis()\n" +
-			"        if (page != shared || service != fallback || session == 0L) {\n" +
-			"            val token = generation\n" +
-			"            var pending = 0L\n" +
-			"            try {\n" +
-			"                withContext(Dispatchers.Default) {\n" +
-			"                    pending = OverlayNative.open(overlayPayload(id, shared, fallback))\n" +
-			"                }\n" +
-			"                if (token != generation || !current()) return\n" +
-			"                check(pending != 0L) { HostNotice.OverlayRead.text }\n" +
-			"                if (session != 0L) OverlayNative.release(session)\n" +
-			"                session = pending\n" +
-			"                pending = 0L\n" +
-			"                page = shared\n" +
-			"                service = fallback\n" +
-			"                revision = 0\n" +
-			"            } finally {\n" +
-			"                if (pending != 0L) OverlayNative.release(pending)\n" +
-			"            }\n" +
-			"        }\n" +
-			"        val next = OverlayNative.tick(session, position, now, playing, translation)\n" +
-			"        val metrics = context.resources.displayMetrics\n" +
-			"        if (revision != next || params?.width != windowWidth(metrics)) {\n" +
-			"            revision = next\n" +
-			"            refresh()\n" +
-			"        } else if (!playing) view?.invalidate()\n" +
-			"    }\n" +
-			"\n" +
-			"    private fun windowWidth(m: android.util.DisplayMetrics) =\n" +
-			"        OverlayNative.width(m.widthPixels, m.density)\n" +
-			"\n" +
-			"    private fun refresh() {\n" +
-			"        val handle = session.takeIf { it != 0L } ?: return\n" +
-			"        val m = context.resources.displayMetrics\n" +
-			"        val spec = OverlayInput(windowWidth(m), m.density.toDouble(), m.scaledDensity.toDouble(),\n" +
-			"            controls.size, color, accent.toLong() and 0xffffffffL, controls.visible, controls.editing, handle, revision)\n" +
-			"        if (lastSpec == spec) return\n" +
-			"        lastSpec = spec\n" +
-			"        preparation?.cancel()\n" +
-			"        preparation = renderer.launch {\n" +
-			"            var frameId = 0L\n" +
-			"            try {\n" +
-			"                val bytes = OverlayNative.prepare(handle, workflowJson.encodeToString(OverlayInput.serializer(), spec).encodeToByteArray())\n" +
-			"                if (bytes.isEmpty()) return@launch\n" +
-			"                val frame = workflowJson.decodeFromString(OverlayLayout.serializer(), bytes.decodeToString())\n" +
-			"                frameId = frame.ID\n" +
-			"                withContext(Dispatchers.Main.immediate) {\n" +
-			"                    if (lastSpec == spec && Settings.canDrawOverlays(context)) {\n" +
-			"                        install(frame)\n" +
-			"                        frameId = 0\n" +
-			"                    }\n" +
-			"                }\n" +
-			"            } catch (e: CancellationException) {\n" +
-			"                throw e\n" +
-			"            } catch (e: Exception) {\n" +
-			"                android.util.Log.w(\"Muses\", HostNotice.OverlayUpdate.text, e)\n" +
-			"                withContext(Dispatchers.Main.immediate) { hide() }\n" +
-			"            } finally {\n" +
-			"                if (frameId != 0L) OverlayNative.release(frameId)\n" +
-			"            }\n" +
-			"        }\n" +
-			"    }\n" +
-			"\n" +
-			"    private fun install(frame: OverlayLayout) {\n" +
-			"        val metrics = context.resources.displayMetrics\n" +
-			"        val width = frame.Width\n" +
-			"        val height = frame.Height\n" +
-			"        val current = view ?: Surface()\n" +
-			"        val layout = params ?: WindowManager.LayoutParams(width, height,\n" +
-			"            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,\n" +
-			"            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {\n" +
-			"            gravity = Gravity.TOP or Gravity.LEFT\n" +
-			"            x = preferences.getInt(\"x\", (12 * metrics.density).toInt())\n" +
-			"            anchorY = preferences.getInt(\"y\", (metrics.heightPixels * 0.18f).toInt())\n" +
-			"        }\n" +
-			"        layout.width = width\n" +
-			"        layout.height = height\n" +
-			"        place(layout, layout.x, anchorY, width, height)\n" +
-			"        applyLock(layout)\n" +
-			"        if (view == null) manager.addView(current, layout) else manager.updateViewLayout(current, layout)\n" +
-			"        view = current\n" +
-			"        params = layout\n" +
-			"        current.bind(frame)\n" +
-			"    }\n" +
-			"\n" +
-			"    private fun place(layout: WindowManager.LayoutParams, x: Int, y: Int, w: Int, h: Int) {\n" +
-			"        val screen = context.resources.displayMetrics\n" +
-			"        val position = PlaybackNative.overlayPosition(x, y, w, h, screen.widthPixels, screen.heightPixels)\n" +
-			"        layout.x = (position ushr 32).toInt()\n" +
-			"        layout.y = position.toInt()\n" +
-			"    }\n" +
-			"\n" +
-			"    private fun action(name: String, value: Long) {\n" +
-			"        when (name) {\n" +
-			"            \"toggle\", \"style\" -> { changeControls(name); refresh() }\n" +
-			"            \"close\" -> { hide(); onClose() }\n" +
-			"            \"lock\" -> { setLocked(true); onLock() }\n" +
-			"            \"prev\" -> onPrevious()\n" +
-			"            \"play\" -> onPlayPause()\n" +
-			"            \"next\" -> onNext()\n" +
-			"            \"color\" -> onColor(value)\n" +
-			"            \"size\" -> onFontSize(value.toInt())\n" +
-			"        }\n" +
-			"        scheduleHide()\n" +
-			"    }\n" +
-			"\n" +
-			"    // Android 只承载透明位图、系统无障碍点击区域和窗口拖动。\n" +
-			"    private inner class Surface : OverlayView(this@DesktopLyricsOverlay.context) {\n" +
-			"        var frameId = 0L\n" +
-			"        private var animated = false\n" +
-			"        private lateinit var bitmap: Bitmap\n" +
-			"        init { setWillNotDraw(false) }\n" +
-			"\n" +
-			"        fun bind(frame: OverlayLayout) {\n" +
-			"            if (frameId != 0L) OverlayNative.release(frameId)\n" +
-			"            frameId = frame.ID\n" +
-			"            animated = frame.Animated\n" +
-			"            val w = frame.Width\n" +
-			"            val h = frame.Height\n" +
-			"            if (!::bitmap.isInitialized || bitmap.width != w || bitmap.height != h) {\n" +
-			"                bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)\n" +
-			"            }\n" +
-			"            bindControls(frame, this@DesktopLyricsOverlay::action)\n" +
-			"            invalidate()\n" +
-			"        }\n" +
-			"\n" +
-			"        override fun onDraw(canvas: Canvas) {\n" +
-			"            if (frameId == 0L) return\n" +
-			"            OverlayNative.paint(frameId, bitmap, SystemClock.uptimeMillis())\n" +
-			"            canvas.drawBitmap(bitmap, 0f, 0f, null)\n" +
-			"            if (animated) postInvalidateDelayed(30L)\n" +
-			"        }\n" +
-			"\n" +
-			"        override fun dispatchTouchEvent(event: MotionEvent): Boolean {\n" +
-			"            val layout = params ?: return false\n" +
-			"            val touch = handle(event, layout)\n" +
-			"            if (touch.begin) this@DesktopLyricsOverlay.handler.removeCallbacks(hideControls)\n" +
-			"            if (touch.move) {\n" +
-			"                layout.x = touch.x\n" +
-			"                layout.y = touch.y\n" +
-			"                anchorY = layout.y\n" +
-			"                manager.updateViewLayout(this, layout)\n" +
-			"            }\n" +
-			"            if (touch.save) preferences.edit().putInt(\"x\", layout.x).putInt(\"y\", anchorY).apply()\n" +
-			"            if (touch.end) scheduleHide()\n" +
-			"            return true\n" +
-			"        }\n" +
-			"    }\n" +
-			"\n" +
-			"    fun hide() {\n" +
-			"        preparation?.cancel()\n" +
-			"        handler.removeCallbacks(hideControls)\n" +
-			"        view?.let {\n" +
-			"            runCatching { manager.removeViewImmediate(it) }\n" +
-			"            it.releaseInput()\n" +
-			"            if (it.frameId != 0L) OverlayNative.release(it.frameId)\n" +
-			"        }\n" +
-			"        view = null\n" +
-			"        params = null\n" +
-			"        generation++\n" +
-			"        if (session != 0L) OverlayNative.release(session)\n" +
-			"        session = 0L\n" +
-			"        page = null\n" +
-			"        service = null\n" +
-			"        lastSpec = null\n" +
-			"        controls = controls.copy(visible = false, editing = false, timeout = 0)\n" +
-			"    }\n" +
-			"}\n",
+			"internal fun queueChanges(cmd: String, items: List<String>, known: Collection<String>): List<Int> =\n" +
+			"    HostApi.Library.queueChanges(cmd = cmd, items = items, known = known.toList())\n",
 		"PlayerConnection.kt": "@file:Suppress(\"UnsafeOptInUsageError\")\n" +
 			"\n" +
 			"package com.muses.player.core.media.playback\n" +
@@ -1810,96 +1885,140 @@ var platformSources = map[bool]map[string]string{
 			"        duration = if (player.duration > 0) player.duration else 0L\n" +
 			"    }\n" +
 			"}\n",
-		"MediaNotificationActions.kt": "package com.muses.player.core.media.playback\n" +
+		"LocalLibraryScanner.kt": "package com.muses.player.core.media.scanner\n" +
+			"\n" +
 			"import com.muses.player.core.scrape.HostNotice\n" +
-			"import com.muses.player.core.data.repository.GoLibrary\n" +
 			"import com.muses.player.core.scrape.HostApi\n" +
+			"\n" +
 			"import kotlinx.serialization.json.*\n" +
 			"import android.content.Context\n" +
-			"import android.provider.Settings\n" +
-			"import android.widget.Toast\n" +
-			"import androidx.media3.common.Player\n" +
-			"import androidx.media3.common.util.UnstableApi\n" +
-			"import androidx.media3.session.MediaSession\n" +
-			"import com.muses.player.core.data.repository.FavoriteSongsStore\n" +
-			"import com.muses.player.core.data.repository.SettingsRepository\n" +
-			"import com.muses.player.core.data.repository.SongRepository\n" +
-			"import com.muses.player.core.model.Song\n" +
-			"import com.muses.player.core.model.online.OnlineTrackSession\n" +
-			"import kotlinx.coroutines.Dispatchers\n" +
-			"import kotlinx.coroutines.withContext\n" +
-			"import kotlinx.serialization.json.Json\n" +
-			"import kotlinx.serialization.json.boolean\n" +
-			"import kotlinx.serialization.json.jsonObject\n" +
-			"import kotlinx.serialization.json.jsonPrimitive\n" +
-			"import kotlinx.coroutines.CoroutineScope\n" +
-			"import kotlinx.coroutines.flow.combine\n" +
-			"import kotlinx.coroutines.flow.collectLatest\n" +
-			"import kotlinx.coroutines.flow.distinctUntilChanged\n" +
-			"import kotlinx.coroutines.flow.first\n" +
-			"import kotlinx.coroutines.flow.MutableStateFlow\n" +
-			"import kotlinx.coroutines.launch\n" +
+			"import android.media.MediaScannerConnection\n" +
+			"import android.os.ParcelFileDescriptor\n" +
+			"import android.provider.MediaStore\n" +
+			"import org.jaudiotagger.audio.AudioFileIO\n" +
+			"import com.muses.player.core.media.playback.PlaybackNative\n" +
+			"import org.jaudiotagger.tag.Tag\n" +
+			"import org.jaudiotagger.tag.id3.AbstractID3v2Frame\n" +
+			"import org.jaudiotagger.tag.id3.framebody.FrameBodyUSLT\n" +
+			"import java.io.File\n" +
+			"import java.io.Writer\n" +
+			"import org.json.JSONObject\n" +
+			"import java.util.concurrent.atomic.AtomicInteger\n" +
+			"import kotlin.coroutines.resume\n" +
+			"import kotlinx.coroutines.suspendCancellableCoroutine\n" +
+			"import kotlinx.coroutines.withTimeoutOrNull\n" +
+			"import kotlinx.coroutines.ensureActive\n" +
+			"import kotlin.coroutines.coroutineContext\n" +
 			"\n" +
-			"/** 通知按钮只读取权威歌曲信息，避免把通知歌词当作歌曲标题收藏。 */\n" +
-			"@UnstableApi\n" +
-			"internal class MediaNotificationActions(\n" +
+			"/** 安卓负责媒体索引和文件解码，MyGo 决定扫描格式、字段优先级、歌词和音质。 */\n" +
+			"class LocalLibraryScanner constructor(\n" +
 			"    private val context: Context,\n" +
-			"    private val scope: CoroutineScope,\n" +
-			"    private val favorites: FavoriteSongsStore,\n" +
-			"    private val songs: SongRepository,\n" +
-			"    private val settings: SettingsRepository,\n" +
-			") : MediaCallback(scope) {\n" +
-			"    private val currentSong = MutableStateFlow<Song?>(null)\n" +
-			"    private suspend fun favoriteDecision(song: Song) = withContext(Dispatchers.IO) {\n" +
-			"        val path = context.getDatabasePath(\"muses.db\").absolutePath.encodeToByteArray()\n" +
-			"        val snapshot = favorites.selectionData(listOf(song)).toString().encodeToByteArray()\n" +
-			"        val reply = PlaybackNative.notificationFavorite(path, snapshot)\n" +
-			"        if (reply.isEmpty()) null else Json.parseToJsonElement(reply.decodeToString()).jsonObject\n" +
-			"    }\n" +
+			") {\n" +
 			"\n" +
-			"    fun bind(session: MediaSession) {\n" +
-			"        val ids = MutableStateFlow(session.player.currentMediaItem?.mediaId)\n" +
-			"        session.player.addListener(object : Player.Listener {\n" +
-			"            override fun onEvents(player: Player, events: Player.Events) {\n" +
-			"                ids.value = player.currentMediaItem?.mediaId\n" +
-			"            }\n" +
-			"        })\n" +
-			"        scope.launch {\n" +
-			"            combine(ids, OnlineTrackSession.changes) { id, _ -> id to id?.let { OnlineTrackSession.find(it) } }\n" +
-			"                .distinctUntilChanged()\n" +
-			"                .collectLatest { (id, online) ->\n" +
-			"                    currentSong.value = null\n" +
-			"                    currentSong.value = id?.let { songs.getSong(it) ?: online }\n" +
+			"    suspend fun request(args: JSONObject): Int {\n" +
+			"        val root = File(args.getString(\"path\")).absoluteFile\n" +
+			"        val action = args.getString(\"action\")\n" +
+			"        fun strings(key: String) = args.getJSONArray(key).let { values ->\n" +
+			"            List(values.length()) { values.getString(it) }\n" +
+			"        }\n" +
+			"        val files = if (action == \"list\") emptyList() else strings(\"files\")\n" +
+			"        val plan = requireNotNull(HostApi.Library.scannerRequest(\n" +
+			"            root = root.canonicalFile.invariantSeparatorsPath,\n" +
+			"            operation = action,\n" +
+			"            files = files.map { File(it).canonicalFile.invariantSeparatorsPath },\n" +
+			"            fresh = args.optBoolean(\"fresh\"),\n" +
+			"            output = args.optString(\"output\"),\n" +
+			"        )) { HostNotice.ScanInput.text }\n" +
+			"        if (action == \"index\") {\n" +
+			"            withTimeoutOrNull(plan.timeout) {\n" +
+			"                suspendCancellableCoroutine<Unit> { continuation ->\n" +
+			"                    val pending = AtomicInteger(files.size)\n" +
+			"                    MediaScannerConnection.scanFile(context, files.toTypedArray(), null) { _, _ ->\n" +
+			"                        if (pending.decrementAndGet() == 0 && continuation.isActive) continuation.resume(Unit)\n" +
+			"                    }\n" +
 			"                }\n" +
+			"            } ?: HostNotice.IndexTimeout.fail()\n" +
+			"            return files.size\n" +
 			"        }\n" +
-			"        scope.launch {\n" +
-			"            val library = GoLibrary.changes\n" +
-			"            combine(currentSong, favorites.changes, library, settings.desktopLyricsEnabled) { song, _, _, lyrics ->\n" +
-			"                val state = song?.let { favoriteDecision(it) }\n" +
-			"                val buttons = HostApi.Media.mediaButtons(state = state ?: JsonNull, enabled = lyrics)\n" +
-			"                buttons.map(NotificationBindings::button)\n" +
-			"            }.collect { session.setMediaButtonPreferences(it) }\n" +
+			"        // 只打开 Go 已创建的文件，取消后不能重新创建缓存。\n" +
+			"        val name = args.getString(\"output\")\n" +
+			"        val file = File(context.cacheDir, name)\n" +
+			"        require(file.isFile && file.canonicalFile.parentFile == context.cacheDir.canonicalFile)\n" +
+			"        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY)\n" +
+			"        return ParcelFileDescriptor.AutoCloseOutputStream(fd).bufferedWriter().use { output ->\n" +
+			"            if (action == \"list\") return@use queryMediaStore(root.path.trimEnd('/') + \"/\", output, plan)\n" +
+			"            val fields = strings(\"fields\").toSet()\n" +
+			"            val id = args.getString(\"id\")\n" +
+			"            for (path in files) {\n" +
+			"                coroutineContext.ensureActive()\n" +
+			"                val row = JSONObject().put(\"file\", path)\n" +
+			"                try {\n" +
+			"                    readMetadata(path, fields, row, id)\n" +
+			"                } catch (e: kotlinx.coroutines.CancellationException) {\n" +
+			"                    throw e\n" +
+			"                } catch (_: Exception) {\n" +
+			"                    // 单个文件解码失败仍输出路径，Go 使用系统标签。\n" +
+			"                }\n" +
+			"                output.appendLine(row.toString())\n" +
+			"            }\n" +
+			"            files.size\n" +
 			"        }\n" +
 			"    }\n" +
 			"\n" +
-			"    override suspend fun toggle(session: MediaSession, lyrics: Boolean, id: String?): Int {\n" +
-			"        fun current() = session.player.currentMediaItem?.mediaId == id\n" +
-			"        val enabled = lyrics && settings.desktopLyricsEnabled.first()\n" +
-			"        val song = if (lyrics || id == null) null else songs.getSong(id) ?: OnlineTrackSession.find(id)\n" +
-			"        val state = song?.takeIf { current() }?.let { favoriteDecision(it) }\n" +
-			"        val plan = HostApi.Media.mediaToggle(lyrics, enabled, lyrics && Settings.canDrawOverlays(context), current(), state ?: JsonNull)\n" +
-			"        plan.message?.let(::showMessage)\n" +
-			"        return plan.applyEffects({ settings.setDesktopLyricsEnabled(it) }) {\n" +
-			"            favorites.commitSelection(requireNotNull(song), requireNotNull(state)).getValue(\"committed\").jsonPrimitive.boolean\n" +
+			"    private suspend fun queryMediaStore(prefix: String, output: Writer, plan: com.muses.player.core.scrape.ScanRequest): Int {\n" +
+			"        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI\n" +
+			"        val columns = plan.columns.toTypedArray()\n" +
+			"        val selection = requireNotNull(plan.selection)\n" +
+			"        val batch = mutableListOf<List<String?>>()\n" +
+			"        var count = 0\n" +
+			"        fun flush() {\n" +
+			"            if (batch.isEmpty()) return\n" +
+			"            val rows = HostApi.Library.scannerRows(\n" +
+			"                rows = batch,\n" +
+			"                prefix = prefix,\n" +
+			"                collection = collection.toString(),\n" +
+			"                unknown = MediaStore.UNKNOWN_STRING,\n" +
+			"            )\n" +
+			"            rows.forEach { output.appendLine(it.toString()) }\n" +
+			"            count += rows.size\n" +
+			"            batch.clear()\n" +
+			"        }\n" +
+			"        requireNotNull(context.contentResolver.query(collection, columns, selection, null, null)) { HostNotice.MediaStore.text }.use { cursor ->\n" +
+			"            val indices = columns.map(cursor::getColumnIndexOrThrow)\n" +
+			"            while (cursor.moveToNext()) {\n" +
+			"                coroutineContext.ensureActive()\n" +
+			"                batch.add(indices.map { cursor.getString(it) })\n" +
+			"                if (batch.size == 128) flush()\n" +
+			"            }\n" +
+			"            flush()\n" +
+			"        }\n" +
+			"        return count\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun readMetadata(path: String, fields: Set<String>, row: JSONObject, sourceId: String) {\n" +
+			"        val audio = AudioFileIO.read(File(path))\n" +
+			"        val metadata = audio.audioHeader.scanHeader()\n" +
+			"        row.put(\"metadata\", metadata.put(\"fields\", JSONObject(scanTextFields(audio.tag, fields))))\n" +
+			"        runCatching { audio.tag?.firstArtwork?.binaryData }.getOrNull()?.let { bytes ->\n" +
+			"            val uri = PlaybackNative.cacheCover(\"$sourceId|$path\".encodeToByteArray(), bytes, true).decodeToString()\n" +
+			"            if (uri.isNotEmpty()) row.put(\"coverUri\", uri)\n" +
 			"        }\n" +
 			"    }\n" +
+			"}\n" +
 			"\n" +
-			"    override fun failure(error: Exception) {\n" +
-			"        android.util.Log.w(\"MediaNotificationActions\", HostNotice.NotificationAction.text, error)\n" +
-			"        showMessage(HostNotice.Retry.text)\n" +
+			"/** 只传标准文本和 Go 请求的补充字段，避免将封面二进制转成字符串。 */\n" +
+			"internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> {\n" +
+			"    if (tag == null) return emptyMap()\n" +
+			"    val raw = runCatching { tag.fields.asSequence().toList() }.getOrDefault(emptyList())\n" +
+			"    val plan = HostApi.Library.scannerFields(fields, raw.map { it.id }, tag.standardText())\n" +
+			"    val values = plan.names.mapIndexed { i, key ->\n" +
+			"        if (key.isEmpty()) return@mapIndexed null\n" +
+			"        val field = raw[i]\n" +
+			"        val lyric = ((field as? AbstractID3v2Frame)?.body as? FrameBodyUSLT)?.lyric\n" +
+			"        lyric ?: runCatching { field.javaClass.getMethod(\"getContent\").invoke(field) as? String }.getOrNull()\n" +
+			"            ?: field.toString()\n" +
 			"    }\n" +
-			"\n" +
-			"    private fun showMessage(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()\n" +
+			"    return HostApi.Library.scanMerge(plan.fields, plan.names, values)\n" +
 			"}\n",
 	},
 }
