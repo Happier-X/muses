@@ -69,7 +69,7 @@ func TestAdaptersMatchOperations(t *testing.T) {
 }
 
 func TestGeneratedHostControllers(t *testing.T) {
-	for _, scope := range []string{"core", "review", "scripts", "shell"} {
+	for _, scope := range []string{"core", "review", "scripts", "shell", "services", "sources", "engine"} {
 		sources := hostSources[scope]
 		if len(sources) == 0 {
 			t.Fatal(scope)

@@ -381,6 +381,321 @@ var platformSources = map[bool]map[string]string{
 			"}\n",
 	},
 	false: {
+		"LocalLibraryScanner.kt": "package com.muses.player.core.media.scanner\n" +
+			"\n" +
+			"import com.muses.player.core.scrape.HostNotice\n" +
+			"import com.muses.player.core.scrape.HostApi\n" +
+			"\n" +
+			"import kotlinx.serialization.json.*\n" +
+			"import android.content.Context\n" +
+			"import android.media.MediaScannerConnection\n" +
+			"import android.os.ParcelFileDescriptor\n" +
+			"import android.provider.MediaStore\n" +
+			"import org.jaudiotagger.audio.AudioFileIO\n" +
+			"import com.muses.player.core.media.playback.PlaybackNative\n" +
+			"import org.jaudiotagger.tag.Tag\n" +
+			"import org.jaudiotagger.tag.id3.AbstractID3v2Frame\n" +
+			"import org.jaudiotagger.tag.id3.framebody.FrameBodyUSLT\n" +
+			"import java.io.File\n" +
+			"import java.io.Writer\n" +
+			"import org.json.JSONObject\n" +
+			"import java.util.concurrent.atomic.AtomicInteger\n" +
+			"import kotlin.coroutines.resume\n" +
+			"import kotlinx.coroutines.suspendCancellableCoroutine\n" +
+			"import kotlinx.coroutines.withTimeoutOrNull\n" +
+			"import kotlinx.coroutines.ensureActive\n" +
+			"import kotlin.coroutines.coroutineContext\n" +
+			"\n" +
+			"/** 安卓负责媒体索引和文件解码，MyGo 决定扫描格式、字段优先级、歌词和音质。 */\n" +
+			"class LocalLibraryScanner constructor(\n" +
+			"    private val context: Context,\n" +
+			") {\n" +
+			"\n" +
+			"    suspend fun request(args: JSONObject): Int {\n" +
+			"        val root = File(args.getString(\"path\")).absoluteFile\n" +
+			"        val action = args.getString(\"action\")\n" +
+			"        fun strings(key: String) = args.getJSONArray(key).let { values ->\n" +
+			"            List(values.length()) { values.getString(it) }\n" +
+			"        }\n" +
+			"        val files = if (action == \"list\") emptyList() else strings(\"files\")\n" +
+			"        val plan = requireNotNull(HostApi.Library.scannerRequest(\n" +
+			"            root = root.canonicalFile.invariantSeparatorsPath,\n" +
+			"            operation = action,\n" +
+			"            files = files.map { File(it).canonicalFile.invariantSeparatorsPath },\n" +
+			"            fresh = args.optBoolean(\"fresh\"),\n" +
+			"            output = args.optString(\"output\"),\n" +
+			"        )) { HostNotice.ScanInput.text }\n" +
+			"        if (action == \"index\") {\n" +
+			"            withTimeoutOrNull(plan.timeout) {\n" +
+			"                suspendCancellableCoroutine<Unit> { continuation ->\n" +
+			"                    val pending = AtomicInteger(files.size)\n" +
+			"                    MediaScannerConnection.scanFile(context, files.toTypedArray(), null) { _, _ ->\n" +
+			"                        if (pending.decrementAndGet() == 0 && continuation.isActive) continuation.resume(Unit)\n" +
+			"                    }\n" +
+			"                }\n" +
+			"            } ?: HostNotice.IndexTimeout.fail()\n" +
+			"            return files.size\n" +
+			"        }\n" +
+			"        // 只打开 Go 已创建的文件，取消后不能重新创建缓存。\n" +
+			"        val name = args.getString(\"output\")\n" +
+			"        val file = File(context.cacheDir, name)\n" +
+			"        require(file.isFile && file.canonicalFile.parentFile == context.cacheDir.canonicalFile)\n" +
+			"        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY)\n" +
+			"        return ParcelFileDescriptor.AutoCloseOutputStream(fd).bufferedWriter().use { output ->\n" +
+			"            if (action == \"list\") return@use queryMediaStore(root.path.trimEnd('/') + \"/\", output, plan)\n" +
+			"            val fields = strings(\"fields\").toSet()\n" +
+			"            val id = args.getString(\"id\")\n" +
+			"            for (path in files) {\n" +
+			"                coroutineContext.ensureActive()\n" +
+			"                val row = JSONObject().put(\"file\", path)\n" +
+			"                try {\n" +
+			"                    readMetadata(path, fields, row, id)\n" +
+			"                } catch (e: kotlinx.coroutines.CancellationException) {\n" +
+			"                    throw e\n" +
+			"                } catch (_: Exception) {\n" +
+			"                    // 单个文件解码失败仍输出路径，Go 使用系统标签。\n" +
+			"                }\n" +
+			"                output.appendLine(row.toString())\n" +
+			"            }\n" +
+			"            files.size\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private suspend fun queryMediaStore(prefix: String, output: Writer, plan: com.muses.player.core.scrape.ScanRequest): Int {\n" +
+			"        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI\n" +
+			"        val columns = plan.columns.toTypedArray()\n" +
+			"        val selection = requireNotNull(plan.selection)\n" +
+			"        val batch = mutableListOf<List<String?>>()\n" +
+			"        var count = 0\n" +
+			"        fun flush() {\n" +
+			"            if (batch.isEmpty()) return\n" +
+			"            val rows = HostApi.Library.scannerRows(\n" +
+			"                rows = batch,\n" +
+			"                prefix = prefix,\n" +
+			"                collection = collection.toString(),\n" +
+			"                unknown = MediaStore.UNKNOWN_STRING,\n" +
+			"            )\n" +
+			"            rows.forEach { output.appendLine(it.toString()) }\n" +
+			"            count += rows.size\n" +
+			"            batch.clear()\n" +
+			"        }\n" +
+			"        requireNotNull(context.contentResolver.query(collection, columns, selection, null, null)) { HostNotice.MediaStore.text }.use { cursor ->\n" +
+			"            val indices = columns.map(cursor::getColumnIndexOrThrow)\n" +
+			"            while (cursor.moveToNext()) {\n" +
+			"                coroutineContext.ensureActive()\n" +
+			"                batch.add(indices.map { cursor.getString(it) })\n" +
+			"                if (batch.size == 128) flush()\n" +
+			"            }\n" +
+			"            flush()\n" +
+			"        }\n" +
+			"        return count\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun readMetadata(path: String, fields: Set<String>, row: JSONObject, sourceId: String) {\n" +
+			"        val audio = AudioFileIO.read(File(path))\n" +
+			"        val metadata = audio.audioHeader.scanHeader()\n" +
+			"        row.put(\"metadata\", metadata.put(\"fields\", JSONObject(scanTextFields(audio.tag, fields))))\n" +
+			"        runCatching { audio.tag?.firstArtwork?.binaryData }.getOrNull()?.let { bytes ->\n" +
+			"            val uri = PlaybackNative.cacheCover(\"$sourceId|$path\".encodeToByteArray(), bytes, true).decodeToString()\n" +
+			"            if (uri.isNotEmpty()) row.put(\"coverUri\", uri)\n" +
+			"        }\n" +
+			"    }\n" +
+			"}\n" +
+			"\n" +
+			"/** 只传标准文本和 Go 请求的补充字段，避免将封面二进制转成字符串。 */\n" +
+			"internal fun scanTextFields(tag: Tag?, fields: Set<String>): Map<String, String> {\n" +
+			"    if (tag == null) return emptyMap()\n" +
+			"    val raw = runCatching { tag.fields.asSequence().toList() }.getOrDefault(emptyList())\n" +
+			"    val plan = HostApi.Library.scannerFields(fields, raw.map { it.id }, tag.standardText())\n" +
+			"    val values = plan.names.mapIndexed { i, key ->\n" +
+			"        if (key.isEmpty()) return@mapIndexed null\n" +
+			"        val field = raw[i]\n" +
+			"        val lyric = ((field as? AbstractID3v2Frame)?.body as? FrameBodyUSLT)?.lyric\n" +
+			"        lyric ?: runCatching { field.javaClass.getMethod(\"getContent\").invoke(field) as? String }.getOrNull()\n" +
+			"            ?: field.toString()\n" +
+			"    }\n" +
+			"    return HostApi.Library.scanMerge(plan.fields, plan.names, values)\n" +
+			"}\n",
+		"OnlineSessionLyricsLoader.kt": "package com.muses.player.core.media.playback\n" +
+			"\n" +
+			"import com.muses.player.core.model.online.parseOnlineTrack\n" +
+			"import com.muses.player.core.scrape.HostApi\n" +
+			"\n" +
+			"import kotlinx.serialization.json.*\n" +
+			"\n" +
+			"import com.muses.player.core.lyrics.DesktopLyricsState\n" +
+			"import com.muses.player.core.lyrics.hasPreciseDesktopLyrics\n" +
+			"import com.muses.player.core.lyrics.model.LyricsDocument\n" +
+			"import com.muses.player.core.lyrics.model.storedLyricDocument\n" +
+			"import com.muses.player.core.lyrics.parser.LxLyricParser\n" +
+			"import com.muses.player.core.model.Song\n" +
+			"import com.muses.player.core.model.online.OnlineTrackLyrics\n" +
+			"import com.muses.player.core.model.online.OnlineTrackRef\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.CancellationException\n" +
+			"import kotlinx.coroutines.delay\n" +
+			"import kotlinx.coroutines.withContext\n" +
+			"import kotlinx.coroutines.withTimeoutOrNull\n" +
+			"\n" +
+			"/** 播放服务独立加载在线歌词；页面已解析的文档优先，脚本缓存晚到时有限重试。 */\n" +
+			"internal class OnlineSessionLyricsLoader(\n" +
+			"    private val resolveLyrics: suspend (OnlineTrackRef) -> OnlineTrackLyrics?,\n" +
+			"    private val matchLyrics: suspend (Song) -> LyricsDocument?,\n" +
+			"    private val sharedLyrics: (String) -> LyricsDocument? = { id ->\n" +
+			"        DesktopLyricsState.snapshot.value.takeIf { it.songId == id }?.document\n" +
+			"    },\n" +
+			") {\n" +
+			"    suspend fun load(song: Song, publish: suspend (LyricsDocument) -> Unit) {\n" +
+			"        val ref = parseOnlineTrack(song.path) ?: return\n" +
+			"        var selected = withContext(Dispatchers.Default) {\n" +
+			"            storedLyricDocument(song.lyrics, song.lyricsFormat?.wire)\n" +
+			"        }\n" +
+			"        selected?.let { publish(it) }\n" +
+			"        if (selected?.hasPreciseDesktopLyrics() == true) return\n" +
+			"        fun precision(doc: LyricsDocument?) = doc?.let { if (it.hasPreciseDesktopLyrics()) \"precise\" else \"line\" }\n" +
+			"        val delays = HostApi.Search.lyricPlanDelays()\n" +
+			"        for ((attempt, wait) in delays.withIndex()) {\n" +
+			"            if (wait > 0) delay(wait)\n" +
+			"            val shared = sharedLyrics(song.id)?.takeIf { it.lines.isNotEmpty() }\n" +
+			"            fun step(phase: String, script: LyricsDocument? = null, match: LyricsDocument? = null) =\n" +
+			"                HostApi.Search.lyricStep(attempt = attempt, selected = precision(selected), shared = precision(shared),\n" +
+			"                    script = precision(script), matched = precision(match), phase = phase)\n" +
+			"            val first = step(\"shared\")\n" +
+			"            if (first.publish == \"shared\") {\n" +
+			"                selected = requireNotNull(shared)\n" +
+			"                publish(shared)\n" +
+			"            }\n" +
+			"            if (first.done) return\n" +
+			"            val raw = optional(first.timeout) { resolveLyrics(ref) }\n" +
+			"            val script = withContext(Dispatchers.Default) {\n" +
+			"                raw?.let { LxLyricParser.parse(it.lyric, it.tlyric, it.rlyric, it.lxlyric) }\n" +
+			"            }?.takeIf { it.lines.isNotEmpty() }\n" +
+			"            val next = step(\"script\", script)\n" +
+			"            if (next.publish == \"script\") publish(requireNotNull(script))\n" +
+			"            val match = if (next.match) optional(next.timeout) { matchLyrics(song) } else null\n" +
+			"            val result = step(\"finish\", script, match)\n" +
+			"            selected = when (result.publish) {\n" +
+			"                \"selected\" -> selected\n" +
+			"                \"matched\" -> match\n" +
+			"                else -> script\n" +
+			"            }\n" +
+			"            selected?.let { publish(it) }\n" +
+			"            if (result.done) return\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    private suspend fun <T> optional(timeout: Long, fetch: suspend () -> T?) = try {\n" +
+			"        withTimeoutOrNull(timeout) { fetch() }\n" +
+			"    } catch (e: CancellationException) { throw e }\n" +
+			"    catch (_: Exception) { null }\n" +
+			"\n" +
+			"}\n",
+		"OnlineResolvingDataSourceFactory.kt": "package com.muses.player.core.media.playback\n" +
+			"\n" +
+			"import com.muses.player.core.scrape.HostNotice\n" +
+			"\n" +
+			"import com.muses.player.core.model.online.parseOnlineTrack\n" +
+			"\n" +
+			"import android.net.Uri\n" +
+			"import androidx.media3.datasource.DataSource\n" +
+			"import androidx.media3.datasource.DataSpec\n" +
+			"import androidx.media3.datasource.ResolvingDataSource\n" +
+			"import com.muses.player.core.model.online.OnlineTrackRef\n" +
+			"import com.muses.player.core.model.online.OnlineTrackResolver\n" +
+			"import com.muses.player.core.model.online.OnlinePlaybackHttp\n" +
+			"import java.io.IOException\n" +
+			"import java.io.InterruptedIOException\n" +
+			"import kotlinx.coroutines.CancellationException\n" +
+			"import kotlinx.coroutines.runBlocking\n" +
+			"import kotlinx.coroutines.withTimeoutOrNull\n" +
+			"\n" +
+			"/**\n" +
+			" * 在线曲目直链解析数据源：MediaItem 保留 `muslx://` 引用，\n" +
+			" * 在 **DataSource 真正打开时才**换取 HTTP 直链。\n" +
+			" *\n" +
+			" * ## 为什么必须这样做（而不是入队前批量解析）\n" +
+			" * 初版实现在入队前对**整队**逐首解析，实测 20 首队列需串行等待约 30 秒才开始播放\n" +
+			" * （每首含一次脚本调用 + 一次网络请求），用户点播放后长期无反应 = 功能不可用。\n" +
+			" * 且在线直链**带时效签名**，预解析的地址在真正播到时可能已失效。\n" +
+			" *\n" +
+			" * 交给 Media3 的 [ResolvingDataSource] 后：\n" +
+			" * - 点播放立即出声（只为当前曲解析一次）；\n" +
+			" * - 切歌/重试/拖动时按需解析，每次 open 都是新鲜直链，天然规避过期；\n" +
+			" * - 队列语义与本地曲目完全一致（MediaItem 仍持有稳定 `muslx://` 标识）。\n" +
+			" *\n" +
+			" * 线程：`resolveDataSpec` 在 Media3 的加载线程调用（非主线程），\n" +
+			" * 故可用 [runBlocking] 桥接 suspend 解析器；带超时兜底避免加载线程被脚本挂死。\n" +
+			" */\n" +
+			"class OnlineResolvingDataSourceFactory(\n" +
+			"    private val upstreamFactory: DataSource.Factory,\n" +
+			"    private val resolver: OnlineTrackResolver,\n" +
+			"    /** 单次解析超时；超时视为打开失败，交 Media3 播放错误链处理 */\n" +
+			"    private val resolveTimeoutMs: Long = 60_000L,\n" +
+			"    /** 解析失败/超时的上报（供 R2 埋点） */\n" +
+			"    private val onResolveError: (trackUri: String, error: Throwable?) -> Unit = { _, _ -> },\n" +
+			") : DataSource.Factory {\n" +
+			"\n" +
+			"    override fun createDataSource(): DataSource =\n" +
+			"        ResolvingDataSource(upstreamFactory.createDataSource()) { dataSpec ->\n" +
+			"            val trackUri = dataSpec.uri.toString()\n" +
+			"            val ref = parseOnlineTrack(trackUri) ?: return@ResolvingDataSource dataSpec\n" +
+			"            val resolved = try {\n" +
+			"                runBlocking { withTimeoutOrNull(resolveTimeoutMs) { resolver.resolve(ref) } }\n" +
+			"            } catch (e: InterruptedException) {\n" +
+			"                // Media3 取消加载会中断线程；保留中断语义，不作为音源故障上报。\n" +
+			"                Thread.currentThread().interrupt()\n" +
+			"                throw InterruptedIOException(HostNotice.StreamInterrupted.text).apply { initCause(e) }\n" +
+			"            } catch (e: CancellationException) {\n" +
+			"                throw InterruptedIOException(HostNotice.StreamCancelled.text).apply { initCause(e) }\n" +
+			"            } catch (e: Exception) {\n" +
+			"                onResolveError(trackUri, e)\n" +
+			"                throw IOException(\"在线音源直链解析失败：${HostNotice.Unknown.detail(e)}\", e)\n" +
+			"            }\n" +
+			"            if (resolved == null) {\n" +
+			"                val timeout = IOException(\"在线音源直链解析超时（${resolveTimeoutMs} ms）\")\n" +
+			"                onResolveError(trackUri, timeout)\n" +
+			"                throw timeout\n" +
+			"            }\n" +
+			"            dataSpec.withUri(Uri.parse(resolved.url))\n" +
+			"                .withRequestHeaders(OnlinePlaybackHttp.requestHeaders(dataSpec.httpRequestHeaders))\n" +
+			"        }\n" +
+			"}\n",
+		"Listening.kt": "package com.muses.player.core.media.playback\n" +
+			"\n" +
+			"import com.muses.player.core.scrape.HostNotice\n" +
+			"\n" +
+			"import com.muses.player.core.scrape.NativeApi\n" +
+			"\n" +
+			"import android.os.SystemClock\n" +
+			"import android.util.Log\n" +
+			"import com.muses.player.core.model.playback.RecentPlayEntry\n" +
+			"import kotlinx.coroutines.Dispatchers\n" +
+			"import kotlinx.coroutines.withContext\n" +
+			"import kotlinx.serialization.json.*\n" +
+			"import java.util.TimeZone\n" +
+			"\n" +
+			"/** 只传递 Media3 事件和本地时区，播放记录的读写、计时、去重与合并由 Go 处理。 */\n" +
+			"object Listening {\n" +
+			"    lateinit var request: (ByteArray) -> ByteArray\n" +
+			"    private val events = Dispatchers.IO.limitedParallelism(1)\n" +
+			"\n" +
+			"    suspend fun online(ids: Collection<String>): List<RecentPlayEntry> =\n" +
+			"        if (ids.isEmpty()) emptyList() else withContext(Dispatchers.IO) {\n" +
+			"            NativeApi.listenOnline(send = request, ids = ids.toList()).orEmpty()\n" +
+			"        }\n" +
+			"\n" +
+			"    suspend fun removeSongs(ids: Collection<String>) = withContext(events) {\n" +
+			"        check(NativeApi.listenRemove(send = request, ids = ids.toList()))\n" +
+			"    }\n" +
+			"\n" +
+			"    suspend fun event(action: String, playing: Boolean = false, requested: Boolean = false, entry: RecentPlayEntry? = null) {\n" +
+			"        val elapsed = SystemClock.elapsedRealtime()\n" +
+			"        withContext(events) {\n" +
+			"            val offset = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000\n" +
+			"            if (!NativeApi.listenEvent(send = request, action = action, playing = playing, requested = requested, elapsedMs = elapsed, offsetMinutes = offset, entry = entry)) Log.w(\"Muses\", HostNotice.ListeningWrite.text)\n" +
+			"        }\n" +
+			"    }\n" +
+			"}\n",
 		"PlaybackService.kt": "package com.muses.player.core.media.playback\n" +
 			"import com.muses.player.core.data.repository.restoreOnlineSongs\n" +
 			"import com.muses.player.core.model.online.parseOnlineTrack\n" +
