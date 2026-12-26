@@ -12,8 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func queueButton(size float32, open func()) {
-	mediaButton(func() string { return "播放队列" }, func() *ui.SVG { return queueIcon }, size, 18,
+func queueButton(glyph float32, open func()) {
+	mediaButton(func() string { return "播放队列" }, func() *ui.SVG { return queueIcon }, 40, glyph,
 		func() bool { return false }, open)
 }
 
@@ -241,15 +241,12 @@ func (v *screen) playerControls(id string, position func() int64, openQueue func
 			mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon }, controlSize, iconSize, v.busy.Get, func() { v.send(control("next")) })
 		})
 	}
-	modes := func() { ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(v.playbackModeButtons) }
 	actions := func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
-			queueButton(30, openQueue)
-			mediaButton(func() string { return "更多歌曲操作" }, func() *ui.SVG { return moreIcon }, 30, 19, v.busy.Get, func() {
-				if track := v.currentTrack(); track.ID == id {
-					v.songMenu.Set(&songActions{track: track})
-				}
-			})
+		queueButton(20, openQueue)
+		mediaButton(func() string { return "更多歌曲操作" }, func() *ui.SVG { return moreIcon }, 40, 20, v.busy.Get, func() {
+			if track := v.currentTrack(); track.ID == id {
+				v.songMenu.Set(&songActions{track: track})
+			}
 		})
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(func() float32 {
@@ -264,9 +261,9 @@ func (v *screen) playerControls(id string, position func() int64, openQueue func
 		bar := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween))
 		if wide {
 			ui.Row().Style(bar).Children(func() {
-				modes()
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(v.playbackModeButtons)
 				playback()
-				actions()
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(actions)
 			})
 			return
 		}
@@ -281,7 +278,7 @@ func (v *screen) playerControls(id string, position func() int64, openQueue func
 				return 320
 			}
 		})).Children(func() {
-			modes()
+			v.playbackModeButtons()
 			actions()
 		})
 	})
@@ -299,7 +296,7 @@ func (v *screen) playbackModeButtons() {
 			return repeatOneIcon
 		}
 		return repeatIcon
-	}, 30, 19, v.busy.Get, func() {
+	}, 40, 20, v.busy.Get, func() {
 		mode := "one"
 		if repeatOne() {
 			mode = "all"
@@ -317,7 +314,7 @@ func (v *screen) playbackModeButtons() {
 			return shuffleIcon
 		}
 		return orderIcon
-	}, 30, 19, v.busy.Get, func() {
+	}, 40, 20, v.busy.Get, func() {
 		v.send(command{path: "/player/shuffle", body: map[string]bool{"enabled": !shuffle()}})
 	})
 }

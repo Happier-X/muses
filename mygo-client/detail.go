@@ -367,7 +367,7 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 				mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
 			})
 			if !compact && openQueue != nil {
-				queueButton(40, openQueue)
+				queueButton(18, openQueue)
 			}
 		})
 	})

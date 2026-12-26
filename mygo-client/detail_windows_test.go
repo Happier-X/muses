@@ -233,6 +233,14 @@ func checkPlayerHeadingAndControls(t *testing.T, tt *ui.Tester, v *screen) {
 		if !ok || !found || more.Y+more.H > height-24 || math.Abs(float64(play.X+play.W/2-180)) > 1 {
 			t.Fatalf("高度 %.0f 时播放键应居中、更多按钮应避开手势条：%+v %+v", height, play, more)
 		}
+		width := map[float32]float32{480: 260, 680: 280, 820: 312}[height]
+		for i, label := range []string{"列表循环，点击切换为单曲循环", "顺序播放，点击切换为随机播放", "播放队列", "更多歌曲操作"} {
+			button, ok := tt.Find(label)
+			wantX := (360-width)/2 + float32(i)*(width-40)/3
+			if !ok || button.W != 40 || button.H != 40 || button.Y != more.Y || math.Abs(float64(button.X-wantX)) > 1 {
+				t.Fatalf("高度 %.0f 时底栏应等距排列，%s 预期横坐标 %.1f，实际 %+v", height, label, wantX, button)
+			}
+		}
 	}
 	v.player.Set(original)
 	tt.Resize(320, 540)
