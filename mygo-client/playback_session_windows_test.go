@@ -116,6 +116,8 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, err
 	})}
 	playback := newPlayback(nil)
+	// 测试机可能没有音频设备。由用例控制输出错误，保留真实的解码和队列逻辑。
+	playback.outputError = func() error { return nil }
 	defer playback.finish()
 	var current state
 	request := func(action command) {
@@ -284,6 +286,11 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	request(command{path: "/player/resume"})
 	if !slices.Equal(loaded, []string{"a"}) || playback.native == nil || !playback.native.started {
 		t.Fatalf("主动继续应重播当前曲：%+v，请求顺序 %v", current, loaded)
+	}
+	playback.outputError = func() error { return fmt.Errorf("无输出设备") }
+	request(command{path: "/player/state"})
+	if current.IsPlaying || current.PlaybackError != "无法打开音频输出：无输出设备" {
+		t.Fatalf("输出设备不可用时应停止并报告错误：%+v", current)
 	}
 	loaded = nil
 	restored := newPlayback(nil)

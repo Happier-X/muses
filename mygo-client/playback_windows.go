@@ -42,6 +42,7 @@ type windowsPlayback struct {
 	historyRevision int64
 	pendingListen   time.Duration
 	onOpening       func()
+	outputError     func() error
 	sessionRead     bool
 	savedSession    playbackSession
 	lastSessionSave time.Time
@@ -53,7 +54,7 @@ type windowsPlayback struct {
 
 func newPlayback(onOpening func()) *windowsPlayback {
 	audio.SetLatency(audio.LatencyPlayback)
-	return &windowsPlayback{current: state{RepeatMode: "all"}, onOpening: onOpening}
+	return &windowsPlayback{current: state{RepeatMode: "all"}, onOpening: onOpening, outputError: audio.Err}
 }
 
 func (p *windowsPlayback) close() {
@@ -224,7 +225,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	p.collectPlaybackTags()
 	if track := p.native; track != nil && track.heard && !track.tagsScanned &&
 		(track.decoder == nil || !track.decoder.failed.Load()) &&
-		audio.Err() == nil {
+		p.outputError() == nil {
 		track.tagsScanned = true
 		p.scanPlaybackTags(track)
 	}
@@ -306,7 +307,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 			p.current.PlaybackError = ""
 		}
 		canSeek := p.native != nil && !p.native.ended.Load() && (p.native.decoder == nil || !p.native.decoder.failed.Load()) &&
-			p.current.PlaybackError == "" && audio.Err() == nil
+			p.current.PlaybackError == "" && p.outputError() == nil
 		if cmd.path == "/player/previous" && p.native == nil && p.current.SongID != "" &&
 			p.current.PlaybackError == "" && p.current.PositionMs > 3000 {
 			p.current.PositionMs = 0
@@ -380,7 +381,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 				p.close()
 				p.current.IsPlaying = false
 				p.current.PlaybackError, p.skipFailure = classifyPlaybackFailure(status)
-			} else if err := audio.Err(); err != nil && (p.current.IsPlaying || p.ended) {
+			} else if err := p.outputError(); err != nil && (p.current.IsPlaying || p.ended) {
 				p.close()
 				p.current.IsPlaying = false
 				p.current.PlaybackError = "无法打开音频输出：" + err.Error()
