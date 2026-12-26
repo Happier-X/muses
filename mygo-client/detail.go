@@ -209,6 +209,7 @@ func widePlayerLayout(width, height float32) bool {
 
 // 用相邻播放状态之间的单调时间推进音节，暂停、换歌或失联时停止。
 func (v *screen) lyricPosition(id string) func() int64 {
+	view := ui.Current()
 	position := ui.NewSignal[int64](0)
 	loop := ui.OnFrame(func(frame ui.Frame) bool {
 		state := v.player.Get()
@@ -224,7 +225,7 @@ func (v *screen) lyricPosition(id string) func() int64 {
 			loop.Stop()
 			return
 		}
-		position.Set(state.positionAt(time.Now()))
+		position.Set(state.positionAt(view.Now()))
 		if state.IsPlaying && !state.SampledAt.IsZero() {
 			loop.Start()
 		} else {
@@ -719,7 +720,6 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 		}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
 		list.TrackScroll(scroll)
 		if timed {
-			attachLyricBrowsing(viewport, scroll, browsing)
 			followLyricFocus(list.ScrollTo, viewport, scroll, rowElements, func() lyricFollowTarget {
 				if gap := activeGap.Get(); gap >= 0 {
 					return lyricFollowTarget{row: gapRows[gap], line: gaps[gap].nextLine, gentle: true}
@@ -730,7 +730,7 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 					interval = lyricActivationMS(lines[line]) - lyricActivationMS(lines[line-1])
 				}
 				return lyricFollowTarget{row: lineRows[line], line: line, interval: interval}
-			}, browsing.Get)
+			}, browsing)
 		}
 	})
 }
@@ -1005,7 +1005,7 @@ func lyricFollowSpring(interval int64, gentle bool) ui.Animation {
 }
 
 func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewport ui.Element, scroll *ui.ScrollState,
-	rowElements map[int]lyricFollowRow, current func() lyricFollowTarget, browsing func() bool,
+	rowElements map[int]lyricFollowRow, current func() lyricFollowTarget, browsing *ui.Signal[bool],
 ) {
 	view := ui.Current()
 	size := viewport.Size()
@@ -1018,7 +1018,7 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 		}
 	}
 	loop := ui.OnFrame(func(ui.Frame) bool {
-		if browsing() {
+		if browsing.Peek() {
 			return false
 		}
 		frame := viewport.LayoutBounds()
@@ -1064,19 +1064,27 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 		}
 		return false
 	})
-	loop.Stop()
-	ui.Effect(func() {
+	type followState struct {
+		size              ui.Size
+		target            lyricFollowTarget
+		browsing, reduced bool
+	}
+	ui.Watch(func() followState {
+		if browsing.Get() {
+			return followState{browsing: true}
+		}
+		return followState{size: size.Get(), target: current(), reduced: view.Preferences().ReduceMotion}
+	}, func(next, _ followState) {
 		loop.Stop()
-		if browsing() {
+		if next.browsing {
 			stopStagger()
 			returning = true
 			return
 		}
-		if size.Get().Height <= 0 {
+		if next.size.Height <= 0 {
 			return
 		}
-		target = current()
-		reduced = view.Preferences().ReduceMotion
+		target, reduced = next.target, next.reduced
 		gentle = target.gentle || returning || target.line < previous.line || target.line > previous.line+1
 		stagger = placed && !reduced && !gentle && target.line == previous.line+1
 		if !stagger {
@@ -1086,17 +1094,32 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 		attempts, corrections, estimateUsed = 0, 0, false
 		loop.Start()
 	})
+	attachLyricBrowsing(viewport, scroll, browsing, func() {
+		// 原生惯性滚动可能只改变列表偏移，未触发外层触摸回调。
+		// 停稳后按最新播放行重新定位，即使期间没有换行。
+		if placed && !loop.Running() && !scroll.Scrolling() {
+			attempts, corrections, estimateUsed = 0, 0, false
+			gentle, stagger = true, false
+			loop.Start()
+		}
+	})
 }
 
-func attachLyricBrowsing(viewport ui.Element, scroll *ui.ScrollState, browsing *ui.Signal[bool]) {
+func attachLyricBrowsing(viewport ui.Element, scroll *ui.ScrollState, browsing *ui.Signal[bool], realign func()) {
 	view := ui.Current()
 	cancelResume := func() {}
 	touches := make(map[uint64]bool)
 	ui.OnCleanup(func() { cancelResume() })
 	scheduleResume := func() {
 		cancelResume()
-		if browsing.Peek() && len(touches) == 0 {
-			cancelResume = view.After(500*time.Millisecond, func() { browsing.Set(false) })
+		if len(touches) == 0 && (browsing.Peek() || !scroll.Scrolling()) {
+			cancelResume = view.After(500*time.Millisecond, func() {
+				if browsing.Peek() {
+					browsing.Set(false)
+				} else {
+					realign()
+				}
+			})
 		}
 	}
 	viewport.OnScroll(func(event ui.ScrollEvent) bool {

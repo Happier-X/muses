@@ -334,8 +334,8 @@ func (v *screen) seekBar(id string, position func() int64) {
 		return 20
 	}
 	tint := func() s.Color { return view.Theme().Resolve(s.Palette.Text) }
-	syncPlayer := func() {
-		synced = progressFraction(position(), v.player.Get().DurationMs)
+	syncPlayer := func(fraction float64) {
+		synced = fraction
 		value.Set(synced)
 	}
 	seek := func(fraction float64, duration int64) {
@@ -344,9 +344,14 @@ func (v *screen) seekBar(id string, position func() int64) {
 			v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
 		}
 	}
-	ui.Effect(func() {
-		if !dragging.Get() && !v.busy.Get() {
-			syncPlayer()
+	ui.Watch(func() float64 {
+		if dragging.Get() || v.busy.Get() {
+			return -1
+		}
+		return progressFraction(position(), v.player.Get().DurationMs)
+	}, func(fraction, _ float64) {
+		if fraction >= 0 {
+			syncPlayer(fraction)
 		}
 	})
 	// 键盘和辅助功能会直接改变滑块值，因此也走寻址；轮询回填的值不发送。
@@ -371,7 +376,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 				dragging.Set(false)
 			}
 		case ui.PointerCancel:
-			syncPlayer()
+			syncPlayer(progressFraction(position(), v.player.Get().DurationMs))
 			dragging.Set(false)
 		}
 	}).Children(func() {

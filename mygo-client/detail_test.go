@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -430,6 +431,56 @@ func TestLyricsFollowProgress(t *testing.T) {
 			t.Errorf("第 %d 行偏离歌词焦点 %.1f 像素", i, delta)
 		}
 	}
+}
+
+func TestPlayerLyricsResumeAfterTouchAndDelayedSample(t *testing.T) {
+	var raw string
+	for i := range 48 {
+		raw += fmt.Sprintf("[00:%02d.00]测试第 %d 行\n", i, i)
+	}
+	lines := groupLines(storedLyrics(raw, "lrc"))
+	v := &screen{player: ui.NewSignalFunc(state{}, nil)}
+	var region lyricDismissRegion
+	var position func() int64
+	tt := ui.NewTester(func() {
+		position = v.lyricPosition("local")
+		lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying },
+			func() playbackSettings { return playbackSettings{} },
+			func() s.Color { return s.RGB(255, 255, 255) }, &region, func(int64) {})
+	}, 360, 540)
+	defer checkAndCloseUI(t, tt)
+	sample := func(ms int64, playing bool) {
+		v.player.Set(state{SongID: "local", PositionMs: ms, DurationMs: 48000, IsPlaying: playing, SampledAt: tt.Now()})
+		tt.Frame()
+	}
+	check := func(i int) {
+		t.Helper()
+		r, ok := tt.Find(lines[i].Text)
+		if !ok || math.Abs(float64(r.Y+r.H/2-540*lyricFocusFraction)) > 8 {
+			t.Fatalf("第 %d 行未恢复跟随，位置 %+v，当前时间 %d", i, r, position())
+		}
+	}
+	sample(8000, true)
+	tt.Advance(700 * time.Millisecond)
+	check(8)
+	tt.FingerDown(ui.Point{X: 160, Y: 420})
+	tt.FingerMove(ui.Point{X: 160, Y: 250})
+	tt.FingerMove(ui.Point{X: 160, Y: 130})
+	tt.FingerUp(ui.Point{X: 160, Y: 130})
+	tt.Advance(300 * time.Millisecond)
+	if region.scroll.Y() < 700 {
+		t.Fatal("手动滑动应允许浏览后续歌词")
+	}
+	tt.Advance(5 * time.Second)
+	check(9)
+	sample(29000, true)
+	tt.Advance(700 * time.Millisecond)
+	check(29)
+	tt.Advance(time.Second)
+	check(30)
+	sample(5000, false)
+	tt.Advance(time.Second)
+	check(5)
 }
 
 func TestLyricRowDelaysSkipOutgoingRowsAndTaperPastFocus(t *testing.T) {
