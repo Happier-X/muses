@@ -66,7 +66,14 @@ func (v *screen) detail(artwork func(string) trackArtwork, openQueue func(), pla
 		return &theme
 	}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Children(func() {
 		playerBackdrop(displayed.Get, player.backgroundAlpha)
-		v.detailContent(artwork, contentColor, openQueue, player)
+		// 流光延伸至系统栏下方，只有交互内容避开刘海、手势条和键盘。
+		safe := ctx.SafeArea()
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Dynamic(func() s.Attr {
+			in := safe.Get()
+			return s.Padding(in.Top, in.Right, in.Bottom, in.Left)
+		})).Children(func() {
+			v.detailContent(artwork, contentColor, openQueue, player)
+		})
 	})
 }
 

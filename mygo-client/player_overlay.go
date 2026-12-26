@@ -128,7 +128,6 @@ func (player *playerOverlay) artworkPose(stage ui.Element, side float32) s.Trans
 
 func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {
 	window := ui.Current().Size()
-	safe := ui.Current().SafeArea()
 	titleHeight := float32(0)
 	if v.windowMaximized != nil {
 		titleHeight = desktopTitleBarHeight
@@ -158,7 +157,6 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 				panel.Children(func() {
 					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0),
 						s.Width(func() float32 { return window.Get().Width }), s.Height(func() float32 { return window.Get().Height - titleHeight }),
-						s.Dynamic(func() s.Attr { return s.Padding(safe.Get().Top, 0, safe.Get().Bottom, 0) }),
 					).Children(func() { v.detail(artwork, openQueue, player) })
 					ui.Box().Style(s.Position(s.Absolute),
 						s.Left(func() float32 { return player.anchor.X * player.progress.Get() }),
@@ -169,11 +167,6 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 						v.miniPlayerBar(artwork, openQueue, player.compact, player, true)
 					})
 				})
-				if v.windowMaximized == nil {
-					ui.Box().IgnoreInput(true).Hidden(func() bool { return !player.coversStatusBar() }).
-						Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill),
-							s.Height(func() float32 { return safe.Get().Top }), s.Background(s.Hex("#05070d")))
-				}
 				if v.windowMaximized != nil {
 					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill)).
 						Children(func() { desktopTitleBar(v.window, v.windowMaximized) })

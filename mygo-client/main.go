@@ -277,13 +277,16 @@ func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen
 
 func (v *screen) content() {
 	ctx := ui.Current()
-	ui.Themed(func() *ui.Theme {
+	theme := ui.NewMemo(func() *ui.Theme {
 		base := ctx.Theme()
 		if ctx.Preferences().HighContrast {
 			return base
 		}
 		return musesTheme(base)
-	}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical)).Children(func() {
+	})
+	// 根窗口负责绘制系统栏下方，页面本身仍由框架避开安全区。
+	ctx.Root().Style(s.Background(func() s.Color { return theme.Get().Background }))
+	ui.Themed(theme).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical)).Children(func() {
 		if v.windowMaximized != nil {
 			desktopTitleBar(v.window, v.windowMaximized)
 		}

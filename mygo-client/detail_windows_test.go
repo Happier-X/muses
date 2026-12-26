@@ -101,6 +101,11 @@ func TestDetailRoundTrip(t *testing.T) {
 	v.viewContext = context.Background()
 	tt := ui.NewTester(v.content, 320, 540)
 	defer checkAndCloseUI(t, tt)
+	tt.SetInsets(36, 0, 24, 0)
+	home := tt.Image()
+	if home.RGBAAt(8, 1) != home.RGBAAt(8, 38) {
+		t.Errorf("首页背景应延伸到状态栏，实际为 %v 和 %v", home.RGBAAt(8, 1), home.RGBAAt(8, 38))
+	}
 	click := func(name string) {
 		t.Helper()
 		if err := tt.Click(name); err != nil {
@@ -112,6 +117,18 @@ func TestDetailRoundTrip(t *testing.T) {
 	}
 	click("播放详情")
 	waitText(t, tt, "无封面")
+	tt.Advance(playerOpenAnimation.Duration)
+	full := tt.Image()
+	if heading, ok := tt.Find("春雨"); !ok || heading.Y < 36 {
+		t.Errorf("播放标题应避开状态栏，实际位置 %+v", heading)
+	}
+	tt.SetInsets(0, 0, 0, 0)
+	withoutBars := tt.Image()
+	for _, y := range []int{1, 35, 516, 538} {
+		if got, want := full.RGBAAt(8, y), withoutBars.RGBAAt(8, y); got != want {
+			t.Errorf("系统栏不应截断播放背景，y=%d 处颜色为 %v，预期 %v", y, got, want)
+		}
+	}
 	tt.Drag(ui.Point{X: 280, Y: 300}, ui.Point{X: 40, Y: 300})
 	for range 20 {
 		tt.Frame()
