@@ -74,12 +74,15 @@ func formatUpdateMB(bytes int64) string {
 	return fmt.Sprintf("%.1f MB", float64(bytes)/(1024*1024))
 }
 
-func appUpdateDownloadText(bytes, total int64) string {
-	if total > 0 {
-		percent := int(bytes * 100 / total)
-		return fmt.Sprintf("正在下载 %s / %s（%d%%）", formatUpdateMB(bytes), formatUpdateMB(total), percent)
+func appUpdateDownloadText(st appUpdateState) string {
+	text := "正在下载 " + formatUpdateMB(st.Bytes)
+	if st.Total > 0 {
+		text += fmt.Sprintf(" / %s（%d%%）", formatUpdateMB(st.Total), st.Bytes*100/st.Total)
 	}
-	return "正在下载 " + formatUpdateMB(bytes)
+	if st.Speed > 0 {
+		text += " · " + downloadBytes(st.Speed) + "/s"
+	}
+	return text
 }
 
 func plainUpdateNotes(markdown string) string {
@@ -294,11 +297,7 @@ func appUpdatePanel(session *appUpdateSession) {
 }
 
 func appUpdateProgress(st appUpdateState) {
-	text := appUpdateDownloadText(st.Bytes, st.Total)
-	if st.Speed > 0 {
-		text += fmt.Sprintf(" · %.0f KB/s", float64(st.Speed)/1024)
-	}
-	ui.Text(text).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	ui.Text(appUpdateDownloadText(st)).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	fraction := float64(0)
 	if st.Total > 0 {
 		fraction = min(1, float64(st.Bytes)/float64(st.Total))
