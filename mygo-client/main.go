@@ -586,14 +586,6 @@ func (v *screen) playPauseIcon() *ui.SVG {
 	return playIcon
 }
 
-func (v *screen) songRow(track song, action command) {
-	v.songRowWithHighlight(track, action, func() bool { return v.player.Get().SongID == track.ID })
-}
-
-func (v *screen) songRowWithHighlight(track song, action command, current func() bool) {
-	v.songRowWithSubtitle(track, track.subtitle(), action, current)
-}
-
 func (v *screen) songRowWithSubtitle(track song, subtitle string, action command, current func() bool) {
 	v.songRowWithDetails(track, subtitle, action, current, false, func() bool { return false }, "")
 }

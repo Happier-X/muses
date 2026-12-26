@@ -1,6 +1,6 @@
 # Muses 双端 MyGo 客户端
 
-首批迁移曲库列表、曲名 / 歌手 / 专辑搜索、选曲播放、上一首、暂停或继续、下一首和播放进度。两端都由 `main.go` 中的 MyGo 原生控件绘制，共用 `model.go`。锁定 [MyGo v1.0.0-beta.16](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.16)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
+安卓与 Windows 共用 MyGo 界面和播放、曲库、歌词等业务逻辑。锁定 [MyGo v1.0.0-beta.16](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.16)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
 
 ## 探索页
 
@@ -46,7 +46,7 @@ Go 从原曲库读取非在线歌曲，与手动收藏的在线歌曲按曲名�
 
 MyGo 播放器和搜索结果的爱心状态由 Go 统一计算。曲库歌曲固定喜欢，在线歌曲按 ID 或标准化的曲名和歌手查找，最后一次手动选择优先。保存时 Go 提交需要替换的位置，原 DataStore 在同一次写入中核对收藏版本与目标歌曲。发生冲突时客户端重新读取并计算，最多尝试三次。网络超时不会自动重发写入。
 
-安卓媒体通知和后台播放记录由保留的 Kotlin 服务层承载，界面统一由 MyGo 绘制；旧主界面、刮削页面和共享界面模块已移除，安卓悬浮歌词仍使用 Compose。原有独立桌面模块已移除。Windows 客户端仍需配套的 `engine-host` 提供在线音源、下载、刮削写回及系统存储等服务。客户端与引擎需要一起更新。运行 `./gradlew.bat :engine-host:installDist` 后，可设置 `MUSES_ENGINE_TEST=1` 运行 `go -C mygo-client test -count=1 -run TestExploreEngine .`，在隔离目录验证真实宿主写入与 Go 读取。
+安卓媒体通知和后台播放记录由宿主服务承载，悬浮歌词由 Go 绘制。Windows 客户端仍需配套的 `engine-host` 提供在线音源、下载、刮削写回及系统存储等服务。客户端与引擎需要一起更新。运行 `./gradlew.bat :engine-host:installDist` 后，可设置 `MUSES_ENGINE_TEST=1` 运行 `go -C mygo-client test -count=1 -run TestExploreEngine .`，在隔离目录验证真实宿主写入与 Go 读取。
 
 在 Windows 上运行以下命令，使用仓库导出的 Room 结构测试读写、回滚和版本保护。测试不访问个人曲库。
 
@@ -110,8 +110,6 @@ pwsh -NoProfile -File ./mygo-client/android.ps1
 脚本从锁定模块复制官方 Kotlin 宿主到 `app/build/mygo`，由本项目注册插件，交叉编译 `libmygoapp.so`。修改 Go 源码、升级依赖或清理构建目录后需重新运行脚本。宿主、桥接和原生库直接编入主源集。安装 `app/build/outputs/apk/muses/debug/` 下的调试包，启动即进入 MyGo。安装前核对签名，避免为解决签名冲突卸载含有曲库的应用。
 
 `rpc_android.go` 通过 MyGo 原生插件调用 `android/src/Muses.kt`。插件从应用的 Koin 获取 SongDao 和 PlaybackPort，在后台读取数据库，在主线程调用 PlayerConnection，继续使用现有 Media3 PlaybackService。无需 Windows 服务。首次连接尚未完成时可稍后重试播放。
-
-原 Compose 界面与旧入口已移除；构建安卓包前先运行 `mygo-client/android.ps1`。
 
 ## 播放详情、封面与歌词
 

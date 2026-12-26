@@ -19,8 +19,6 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-var mobilePreviews previewCache
-
 const coverInputLimit = 8 << 20
 
 // 原图不驻留内存。列表和歌词共用缩略图及取色结果，失败不缓存。

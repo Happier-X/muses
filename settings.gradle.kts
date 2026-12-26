@@ -1,4 +1,3 @@
-// Muses 原生工程（M1）— 模块结构见父任务 design.md 第 1 节
 pluginManagement {
     repositories {
         google {

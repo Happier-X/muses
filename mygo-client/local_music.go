@@ -84,13 +84,6 @@ func (scan localMusicScan) bindRefresh(element ui.Element) {
 	element.PullToRefresh(scan.refreshing, scan.refresh)
 }
 
-func (scan localMusicScan) controls() {
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
-		ui.Button("添加音乐文件夹").Style(flatControl()).Disabled(scan.busy).OnClick(func() { scan.start(true) })
-	})
-	scan.showStatus()
-}
-
 func (scan localMusicScan) showStatus() {
 	ui.Dynamic(func() {
 		if text := scan.status.Get(); text != "" {
@@ -111,11 +104,9 @@ type sourceScanResult struct {
 }
 
 func (result sourceScanResult) normalized(source string) sourceScanResult {
-	if result.Scanned < 0 { result.Scanned = 0 }
-	if result.Added < 0 { result.Added = 0 }
-	if result.Missing < 0 { result.Missing = 0 }
-	if result.Added > result.Scanned { result.Added = result.Scanned }
-	if result.Missing > result.Scanned { result.Missing = result.Scanned }
+	result.Scanned = max(0, result.Scanned)
+	result.Added = min(result.Scanned, max(0, result.Added))
+	result.Missing = min(result.Scanned, max(0, result.Missing))
 	if result.Message == "" {
 		switch {
 		case result.Skipped:
@@ -124,7 +115,9 @@ func (result sourceScanResult) normalized(source string) sourceScanResult {
 			result.Message = fmt.Sprintf("%s · 未发现支持的音频文件", source)
 		default:
 			result.Message = fmt.Sprintf("%s · 找到 %d 首，新增 %d 首", source, result.Scanned, result.Added)
-			if result.Missing > 0 { result.Message += fmt.Sprintf("，%d 首未找到", result.Missing) }
+			if result.Missing > 0 {
+				result.Message += fmt.Sprintf("，%d 首未找到", result.Missing)
+			}
 		}
 	}
 	return result
@@ -146,9 +139,11 @@ type scanProgress struct {
 }
 
 func (progress scanProgress) normalized() scanProgress {
-	if progress.Current < 0 { progress.Current = 0 }
-	if progress.Total < 0 { progress.Total = 0 }
-	if progress.Total > 0 && progress.Current > progress.Total { progress.Current = progress.Total }
+	progress.Current = max(0, progress.Current)
+	progress.Total = max(0, progress.Total)
+	if progress.Total > 0 {
+		progress.Current = min(progress.Current, progress.Total)
+	}
 	return progress
 }
 
@@ -167,7 +162,7 @@ func refreshMusicSources(ctx context.Context) (string, error) {
 			result = result.normalized(source.Name)
 			return result.Message, err
 		}
-		result, err := scanWebDavSource(request,source.ID,true)
+		result, err := scanWebDavSource(request, source.ID, true)
 		return result.Message, err
 	})
 }

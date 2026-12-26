@@ -1,8 +1,6 @@
 [versions]
-# 与旧工程 android/ 保持同一版本线（已在本机验证可解析）
 agp = "9.5.3"
 kotlin = "2.4.21"
-# P2a Hilt→Koin：BOM 统一版本（AC3），各工件不散装版本号
 koin-bom = "4.2.2"
 # SDK 与工具链单源（各模块 android{} 统一引用，升降级只改此处）
 compileSdk = "37"
@@ -16,8 +14,6 @@ activityVersion = "1.13.0"
 lifecycle = "2.11.1"
 media3 = "1.11.1"
 okhttp = "5.5.1"
-# P2c Ktor-client（CIO）：升 3.6.2 最新稳定
-# （mavenCentral 200 验证：client-core/cio/mock 全构件存在；POM 实测传递 coroutines 1.11.0、kotlinx-io 0.9.3）
 ktor = "3.6.2"
 # Ktor 3.6.2 官方传递版本（ktor-io-jvm 3.6.2 POM 实测）：kotlinx.io.IOException 供给
 kotlinxIo = "0.9.3"
@@ -36,18 +32,11 @@ kotlinxSerialization = "1.13.0"
 quickjs = "1.1.0"
 jna = "5.19.1"
 [libraries]
-# U24：accompanist-lyrics-core 依赖摘除（唯一消费者 AmllMapper 死代码已随 U21 删除）
-# 歌词渲染层 lyrics-ui 已 vendor 为源码引入，不再作为外部依赖 —— 见 docs/THIRD_PARTY.md
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidxCore" }
 androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activityVersion" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
-# U9：ViewModel/viewModelScope KMP 工件（2.8+ 官方多平台），feature:library commonMain 消费
-androidx-lifecycle-viewmodel = { group = "androidx.lifecycle", name = "lifecycle-viewmodel", version.ref = "lifecycle" }
 
-
-# P2a：Koin 4.2.2 BOM（CMP 就绪，P3 复用；无 version 经 BOM 统一）
-# Koin 工件显式挂 4.2.2（与 BOM 同线）：KMP sourceSets 依赖处理器不支持 platform(BOM)，
-# feature:library/composeApp 的 commonMain 需直连版本（安卓侧仍走 BOM，同一版本线无冲突）
+# 安卓使用 BOM，跨平台模块直接引用同一版本。
 koin-bom = { group = "io.insert-koin", name = "koin-bom", version.ref = "koin-bom" }
 koin-core = { group = "io.insert-koin", name = "koin-core", version.ref = "koin-bom" }
 koin-android = { group = "io.insert-koin", name = "koin-android", version.ref = "koin-bom" }
@@ -61,15 +50,13 @@ media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasourc
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
 
-# P2c Ktor-client（AC4：版本经 BOM 统一，无散装版本；现升 3.6.2 最新稳定）
 ktor-bom = { module = "io.ktor:ktor-bom", version.ref = "ktor" }
-# U11：KMP sourceSets 不支持 platform(BOM)，core:webdav commonMain 直连 3.6.2（与 BOM 同线）
+# 跨平台模块直接引用与 Ktor BOM 相同的版本。
 ktor-client-core = { group = "io.ktor", name = "ktor-client-core", version.ref = "ktor" }
 ktor-client-cio = { group = "io.ktor", name = "ktor-client-cio", version.ref = "ktor" }
 ktor-client-mock = { group = "io.ktor", name = "ktor-client-mock", version.ref = "ktor" }
 # Ktor 3.6.2 官方传递版本（POM 实测 ktor-io-jvm 3.6.2）：kotlinx.io.IOException 供给
 kotlinx-io-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-io-core", version.ref = "kotlinxIo" }
-
 
 okio = { group = "com.squareup.okio", name = "okio", version.ref = "okio" }
 
@@ -78,8 +65,6 @@ datastore-preferences = { group = "androidx.datastore", name = "datastore-prefer
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
-# 桌面 Dispatchers.Main 提供者：CMP 1.12 起 compose.desktop.currentOs 不再传递 javafx dispatcher，须显式声明
-kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "coroutines" }
 
 jaudiotagger = { group = "net.jthink", name = "jaudiotagger", version.ref = "jaudiotagger" }
 
@@ -96,11 +81,9 @@ junit = { group = "junit", name = "junit", version.ref = "junit" }
 # M3 刮削引擎：localStorage snapshot → DataStore JSON（S3/S4 使用）
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 
-
 # S1 桌面凭据：Windows DPAPI 经 JNA（jna-platform 含 Crypt32Util；5.19.1 最新稳定线）
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
-
 
 [bundles]
 # 安卓侧注入对（BOM 约束不能进组，仍逐处声明 platform；工件对收敛此处）
@@ -110,7 +93,6 @@ koin-android-set = ["koin-core", "koin-android"]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
