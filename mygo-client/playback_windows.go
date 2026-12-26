@@ -16,9 +16,20 @@ import (
 	_ "github.com/egoist/mygo/audio/mp3"
 )
 
+type trackPlayer interface {
+	Play()
+	Pause()
+	Playing() bool
+	Seek(time.Duration)
+	Position() time.Duration
+	Duration() time.Duration
+	OnEnd(func()) func()
+	Close()
+}
+
 type nativeTrack struct {
 	stream         *davStream
-	player         *audio.Player
+	player         trackPlayer
 	decoder        *decodedTrack
 	ended          atomic.Bool
 	started        bool
@@ -43,6 +54,7 @@ type windowsPlayback struct {
 	pendingListen   time.Duration
 	onOpening       func()
 	outputError     func() error
+	openStream      func(*os.File) (trackPlayer, error)
 	sessionRead     bool
 	savedSession    playbackSession
 	lastSessionSave time.Time
@@ -54,7 +66,10 @@ type windowsPlayback struct {
 
 func newPlayback(onOpening func()) *windowsPlayback {
 	audio.SetLatency(audio.LatencyPlayback)
-	return &windowsPlayback{current: state{RepeatMode: "all"}, onOpening: onOpening, outputError: audio.Err}
+	return &windowsPlayback{
+		current: state{RepeatMode: "all"}, onOpening: onOpening, outputError: audio.Err,
+		openStream: func(file *os.File) (trackPlayer, error) { return audio.OpenStream(file) },
+	}
 }
 
 func (p *windowsPlayback) close() {
@@ -157,8 +172,9 @@ func (p *windowsPlayback) load(ctx context.Context, id string, paused bool, posi
 		switch strings.ToLower(filepath.Ext(item.Location.Path)) {
 		case ".wav", ".mp3":
 			if file, err := os.Open(item.Location.Path); err == nil {
-				track.player, err = audio.OpenStream(file)
-				if err != nil {
+				if player, err := p.openStream(file); err == nil {
+					track.player = player
+				} else {
 					file.Close()
 				}
 			}

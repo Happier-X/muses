@@ -12,6 +12,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/audio"
 )
 
 func TestLocalPlaybackDistinguishesMissingAudioFromAccessFailure(t *testing.T) {
@@ -29,6 +32,19 @@ func TestLocalPlaybackDistinguishesMissingAudioFromAccessFailure(t *testing.T) {
 		}
 	}
 }
+
+// 仍由 MyGo 打开音频文件，但用可控的播放状态和时钟代替系统声卡。
+type sessionPlayer struct {
+	*audio.Player
+	playing  bool
+	position time.Duration
+}
+
+func (p *sessionPlayer) Play()                   { p.playing = true }
+func (p *sessionPlayer) Pause()                  { p.playing = false }
+func (p *sessionPlayer) Playing() bool           { return p.playing }
+func (p *sessionPlayer) Seek(d time.Duration)    { p.position = d }
+func (p *sessionPlayer) Position() time.Duration { return p.position }
 
 func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 	dir := t.TempDir()
@@ -116,7 +132,13 @@ func TestWindowsPlaybackRestoresPausedSessionAndSavesChanges(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, err
 	})}
 	playback := newPlayback(nil)
-	// 测试机可能没有音频设备。由用例控制输出错误，保留真实的解码和队列逻辑。
+	playback.openStream = func(file *os.File) (trackPlayer, error) {
+		player, err := audio.OpenStream(file)
+		if err != nil {
+			return nil, err
+		}
+		return &sessionPlayer{Player: player}, nil
+	}
 	playback.outputError = func() error { return nil }
 	defer playback.finish()
 	var current state
