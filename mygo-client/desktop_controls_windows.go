@@ -13,7 +13,7 @@ var trayIcon []byte
 func (*screen) bindPlatformNavigation() {}
 
 func installDesktopControls(window *mygo.Window, v *screen) {
-	v.windowMaximized.Set(window.IsMaximized())
+	window.Update(func() { v.windowMaximized.Set(window.IsMaximized()) })
 	window.OnMaximize(func() { v.windowMaximized.Set(true) })
 	window.OnRestore(func() { v.windowMaximized.Set(false) })
 	show := func() {
@@ -54,16 +54,13 @@ func installDesktopControls(window *mygo.Window, v *screen) {
 		lyrics.SetEnabled(visible)
 	}
 	if v.lyricsVisible != nil {
-		lyrics.SetEnabled(v.lyricsVisible.Get())
+		lyrics.SetEnabled(v.lyricsVisible.Peek())
 	}
 	updates := make(chan state, 1)
 	if hwnd := window.NativeHandle(); hwnd != 0 {
 		go runSystemMediaControls(v.viewContext, hwnd, updates, dispatch)
 	}
 	v.onPlayback = func(current state) {
-		if v.lyricsVisible != nil {
-			lyrics.SetEnabled(v.lyricsVisible.Get())
-		}
 		label := "播放"
 		if current.IsPlaying {
 			label = "暂停"
@@ -75,5 +72,5 @@ func installDesktopControls(window *mygo.Window, v *screen) {
 		}
 		updates <- current
 	}
-	v.onPlayback(v.player.Get())
+	v.onPlayback(v.player.Peek())
 }

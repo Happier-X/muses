@@ -59,7 +59,7 @@ func TestMiniLyricsReuseLoadedLineDuringTransition(t *testing.T) {
 		})
 		ui.DynamicOn(transition.Get, func(moving bool) { v.miniPlayerSubtitle(false, moving, lyric) })
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	waitText(t, tt, "歌词 first")
 	transition.Set(true)
 	tt.Frame()
@@ -181,7 +181,7 @@ func TestDuetAgentsAndEarlyAccompaniment(t *testing.T) {
 		lyricsView(lines, func() int64 { return 6200 }, func() bool { return true }, func() playbackSettings { return playbackSettings{} },
 			func() s.Color { return s.RGB(255, 255, 255) }, nil, nil)
 	}, 320, 260)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	tt.Advance(400 * time.Millisecond)
 	before, beforeOK := tt.Find("先唱")
 	lead, leadOK := tt.Find("主唱")
@@ -231,7 +231,7 @@ func TestInlineRubyAppearsAboveItsWord(t *testing.T) {
 			func() playbackSettings { return playbackSettings{Romanization: show.Get()} },
 			func() s.Color { return s.RGB(255, 255, 255) }, func() bool { return true })
 	}, 200, 100)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	base, baseOK := tt.Find("星")
 	ruby, rubyOK := tt.Find("ほし")
 	if !baseOK || !rubyOK || ruby.Y >= base.Y {
@@ -383,7 +383,7 @@ func TestTrackChangeDropsLateReply(t *testing.T) {
 			loadPart(key, fetch, func(value string) { ui.Text(value) })
 		})
 	}, 320, 420)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	var old context.Context
 	select {
 	case old = <-started:
@@ -418,7 +418,7 @@ func TestLyricsFollowProgress(t *testing.T) {
 		lyricsView(lines, p.Get, func() bool { return true }, func() playbackSettings { return playbackSettings{Translation: true, Romanization: true} },
 			func() s.Color { return s.RGB(255, 255, 255) }, nil, nil)
 	}, 300, 180)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	for _, i := range []int{0, 1, 2, 78, 79, 99, 3} {
 		p.Set(int64(i * 1000))
 		tt.Advance(650 * time.Millisecond)
@@ -501,7 +501,7 @@ func TestLyricsClickSeeksToLine(t *testing.T) {
 				target = ms
 			})
 	}, 300, 200)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	if err := tt.Click("第二句"); err != nil {
 		t.Fatal(err)
 	}

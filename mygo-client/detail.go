@@ -744,9 +744,19 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 	}
 	lineStyle := s.Of(s.Width(s.Fill), s.TextAlign(align), s.FontSize(size), s.LineHeight(1.2), s.FontWeight(s.Semibold))
 	if slices.ContainsFunc(line.Syllables, func(word lyricWord) bool { return len(word.Ruby) > 0 }) {
-		ui.DynamicOn(func() bool { return preferences().Romanization }, func(showRuby bool) {
-			if showRuby {
-				rubyLyricText(line, size, lineStyle, position, contentColor, active)
+		ctx := ui.Current()
+		type rubyLayout struct {
+			show bool
+			font string
+		}
+		ui.DynamicOn(func() rubyLayout {
+			if !preferences().Romanization {
+				return rubyLayout{}
+			}
+			return rubyLayout{show: true, font: ctx.Theme().Font}
+		}, func(layout rubyLayout) {
+			if layout.show {
+				rubyLyricText(line, size, layout.font, lineStyle, position, contentColor, active)
 			} else {
 				lyricText(line, size, align, lineStyle, true, position, contentColor, active)
 			}
@@ -773,7 +783,7 @@ func lyricVoiceText(line lyricLine, size float32, position func() int64, prefere
 	})
 }
 
-func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() int64,
+func rubyLyricText(line lyricLine, size float32, family string, style s.Attr, position func() int64,
 	contentColor func() s.Color, active func() bool,
 ) {
 	ctx := ui.Current()
@@ -823,7 +833,7 @@ func rubyLyricText(line lyricLine, size float32, style s.Attr, position func() i
 				ui.Text(text).Style(s.TextColor(func() s.Color { return wordColor(word) }))
 				return
 			}
-			font := s.Font(ctx.Theme().Font)
+			font := s.Font(family)
 			base := lyricLine{Text: text, Syllables: []lyricWord{*word}}
 			ruby := lyricLine{Text: annotation.String(), Syllables: word.Ruby}
 			baseWidth, baseHeight, paintBase := shapeLyricFill(base, s.Of(font, baseText), ui.TextShape{}, lyricFillOptions{motion: true})

@@ -1,0 +1,30 @@
+name: MyGo 客户端检查
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mygo-client/go.mod
+          cache-dependency-path: mygo-client/go.sum
+      - name: 下载依赖
+        run: go -C mygo-client mod download
+      - name: 检查原生界面
+        run: ./mygo-client/check-mygo.ps1
+      - name: 检查 Go 代码
+        run: go -C mygo-client vet ./...
+      - name: 运行全部 Go 测试
+        run: go -C mygo-client test -count=1 ./...

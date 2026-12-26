@@ -15,7 +15,7 @@ func TestDockRestoresDetailAndParent(t *testing.T) {
 	tt := ui.NewTester(func() {
 		rememberDockNavigation(&saved, ui.NewSignal(router))
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	router.Push((collectionSelection{field: "albumId", id: "album-1", title: "专辑"}).location())
 	tt.Frame()
 	data, err := json.Marshal(saved)
@@ -37,7 +37,7 @@ func TestDockKeepsEachDetailAndReplacesReviewTrack(t *testing.T) {
 	var saved dockSnapshot
 	router := newDockRouter("/explore")
 	tt := ui.NewTester(func() { rememberDockNavigation(&saved, ui.NewSignal(router)) }, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	first := exploreCollection{id: "1", title: "榜单甲", ranked: true}
 	second := exploreCollection{id: "playlist:2", title: "歌单乙 + &"}
 	router.Push(first.location())
@@ -87,7 +87,7 @@ func TestDockSwipeBackFromLeftEdge(t *testing.T) {
 			})
 		}).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	tt.Drag(ui.Point{X: 100, Y: 100}, ui.Point{X: 230, Y: 100})
 	if router.Path() != "/chart" {
 		t.Fatal("内容区横拖应保留当前页面")

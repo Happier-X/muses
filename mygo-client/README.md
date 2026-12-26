@@ -1,6 +1,6 @@
 # Muses 双端 MyGo 客户端
 
-首批迁移曲库列表、曲名 / 歌手 / 专辑搜索、选曲播放、上一首、暂停或继续、下一首和播放进度。两端都由 `main.go` 中的 MyGo 原生控件绘制，共用 `model.go`。锁定 [MyGo v1.0.0-beta.15](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.15)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
+首批迁移曲库列表、曲名 / 歌手 / 专辑搜索、选曲播放、上一首、暂停或继续、下一首和播放进度。两端都由 `main.go` 中的 MyGo 原生控件绘制，共用 `model.go`。锁定 [MyGo v1.0.0-beta.16](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.16)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
 
 ## 探索页
 

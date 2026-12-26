@@ -18,7 +18,7 @@ func TestDockSearchIsTopLevelAndPreservesLibraryKeyword(t *testing.T) {
 			dockSearchButton(current, func() string { return " 春雨 +" }, func(target string) { navigation.Set(newDockRouter(target)) })
 		})
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	if err := tt.Click("搜索"); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestDockNavigationFromDetails(t *testing.T) {
 			bottomNavigation(current, func() string { return "" }, func(target string) { navigation.Set(newDockRouter(target)) })
 		})
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 
 	router.Push("/charts")
 	router.Push("/chart")
@@ -77,7 +77,7 @@ func TestDetailScrollCompactsAndExpandsDock(t *testing.T) {
 			})
 		})
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 
 	point := ui.Point{X: 100, Y: 100}
 	tt.Scroll(point, 0, 120)
@@ -105,7 +105,7 @@ func TestPlayerDismissDragFollowsPageHeightAndSettles(t *testing.T) {
 		page := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 		handle = attachPlayerDismiss(page, &lyricDismissRegion{}, func() bool { return false }, player)
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	player.open(ui.Rect{}, false)
 	tt.Advance(time.Second)
 	gesture := func(kind ui.PointerEventKind, y float32) {
@@ -140,7 +140,7 @@ func TestPlayerArtworkMovesBetweenMiniBarAndCoverStage(t *testing.T) {
 			stage = ui.Box().Style(s.Position(s.Absolute), s.Left(50), s.Top(100), s.Width(300), s.Height(200))
 		})
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	player.anchor = ui.Rect{X: 18, Y: 520, W: 364, H: 56}
 	player.titleHeight = 40
 	player.progress.Jump(.5)
@@ -171,7 +171,7 @@ func TestCurrentSongJumpTracksVisibleDock(t *testing.T) {
 			})
 		})
 	}, 400, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	const label = "跳转到当前播放"
 	tt.Advance(350 * time.Millisecond)
 	expanded, found := tt.Find(label)
@@ -197,7 +197,7 @@ func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
 		requests:     make(chan command, 1),
 	}
 	tt := ui.NewTester(func() { v.songActionsSheet(ui.NewRouter("/")) }, 420, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	tt.Advance(300 * time.Millisecond)
 	if err := tt.Click("添加到播放队列"); err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestRecommendationFeedbackBelongsToItsSongMenu(t *testing.T) {
 		commandError: ui.NewSignal(""),
 	}
 	tt := ui.NewTester(func() { v.songActionsSheet(ui.NewRouter("/recommendations")) }, 420, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	tt.Advance(300 * time.Millisecond)
 	if tt.HasExactText("无感") {
 		t.Fatal("普通歌曲菜单不应显示推荐反馈")
@@ -285,7 +285,7 @@ func TestCoverSeekDragDoesNotSwitchToLyrics(t *testing.T) {
 			}, func() { ui.Text("歌词页面") }, nil)
 		})
 	}, 360, 600)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	bar, ok := tt.Find("播放进度")
 	if !ok || bar.Empty() {
 		t.Fatal("封面页应显示播放进度条")

@@ -44,7 +44,7 @@ func TestStartupUpdateDismissDuringDownloadKeepsOffer(t *testing.T) {
 		return updateDownloadProgress{Tag: tag, Phase: "downloading"}, nil
 	}
 	tt := ui.NewTester(func() { startupUpdateDialogWithDownload(update, download) }, 500, 500)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	if err := tt.Click("立即更新"); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestDetailRoundTrip(t *testing.T) {
 	v.queueAdded = make(map[string]song)
 	v.viewContext = context.Background()
 	tt := ui.NewTester(v.content, 320, 540)
-	defer tt.Close()
+	defer checkAndCloseUI(t, tt)
 	click := func(name string) {
 		t.Helper()
 		if err := tt.Click(name); err != nil {
