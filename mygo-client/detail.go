@@ -86,7 +86,12 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 		size := window.Get()
 		return widePlayerLayout(size.Width, size.Height)
 	})
-	page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8, 24, 16, 24), s.Gap(8))
+	page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Dynamic(func() s.Attr {
+		if wide.Get() {
+			return s.Of(s.Padding(8, 24, 16, 24), s.Gap(8))
+		}
+		return s.Padding(16, 0, 16, 0)
+	}))
 	var dismissRegion lyricDismissRegion
 	dismissPointer := attachPlayerDismiss(page, &dismissRegion, func() bool { return wide.Get() || lyrics.Get() }, player)
 	page.Children(func() {
@@ -98,11 +103,19 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 			cover := func() *ui.Bitmap { return artwork(id).bitmap }
 			position := v.lyricPosition(id)
 			var coverBottom func() float32
-			showHeading := func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Y(player.collapseOffsetY), ui.LiveOpacity(player.headingAlpha)).Children(func() {
+			showHeading := func(padding float32) {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(0, padding), s.Align(s.Center), s.Gap(8), s.Y(player.collapseOffsetY), ui.LiveOpacity(player.headingAlpha)).Children(func() {
 					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
-						ui.Text(func() string { return v.currentTrack().Title }).Style(s.FontWeight(s.Semibold), s.FontSize(20), s.LineHeight(float32(26.0/20)), s.LetterSpacing(0.2), s.SingleLine(true))
-						ui.Text(func() string { return v.currentTrack().Artist }).Style(s.FontSize(13), s.LineHeight(float32(18.0/13)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+						ui.DynamicOn(func() string { return v.currentTrack().Title }, func(title string) {
+							repeatingText(title, 20, 26, func() s.Color { return contentColor().Alpha(.95) },
+								func() bool { return true }, s.Width(s.Fill), s.Of(s.FontWeight(s.Semibold), s.LetterSpacing(.2)))
+						})
+						ui.DynamicOn(func() string { return strings.TrimSpace(v.currentTrack().Artist) }, func(artist string) {
+							if artist != "" {
+								repeatingText(artist, 13, 18, func() s.Color { return contentColor().Alpha(.60) },
+									func() bool { return true }, s.Width(s.Fill), s.Attr{})
+							}
+						})
 					})
 					v.playerFavoriteButton(id, contentColor)
 				})
@@ -167,7 +180,7 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 					ui.Row().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Gap(24)).Children(func() {
 						panel := s.Of(s.Width(0), s.Grow(1), s.Height(s.Fill))
 						ui.Column().Style(panel, s.Gap(8)).Children(func() {
-							showHeading()
+							showHeading(0)
 							showCover()
 						})
 						ui.Column().Style(panel, s.Align(s.Center), s.Justify(s.Center)).Children(showLyrics)
@@ -175,13 +188,23 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 					controls()
 					return
 				}
-				showHeading()
+				// 翻页按完整屏宽移动，左右留白放在各页内，避免封面侧露出歌词。
+				showHeading(24)
 				playerPager(lyrics, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Dynamic(func() s.Attr {
+						h := window.Get().Height
+						top := float32(32)
+						if h <= 520 {
+							top = 8
+						}
+						return s.Of(s.Padding(top, 24, 0, 24), s.Gap(playerPanelGap(h)))
+					})).Children(func() {
 						showCover()
 						controls()
 					})
-				}, showLyrics, dismissPointer)
+				}, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 24), s.Overflow(s.Clip)).Children(showLyrics)
+				}, dismissPointer)
 			})
 		})
 		type playbackFailure struct{ songID, message string }

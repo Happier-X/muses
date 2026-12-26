@@ -39,7 +39,7 @@ func recommendationPreview(router *ui.Router) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(6)).Children(func() {
 				ui.Text("猜你喜欢").Style(s.FontSize(20), s.FontWeight(s.Semibold))
-				ui.Text("发现下一首喜欢的歌").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+				ui.Text("发现下一首喜欢的歌").Style(s.FontSize(11), s.LineHeight(17.0/11), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
 				ui.Row().Style(s.Align(s.Center), s.PaddingTop(2)).Children(func() {
 					ui.Text("查看推荐").Style(s.FontSize(11), s.TextColor(s.Palette.Accent))
 					ui.Icon(chevronRightIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))

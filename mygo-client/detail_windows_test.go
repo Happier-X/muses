@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -118,6 +119,7 @@ func TestDetailRoundTrip(t *testing.T) {
 	click("播放详情")
 	waitText(t, tt, "无封面")
 	tt.Advance(playerOpenAnimation.Duration)
+	checkPlayerHeadingAndControls(t, tt, &v)
 	full := tt.Image()
 	if heading, ok := tt.Find("春雨"); !ok || heading.Y < 36 {
 		t.Errorf("播放标题应避开状态栏，实际位置 %+v", heading)
@@ -147,6 +149,9 @@ func TestDetailRoundTrip(t *testing.T) {
 	tt.Drag(ui.Point{X: 40, Y: 300}, ui.Point{X: 280, Y: 300})
 	for range 20 {
 		tt.Frame()
+	}
+	if _, visible := tt.Find("第一句"); visible {
+		t.Error("返回封面后不应残留歌词")
 	}
 	for _, s := range []string{"上一首", "继续", "下一首"} {
 		if _, ok := tt.Find(s); !ok {
@@ -202,4 +207,34 @@ func TestDetailRoundTrip(t *testing.T) {
 	}
 	click("设置")
 	waitText(t, tt, "播放控件歌词")
+}
+
+func checkPlayerHeadingAndControls(t *testing.T, tt *ui.Tester, v *screen) {
+	t.Helper()
+	original := v.player.Peek()
+	current := original
+	track := *original.Song
+	track.Title = "长标题测试：从第一段一直滚动到最后一段"
+	track.Artist = "第一位演唱者、第二位演唱者、第三位演唱者"
+	current.Song = &track
+	v.player.Set(current)
+	tt.Advance(300 * time.Millisecond)
+	for _, label := range []string{track.Title, track.Artist} {
+		r, ok := tt.Find(label)
+		if !ok || r.X < 23 || r.X+r.W > 320-24-40 {
+			t.Fatalf("长文本应为收藏按钮保留空间：%q %+v", label, r)
+		}
+	}
+	for _, height := range []float32{480, 680, 820} {
+		tt.Resize(360, height)
+		tt.Advance(500 * time.Millisecond)
+		play, ok := tt.Find("继续")
+		more, found := tt.Find("更多歌曲操作")
+		if !ok || !found || more.Y+more.H > height-24 || math.Abs(float64(play.X+play.W/2-180)) > 1 {
+			t.Fatalf("高度 %.0f 时播放键应居中、更多按钮应避开手势条：%+v %+v", height, play, more)
+		}
+	}
+	v.player.Set(original)
+	tt.Resize(320, 540)
+	tt.Advance(500 * time.Millisecond)
 }

@@ -204,6 +204,17 @@ func scrapeSongAction(router *ui.Router, id string, onQueued func()) {
 	ui.Dynamic(func() { chartMessage(status.Get()) })
 }
 
+func playerPanelGap(height float32) float32 {
+	switch {
+	case height <= 520:
+		return 2
+	case height <= 720:
+		return 4
+	default:
+		return 14
+	}
+}
+
 func (v *screen) playerControls(id string, position func() int64, openQueue func(), wide bool) {
 	viewport := ui.Current().Size()
 	controlSize, iconSize := float32(48), float32(28)
@@ -241,8 +252,15 @@ func (v *screen) playerControls(id string, position func() int64, openQueue func
 			})
 		})
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-		v.seekBar(id, position)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(func() float32 {
+		if wide {
+			return 6
+		}
+		return playerPanelGap(viewport.Get().Height)
+	}), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			v.seekBar(id, position)
+		})
 		bar := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween))
 		if wide {
 			ui.Row().Style(bar).Children(func() {

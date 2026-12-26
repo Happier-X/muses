@@ -86,7 +86,7 @@ func exploreLanding(router *ui.Router, scroll *ui.ScrollState) {
 					return s.Of(s.PaddingTop(8), s.PaddingLeft(24), s.PaddingRight(24))
 				}
 				return s.Of(s.PaddingTop(8), s.PaddingLeft(16), s.PaddingRight(16))
-			}), dockListPadding(16)).Children(func() {
+			}), dockListPadding(24)).Children(func() {
 				recommendationPreview(router)
 				ui.Text("推荐歌单").Style(s.PaddingTop(4), s.FontSize(19), s.FontWeight(s.Semibold))
 				ui.Dynamic(func() {
@@ -189,7 +189,8 @@ func exploreChartCard(router *ui.Router, item chart) {
 				ui.Box().Style(s.Position(s.Absolute), s.Left(11), s.Top(6), s.Size(64), s.Radius(12), s.Rotate(9), s.Background(func() s.Color {
 					return view.Theme().Text.Alpha(.10)
 				}))
-				artworkTile(cover.Get, "♪", 12, ui.Cover, s.Size(64), s.Rotate(-4))
+				artworkTile(cover.Get, "♪", 12, ui.Cover, s.Size(64), s.Rotate(-4),
+					s.Shadow(s.BoxShadow{Blur: 4, Color: s.RGBA(0, 0, 0, .2)}))
 			})
 			ui.Icon(chevronRightIcon).Style(s.FontSize(16), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
 		})
@@ -210,11 +211,12 @@ func recommendedPlaylists(router *ui.Router, playlists []recommendedPlaylist, co
 					router.Push((exploreCollection{id: playlist.ID, title: playlist.Title}).location())
 				}).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(coverSize), s.Radius(12)).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(coverSize), s.Radius(12),
+						s.Shadow(s.BoxShadow{Blur: 3, Color: s.RGBA(0, 0, 0, .16)})).Children(func() {
 						collectionArtwork(playlist.CoverID, "♪", 12, s.Of(s.Width(s.Fill), s.Height(s.Fill)))
 						ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
 							s.Radius(12), shade, s.Direction(s.Vertical), s.Justify(s.End), s.Padding(12)).Children(func() {
-							ui.Text(playlist.Title).Style(s.FontSize(14), s.LineHeight(19.0/14), s.FontWeight(s.Semibold),
+							ui.Text(playlist.Title).Style(s.MinHeight(38), s.FontSize(14), s.LineHeight(19.0/14), s.FontWeight(s.Medium),
 								s.TextColor(s.Hex("#ffffff")), s.MaxLines(2))
 						})
 					})
