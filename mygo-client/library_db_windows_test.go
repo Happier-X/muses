@@ -15,7 +15,7 @@ import (
 )
 
 // 用仓库导出的 Room 结构构造隔离曲库，另一个连接模拟仍在使用同一文件的 Room。
-func testRoomLibrary(t *testing.T) (*sql.DB, string) {
+func testRoomLibrary(t testing.TB) (*sql.DB, string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("APPDATA", root)

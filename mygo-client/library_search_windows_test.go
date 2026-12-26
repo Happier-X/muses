@@ -104,6 +104,18 @@ func TestLibrarySearchQueueFiltersMissingAndChecksPage(t *testing.T) {
 	}
 }
 
+func TestLibrarySearchQueueKeepsPageOrder(t *testing.T) {
+	setupLibrarySearchFixture(t)
+	page := registerLibrarySearchPage([]string{"s2", "s1", "s2", "s3", "s1"})
+	for range 2 {
+		_, queue, err := librarySearchQueue(t.Context(), page, "s1")
+		if err != nil || !slices.Equal(queue, []string{"s2", "s1"}) {
+			t.Fatalf("应按页面顺序去重并过滤缺失项，得到 %v，错误 %v", queue, err)
+		}
+		queue[0] = "修改播放队列不应影响原搜索页"
+	}
+}
+
 func TestLibrarySearchPagesAreCapped(t *testing.T) {
 	setupLibrarySearchFixture(t)
 	ctx := t.Context()

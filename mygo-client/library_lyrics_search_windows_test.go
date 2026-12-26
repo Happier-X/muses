@@ -6,6 +6,37 @@ import (
 	"unicode/utf8"
 )
 
+func BenchmarkSearchLibraryLyrics(b *testing.B) {
+	db, _ := testRoomLibrary(b)
+	raw := strings.Repeat("[00:01.00]样本行 Sample 123\n", 60)
+	_, err := db.Exec(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<500)
+ INSERT INTO songs(id,sourceId,sourceType,path,title,durationMs,durationSec,tagsVersion,missing,lyrics)
+ SELECT 'song'||i,'l','LOCAL',i||'.flac','曲目'||i,1000,1,1,0,
+ CASE WHEN i%10=0 THEN '[00:00]目标'||char(10) ELSE '' END || ? FROM seq`, raw)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		page, err := searchLibraryLyrics(b.Context(), "目标")
+		if err != nil || len(page.Songs) != 50 || page.SongsWithLyrics != 500 {
+			b.Fatal(err, len(page.Songs), page.SongsWithLyrics)
+		}
+	}
+}
+
+func matchLibraryLyrics(raw, keyword string) (lyricSnippet, bool) {
+	return newLyricQuery(keyword).match(raw)
+}
+
+func TestLyricQueryUnicodeOffsets(t *testing.T) {
+	query := newLyricQuery(" k\tX ")
+	got, ok := query.match("[ti:K X]\r\n首行\r[00:03]K前K  X后\nK X")
+	if !ok || got != (lyricSnippet{Before: "K前", Matched: "K X", After: "后"}) {
+		t.Fatalf("大小写转换后应保留原文和首个命中位置，得到 %+v", got)
+	}
+}
+
 func TestMatchLibraryLyricsStripsMarkersAndKeepsSnippet(t *testing.T) {
 	snippet, ok := matchLibraryLyrics("[ti:晴天]\n[00:01.00]喜欢晴天这首歌", "晴天")
 	if !ok || snippet.Before != "喜欢" || snippet.Matched != "晴天" || snippet.After != "这首歌" {
@@ -75,6 +106,8 @@ func TestLibraryLyricsBoundaries(t *testing.T) {
 	}{
 		{xml, "我不难过", true}, {xml, "不难过下一句", false}, {xml, "测试作者", false},
 		{lrc, "孙燕姿", false}, {lrc, "00:12", false}, {lrc, "你家的门口", true},
+		{"[00:01][00:04]甲[00:05]乙", "甲乙", true},
+		{"甲[00:03]乙", "甲乙", true},
 		{"[12000,2000](12000,500,0)我(12500,500,0)不难过 [真的]", "我不难过", true},
 		{"正文", "  ", false},
 	} {

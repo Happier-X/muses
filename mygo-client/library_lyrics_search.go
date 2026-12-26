@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -21,12 +21,6 @@ var (
 	lyricXMLIndent     = regexp.MustCompile(`>[ \t]*[\r\n]+\s*<`)
 	lyricNumericEntity = regexp.MustCompile(`&#(x[0-9a-fA-F]+|[0-9]+);`)
 )
-
-func splitLyricLines(text string) []string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	return strings.Split(text, "\n")
-}
 
 func decodeLyricEntities(text string) string {
 	out := lyricNumericEntity.ReplaceAllStringFunc(text, func(match string) string {
@@ -49,78 +43,83 @@ func decodeLyricEntities(text string) string {
 	return out
 }
 
-func lyricSearchText(raw string) string {
-	lower := strings.ToLower(raw)
-	if strings.Contains(lower, "<tt") || strings.Contains(lower, "<body") {
-		body := raw
-		if match := lyricXMLBody.FindStringSubmatch(raw); match != nil {
-			body = match[1]
-		}
-		body = lyricXMLIndent.ReplaceAllString(body, "><")
-		body = lyricXMLBreaks.ReplaceAllString(body, "\n")
-		body = lyricXMLTags.ReplaceAllString(body, "")
-		return decodeLyricEntities(body)
+func normalizeLyricSpaces(text string) string {
+	text = strings.TrimSpace(text)
+	if strings.ContainsAny(text, "\t\n\r\f") || strings.Contains(text, "  ") {
+		return lyricSpaces.ReplaceAllString(text, " ")
 	}
-	lines := splitLyricLines(raw)
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
+	return text
+}
+
+func lyricXMLText(body string) string {
+	if match := lyricXMLBody.FindStringSubmatch(body); match != nil {
+		body = match[1]
+	}
+	body = lyricXMLIndent.ReplaceAllString(body, "><")
+	body = lyricXMLBreaks.ReplaceAllString(body, "\n")
+	body = lyricXMLTags.ReplaceAllString(body, "")
+	return decodeLyricEntities(body)
+}
+
+func stripLyricMarkers(line string) string {
+	if strings.Contains(line, "[") {
 		if lyricMetadataLine.MatchString(strings.TrimSpace(line)) {
-			continue
+			return ""
 		}
-		line = lyricSquareMarkers.ReplaceAllString(line, "")
-		line = lyricWordMarkers.ReplaceAllString(line, "")
-		kept = append(kept, line)
-	}
-	return strings.Join(kept, "\n")
-}
-
-func foldLyricRunes(runes []rune) []rune {
-	folded := make([]rune, len(runes))
-	for i, r := range runes {
-		folded[i] = unicode.ToLower(r)
-	}
-	return folded
-}
-
-func lyricMatchIndex(line, query []rune) int {
-	if len(query) == 0 || len(query) > len(line) {
-		return -1
-	}
-	for start := 0; start+len(query) <= len(line); start++ {
-		match := true
-		for offset := range query {
-			if line[start+offset] != query[offset] {
-				match = false
-				break
+		// 常见的单时间戳行直接取原文后缀，避免为每行分配替换结果。
+		if stamp := lyricSquareMarkers.FindString(line); stamp != "" {
+			line = strings.TrimPrefix(line, stamp)
+			if strings.Contains(line, "[") {
+				line = lyricSquareMarkers.ReplaceAllString(line, "")
 			}
 		}
-		if match {
-			return start
-		}
 	}
-	return -1
+	if strings.ContainsAny(line, "<(") {
+		line = lyricWordMarkers.ReplaceAllString(line, "")
+	}
+	return line
 }
 
-// matchLibraryLyrics 复刻原匹配器：仅检索歌词正文，返回围绕命中位置的片段。
-func matchLibraryLyrics(raw, keyword string) (lyricSnippet, bool) {
-	if strings.TrimSpace(raw) == "" {
+type lyricQuery struct {
+	text   string
+	length int
+}
+
+func newLyricQuery(keyword string) lyricQuery {
+	text := strings.ToLower(normalizeLyricSpaces(keyword))
+	return lyricQuery{text, utf8.RuneCountInString(text)}
+}
+
+// 逐行解析，命中后无需再处理余下的时间标记。
+func (q lyricQuery) match(raw string) (lyricSnippet, bool) {
+	if q.text == "" {
 		return lyricSnippet{}, false
 	}
-	query := lyricSpaces.ReplaceAllString(strings.TrimSpace(keyword), " ")
-	if query == "" {
-		return lyricSnippet{}, false
+	xml := false
+	if strings.Contains(raw, "<") {
+		lower := strings.ToLower(raw)
+		xml = strings.Contains(lower, "<tt") || strings.Contains(lower, "<body")
+		if xml {
+			raw = lyricXMLText(raw)
+		}
 	}
-	queryRunes := foldLyricRunes([]rune(query))
-	text := lyricSearchText(raw)
-	for _, line := range splitLyricLines(text) {
-		clean := lyricSpaces.ReplaceAllString(strings.TrimSpace(line), " ")
-		runes := []rune(clean)
-		index := lyricMatchIndex(foldLyricRunes(runes), queryRunes)
-		if index < 0 {
+	// 空行不会命中，连续的回车和换行可分别处理。
+	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r", "\n"), "\n") {
+		if !xml {
+			line = stripLyricMarkers(line)
+		}
+		clean := normalizeLyricSpaces(line)
+		lower := strings.ToLower(clean)
+		pos := strings.Index(lower, q.text)
+		if pos < 0 {
 			continue
 		}
+		// 大小写转换可能改变字节长度，按字符位置截取原文。
+		index := utf8.RuneCountInString(lower[:pos])
+		runes := []rune(clean)
+		end := index + q.length
 		from := max(index-30, 0)
-		to := min(index+len(queryRunes)+50, len(runes))
+		to := min(end+50, len(runes))
 		prefix := ""
 		if from > 0 {
 			prefix = "…"
@@ -129,7 +128,6 @@ func matchLibraryLyrics(raw, keyword string) (lyricSnippet, bool) {
 		if to < len(runes) {
 			suffix = "…"
 		}
-		end := min(index+len(queryRunes), len(runes))
 		return lyricSnippet{
 			Before:  prefix + string(runes[from:index]),
 			Matched: string(runes[index:end]),
@@ -141,15 +139,12 @@ func matchLibraryLyrics(raw, keyword string) (lyricSnippet, bool) {
 
 // searchLibraryLyrics 查询含歌词的曲库曲目并登记结果页，供歌词搜索结果播放使用。
 func searchLibraryLyrics(ctx context.Context, keyword string) (searchPage, error) {
-	term := strings.TrimSpace(keyword)
-	if term == "" {
+	query := newLyricQuery(keyword)
+	if query.text == "" {
 		return searchPage{}, errors.New("请输入记得的一句歌词")
 	}
-	type candidate struct {
-		track  song
-		lyrics string
-	}
-	var candidates []candidate
+	page := searchPage{LyricSnippets: map[string]lyricSnippet{}}
+	var ids []string
 	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path,lyrics
  FROM songs WHERE missing=0 AND lyrics IS NOT NULL AND TRIM(lyrics) <> '' ORDER BY title COLLATE NOCASE ASC`)
@@ -165,27 +160,25 @@ func searchLibraryLyrics(ctx context.Context, keyword string) (searchPage, error
 				&cover, &quality, &path, &lyrics); err != nil {
 				return err
 			}
+			page.SongsWithLyrics++
+			snippet, ok := query.match(lyrics)
+			if !ok {
+				continue
+			}
 			track.HasCover = cover.Valid && strings.TrimSpace(cover.String) != ""
 			if quality.Valid {
 				track.QualityLabel = quality.String
 			} else {
 				track.QualityLabel = audioFormat(path)
 			}
-			candidates = append(candidates, candidate{track: track, lyrics: lyrics})
+			page.Songs = append(page.Songs, track)
+			page.LyricSnippets[track.ID] = snippet
+			ids = append(ids, track.ID)
 		}
 		return rows.Err()
 	})
 	if err != nil {
 		return searchPage{}, err
-	}
-	page := searchPage{LyricSnippets: map[string]lyricSnippet{}, SongsWithLyrics: len(candidates)}
-	ids := make([]string, 0)
-	for _, item := range candidates {
-		if snippet, ok := matchLibraryLyrics(item.lyrics, term); ok {
-			page.Songs = append(page.Songs, item.track)
-			page.LyricSnippets[item.track.ID] = snippet
-			ids = append(ids, item.track.ID)
-		}
 	}
 	page.PageID = registerLibrarySearchPage(ids)
 	return page, nil

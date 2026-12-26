@@ -19,6 +19,7 @@ var librarySearchPages = struct {
 
 const maxLibrarySearchPages = 12
 
+// 登记后页面独占这份列表。查询只读，页面淘汰也不会修改底层数组。
 func registerLibrarySearchPage(ids []string) string {
 	librarySearchPages.Lock()
 	defer librarySearchPages.Unlock()
@@ -127,7 +128,6 @@ func searchLibrary(ctx context.Context, keyword string) (searchPage, []collectio
 func librarySearchQueue(ctx context.Context, pageID, songID string) (string, []string, error) {
 	librarySearchPages.Lock()
 	ids, ok := librarySearchPages.items[pageID]
-	ids = slices.Clone(ids)
 	librarySearchPages.Unlock()
 	if !ok {
 		return "", nil, errors.New("曲目列表已失效，请刷新页面")
@@ -169,16 +169,15 @@ func librarySearchQueue(ctx context.Context, pageID, songID string) (string, []s
 	if err != nil {
 		return "", nil, err
 	}
-	queue := make([]string, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
+	if !playable[songID] {
+		return "", nil, errors.New("歌曲已不在当前列表中")
+	}
+	queue := make([]string, 0, len(playable))
 	for _, id := range ids {
-		if playable[id] && !seen[id] {
-			seen[id] = true
+		if playable[id] {
+			delete(playable, id)
 			queue = append(queue, id)
 		}
-	}
-	if !slices.Contains(queue, songID) {
-		return "", nil, errors.New("歌曲已不在当前列表中")
 	}
 	return songID, queue, nil
 }

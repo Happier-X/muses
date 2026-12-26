@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func writePersonal(t *testing.T, values map[string]any) {
+func writePersonal(t testing.TB, values map[string]any) {
 	t.Helper()
 	dir := appDataDirectory()
 	if err := os.MkdirAll(dir, 0700); err != nil {
