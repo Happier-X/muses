@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+func TestPlaybackModePersistence(t *testing.T) {
+	_, config, ok := strings.Cut(renderMedia(), "val config = events.contains(")
+	if !ok {
+		t.Fatal("缺少播放模式变化的事件判断")
+	}
+	config, _, _ = strings.Cut(config, "\n")
+	service := platformSources[false]["PlaybackService.kt"]
+	for _, event := range []string{"SHUFFLE_MODE_ENABLED_CHANGED", "REPEAT_MODE_CHANGED"} {
+		if !strings.Contains(config, "EVENT_"+event) {
+			t.Fatalf("缺少播放模式事件 %s", event)
+		}
+	}
+	for _, call := range []string{
+		"if (plan.config) saveConfigIfChanged(player)",
+		"playbackStateRepository.writeConfig(config)",
+		"playbackStateRepository.writeSession(snapshot, config)",
+	} {
+		if !strings.Contains(service, call) {
+			t.Fatalf("播放服务未接入模式保存逻辑 %s", call)
+		}
+	}
+}
+
 func TestBindings(t *testing.T) {
 	text := string(render(contract.Methods))
 	for _, m := range contract.Methods {

@@ -26,6 +26,7 @@ var PlaybackEvents = []struct {
 	{"reset", []string{"MEDIA_ITEM_TRANSITION"}},
 	{"save", []string{"PLAY_WHEN_READY_CHANGED", "POSITION_DISCONTINUITY", "TIMELINE_CHANGED", "reset"}},
 	{"queue", []string{"TIMELINE_CHANGED", "SHUFFLE_MODE_ENABLED_CHANGED"}},
+	{"config", []string{"SHUFFLE_MODE_ENABLED_CHANGED", "REPEAT_MODE_CHANGED"}},
 	{"duration", []string{"TIMELINE_CHANGED", "MEDIA_ITEM_TRANSITION"}},
 }
 

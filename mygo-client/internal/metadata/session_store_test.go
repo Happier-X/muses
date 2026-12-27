@@ -6,6 +6,26 @@ import (
 	"testing"
 )
 
+func TestPlaybackModesSurviveRestart(t *testing.T) {
+	for _, repeat := range []string{"ALL", "ONE"} {
+		for _, shuffle := range []bool{true, false} {
+			config := object{"repeatMode": repeat, "shuffleEnabled": shuffle}
+			patch := obj(sessionStore(object{"cmd": "save", "config": config}))
+			if _, ok := patch["snapshot"]; ok {
+				t.Fatal("切换模式不应改写队列快照")
+			}
+			raw, err := json.Marshal(patch["config"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := obj(sessionStore(object{"cmd": "config", "raw": string(raw)}))
+			if got["repeatMode"] != repeat || got["shuffleEnabled"] != shuffle {
+				t.Fatalf("播放模式恢复错误，写入 %v，读到 %v", config, got)
+			}
+		}
+	}
+}
+
 func TestQueueEditsRejectStaleTasks(t *testing.T) {
 	plan := object{"queue": []any{"a"}, "selected": []any{"id"}, "add": []any{"id"}}
 	task := object{"id": "a", "track": object{"id": "old"}, "status": "COMPLETED"}

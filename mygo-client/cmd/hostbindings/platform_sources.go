@@ -1034,6 +1034,8 @@ var platformSources = map[bool]map[string]string{
 			"    }\n" +
 			"}\n",
 		"PlaybackService.kt": "package com.muses.player.core.media.playback\n" +
+			"import com.muses.player.core.model.playback.PlayerConfig\n" +
+			"import com.muses.player.core.model.playback.RepeatMode\n" +
 			"import com.muses.player.core.data.repository.restoreOnlineSongs\n" +
 			"import com.muses.player.core.model.online.parseOnlineTrack\n" +
 			"import com.muses.player.core.scrape.MediaTitle\n" +
@@ -1195,8 +1197,9 @@ var platformSources = map[bool]map[string]string{
 			"        // ExoPlayer 只能在主线程访问：恢复流程在后台查库，player 操作投递主线程\n" +
 			"        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())\n" +
 			"        serviceScope.launch {\n" +
+			"            val initial = playerConfig(player)\n" +
 			"            val config = playbackStateRepository.readConfig()\n" +
-			"            mainHandler.post { applyRestoredConfig(player, config) }\n" +
+			"            applyRestoredConfig(player, config, initial)\n" +
 			"            restoreFromSnapshot(player) { block -> mainHandler.post { block() } }\n" +
 			"        }\n" +
 			"        // 听歌统计：播放中按节拍结算已播时长（暂停即结算、恢复才起新段），统计页据此近似实时刷新；\n" +
@@ -1214,14 +1217,29 @@ var platformSources = map[bool]map[string]string{
 			"     * 应用配置 → 按快照重建队列（已被曲库删除的歌曲自然过滤）→ seekTo 上次进度。\n" +
 			"     * 只恢复不自动播放（playWhenReady 保持 false）。\n" +
 			"     */\n" +
-			"    /** 主线程应用恢复的播放配置 */\n" +
-			"    private fun applyRestoredConfig(player: Player, config: com.muses.player.core.model.playback.PlayerConfig) {\n" +
-			"        player.repeatMode = if (config.repeatMode == com.muses.player.core.model.playback.RepeatMode.ONE) {\n" +
-			"            Player.REPEAT_MODE_ONE\n" +
-			"        } else {\n" +
-			"            Player.REPEAT_MODE_ALL\n" +
+			"    private var lastConfig: PlayerConfig? = null\n" +
+			"    private fun playerConfig(player: Player) = PlayerConfig(\n" +
+			"        repeatMode = if (player.repeatMode == Player.REPEAT_MODE_ONE) RepeatMode.ONE else RepeatMode.ALL,\n" +
+			"        shuffleEnabled = player.shuffleModeEnabled,\n" +
+			"    )\n" +
+			"\n" +
+			"    private fun applyRestoredConfig(player: Player, config: PlayerConfig, initial: PlayerConfig) {\n" +
+			"        // 读取期间用户已经切换的模式优先。两项都恢复后才允许写回。\n" +
+			"        val current = playerConfig(player)\n" +
+			"        if (current.repeatMode == initial.repeatMode) {\n" +
+			"            player.repeatMode = if (config.repeatMode == RepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_ALL\n" +
 			"        }\n" +
-			"        player.shuffleModeEnabled = config.shuffleEnabled\n" +
+			"        if (current.shuffleEnabled == initial.shuffleEnabled) player.shuffleModeEnabled = config.shuffleEnabled\n" +
+			"        lastConfig = config\n" +
+			"        saveConfigIfChanged(player)\n" +
+			"    }\n" +
+			"\n" +
+			"    private fun saveConfigIfChanged(player: Player) {\n" +
+			"        val previous = lastConfig ?: return\n" +
+			"        val config = playerConfig(player)\n" +
+			"        if (config == previous) return\n" +
+			"        lastConfig = config\n" +
+			"        serviceScope.launch { playbackStateRepository.writeConfig(config) }\n" +
 			"    }\n" +
 			"\n" +
 			"    // ── 通知歌词模式 ──\n" +
@@ -1564,7 +1582,7 @@ var platformSources = map[bool]map[string]string{
 			"        }\n" +
 			"    }\n" +
 			"\n" +
-			"    private suspend fun saveSnapshotNow(player: Player) {\n" +
+			"    private suspend fun saveSnapshotNow(player: Player, config: PlayerConfig? = null) {\n" +
 			"        val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }\n" +
 			"        val snapshot = HostApi.Media.mediaSnapshot(\n" +
 			"            queue = ids,\n" +
@@ -1572,7 +1590,8 @@ var platformSources = map[bool]map[string]string{
 			"            index = player.currentMediaItemIndex,\n" +
 			"            position = player.currentPosition,\n" +
 			"        )\n" +
-			"        playbackStateRepository.writeSnapshot(snapshot)\n" +
+			"        if (config == null) playbackStateRepository.writeSnapshot(snapshot)\n" +
+			"        else playbackStateRepository.writeSession(snapshot, config)\n" +
 			"    }\n" +
 			"\n" +
 			"    private val persistenceListener = object : Player.Listener {\n" +
@@ -1609,6 +1628,7 @@ var platformSources = map[bool]map[string]string{
 			"        override fun onEvents(player: Player, events: Player.Events) {\n" +
 			"            val id = player.currentMediaItem?.mediaId\n" +
 			"            val plan = MediaEvents(events, id != transitionSongId)\n" +
+			"            if (plan.config) saveConfigIfChanged(player)\n" +
 			"            if (plan.save) scheduleSnapshotSave(player)\n" +
 			"            if (!plan.reset) return\n" +
 			"            metadataModified = false\n" +
@@ -1707,7 +1727,7 @@ var platformSources = map[bool]map[string]string{
 			"        // 销毁前强制落盘一次快照（runBlocking 短超时；服务销毁路径可接受）\n" +
 			"        mediaSession?.player?.let { player ->\n" +
 			"            runBlocking {\n" +
-			"                withTimeoutOrNull(2_000) { saveSnapshotNow(player) }\n" +
+			"                withTimeoutOrNull(2_000) { saveSnapshotNow(player, lastConfig) }\n" +
 			"                withTimeoutOrNull(2_000) { Listening.event(\"flush\") }\n" +
 			"            }\n" +
 			"        }\n" +
