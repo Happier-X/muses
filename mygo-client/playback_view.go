@@ -428,6 +428,19 @@ func (v *screen) seekBar(id string, position func() int64) {
 
 var songSheetMotion = ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: playerMotion})
 
+// 曲库刷新时整体替换，索引只引用当前快照中的歌曲。
+func queueLibraryIndex(data *library) map[string]*song {
+	if data == nil {
+		return nil
+	}
+	byID := make(map[string]*song, len(data.Songs))
+	for i := range data.Songs {
+		track := &data.Songs[i]
+		byID[track.ID] = track
+	}
+	return byID
+}
+
 func (v *screen) queueSheet(open *ui.Signal[bool]) {
 	safe := ui.Current().SafeArea()
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
@@ -478,16 +491,8 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 					ui.Text(message).Style(s.Width(s.Fill), s.MaxLines(2))
 				}
 			})
-			tracks := ui.NewMemoFunc(func() map[string]song {
-				data := v.songs.Get()
-				if data == nil {
-					return nil
-				}
-				byID := make(map[string]song, len(data.Songs))
-				for _, track := range data.Songs {
-					byID[track.ID] = track
-				}
-				return byID
+			tracks := ui.NewMemoFunc(func() map[string]*song {
+				return queueLibraryIndex(v.songs.Get())
 			}, nil)
 			fetchedTracks := ui.NewSignalFunc(map[string]song(nil), nil)
 			type queueTracksResult struct {
@@ -513,11 +518,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 				if err != nil {
 					return queueTracksResult{}, nil
 				}
-				byID := make(map[string]song, len(data.Songs))
-				for _, track := range data.Songs {
-					byID[track.ID] = track
-				}
-				return queueTracksResult{tracks: byID, ok: true}, nil
+				return queueTracksResult{tracks: data, ok: true}, nil
 			}, slices.Equal)
 			ui.WatchFunc(missing.Get, func(result, _ queueTracksResult) {
 				if result.ok {
@@ -551,7 +552,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 								return *state.Song
 							}
 							if track, ok := tracks.Get()[id]; ok {
-								return track
+								return *track
 							}
 							if track, ok := fetchedTracks.Get()[id]; ok {
 								return track

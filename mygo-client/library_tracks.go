@@ -91,49 +91,46 @@ func loadQueueTrack(ctx context.Context, id string) (song, error) {
 	return track, nil
 }
 
-// loadQueueTracks 合并本地曲库与在线会话中的曲目，保持调用方给出的顺序。
-func loadQueueTracks(ctx context.Context, ids []string) (library, error) {
-	unique := make([]string, 0, len(ids))
+// 只对查询去重，界面按播放器的原始 ID 列表展示顺序和重复项。
+func loadQueueTracks(ctx context.Context, ids []string) (map[string]song, error) {
+	var localIDs, onlineIDs []string
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if !seen[id] {
-			seen[id] = true
-			unique = append(unique, id)
+		if seen[id] {
+			continue
 		}
-	}
-	onlineIDs := make([]string, 0)
-	localIDs := make([]string, 0, len(unique))
-	for _, id := range unique {
+		seen[id] = true
 		if strings.HasPrefix(id, "online:") {
 			onlineIDs = append(onlineIDs, id)
 		} else {
 			localIDs = append(localIDs, id)
 		}
 	}
-	found := make(map[string]song, len(unique))
-	if len(localIDs) > 0 {
-		tracks, err := loadPlayableSongs(ctx, localIDs)
-		if err != nil {
-			return library{}, err
-		}
-		for id, track := range tracks {
-			found[id] = track
-		}
+	found, err := loadPlayableSongs(ctx, localIDs)
+	if err != nil || len(onlineIDs) == 0 {
+		return found, err
 	}
-	if len(onlineIDs) > 0 {
-		active, err := activeOnlineTracks(ctx, onlineIDs)
-		if err != nil {
-			return library{}, err
-		}
-		for _, t := range queueReferences(onlineIDs, active, currentCatalog.selectTracks(nil, onlineIDs)) {
+	active, err := activeOnlineTracks(ctx, onlineIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range active {
+		if _, ok := found[t.ID]; !ok && seen[t.ID] && strings.HasPrefix(t.ID, "online:") && validTrackReference(t.Path) {
 			found[t.ID] = t.track()
 		}
 	}
-	var result library
-	for _, id := range unique {
-		if track, ok := found[id]; ok {
-			result.Songs = append(result.Songs, track)
+	var missing []string
+	for _, id := range onlineIDs {
+		if _, ok := found[id]; !ok {
+			missing = append(missing, id)
 		}
 	}
-	return result, nil
+	if len(missing) > 0 {
+		for _, t := range currentCatalog.selectTracks(nil, missing) {
+			if validTrackReference(t.Path) {
+				found[t.ID] = t.track()
+			}
+		}
+	}
+	return found, nil
 }

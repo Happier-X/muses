@@ -44,36 +44,52 @@ func TestLoadQueueTracksReadsLocalAndOnline(t *testing.T) {
 	if len(onlineRequests) != 0 {
 		t.Fatal("纯本地队列不应请求原服务", onlineRequests)
 	}
-	got := make([]string, len(data.Songs))
-	for i, track := range data.Songs {
-		got[i] = track.ID
+	if len(data) != 3 || data["a"].ID != "a" || data["z"].ID != "z" || data["x"].ID != "x" {
+		t.Fatal(data)
 	}
-	if !slices.Equal(got, []string{"a", "z", "x"}) {
-		t.Fatal(got)
+	if track := data["a"]; !track.HasCover || track.QualityLabel != "SQ" || track.Title != "alpha" {
+		t.Fatal(track)
 	}
-	if !data.Songs[0].HasCover || data.Songs[0].QualityLabel != "SQ" || data.Songs[0].Title != "alpha" {
-		t.Fatal(data.Songs[0])
+	if track := data["z"]; track.HasCover || track.QualityLabel != "MP3" || track.DurationMs != 1500 {
+		t.Fatal(track)
 	}
-	if data.Songs[1].HasCover || data.Songs[1].QualityLabel != "MP3" || data.Songs[1].DurationMs != 1500 {
-		t.Fatal(data.Songs[1])
-	}
-	if data.Songs[2].HasCover || data.Songs[2].QualityLabel != "WAV" {
-		t.Fatal(data.Songs[2])
+	if track := data["x"]; track.HasCover || track.QualityLabel != "WAV" {
+		t.Fatal(track)
 	}
 
-	data, err = loadQueueTracks(ctx, []string{"online:b", "z", "online:a", "online:missing", "0"})
+	ids := []string{"online:b", "z", "online:a", "online:missing", "0", "online:b"}
+	data, err = loadQueueTracks(ctx, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(onlineRequests) != 1 || !slices.Equal(onlineRequests[0], []string{"online:b", "online:a", "online:missing"}) {
 		t.Fatal(onlineRequests)
 	}
-	got = got[:0]
-	for _, track := range data.Songs {
-		got = append(got, track.ID)
+	var got []string
+	for _, id := range ids {
+		if track, ok := data[id]; ok {
+			got = append(got, track.ID)
+		}
 	}
-	if !slices.Equal(got, []string{"online:b", "z", "online:a"}) {
+	if !slices.Equal(got, []string{"online:b", "z", "online:a", "online:b"}) {
 		t.Fatal(got)
+	}
+
+	currentCatalog.mu.Lock()
+	previous := currentCatalog.pages
+	currentCatalog.pages = []catalogPage{{tracks: []savedOnlineSong{
+		{ID: "online:a", Title: "旧标题", Path: "muslx://wy/YQ"},
+		{ID: "online:missing", Title: "缓存曲目", Path: "muslx://wy/Yg"},
+	}}}
+	currentCatalog.mu.Unlock()
+	t.Cleanup(func() {
+		currentCatalog.mu.Lock()
+		currentCatalog.pages = previous
+		currentCatalog.mu.Unlock()
+	})
+	data, err = loadQueueTracks(ctx, []string{"online:a", "online:missing"})
+	if err != nil || len(data) != 2 || data["online:a"].Title != "在线online:a" || data["online:missing"].Title != "缓存曲目" {
+		t.Fatalf("应优先使用播放会话，缺失时才从缓存补齐，得到 %v，错误 %v", data, err)
 	}
 }
 
