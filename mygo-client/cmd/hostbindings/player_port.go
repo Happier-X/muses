@@ -40,9 +40,13 @@ abstract class PlayerPort {
 
     fun planAction(method: String, args: JsonObject): PlayerAction {
         val player = controller
-        val order = player?.currentTimeline?.playbackQueueIndices(player.shuffleModeEnabled)?.toList().orEmpty()
+        val command = method.removePrefix("/player/")
+        val indexed = command == "queue-play" || command == "queue-remove" || command == "retry"
+        val needsOrder = indexed || command == "previous" || command == "next"
+        val needsQueue = indexed || command == "queue-add" || command == "queue-clear"
+        val order = if (needsOrder && player != null) player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled) else emptyList()
         return HostApi.Media.playerAction(method = method, current = currentSongId, duration = duration,
-            queue = queue.value, args = args, playing = player?.isPlaying, idle = player?.playbackState == Player.STATE_IDLE,
+            queue = if (needsQueue) queue.value else emptyList(), args = args, playing = player?.isPlaying, idle = player?.playbackState == Player.STATE_IDLE,
             position = player?.currentMediaItemIndex, order = order)
     }
 

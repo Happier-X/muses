@@ -6,6 +6,17 @@ import (
 	"strings"
 )
 
+// 顺序来自已解码的播放器时间轴，直接查找可避免再次编解码整个数组。
+func skipIndex(order []any, current, delta int) int {
+	for i, index := range order {
+		if integer(index) == current {
+			target := (i + delta%len(order) + len(order)) % len(order)
+			return integer(order[target])
+		}
+	}
+	return -1
+}
+
 func sessionPlan(m object) any {
 	ids := as[[]string](m["items"])
 	switch m["cmd"] {
@@ -71,12 +82,7 @@ func sessionPlan(m object) any {
 		}
 		return out
 	case "skip":
-		order := as[[]int](m["order"])
-		i := slices.Index(order, integer(m["index"]))
-		if i < 0 {
-			return -1
-		}
-		return order[(i+integer(m["delta"])+len(order))%len(order)]
+		return skipIndex(list(m, "order"), integer(m["index"]), integer(m["delta"]))
 	case "duration":
 		actual, _ := strconv.ParseInt(val(m, "actual"), 10, 64)
 		expected, _ := strconv.ParseInt(val(m, "expected"), 10, 64)

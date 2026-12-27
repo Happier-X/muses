@@ -140,7 +140,7 @@ func mediaEffects(m object) []contract.PlayerEffect {
 	effects := []contract.PlayerEffect{}
 	emit := func(op string) { effects = append(effects, contract.PlayerEffect{Op: op}) }
 	index := func(op string, i int) { effects = append(effects, contract.PlayerEffect{Op: op, Index: int32(i)}) }
-	order := as[[]int](m["order"])
+	order := list(m, "order")
 	switch plan["cmd"] {
 	case "toggle":
 		if m["playing"] == true {
@@ -156,12 +156,13 @@ func mediaEffects(m object) []contract.PlayerEffect {
 		if plan["index"] == nil || i < 0 || i >= len(order) {
 			break
 		}
+		target := integer(order[i])
 		if plan["cmd"] == "queue-remove" {
-			index("remove", order[i])
+			index("remove", target)
 			break
 		}
 		emit("reset")
-		index("select", order[i])
+		index("select", target)
 		if m["idle"] == true {
 			emit("prepare")
 		}
@@ -189,7 +190,7 @@ func mediaEffects(m object) []contract.PlayerEffect {
 		if plan["cmd"] == "previous" {
 			delta = -1
 		}
-		target := sessionPlan(object{"cmd": "skip", "index": m["position"], "order": m["order"], "delta": delta}).(int)
+		target := skipIndex(order, integer(m["position"]), delta)
 		if target >= 0 {
 			index("select", target)
 		}
