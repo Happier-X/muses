@@ -56,7 +56,7 @@ func combineFavorites(local, online []song) []song {
 // 下载页只读取收藏的歌曲身份，复用曲库索引去除已入库和跨平台重复的版本。
 // 启动下载时重新读收藏和曲库，沿用同一套去重规则。
 func loadDownloadQueue(ctx context.Context) (downloadQueue, error) {
-	response, err := readLiveDownloads(ctx)
+	response, err := downloadView(ctx)
 	if err != nil {
 		return downloadQueue{}, err
 	}

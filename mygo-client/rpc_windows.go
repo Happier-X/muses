@@ -75,6 +75,8 @@ func call(ctx context.Context, path string, body any, out any) error {
 	return err
 }
 
+var errEngineNotStarted = errors.New("未找到 Muses 引擎握手文件")
+
 func readEndpoint() (endpoint, error) {
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
@@ -85,6 +87,9 @@ func readEndpoint() (endpoint, error) {
 		}
 	}
 	data, err := os.ReadFile(filepath.Join(base, "Muses", contract.EngineFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return endpoint{}, errEngineNotStarted
+	}
 	if err != nil {
 		return endpoint{}, errors.New("无法读取 Muses 引擎握手文件")
 	}

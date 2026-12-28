@@ -12,7 +12,20 @@ import (
 )
 
 const downloadsPath = "/library/downloads"
-const downloadPollInterval = 4 * time.Second
+
+func (q downloadQueue) running() bool {
+	return q.ScrapeScheduled || slices.ContainsFunc(q.Tasks, func(task downloadTask) bool { return task.Active })
+}
+
+func (q downloadQueue) pollDelay(failed bool) time.Duration {
+	if failed {
+		return 4 * time.Second
+	}
+	if q.running() || q.ScrapeUploading != "" {
+		return 2 * time.Second
+	}
+	return 12 * time.Second
+}
 
 type downloadTask struct {
 	ID, Title, Artist, Album, Status, Error, Location string
@@ -78,7 +91,17 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 				slices.Equal(a.Tasks, b.Tasks) &&
 				a.ScrapeScheduled == b.ScrapeScheduled && a.ScrapeUploading == b.ScrapeUploading && slices.Equal(a.ScrapeUploads, b.ScrapeUploads)
 		})
+		// 等本次读取完成再计时。手动刷新与任务操作结束后都会重新安排下一次读取。
+		view := ui.Current()
+		cancelPoll := func() {}
+		ui.OnCleanup(func() { cancelPoll() })
 		ui.WatchFunc(result.Get, func(data, _ queueResult) {
+			cancelPoll()
+			cancelPoll = view.After(data.queue.pollDelay(data.err != ""), func() {
+				if activeAction.Peek() == "" && !refreshing.Peek() {
+					revision.Set(revision.Peek() + 1)
+				}
+			})
 			loadError.Set(data.err)
 			if data.err == "" {
 				queue.Set(data.queue)
@@ -94,7 +117,6 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 			refreshing.Set(true)
 			revision.Set(revision.Get() + 1)
 		}
-		view := ui.Current()
 		covers := make(map[string]*ui.Signal[*ui.Bitmap])
 		ui.WatchFunc(queue.Get, func(data, _ downloadQueue) {
 			active := make(map[string]struct{}, len(data.Tasks))
@@ -126,16 +148,6 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 			}()
 			return bitmap.Get
 		}
-		var cancelPoll func()
-		var poll func()
-		poll = func() {
-			if activeAction.Peek() == "" && !refreshing.Peek() {
-				revision.Set(revision.Peek() + 1)
-			}
-			cancelPoll = view.After(downloadPollInterval, poll)
-		}
-		cancelPoll = view.After(downloadPollInterval, poll)
-		ui.OnCleanup(func() { cancelPoll() })
 		change := func(action, id, value string) {
 			if busy() {
 				return
@@ -304,7 +316,7 @@ var uploadIcon = playbackIcon("M11 7.8V16h2V7.8l3.5 3.5 1.5-1.5-6-6-6 6 1.5 1.5z
 var downloadFavoriteIcon = playbackIcon("M12 21.2 3.8 13A5.3 5.3 0 0 1 12 6.4 5.3 5.3 0 0 1 20.2 13z")
 
 func downloadQueueContent(queue downloadQueue, playingID func() string, cover func(string) func() *ui.Bitmap, expanded *ui.Set[string], busy, preparingFavorites func() bool, act func(string, string), more func(downloadTask)) {
-	active := queue.ScrapeScheduled || slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Active })
+	active := queue.running()
 	pending := slices.ContainsFunc(queue.Tasks, func(task downloadTask) bool { return task.Status != "COMPLETED" })
 	label, action, icon := "全部下载", "start", downloadIcon
 	if active {

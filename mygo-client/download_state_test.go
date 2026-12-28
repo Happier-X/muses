@@ -39,7 +39,7 @@ func TestDownloadStateQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks, err := d.tasks([]string{"1", "3"})
+	tasks, err := d.tasks([]string{"1", "3"}, false)
 	if err != nil || len(tasks) != 4 {
 		t.Fatal(tasks, err)
 	}
@@ -56,7 +56,7 @@ func TestDownloadStateQueue(t *testing.T) {
 		t.Fatal(x)
 	}
 	d.prefs["download_queue_v1"] = "["
-	if _, err := d.tasks(nil); err == nil {
+	if _, err := d.tasks(nil, false); err == nil {
 		t.Fatal("损坏的队列被当作空队列")
 	}
 }

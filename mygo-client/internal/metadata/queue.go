@@ -6,6 +6,18 @@ import (
 	"strconv"
 )
 
+// InterruptedDownload 让离线展示与引擎启动时的实际恢复使用相同规则。
+func InterruptedDownload(local, webdav bool) (string, string) {
+	if !local {
+		return "PAUSED", "上次下载已中断，点击继续"
+	}
+	const retained = "本地文件已保留，点击继续"
+	if webdav {
+		return "PENDING_UPLOAD", retained
+	}
+	return "PAUSED", retained
+}
+
 func queueFlow(m object) any {
 	rows := list(m, "queue")
 	cmd := val(m, "cmd")
@@ -117,13 +129,7 @@ func queueFlow(m object) any {
 			if !active {
 				continue
 			}
-			state, message := "PAUSED", "上次下载已中断，点击继续"
-			if get(item, "local") == true {
-				message = "本地文件已保留，点击继续"
-				if get(item, "webdav") == true {
-					state = "PENDING_UPLOAD"
-				}
-			}
+			state, message := InterruptedDownload(get(item, "local") == true, get(item, "webdav") == true)
 			patches[id] = object{"status": state, "error": message}
 		case "configure":
 			if m["id"] == id && !ids[id] && !active && status != "COMPLETED" && (m["quality"] == nil || get(item, "local") != true) {

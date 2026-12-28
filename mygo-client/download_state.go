@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 
+	"muses/mygo-client/internal/contract"
+	downloadmeta "muses/mygo-client/internal/metadata"
 	"muses/mygo-client/internal/preferences"
 )
 
@@ -160,14 +163,14 @@ type storedDownloadTask struct {
 	downloadProgress
 }
 
-func (d downloadState) tasks(ids []string) ([]downloadTask, error) {
+func (d downloadState) tasks(ids []string, offline bool) ([]downloadTask, error) {
 	raw := d.prefs.String("download_queue_v1")
 	if raw == "" {
 		return nil, nil
 	}
 	var items []storedDownloadTask
-	if err := json.Unmarshal([]byte(raw), &items); err != nil {
-		return nil, err
+	if err := json.Unmarshal([]byte(raw), &items); err != nil || items == nil {
+		return nil, errors.New("无法读取下载队列，已保留原记录")
 	}
 	scheduled := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -197,14 +200,12 @@ func (d downloadState) tasks(ids []string) ([]downloadTask, error) {
 			task.TargetKey = target.key()
 		}
 		_, task.TargetLabel, task.TargetUnavailable = d.resolve(target)
-		switch task.Status {
-		case "PREPARING", "DOWNLOADING", "METADATA", "SAVING", "UPLOADING":
-			task.Active = true
-		case "COMPLETED":
-			task.Active = false
-		default:
-			task.Active = scheduled[item.ID]
+		active := contract.DownloadStatus(task.Status).Active()
+		if offline && active {
+			// 恢复只看任务自身已绑定的目标，默认下载目录可能已变更。
+			task.Status, task.Error = downloadmeta.InterruptedDownload(task.HasLocalAudio, item.Target != nil && item.Target.Kind == "WEBDAV")
 		}
+		task.Active = !offline && (active || task.Status != "COMPLETED" && scheduled[item.ID])
 		progress := item.downloadProgress
 		if progress.DownloadedBytes == nil {
 			progress.DownloadedBytes = new(int64)

@@ -17,8 +17,15 @@ func readLiveDownloads(ctx context.Context) (liveDownloads, error) {
 	if err := call(ctx, downloadsPath, nil, &response); err != nil {
 		return liveDownloads{}, err
 	}
+	return resolveDownloads(ctx, response, false)
+}
+
+func resolveDownloads(ctx context.Context, response liveDownloads, offline bool) (liveDownloads, error) {
+	if err := ctx.Err(); err != nil {
+		return liveDownloads{}, err
+	}
 	queue := &response.downloadQueue
-	if response.ScheduledTaskIDs != nil {
+	if offline || response.ScheduledTaskIDs != nil {
 		state, err := readDownloadState(ctx, true)
 		if err != nil {
 			return liveDownloads{}, err
@@ -30,7 +37,7 @@ func readLiveDownloads(ctx context.Context) (liveDownloads, error) {
 			item := &queue.ScrapeUploads[i]
 			item.Source = state.scrapeSource(item.SourceID)
 		}
-		queue.Tasks, err = state.tasks(response.ScheduledTaskIDs)
+		queue.Tasks, err = state.tasks(response.ScheduledTaskIDs, offline)
 		if err != nil {
 			return liveDownloads{}, err
 		}
