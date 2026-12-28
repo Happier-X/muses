@@ -204,16 +204,11 @@ func builtinLxSetting() {
 		}()
 	}
 	view.Post(func() { load(nil) })
-	var stopPoll func()
-	var poll func()
-	poll = func() {
+	repeatWhileVisible(view, 5*time.Second, func() {
 		if loaded.Peek() && preferences.Peek().Enabled {
 			load(nil)
 		}
-		stopPoll = view.After(5*time.Second, poll)
-	}
-	stopPoll = view.After(5*time.Second, poll)
-	ui.OnCleanup(func() { stopPoll() })
+	})
 	ui.DynamicOn(loaded.Get, func(ready bool) {
 		if !ready {
 			ui.Dynamic(func() {

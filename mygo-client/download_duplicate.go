@@ -101,6 +101,7 @@ func (d downloadDuplicate) description() string {
 
 func downloadDuplicateDialog() {
 	view := ui.Current()
+	hidden := view.WindowHidden()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancelPoll := func() {}
 	ui.OnCleanup(func() {
@@ -112,7 +113,12 @@ func downloadDuplicateDialog() {
 	busy := ui.NewSignal(false)
 	var answeredID string
 	var poll func()
-	schedule := func() { cancelPoll = view.After(2*time.Second, poll) }
+	schedule := func() {
+		if hidden.Peek() {
+			return
+		}
+		cancelPoll = view.After(2*time.Second, poll)
+	}
 	poll = func() {
 		if busy.Peek() {
 			schedule()
@@ -137,7 +143,12 @@ func downloadDuplicateDialog() {
 			})
 		}()
 	}
-	schedule()
+	ui.Watch(hidden.Get, func(isHidden, _ bool) {
+		cancelPoll()
+		if !isHidden {
+			schedule()
+		}
+	})
 	ui.DynamicOn(prompt.Get, func(item promptText) {
 		if item.ID == "" {
 			return

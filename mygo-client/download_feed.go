@@ -39,20 +39,39 @@ func newDownloadFeed(busy func() bool, load func(context.Context) (downloadQueue
 		}
 		return r, nil
 	})
+	hidden := view.WindowHidden()
 	cancelPoll := func() {}
+	var pollDelay time.Duration
+	hasResult := false
+	var schedulePoll func()
+	schedulePoll = func() {
+		if hidden.Peek() {
+			return
+		}
+		cancelPoll = view.After(pollDelay, func() {
+			if busy() || feed.refreshing.Peek() {
+				schedulePoll()
+				return
+			}
+			ui.Refresh(result)
+		})
+	}
 	ui.OnCleanup(func() { cancelPoll() })
+	ui.Watch(hidden.Get, func(isHidden, _ bool) {
+		cancelPoll()
+		if !isHidden && hasResult {
+			schedulePoll()
+		}
+	})
 	ui.WatchFunc(result.Get, func(r, _ readResult) {
 		cancelPoll()
+		pollDelay, hasResult = r.delay, true
 		feed.loadError.Set(r.err)
 		if r.model != nil {
 			feed.model.Set(r.model)
 		}
 		feed.refreshing.Set(false)
-		cancelPoll = view.After(r.delay, func() {
-			if !busy() && !feed.refreshing.Peek() {
-				ui.Refresh(result)
-			}
-		})
+		schedulePoll()
 	}, nil)
 	feed.refresh = func() {
 		if busy() {

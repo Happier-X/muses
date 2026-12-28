@@ -206,9 +206,7 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 		}
 		open := func() { send("open", map[string]any{"queue": append([]string{}, selection.Queue...)}) }
 		view.Post(open)
-		var stopPoll func()
-		var poll func()
-		poll = func() {
+		repeatWhileVisible(view, time.Second, func() {
 			if !busy.Peek() && !closing {
 				if data := state.Peek(); data != nil {
 					dialog := page.dialog.Peek()
@@ -225,10 +223,7 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 					}
 				}
 			}
-			stopPoll = view.After(time.Second, poll)
-		}
-		stopPoll = view.After(time.Second, poll)
-		ui.OnCleanup(func() { stopPoll() })
+		})
 		blocked := func() bool {
 			data := state.Get()
 			return busy.Get() || data != nil && data.Stage == "writing"

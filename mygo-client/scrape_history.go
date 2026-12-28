@@ -91,16 +91,11 @@ func scrapeHistorySheet(open *ui.Signal[*struct{}], syncBatch func()) {
 				})
 			}()
 		}
-		var stopPoll func()
-		var poll func()
-		poll = func() {
+		repeatWhileVisible(view, time.Second, func() {
 			if data := history.Peek(); data != nil && data.Restoring && status.Peek() == "" {
 				refresh()
 			}
-			stopPoll = view.After(time.Second, poll)
-		}
-		stopPoll = view.After(time.Second, poll)
-		ui.OnCleanup(func() { stopPoll() })
+		})
 		ui.Dynamic(func() {
 			if message := status.Get(); message != "" {
 				chartMessage(message)

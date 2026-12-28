@@ -135,16 +135,11 @@ func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openRev
 		act := func(action, id string) { send(map[string]any{"action": action, "id": id}) }
 		refresh := func() { act("refreshQueue", "") }
 		view.Post(refresh)
-		var stopPoll func()
-		var poll func()
-		poll = func() {
+		repeatWhileVisible(view, time.Second, func() {
 			if data := state.Peek(); data != nil && (data.Stage == "matching" || data.Stage == "writing" || data.Undoing) {
 				send(nil)
 			}
-			stopPoll = view.After(time.Second, poll)
-		}
-		stopPoll = view.After(time.Second, poll)
-		ui.OnCleanup(func() { stopPoll() })
+		})
 		toolTopBar(router, "刮削", nil, nil)
 		ui.Dynamic(func() { scrapeNotice(status.Get(), func() { status.Set("") }) })
 		block := func() bool {

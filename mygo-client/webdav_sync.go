@@ -91,16 +91,11 @@ func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState)
 			v.refreshAfterWebDavSync(initial.LastSync)
 		}
 	})
-	var cancelPoll func()
-	var poll func()
-	poll = func() {
+	repeatWhileVisible(view, 2*time.Second, func() {
 		if result.Peek().Busy {
 			send(nil)
 		}
-		cancelPoll = view.After(2*time.Second, poll)
-	}
-	cancelPoll = view.After(2*time.Second, poll)
-	ui.OnCleanup(func() { cancelPoll() })
+	})
 	run := func(action string) {
 		if blocked() {
 			return

@@ -34,6 +34,7 @@ func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
+	suspended := windowHidden(ui.Current())
 	viewport := layer.Size()
 	ui.Watch(viewport.Get, func(size, _ ui.Size) {
 		frameWidth.Store(int32(size.Width))
@@ -67,6 +68,9 @@ func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
 				return
 			case <-ticker.C:
 			}
+			if suspended.Load() {
+				continue
+			}
 			frameCover := cover.Load()
 			width, height := int(frameWidth.Load()), int(frameHeight.Load())
 			if frameCover == nil || width <= 0 || height <= 0 || !rendering.CompareAndSwap(false, true) {
@@ -80,7 +84,7 @@ func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
 			}
 			mygo.RunOnMain(func() {
 				defer rendering.Store(false)
-				if ctx.Err() != nil || generation.Load() != frameGeneration {
+				if ctx.Err() != nil || suspended.Load() || generation.Load() != frameGeneration {
 					return
 				}
 				if displayedCover != frameCover || displayedBitmap == nil {
