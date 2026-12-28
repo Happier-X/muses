@@ -18,13 +18,17 @@ import (
 func TestStandaloneScrape(t *testing.T) {
 	standaloneLibrary(t)
 	ctx := t.Context()
-	root := t.TempDir()
+	// 与实际导入一致，曲库只记录解析后的路径。Windows 的临时目录可能使用 8.3 短名。
+	root, err := resolveLocalFolder(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(root, "sample.mp3")
 	raw := append([]byte{0xff, 0xfb, 0x90, 0x00}, make([]byte, 8192)...)
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	err := withLibrary(ctx, true, func(tx *sql.Tx) error {
+	err = withLibrary(ctx, true, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE sources SET path=? WHERE id='l'", root); err != nil {
 			return err
 		}

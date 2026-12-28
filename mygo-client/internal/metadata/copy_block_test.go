@@ -58,8 +58,16 @@ func TestLocalCopyCommit(t *testing.T) {
 	if result.Error != nil {
 		t.Fatal(*result.Error)
 	}
-	if result.Location == nil || *result.Location != target {
-		t.Fatal(result)
+	// 提交返回已解析的保存目录，调用方传入的目录可能是短名或链接。
+	resolved, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Location == nil {
+		t.Fatal("提交后未返回保存位置")
+	}
+	if want := filepath.Join(resolved, filepath.Base(source)); *result.Location != want {
+		t.Fatalf("保存位置为 %q，期望 %q", *result.Location, want)
 	}
 	if localCopyCommand(finish).Error == nil {
 		t.Fatal("重复提交")
