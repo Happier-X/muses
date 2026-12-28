@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -101,6 +102,54 @@ func newDetailTestScreen(t *testing.T) *screen {
 	v.queueAdded = make(map[string]song)
 	v.viewContext = context.Background()
 	return &v
+}
+
+func TestDesktopLyricsContinuousScroll(t *testing.T) {
+	lines := make([]lyricLine, 60)
+	for i := range lines {
+		lines[i] = lyricLine{Text: fmt.Sprintf("测试歌词第%02d行", i), MS: int64(i * 500)}
+	}
+	pos := ui.NewSignal[int64](10000)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(0, 0, 0))).Children(func() {
+			lyricsView(lines, pos.Get, func() bool { return true }, func() playbackSettings { return playbackSettings{} },
+				func() s.Color { return s.RGB(255, 255, 255) }, nil, func(int64) {})
+		})
+	}, 520, 570)
+	defer checkAndCloseUI(t, tt)
+	tt.Advance(1500 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: 450, Y: 200})
+	tt.Advance(250 * time.Millisecond)
+	if tt.Image().RGBAAt(450, 200).R != 0 {
+		t.Error("鼠标停留时歌词行不应出现整块亮色底纹")
+	}
+	first, ok := tt.Find(lines[21].Text)
+	if !ok {
+		t.Fatal("未找到下一行歌词")
+	}
+	prevY := first.Y
+	for frame := range 90 {
+		pos.Set(10500 + int64(frame*16))
+		tt.Frame()
+		row, ok := tt.Find(lines[21].Text)
+		if !ok || row.Y > prevY+1 || prevY-row.Y > 10 {
+			t.Fatalf("第 %d 帧歌词跳动 %.1f → %.1f", frame, prevY, row.Y)
+		}
+		prevY = row.Y
+		for i := 22; i <= 29; i++ {
+			next, ok := tt.Find(lines[i].Text)
+			if !ok || next.Y >= 570 {
+				break
+			}
+			if next.Y < row.Y+row.H-1 {
+				t.Fatalf("第 %d 帧第 %d 行与上一行重叠，间距 %.1f，行高 %.1f", frame, i, next.Y-row.Y, row.H)
+			}
+			row = next
+		}
+	}
+	if first.Y-prevY < 2*first.H {
+		t.Fatal("连续换行未带动歌词上移")
+	}
 }
 
 func TestDesktopLayout(t *testing.T) {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -589,6 +590,9 @@ func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string,
 	})
 }
 
+// 桌面长列表中，新进入视口的行会追上仍在延迟移动的行。桌面只使用列表自身的滚动动画。
+const staggerLyrics = runtime.GOOS != "windows"
+
 func lyricsView(lines []lyricLine, position func() int64, playing func() bool, preferences func() playbackSettings,
 	contentColor func() s.Color, dismissRegion *lyricDismissRegion, seek func(int64),
 ) {
@@ -648,6 +652,11 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 	viewportSize := viewport.Size()
 	rowElements := make(map[int]lyricFollowRow)
 	scroll := ui.NewScrollState()
+	lineControl := flatControl()
+	if runtime.GOOS == "windows" {
+		// 滚动经过静止的鼠标时不逐行点亮背景，仅保留按下反馈。
+		lineControl = s.Of(lineControl, s.Hover(s.Background(s.Transparent)))
+	}
 	if dismissRegion != nil {
 		*dismissRegion = lyricDismissRegion{viewport, scroll}
 		ui.OnCleanup(func() {
@@ -675,7 +684,7 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 			}
 			followRow := lyricFollowRow{element: row.Element()}
 			var travelStyle s.Attr
-			if timed && item.gap < 0 {
+			if staggerLyrics && timed && item.gap < 0 {
 				followRow.travel = ui.NewAnimated(0, ui.Smooth)
 				followRow.staggering = ui.NewSignal(false)
 				travelStyle = s.Y(func() float32 {
@@ -764,7 +773,7 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 			}
 			ui.Column().Style(s.Width(s.Fill), travelStyle).Children(func() {
 				if line.MS >= 0 && seek != nil {
-					ui.Button("").Label(line.Text).Style(flatControl(), s.Width(s.Fill), s.Padding(14, 0), s.Radius(8)).
+					ui.Button("").Label(line.Text).Style(lineControl, s.Width(s.Fill), s.Padding(14, 0), s.Radius(8)).
 						OnClick(func() { seek(line.MS) }).Children(func() {
 						ui.Column().Style(s.Width(s.Fill), focusStyle).Children(showLine)
 					})
@@ -1068,6 +1077,9 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 	var attempts, corrections int
 	var placed, estimateUsed, returning, reduced, gentle, stagger bool
 	stopStagger := func() {
+		if !staggerLyrics {
+			return
+		}
 		for _, row := range rowElements {
 			row.stopStagger()
 		}
@@ -1141,7 +1153,7 @@ func followLyricFocus(scrollToRow func(int, s.Alignment, ...ui.Animation), viewp
 		}
 		target, reduced = next.target, next.reduced
 		gentle = target.gentle || returning || target.line < previous.line || target.line > previous.line+1
-		stagger = placed && !reduced && !gentle && target.line == previous.line+1
+		stagger = staggerLyrics && placed && !reduced && !gentle && target.line == previous.line+1
 		if !stagger {
 			stopStagger()
 		}
