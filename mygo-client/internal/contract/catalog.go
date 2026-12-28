@@ -17,10 +17,14 @@ type ScrapeProfile struct {
 	Preferences *string  `json:"preferences" fallback:"null"`
 }
 
+type ScriptSlot struct {
+	Index int32 `json:"index"`
+	Reuse bool  `json:"reuse"`
+}
+
 type ScriptChanges struct {
-	Keep []int32 `json:"keep"`
-	Drop []int32 `json:"drop"`
-	Add  []int32 `json:"add"`
+	Slots []ScriptSlot `json:"slots"`
+	Drop  []int32      `json:"drop"`
 }
 
 var Models = []Model{
@@ -131,6 +135,7 @@ var Models = []Model{
 	{"scrape.writeback", HistoryRow{}, nil},
 	{"download", DownloadCommit{}, nil},
 	{"download", FavoriteCommit{}, nil},
+	{"lxsdk", ScriptSlot{}, nil},
 	{"lxsdk", ScriptChanges{}, nil},
 	{"network", ProviderFailureKind(""), []Option{{"RATE_LIMITED", ""}, {"AUTH", ""}, {"TIMEOUT", ""}, {"SERVER", ""}, {"RESPONSE", ""}, {"NETWORK", ""}, {"UNKNOWN", ""}}},
 	{"feature.scrape", ScrapeUndoInfo{}, nil},

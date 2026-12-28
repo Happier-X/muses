@@ -65,7 +65,7 @@ func TestScriptOrderingAndSync(t *testing.T) {
 		}
 	}
 	plan := reconcileScripts("refresh", []string{"new", "edited", "keep"}, []string{"edited", "keep", "gone"}, []bool{false, true, false})
-	if !reflect.DeepEqual(plan, object{"keep": []int{1}, "drop": []int{0, 2}, "add": []int{0, 1}}) {
+	if !reflect.DeepEqual(plan, contract.ScriptChanges{Slots: []contract.ScriptSlot{{Index: 0}, {Index: 1}, {Index: 1, Reuse: true}}, Drop: []int32{0, 2}}) {
 		t.Fatal(plan)
 	}
 }
@@ -76,5 +76,31 @@ func TestSharedScrapeProfile(t *testing.T) {
 		if (p.Preferences != nil) != desktop || (p.Text[5] == "ITUNES") != desktop || p.Lyrics[0] != "AMLL" || p.Snapshots != "scrape-cover-snapshots" {
 			t.Fatal(p)
 		}
+	}
+}
+
+func TestScriptRuntimeReconciliation(t *testing.T) {
+	old := func(i int32) contract.ScriptSlot { return contract.ScriptSlot{Index: i, Reuse: true} }
+	fresh := func(i int32) contract.ScriptSlot { return contract.ScriptSlot{Index: i} }
+	running := []string{"a", "b", "c"}
+	for _, tc := range []struct {
+		name, mode string
+		stored     []string
+		same       []bool
+		slots      []contract.ScriptSlot
+		drop       []int32
+	}{
+		{"刷新调整顺序", "refresh", []string{"c", "a", "b"}, []bool{true, true, true}, []contract.ScriptSlot{old(2), old(0), old(1)}, []int32{}},
+		{"重复登记保持实例和优先级", "register", []string{"b"}, []bool{false, true, false}, []contract.ScriptSlot{old(0), old(1), old(2)}, []int32{}},
+		{"增量登记替换旧版本", "register", []string{"a", "x", "a"}, nil, []contract.ScriptSlot{old(1), old(2), fresh(1), fresh(2)}, []int32{0}},
+		{"移除指定脚本", "remove", []string{"b"}, []bool{false, true, false}, []contract.ScriptSlot{old(0), old(2)}, []int32{1}},
+		{"刷新清空", "refresh", nil, nil, []contract.ScriptSlot{}, []int32{0, 1, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := reconcileScripts(tc.mode, tc.stored, running, tc.same)
+			if !reflect.DeepEqual(got.Slots, tc.slots) || !reflect.DeepEqual(got.Drop, tc.drop) {
+				t.Fatal(got)
+			}
+		})
 	}
 }

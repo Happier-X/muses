@@ -3,6 +3,7 @@ package metadata
 import (
 	"encoding/base64"
 	"fmt"
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strings"
 )
@@ -129,31 +130,42 @@ func lxRuntime(m object) any {
 	return nil
 }
 
-// 初次登记和手工替换把新版本排到末尾，刷新保留未变的实例。只传编号与比较结果，脚本正文不来回传输。
-func reconcileScripts(mode string, stored, running []string, same []bool) object {
-	keep, drop, add := []int{}, []int{}, []int{}
-	latest := map[string]int{}
+// 刷新按存储顺序重建列表。增量登记只替换变动项，同编号以最后一份源码为准。
+func reconcileScripts(mode string, stored, running []string, same []bool) contract.ScriptChanges {
+	plan := contract.ScriptChanges{Slots: []contract.ScriptSlot{}, Drop: []int32{}}
+	latest := make(map[string]int, len(stored))
 	for i, id := range stored {
 		latest[id] = i
 	}
-	retained := map[string]bool{}
+	retained := make(map[string]int, len(running))
 	for i, id := range running {
 		_, incoming := latest[id]
-		preserve := !incoming
-		if mode == "refresh" {
-			preserve = incoming && i < len(same) && same[i]
+		_, duplicate := retained[id]
+		unchanged := i < len(same) && same[i]
+		keep := !incoming && mode != "refresh" || incoming && mode != "remove" && unchanged
+		if !keep || duplicate {
+			plan.Drop = append(plan.Drop, int32(i))
+			continue
 		}
-		if preserve {
-			keep = append(keep, i)
-			retained[id] = true
-		} else {
-			drop = append(drop, i)
+		retained[id] = i
+		if mode != "refresh" {
+			plan.Slots = append(plan.Slots, contract.ScriptSlot{Index: int32(i), Reuse: true})
 		}
+	}
+	if mode == "remove" {
+		return plan
 	}
 	for i, id := range stored {
-		if mode != "remove" && !retained[id] && latest[id] == i {
-			add = append(add, i)
+		if latest[id] != i {
+			continue
+		}
+		if index, ok := retained[id]; ok {
+			if mode == "refresh" {
+				plan.Slots = append(plan.Slots, contract.ScriptSlot{Index: int32(index), Reuse: true})
+			}
+		} else {
+			plan.Slots = append(plan.Slots, contract.ScriptSlot{Index: int32(i)})
 		}
 	}
-	return object{"keep": keep, "drop": drop, "add": add}
+	return plan
 }

@@ -4552,12 +4552,13 @@ var hostSources = map[string]map[string]string{
 			"    val source: String,\n" +
 			") {\n" +
 			"    private val loadMutex = Mutex()\n" +
-			"    var engine: LxScriptEngine? = null\n" +
-			"        private set\n" +
-			"\n" +
-			"    /** 加载失败时的错误信息（供 UI 展示「脚本不可用」） */\n" +
-			"    var loadError: String? = null\n" +
-			"        private set\n" +
+			"    private class RuntimeState(\n" +
+			"        val engine: LxScriptEngine? = null, val error: String? = null, val retired: Boolean = false,\n" +
+			"    )\n" +
+			"    private val runtime = kotlinx.coroutines.flow.MutableStateFlow(RuntimeState())\n" +
+			"    val engine: LxScriptEngine? get() = runtime.value.engine\n" +
+			"    val loadError: String? get() = runtime.value.error\n" +
+			"    internal val retired: Boolean get() = runtime.value.retired\n" +
 			"\n" +
 			"    /** 加载成功后的源声明 */\n" +
 			"    val sources: Map<String, LxSourceDeclaration>\n" +
@@ -4571,7 +4572,9 @@ var hostSources = map[string]map[string]string{
 			"        httpClient: LxHttpClient,\n" +
 			"        requestTimeoutMs: Long,\n" +
 			"    ): Boolean = loadMutex.withLock {\n" +
-			"        if (engine != null) return@withLock true\n" +
+			"        val before = runtime.value\n" +
+			"        if (before.retired) return@withLock false\n" +
+			"        if (before.engine != null) return@withLock true\n" +
 			"        hostAttempt({\n" +
 			"            val e = LxScriptEngine(\n" +
 			"                scriptSource = source,\n" +
@@ -4580,18 +4583,25 @@ var hostSources = map[string]map[string]string{
 			"                requestTimeoutMs = requestTimeoutMs,\n" +
 			"            )\n" +
 			"            e.load()\n" +
-			"            engine = e\n" +
-			"            loadError = null\n" +
-			"            true\n" +
+			"            // 加载期间可能已经移除或替换脚本，旧实例不能重新发布。\n" +
+			"            val installed = runtime.compareAndSet(before, RuntimeState(engine = e))\n" +
+			"            if (!installed) e.close()\n" +
+			"            installed\n" +
 			"        }) { e ->\n" +
-			"            loadError = HostNotice.ScriptLoad.detail(e)\n" +
+			"            runtime.compareAndSet(before, RuntimeState(error = HostNotice.ScriptLoad.detail(e)))\n" +
 			"            false\n" +
 			"        }\n" +
 			"    }\n" +
 			"\n" +
 			"    fun close() {\n" +
-			"        runCatching { engine?.close() }\n" +
-			"        engine = null\n" +
+			"        while (true) {\n" +
+			"            val current = runtime.value\n" +
+			"            if (current.retired) return\n" +
+			"            if (runtime.compareAndSet(current, RuntimeState(retired = true))) {\n" +
+			"                runCatching { current.engine?.close() }\n" +
+			"                return\n" +
+			"            }\n" +
+			"        }\n" +
 			"    }\n" +
 			"}\n" +
 			"\n" +
@@ -4630,11 +4640,11 @@ var hostSources = map[string]map[string]string{
 			"        val incoming = entries.toMap()\n" +
 			"        val plan = HostApi.Source.syncScripts(\n" +
 			"            mode = mode, stored = entries.map { it.first }, running = scripts.map { it.scriptId },\n" +
-			"            same = scripts.map { incoming[it.scriptId] == it.source },\n" +
+			"            same = scripts.map { !it.retired && incoming[it.scriptId] == it.source },\n" +
 			"        )\n" +
-			"        val next = plan.keep.map(scripts::get) + plan.add.map { index ->\n" +
-			"            val (id, source) = entries[index]\n" +
-			"            LoadedLxScript(id, source)\n" +
+			"        val next = plan.slots.map { slot ->\n" +
+			"            if (slot.reuse) scripts[slot.index]\n" +
+			"            else entries[slot.index].let { (id, source) -> LoadedLxScript(id, source) }\n" +
 			"        }\n" +
 			"        plan.drop.forEach { scripts[it].close() }\n" +
 			"        scripts = next\n" +
@@ -4663,10 +4673,11 @@ var hostSources = map[string]map[string]string{
 			"        val snapshot = HostApi.Source.lxRuntimeLoad(\n" +
 			"            stored = all.map { it.scriptId }, exclude = exclude,\n" +
 			"        ).map(all::get)\n" +
-			"        coroutineScope {\n" +
-			"            snapshot.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()\n" +
+			"        val unloaded = snapshot.filter { !it.retired && it.engine == null }\n" +
+			"        if (unloaded.isNotEmpty()) coroutineScope {\n" +
+			"            unloaded.map { async { it.ensureLoaded(crypto, httpClient, requestTimeoutMs) } }.awaitAll()\n" +
 			"        }\n" +
-			"        return snapshot\n" +
+			"        return snapshot.filterNot { it.retired }\n" +
 			"    }\n" +
 			"\n" +
 			"    /** 导入预检使用独立的临时引擎。 */\n" +
@@ -4681,9 +4692,10 @@ var hostSources = map[string]map[string]string{
 			"     */\n" +
 			"    suspend fun declarationsFor(platform: String): List<Pair<String, LxSourceDeclaration>> {\n" +
 			"        val all = scripts()\n" +
-			"        return HostApi.Source.lxRuntimeProviders(declarations = all.map { it.sources[platform] }, method = null).map { index ->\n" +
+			"        val declarations = all.map { it.sources[platform] }\n" +
+			"        return HostApi.Source.lxRuntimeProviders(declarations = declarations, method = null).map { index ->\n" +
 			"            val script = all[index]\n" +
-			"            (script.meta.name ?: script.scriptId) to script.sources.getValue(platform)\n" +
+			"            (script.meta.name ?: script.scriptId) to requireNotNull(declarations[index])\n" +
 			"        }\n" +
 			"    }\n" +
 			"\n" +
@@ -8960,6 +8972,30 @@ var hostSources = map[string]map[string]string{
 			"            }\n" +
 			"        }\n" +
 			"    }\n" +
+			"    @Test fun `刷新保持脚本优先级并复用未变化的引擎`() = runBlocking {\n" +
+			"        val source = \"lx.send('inited', {sources: {kw: {actions: ['musicUrl'], qualitys: ['320k']}}});\"\n" +
+			"        var entries = listOf(\"a\" to source, \"b\" to source)\n" +
+			"        val repo = LxScriptRepository(LxCryptoJvm(), storedScriptsProvider = { entries })\n" +
+			"        try {\n" +
+			"            val results = List(6) { async(Dispatchers.Default) { repo.loadAll() } }.awaitAll()\n" +
+			"            val first = results.first()\n" +
+			"            val engine = requireNotNull(first.first().engine)\n" +
+			"            assertTrue(results.all { it.first().engine === engine })\n" +
+			"            repo.register(\"a\", source)\n" +
+			"            assertTrue(repo.loadAll().first().engine === engine)\n" +
+			"            entries = listOf(\"b\" to (source + \" \"), \"a\" to source)\n" +
+			"            repo.refreshFromStore()\n" +
+			"            val refreshed = repo.loadAll()\n" +
+			"            assertEquals(listOf(\"b\", \"a\"), refreshed.map { it.scriptId })\n" +
+			"            assertTrue(refreshed.last().engine === engine)\n" +
+			"            assertNull(first.last().engine)\n" +
+			"            repo.unregister(\"a\")\n" +
+			"            assertNull(first.first().engine)\n" +
+			"            assertFalse(first.first().ensureLoaded(LxCryptoJvm(), com.muses.player.core.lxsdk.http.LxHttpClient(), 15000L))\n" +
+			"            assertEquals(listOf(\"b\"), repo.loadAll().map { it.scriptId })\n" +
+			"        } finally { repo.close() }\n" +
+			"    }\n" +
+			"\n" +
 			"    @Test fun `本地音源首个脚本失败后继续使用下一个脚本`() = runBlocking {\n" +
 			"        Harness(useDefaultResolver = true).use { h ->\n" +
 			"            val url = h.server.url(\"/fallback\").toString()\n" +
