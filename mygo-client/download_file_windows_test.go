@@ -32,6 +32,14 @@ func stageQueue(t *testing.T, raw string, revision *string) downloadFileRequest 
 
 func queueBytes(t *testing.T) []byte {
 	t.Helper()
+	// 真实引擎可能正在替换队列，按写入端的锁协议读取稳定快照。
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	unlock, err := lockPlayerFile(ctx, downloadQueuePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
 	raw, err := os.ReadFile(downloadQueuePath())
 	if err != nil {
 		t.Fatal(err)
