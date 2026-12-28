@@ -33,6 +33,60 @@ func (s *downloadScheduler) reset() {
 	s.running = false
 }
 
+// 调度锁始终先于队列文件锁。只有文件提交成功，才把本次接受的任务交给执行器。
+// 暂停、切换引擎和取下一条任务都不能插入这两个操作之间。
+func (s *downloadScheduler) dispatch(ctx context.Context, r downloadFileRequest) (contract.QueueResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result contract.QueueResult
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if r.Session == "" || r.Session != s.session {
+		return result, staleDownloadQueue
+	}
+	switch r.Request.Cmd {
+	case "start":
+	case "configure":
+		// 以当前会话为准，避免旧快照允许更改正在排队的歌曲。
+		r.Request.Ids = s.scheduled()
+	default:
+		return result, invalidDownloadQueue
+	}
+	r.Cmd = "transition"
+	v, err := editDownloadQueue(ctx, r)
+	if err != nil {
+		return result, err
+	}
+	result, ok := v.(contract.QueueResult)
+	if !ok {
+		return result, invalidDownloadQueue
+	}
+	if !result.Legacy && r.Request.Cmd == "start" && len(result.Accepted) > 0 {
+		result.Launch = s.add(result.Accepted)
+		// 编号留在进程内，宿主只需知道是否创建执行协程。
+		result.Accepted = []string{}
+	}
+	return result, nil
+}
+
+func (s *downloadScheduler) add(ids []string) bool {
+	s.pending = workflow.MergeDownloadStarts(s.pending, ids, s.starting)
+	if s.running || len(s.pending) == 0 {
+		return false
+	}
+	s.running = true
+	return true
+}
+
+func (s *downloadScheduler) scheduled() []string {
+	ids := append([]string{}, s.pending...)
+	if s.active != "" && !slices.Contains(ids, s.active) {
+		ids = append(ids, s.active)
+	}
+	return ids
+}
+
 func (s *downloadScheduler) step(ctx context.Context, r downloadFileRequest) (downloadStep, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -55,11 +109,7 @@ func (s *downloadScheduler) step(ctx context.Context, r downloadFileRequest) (do
 	}
 	switch r.Event {
 	case "add":
-		s.pending = workflow.MergeDownloadStarts(s.pending, r.Requested, s.starting)
-		step.Launch = !s.running && len(s.pending) > 0
-		if step.Launch {
-			s.running = true
-		}
+		step.Launch = s.add(r.Requested)
 	case "begun":
 		if r.ID != s.active {
 			return step, staleDownloadQueue
@@ -68,10 +118,7 @@ func (s *downloadScheduler) step(ctx context.Context, r downloadFileRequest) (do
 	case "pause":
 		s.pending, step.Cancel = workflow.PauseDownloads(s.pending, s.active, r.ID)
 	case "snapshot":
-		step.Scheduled = append([]string{}, s.pending...)
-		if s.active != "" && !slices.Contains(step.Scheduled, s.active) {
-			step.Scheduled = append(step.Scheduled, s.active)
-		}
+		step.Scheduled = s.scheduled()
 	case "next":
 		// 宿主等待上一任务结束后才取下一条。队列读失败时保留调度状态供调用方清理。
 		if len(s.pending) > 0 {

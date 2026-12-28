@@ -147,6 +147,7 @@ type QueueTransition struct {
 }
 
 type QueueResult struct {
+	Launch   bool     `json:"launch" fallback:"false"`
 	Legacy   bool     `json:"legacy"`
 	Changed  bool     `json:"changed"`
 	Accepted []string `json:"accepted"`

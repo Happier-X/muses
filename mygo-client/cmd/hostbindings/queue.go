@@ -47,6 +47,7 @@ interface DownloadQueueFile : DownloadAudioFiles {
     fun remove(id: String): Boolean?
     fun favorites(plan: FavoriteBatch, saved: List<FavoriteSelection>, quality: String?): FavoriteQueueResult?
     fun execute(id: String, binding: String, arguments: kotlinx.serialization.json.JsonObject, embedded: String?): Boolean?
+    fun dispatch(session: String, request: QueueTransition): QueueResult
     fun transition(request: QueueTransition): QueueResult
     fun progress(id: String, patch: TransferPatch): Boolean
 }
@@ -61,6 +62,7 @@ class DownloadScheduler internal constructor(private val file: DownloadQueueFile
     private fun send(event: String, id: String? = null, ids: List<String> = emptyList(), uploading: Boolean = false) =
         file?.schedule(session, event, id, ids, uploading)
 
+    internal fun dispatch(request: QueueTransition) = checkNotNull(file).dispatch(session, request)
     fun open() { send("open") }
     fun reset() {
         send("reset")
@@ -247,11 +249,33 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 	for _, op := range []struct{ name, param, cmd string }{{"recoverInterrupted", "", "\"recover\""}, {"pause", "id: String?", "\"pause\", id"}} {
 		fmt.Fprintf(&b, "    suspend fun %s(%s) = transition(%s)\n", op.name, op.param, op.cmd)
 	}
-	return b.String() + `    suspend fun transition(cmd: String, id: String? = null, ids: () -> Set<String> = { emptySet() },
+	return b.String() + `    suspend fun startBatch(requested: Set<String>, target: DownloadTarget, expected: Map<String, String>?,
+        monitor: Any, running: () -> Boolean, onLaunch: () -> Unit) {
+        if (requested.isEmpty()) return
+        if (file != null) lock.withLock {
+            synchronized(monitor) {
+                val result = scheduler.dispatch(QueueTransition("start", null, requested.toList(), expected, target, null))
+                if (!result.legacy) {
+                    if (result.changed) revision.value++
+                    if (result.launch) onLaunch()
+                    return
+                }
+            }
+        }
+        // 安卓和首次迁移前的偏好队列仍需在宿主事务中读取。
+        val accepted = transition("start", ids = { requested }, expected = expected, target = target)
+        if (accepted.isNotEmpty()) synchronized(monitor) {
+            if (scheduler.add(accepted, running())) onLaunch()
+        }
+    }
+
+    suspend fun transition(cmd: String, id: String? = null, ids: () -> Set<String> = { emptySet() },
         expected: Map<String, String>? = null, target: DownloadTarget? = null, quality: String? = null
     ): Set<String> {
         if (file != null) lock.withLock {
-            val result = file.transition(QueueTransition(cmd, id, ids().toList(), expected, target, quality))
+            val result = if (cmd == "configure") {
+                scheduler.dispatch(QueueTransition(cmd, id, emptyList(), expected, target, quality))
+            } else file.transition(QueueTransition(cmd, id, ids().toList(), expected, target, quality))
             if (!result.legacy) {
                 if (result.changed) revision.value++
                 return result.accepted.toSet()

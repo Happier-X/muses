@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -126,5 +127,121 @@ func TestDownloadScheduleSession(t *testing.T) {
 	}
 	if step, err := call("new", "add"); err != nil || !step.Launch {
 		t.Fatal(step, err)
+	}
+}
+
+func TestDispatchQueueBatch(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	var s downloadScheduler
+	step := func(event, id string) downloadStep {
+		t.Helper()
+		result, err := s.step(ctx, downloadFileRequest{Session: "engine", Event: event, ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	dispatch := func(request string) contract.QueueResult {
+		t.Helper()
+		raw := s.reply(ctx, []byte(`{"cmd":"dispatch","session":"engine","request":`+request+`}`))
+		var reply struct{ Value *contract.QueueResult }
+		if json.Unmarshal(raw, &reply) != nil || reply.Value == nil || reply.Value.Accepted == nil {
+			t.Fatal(string(raw))
+		}
+		return *reply.Value
+	}
+	step("open", "")
+	const start = `{"cmd":"start","ids":["b","missing","a","done","b","busy","stale"],"expected":{"a":"FAILED","b":"PAUSED","stale":"FAILED","done":"COMPLETED","busy":"DOWNLOADING"},"target":{"kind":"DEVICE","directory":"out"}}`
+	if r := dispatch(start); !r.Legacy || r.Launch || s.running {
+		t.Fatal("未迁移队列提前启动", r)
+	}
+	const raw = `[{"id":"a","track":{"id":"one","lyrics":"保留"},"status":"FAILED","error":"失败"},{"id":"b","track":{"id":"two"},"status":"PAUSED"},{"id":"done","track":{"id":"three"},"status":"COMPLETED"},{"id":"busy","track":{"id":"four"},"status":"DOWNLOADING"},{"id":"stale","track":{"id":"five"},"status":"PAUSED"}]`
+	if _, err := updateDownloadFile(ctx, stageQueue(t, raw, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if r := dispatch(start); !r.Launch || !r.Changed || len(r.Accepted) != 0 {
+		t.Fatal(r)
+	}
+	if r := dispatch(start); r.Launch || r.Changed {
+		t.Fatal("重复启动", r)
+	}
+	if ids := step("snapshot", "").Scheduled; !slices.Equal(ids, []string{"a", "b"}) {
+		t.Fatal(ids)
+	}
+	const change = `{"cmd":"configure","id":"b","ids":[],"quality":"128k"}`
+	if r := dispatch(change); r.Changed || len(r.Accepted) > 0 {
+		t.Fatal("排队时被修改", r)
+	}
+	var task contract.DownloadTask
+	if err := json.Unmarshal(step("next", "").Raw, &task); err != nil || task.Id != "a" || task.Error != nil || task.Target == nil || task.Target.Directory != "out" || task.Track.Lyrics == nil || *task.Track.Lyrics != "保留" {
+		t.Fatal(task, err)
+	}
+	if r := dispatch(`{"cmd":"configure","id":"a","quality":"128k"}`); r.Changed || len(r.Accepted) > 0 {
+		t.Fatal("已取出任务被修改", r)
+	}
+	if step("pause", "b").Cancel {
+		t.Fatal("暂停等待任务中断了当前任务")
+	}
+	if r := dispatch(change); !r.Changed || !slices.Equal(r.Accepted, []string{"b"}) {
+		t.Fatal("已暂停任务无法修改", r)
+	}
+	if next := step("next", ""); !next.Stop || len(next.Raw) > 0 {
+		t.Fatal("已暂停任务再次启动", next)
+	}
+}
+
+func TestDispatchQueueIsolation(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	var s downloadScheduler
+	if _, err := s.step(ctx, downloadFileRequest{Session: "new", Event: "open"}); err != nil {
+		t.Fatal(err)
+	}
+	const raw = `[{"id":"a","track":{"id":"one"},"status":"FAILED","error":"失败"}]`
+	if _, err := updateDownloadFile(ctx, stageQueue(t, raw, nil)); err != nil {
+		t.Fatal(err)
+	}
+	req := downloadFileRequest{Session: "old", Request: contract.QueueTransition{Cmd: "start", Ids: []string{"a"}}}
+	if _, err := s.dispatch(ctx, req); !errors.Is(err, staleDownloadQueue) {
+		t.Fatal(err)
+	}
+	req.Session = "new"
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.dispatch(canceled, req); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(downloadQueuePath()); err != nil || string(data) != raw || s.running || len(s.pending) != 0 {
+		t.Fatal("失效请求修改了任务", string(data), err)
+	}
+	if err := os.WriteFile(downloadQueuePath(), []byte("["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.dispatch(ctx, req); err == nil || s.running || len(s.pending) != 0 {
+		t.Fatal("读取失败仍入队")
+	}
+	if err := os.WriteFile(downloadQueuePath(), []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var launched, changed atomic.Int32
+	var group sync.WaitGroup
+	for range 10 {
+		group.Go(func() {
+			result, err := s.dispatch(ctx, req)
+			if err != nil {
+				t.Error(err)
+			}
+			if result.Launch {
+				launched.Add(1)
+			}
+			if result.Changed {
+				changed.Add(1)
+			}
+		})
+	}
+	group.Wait()
+	if launched.Load() != 1 || changed.Load() != 1 || !slices.Equal(s.pending, []string{"a"}) {
+		t.Fatal(launched.Load(), changed.Load(), s.pending)
 	}
 }

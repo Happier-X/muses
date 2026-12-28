@@ -2685,6 +2685,9 @@ var hostSources = map[string]map[string]string{
 			"    override fun execute(id: String, binding: String, arguments: kotlinx.serialization.json.JsonObject, embedded: String?) =\n" +
 			"        com.muses.player.core.scrape.NativeApi.queueExecution(id, binding, arguments, embedded)\n" +
 			"\n" +
+			"    override fun dispatch(session: String, request: com.muses.player.core.download.QueueTransition) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.dispatchDownloadQueue(session, request)\n" +
+			"\n" +
 			"    override fun transition(request: com.muses.player.core.download.QueueTransition) =\n" +
 			"        com.muses.player.core.scrape.NativeApi.transitionQueue(request)\n" +
 			"\n" +
@@ -5815,14 +5818,11 @@ var hostSources = map[string]map[string]string{
 			"\n" +
 			"    fun start(requested: Set<String>, defaultTarget: DownloadTarget, expected: Map<String, String>? = null) = scope.launch {\n" +
 			"        ready.await()\n" +
-			"        val ids = store.transition(\"start\", ids = { requested }, expected = expected, target = defaultTarget)\n" +
-			"        if (ids.isEmpty()) return@launch\n" +
-			"        synchronized(schedulerLock) {\n" +
-			"            if (!scheduler.add(ids, batch?.isActive == true)) return@synchronized\n" +
+			"        store.startBatch(requested, defaultTarget, expected, schedulerLock, { batch?.isActive == true }) {\n" +
 			"            try { runningChanged(true) } catch (_: Exception) {\n" +
 			"                scheduler.reset()\n" +
 			"                notify(HostNotice.DownloadService.text)\n" +
-			"                return@synchronized\n" +
+			"                return@startBatch\n" +
 			"            }\n" +
 			"            val worker = scope.launch(start = CoroutineStart.LAZY) {\n" +
 			"                val self = coroutineContext[Job]\n" +

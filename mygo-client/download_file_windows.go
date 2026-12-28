@@ -98,6 +98,8 @@ func (scheduler *downloadScheduler) reply(ctx context.Context, data []byte) []by
 		value, err = inspectDownloadFile(ctx, req.ID, req.Name)
 	case "backup":
 		value = manageDownloadBackup(ctx, req.ID, req.Event)
+	case "dispatch":
+		value, err = scheduler.dispatch(ctx, req)
 	case "schedule":
 		value, err = scheduler.step(ctx, req)
 	case "transition", "insert", "remove", "favorites", "execute":

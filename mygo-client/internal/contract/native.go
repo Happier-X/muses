@@ -36,6 +36,7 @@ var NativeMethods = []NativeMethod{
 	{"queueExecution", "downloadQueue", "execute", result[*bool](), []Argument{{"id", result[string]()}, {"binding", result[string]()}, {"arguments", nil}, {"embedded", result[*string]()}}},
 	{"insertQueueTask", "downloadQueue", "insert", result[*DownloadCommit](), []Argument{{"task", result[DownloadTask]()}, {"previous", result[*string]()}}},
 	{"removeQueueTask", "downloadQueue", "remove", result[*bool](), []Argument{{"id", result[string]()}}},
+	{"dispatchDownloadQueue", "downloadQueue", "dispatch", result[QueueResult](), []Argument{{"session", result[string]()}, {"request", result[QueueTransition]()}}},
 	{"transitionQueue", "downloadQueue", "transition", result[QueueResult](), []Argument{{"request", result[QueueTransition]()}}},
 	{"queueProgress", "downloadQueue", "progress", result[bool](), []Argument{{"id", result[string]()}, {"patch", result[TransferPatch]()}}},
 	{"qrc", "metadata", "qrc", result[*string](), []Argument{{"hex", result[string]()}}},
