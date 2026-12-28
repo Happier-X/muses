@@ -301,31 +301,65 @@ func (f *overlayFrame) draw(dst *image.RGBA, position, elapsed int64) {
 			if f.base != nil && strip.box.Min.Y >= f.Buttons[0].H {
 				op = draw.Over
 			}
-			draw.Draw(dst, visible, strip.normal, visible.Min.Sub(origin), op)
-			for _, mask := range strip.masks {
-				if position < mask.start {
-					continue
-				}
-				a, b := mask.x0, mask.x1
-				if position < mask.end {
-					filled := int(float64(b-a) * float64(position-mask.start) / float64(mask.end-mask.start))
-					if mask.rtl {
-						a = b - filled
-					} else {
-						b = a + filled
-					}
-				}
-				r := image.Rect(x+a, strip.box.Min.Y, x+b, strip.box.Max.Y).Intersect(visible)
-				if !r.Empty() {
-					draw.Draw(dst, r, strip.lit, r.Min.Sub(origin), draw.Src)
-				}
-			}
+			strip.drawVisible(dst, visible, origin, position, op)
 			if repeat == 0 {
 				break
 			}
 			x += repeat
 		}
 	}
+}
+
+// 合并相邻的高亮区，只在间隙绘制普通底图。双向文字的高亮区可能乱序，
+// 游标只向右移动，避免普通底图覆盖已经画好的高亮。
+func (strip *overlayStrip) drawVisible(dst *image.RGBA, visible image.Rectangle, origin image.Point, position int64, op draw.Op) {
+	if visible.Empty() {
+		return
+	}
+	cursor := visible.Min.X
+	drawNormal := func(end int) {
+		if end > cursor {
+			r := visible
+			r.Min.X, r.Max.X = cursor, end
+			draw.Draw(dst, r, strip.normal, r.Min.Sub(origin), op)
+			cursor = end
+		}
+	}
+	var pending image.Rectangle
+	flush := func() {
+		if pending.Empty() {
+			return
+		}
+		drawNormal(pending.Min.X)
+		draw.Draw(dst, pending, strip.lit, pending.Min.Sub(origin), draw.Src)
+		cursor = max(cursor, pending.Max.X)
+	}
+	for _, mask := range strip.masks {
+		if position < mask.start {
+			continue
+		}
+		a, b := mask.x0, mask.x1
+		if position < mask.end {
+			filled := int(float64(b-a) * float64(position-mask.start) / float64(mask.end-mask.start))
+			if mask.rtl {
+				a = b - filled
+			} else {
+				b = a + filled
+			}
+		}
+		r := image.Rect(origin.X+a, visible.Min.Y, origin.X+b, visible.Max.Y).Intersect(visible)
+		if r.Empty() {
+			continue
+		}
+		if !pending.Empty() && r.Min.X <= pending.Max.X && r.Max.X >= pending.Min.X {
+			pending = pending.Union(r)
+		} else {
+			flush()
+			pending = r
+		}
+	}
+	flush()
+	drawNormal(visible.Max.X)
 }
 
 // RenderDraw 使用不透明的窗口底色。分别以黑白为底绘制同一静态图层，

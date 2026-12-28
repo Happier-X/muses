@@ -7,6 +7,52 @@ import (
 	"testing"
 )
 
+func BenchmarkOverlayWordProgress(b *testing.B) {
+	box := image.Rect(0, 0, 1080, 84)
+	strip := overlayStrip{box: box, normal: image.NewRGBA(box), lit: image.NewRGBA(box)}
+	for i := range 24 {
+		start := int64(i * 200)
+		strip.masks = append(strip.masks, overlayMask{i * 45, (i + 1) * 45, start, start + 200, false})
+	}
+	f := overlayFrame{strips: []overlayStrip{strip}}
+	dst := image.NewRGBA(box)
+	b.ReportAllocs()
+	for b.Loop() {
+		f.draw(dst, 3700, 0)
+	}
+}
+
+func TestOverlayMixedDirections(t *testing.T) {
+	box := image.Rect(0, 0, 12, 1)
+	strip := overlayStrip{box: box, normal: image.NewRGBA(box), lit: image.NewRGBA(box),
+		masks: []overlayMask{
+			{8, 12, 0, 200, true},
+			{1, 3, 0, 0, false},
+			{3, 5, 0, 0, false},
+			{4, 6, 0, 0, false},
+		},
+	}
+	for x := range box.Dx() {
+		strip.normal.Pix[x*4+3] = 1
+		strip.lit.Pix[x*4+3] = 2
+	}
+	f := overlayFrame{strips: []overlayStrip{strip}}
+	dst := image.NewRGBA(box)
+	for _, tc := range []struct {
+		pos  int64
+		want string
+	}{
+		{200, "122222112222"}, {100, "122222111122"}, {0, "122222111111"},
+	} {
+		f.draw(dst, tc.pos, 0)
+		for x := range box.Dx() {
+			if got := dst.RGBAAt(x, 0).A; got != tc.want[x]-'0' {
+				t.Fatalf("进度 %d 毫秒，第 %d 列透明度错误 %d", tc.pos, x, got)
+			}
+		}
+	}
+}
+
 func TestOverlayProgress(t *testing.T) {
 	words := []lyricWord{{Text: "  你 ", StartTimeMS: 1000, EndTimeMS: 2000}, {Text: "好！ ", StartTimeMS: 2500, EndTimeMS: 3500}}
 	if !slices.Equal(overlaySpans("你 好！", words), []overlaySpan{{0, 2, 1000, 2000}, {2, 4, 2500, 3500}}) || len(overlaySpans("别的歌词", words)) != 0 {
