@@ -34,9 +34,9 @@ func TestStandaloneScrape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prev := reviewLookup
-	defer func() { reviewLookup = prev }()
-	reviewLookup = func(_ context.Context, r providerRequest) (providerPage, error) {
+	prev := nativeScrape.lookup
+	defer func() { nativeScrape.lookup = prev }()
+	nativeScrape.lookup = func(_ context.Context, r providerRequest) (providerPage, error) {
 		return providerPage{Songs: []catalogSong{{Name: "Alpha", Artist: "模拟歌手", Album: "测试专辑"}}}, nil
 	}
 	var b scrapeSnapshot
@@ -180,5 +180,95 @@ func TestStandalonePendingDAV(t *testing.T) {
 	defer mu.Unlock()
 	if len(content) == len(original) || !bytes.HasSuffix(content, original) {
 		t.Fatal("补传文件不完整")
+	}
+}
+
+func TestReviewSearchDoesNotBlockBatchStop(t *testing.T) {
+	ctx := t.Context()
+	batch, cancel := context.WithCancel(ctx)
+	defer cancel()
+	svc := &scrapeService{root: appDataDirectory(), stop: cancel, review: newDesktopMatch(songRow{ID: "a", Title: "旧标题"})}
+	entered := make(chan struct{}, 1)
+	lookupCtx, stopLookup := context.WithCancel(ctx)
+	defer stopLookup()
+	svc.lookup = func(ctx context.Context, r providerRequest) (providerPage, error) {
+		if r.Keyword == "旧搜索" {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			return providerPage{}, ctx.Err()
+		}
+		return providerPage{Songs: []catalogSong{{Name: "新结果"}}}, nil
+	}
+	first := make(chan error, 1)
+	go func() {
+		first <- svc.handle(lookupCtx, singleReviewPath, scrapeRequest{ID: "a", Action: "search", Title: "旧搜索"}, &singleReviewState{})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("未开始搜索")
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- svc.handle(ctx, scrapePath, scrapeRequest{Action: "stop"}, &scrapeSnapshot{}) }()
+	select {
+	case err := <-stopped:
+		if err != nil || batch.Err() == nil {
+			t.Fatal("没有停止批量任务", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("批量停止被单曲搜索阻塞")
+	}
+	var result singleReviewState
+	if err := svc.handle(ctx, singleReviewPath, scrapeRequest{ID: "a", Action: "search", Title: "新搜索"}, &result); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-first:
+		if err != changedScrape {
+			t.Fatal("旧搜索应失效", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("旧搜索没有取消")
+	}
+	if result.ResolvedTitle != "新结果" || svc.review.view.ResolvedTitle != "新结果" {
+		t.Fatal("旧搜索覆盖了新结果")
+	}
+}
+
+func TestStopBatchKeepsInFlightSongPending(t *testing.T) {
+	standaloneLibrary(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc := &scrapeService{stop: cancel, batch: scrapeSnapshot{Stage: "matching", Current: 1, Total: 2, Candidates: []scrapeCandidate{{ID: "done"}}}}
+	entered := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.matchBatch(ctx, []string{"z"}, func(request context.Context, _ providerRequest) (providerPage, error) {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-request.Done()
+			return providerPage{}, request.Err()
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("没有启动匹配")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("停止后没有返回预览")
+	}
+	b := svc.batch
+	if b.Stage != "preview" || b.Current != 1 || len(b.Candidates) != 1 || len(b.NetworkFailed)+len(b.Unmatched) != 0 {
+		t.Fatal(b)
 	}
 }

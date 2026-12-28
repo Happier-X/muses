@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-var reviewLookup providerLookup = queryCatalog
 var reviewPlatforms = []string{"all", "wy", "tx", "kw", "kg", "mg"}
 
 func newDesktopMatch(r songRow) *desktopMatch {
@@ -23,7 +22,7 @@ func newDesktopMatch(r songRow) *desktopMatch {
 	return &desktopMatch{row: r, view: v}
 }
 
-func (m *desktopMatch) search(ctx context.Context) error {
+func (m *desktopMatch) search(ctx context.Context, lookup providerLookup) error {
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
 	v := &m.view
@@ -57,11 +56,14 @@ func (m *desktopMatch) search(ctx context.Context) error {
 		sources = append(sources, platform)
 		go func() {
 			start := time.Now()
-			p, e := reviewLookup(ctx, providerRequest{Platform: platform, Keyword: keyword, Page: 1, PageSize: 5})
+			p, e := lookup(ctx, providerRequest{Platform: platform, Keyword: keyword, Page: 1, PageSize: 5})
 			ch <- response{p, e, time.Since(start).Milliseconds()}
 		}()
 	}
 	for i, ch := range responses {
+		if err := ctx.Err(); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 		var res response
 		select {
 		case res = <-ch:
@@ -155,6 +157,54 @@ func (m *desktopMatch) available() {
 	}
 	v.Checked = slices.Clone(v.Available)
 }
+
+type reviewSearch struct{ cancel context.CancelFunc }
+
+func (s *scrapeService) cancelReviewSearch() {
+	if s.reviewSearch != nil {
+		s.reviewSearch.cancel()
+		s.reviewSearch = nil
+	}
+}
+
+// 调用和返回时持有服务锁。网络请求只修改自己的副本，批量进度和停止操作无需等候。
+func (s *scrapeService) searchReview(ctx context.Context, m *desktopMatch, a scrapeRequest) error {
+	s.cancelReviewSearch()
+	request, cancel := context.WithCancel(ctx)
+	defer cancel()
+	job := &reviewSearch{cancel}
+	s.reviewSearch = job
+	next := *m
+	v := &next.view
+	if a.Action == "search" || a.Action == "diagnose" {
+		v.TitleQuery, v.ArtistQuery, v.AlbumQuery = a.Title, a.Artist, a.Album
+	}
+	v.Error = ""
+	v.EmptyReason = ""
+	v.MatchInput = nil
+	v.ResolvedTitle, v.ResolvedArtist, v.ResolvedAlbum = v.Title, v.Artist, v.Album
+	v.DefaultText = -1
+	v.WholeTextSelected = false
+	lookup := s.lookup
+	err := func() error {
+		s.Unlock()
+		defer s.Lock()
+		return next.search(request, lookup)
+	}()
+	if s.reviewSearch != job {
+		return changedScrape
+	}
+	s.reviewSearch = nil
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		v.Error = err.Error()
+	}
+	s.review = &next
+	return nil
+}
+
 func (s *scrapeService) single(ctx context.Context, a scrapeRequest, out any) error {
 	if a.Action == "open" {
 		row, err := scrapeSong(ctx, a.ID)
@@ -170,22 +220,24 @@ func (s *scrapeService) single(ctx context.Context, a scrapeRequest, out any) er
 	if m == nil || m.row.ID != a.ID || a.Revision != 0 && a.Revision != m.view.Revision && a.Action != "open" {
 		return changedScrape
 	}
+	switch a.Action {
+	case "open", "search", "retrySources", "diagnose":
+		if err := s.searchReview(ctx, m, a); err != nil {
+			return err
+		}
+		m = s.review
+	case "", "lyricsPreview":
+	default:
+		s.cancelReviewSearch()
+	}
 	v := &m.view
 	switch a.Action {
 	case "leave":
 		s.review = nil
 		return nil
-	case "", "stopDiagnostics", "clearSavedDraft":
-	case "open", "search", "retrySources", "diagnose", "saveKeywords":
-		if a.Action == "search" || a.Action == "saveKeywords" || a.Action == "diagnose" {
-			v.TitleQuery, v.ArtistQuery, v.AlbumQuery = a.Title, a.Artist, a.Album
-		}
-		if a.Action != "saveKeywords" {
-			v.Error = ""
-			if err := m.search(ctx); err != nil {
-				v.Error = err.Error()
-			}
-		}
+	case "", "stopDiagnostics", "clearSavedDraft", "open", "search", "retrySources", "diagnose":
+	case "saveKeywords":
+		v.TitleQuery, v.ArtistQuery, v.AlbumQuery = a.Title, a.Artist, a.Album
 	case "metadataSource", "lyricsSource":
 		if !slices.Contains(reviewPlatforms, a.Value) {
 			return changedScrape

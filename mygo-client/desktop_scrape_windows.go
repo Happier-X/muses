@@ -32,16 +32,18 @@ type desktopMatch struct {
 }
 type scrapeService struct {
 	sync.Mutex
-	root    string
-	batch   scrapeSnapshot
-	matches map[string]*desktopMatch
-	review  *desktopMatch
-	stop    context.CancelFunc
-	token   int64
-	preview *desktopHistory
+	lookup       providerLookup
+	root         string
+	batch        scrapeSnapshot
+	matches      map[string]*desktopMatch
+	review       *desktopMatch
+	reviewSearch *reviewSearch
+	stop         context.CancelFunc
+	token        int64
+	preview      *desktopHistory
 }
 
-var nativeScrape scrapeService
+var nativeScrape = scrapeService{lookup: queryCatalog}
 var changedScrape = errors.New("刮削内容已变化，请重新打开")
 
 func scrapeSong(ctx context.Context, id string) (row songRow, err error) {
@@ -99,8 +101,6 @@ func scrapeQueueEdit(ctx context.Context, op string, ids []string) ([]string, er
 }
 
 func (s *scrapeService) handle(ctx context.Context, path string, body, out any) error {
-	s.Lock()
-	defer s.Unlock()
 	var a scrapeRequest
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -109,10 +109,16 @@ func (s *scrapeService) handle(ctx context.Context, path string, body, out any) 
 	if err = json.Unmarshal(b, &a); err != nil {
 		return err
 	}
+	s.Lock()
+	defer s.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.root != appDataDirectory() {
 		if s.stop != nil {
 			return changedScrape
 		}
+		s.cancelReviewSearch()
 		s.root = appDataDirectory()
 		s.batch = scrapeSnapshot{Stage: "queue"}
 		s.matches = map[string]*desktopMatch{}
@@ -205,7 +211,7 @@ func (s *scrapeService) handle(ctx context.Context, path string, body, out any) 
 		s.matches = map[string]*desktopMatch{}
 		job, cancel := context.WithCancel(context.Background())
 		s.stop = cancel
-		go s.matchBatch(job, ids)
+		go s.matchBatch(job, ids, s.lookup)
 	case "setAllChecked", "selectFields", "setAllFields", "toggleChecked", "toggleField":
 		for i := range batch.Candidates {
 			c := &batch.Candidates[i]
@@ -284,7 +290,7 @@ func setField(fields []string, f string, checked bool) []string {
 	}
 	return fields
 }
-func (s *scrapeService) matchBatch(ctx context.Context, ids []string) {
+func (s *scrapeService) matchBatch(ctx context.Context, ids []string, lookup providerLookup) {
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			break
@@ -293,9 +299,14 @@ func (s *scrapeService) matchBatch(ctx context.Context, ids []string) {
 		var m *desktopMatch
 		if err == nil {
 			m = newDesktopMatch(row)
-			err = m.search(ctx)
+			err = m.search(ctx, lookup)
 		}
 		s.Lock()
+		// 停止时仍在匹配的歌曲留在队列中，不能记为网络失败或已完成。
+		if ctx.Err() != nil {
+			s.Unlock()
+			break
+		}
 		b := &s.batch
 		b.Current++
 		b.CurrentItem = row.Title

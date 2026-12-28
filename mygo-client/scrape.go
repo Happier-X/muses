@@ -152,7 +152,17 @@ func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openRev
 			return busy.Get() || data != nil && data.Undoing
 		}
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Padding(0, 16, 16, 16), s.Gap(8)).Children(func() {
+			preview := ui.NewMemo(func() bool { data := state.Get(); return data != nil && data.Stage == "preview" })
 			ui.Dynamic(func() {
+				if preview.Get() {
+					ui.Dynamic(func() {
+						if d := state.Get(); d != nil {
+							scrapeNotice(d.Error, func() { act("dismissError", "") })
+						}
+					})
+					scrapePreviewContent(state, scroll, expanded, block, act, send, func() { selection.Set(&struct{}{}) }, func(id string) { openReview(scrapeReviewSelection{ID: id}) })
+					return
+				}
 				data := state.Get()
 				if data == nil {
 					refreshablePlaceholder(refreshing, refresh, func() string { return "" }, func() string { return "" })
@@ -187,10 +197,6 @@ func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openRev
 						chartMessage(data.CurrentItem)
 						ui.ProgressBar(float64(data.Current)/float64(max(1, data.Total))).Style(s.Width(s.Fill), s.Height(4))
 						ui.Button("停止匹配").Style(flatControl()).Disabled(block).OnClick(func() { act("stop", "") })
-					})
-				case "preview":
-					scrapePreviewContent(data, scroll, expanded, block, act, send, func() { selection.Set(&struct{}{}) }, func(id string) {
-						openReview(scrapeReviewSelection{ID: id})
 					})
 				case "writing":
 					scrapeProgress(func() {
@@ -297,66 +303,9 @@ func scrapeQueueContent(tracks []song, scroll *ui.ScrollState, busy func() bool,
 	})
 }
 
-func scrapePreviewContent(data *scrapeSnapshot, scroll *ui.ScrollState, expanded *ui.Signal[string], busy func() bool, act func(string, string), send func(map[string]any), choose func(), openReview func(string)) {
-	selected := make(map[string][]string)
-	pending := make(map[string]bool)
-	fieldCount, availableCount := 0, 0
-	for _, item := range data.Candidates {
-		pending[item.ID] = true
-		availableCount += len(item.Fields)
-		if len(item.CheckedFields) > 0 {
-			selected[item.ID] = item.CheckedFields
-			fieldCount += len(item.CheckedFields)
-		}
-	}
-	for _, item := range data.Unmatched {
-		pending[item.ID] = true
-	}
-	for _, item := range data.NetworkFailed {
-		pending[item.ID] = true
-	}
-	scrapeScroll(scroll, func() {
-		scrapeSummary("匹配结果", fmt.Sprintf("候选 %d · 未匹配 %d · 失败 %d", len(data.Candidates), len(data.Unmatched), len(data.NetworkFailed)))
-		if len(pending) == 0 {
-			scrapeSummary("暂无可核对结果", "返回队列可继续匹配尚未处理的歌曲。")
-		} else {
-			scrapeActions(func() {
-				ui.Button("批量选择").Style(flatControl()).Disabled(func() bool { return busy() || availableCount == 0 }).OnClick(choose)
-				ui.Button(fmt.Sprintf("逐首核对（%d）", len(pending))).Style(flatControl()).Disabled(busy).
-					OnClick(func() { send(map[string]any{"action": "startReviewQueue", "revision": data.Revision}) })
-			})
-		}
-		for _, item := range data.Candidates {
-			scrapeCandidateRow(item, data.Revision, expanded, busy, send, openReview)
-		}
-		if len(data.Unmatched) > 0 {
-			scrapeSummary(fmt.Sprintf("未找到匹配 · %d 首", len(data.Unmatched)), "修改搜索词或重新匹配")
-			scrapeRetryRows(data.Unmatched, busy, act, openReview)
-		}
-		if len(data.NetworkFailed) > 0 {
-			scrapeSummary(fmt.Sprintf("请求失败（%d 首）", len(data.NetworkFailed)), "网络异常或服务繁忙，请稍后重试。")
-			ui.Button("重试这些歌曲").Style(flatControl()).Disabled(busy).OnClick(func() { act("retryThrottled", "") })
-			scrapeRetryRows(data.NetworkFailed, busy, act, openReview)
-		}
-	})
-	label := "应用变更"
-	if len(selected) == 0 {
-		chartMessage("尚未选择变更")
-	} else {
-		chartMessage(fmt.Sprintf("已选 %d 首 · %d 项变更", len(selected), fieldCount))
-		label = fmt.Sprintf("应用到 %d 首", len(selected))
-	}
-	scrapeActions(func() {
-		ui.Button("返回队列").Style(flatControl(), s.Width(0), s.Grow(1)).Disabled(busy).OnClick(func() { act("queue", "") })
-		ui.Button(label).Style(s.Width(0), s.Grow(2)).Disabled(func() bool { return busy() || len(selected) == 0 }).OnClick(func() {
-			send(map[string]any{"action": "apply", "revision": data.Revision, "fields": selected})
-		})
-	})
-}
-
-func scrapeCandidateRow(item scrapeCandidate, revision int64, expanded *ui.Signal[string], busy func() bool, send func(map[string]any), review func(string)) {
+func scrapeCandidateRow(item scrapeCandidate, revision func() int64, expanded *ui.Signal[string], busy func() bool, send func(map[string]any), review func(string)) {
 	toggle := func(action, field string) {
-		send(map[string]any{"action": action, "id": item.ID, "revision": revision, "field": field})
+		send(map[string]any{"action": action, "id": item.ID, "revision": revision(), "field": field})
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 		if strings.HasPrefix(item.CoverURL, "https://") || strings.HasPrefix(item.CoverURL, "http://") {
@@ -440,16 +389,6 @@ func scrapeCandidateRow(item scrapeCandidate, revision int64, expanded *ui.Signa
 func scrapeCheck(checked bool, label string, disabled func() bool, change func()) {
 	value := ui.NewSignal(checked)
 	ui.Checkbox(value, label).Disabled(disabled).OnChange(func() { value.Set(checked); change() })
-}
-
-func scrapeRetryRows(items []scrapeMissingSong, busy func() bool, act func(string, string), review func(string)) {
-	for _, item := range items {
-		scrapeActions(func() {
-			ui.Text(item.Title).Style(s.Width(0), s.Grow(1), s.SingleLine(true))
-			ui.Button("修改搜索词").Style(flatControl()).Disabled(busy).OnClick(func() { review(item.ID) })
-			ui.Button("重新匹配").Style(flatControl()).Disabled(busy).OnClick(func() { act("retry", item.ID) })
-		})
-	}
 }
 
 func scrapeSelectionSheet(data *scrapeSnapshot, busy func() bool, send func(map[string]any), close func()) {
