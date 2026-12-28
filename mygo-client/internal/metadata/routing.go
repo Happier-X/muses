@@ -84,11 +84,14 @@ func routing(m object) any {
 		m["cmd"], m["declarations"] = "engines", declarations
 		groups := []object{}
 		for _, row := range routing(m).([][]int) {
-			group := object{"attempts": row[1:]}
-			if row[0] >= 0 {
-				group["quality"] = keys[row[0]]
+			if row[0] < 0 {
+				// 未声明音质的本地脚本保持顺序，每组独立超时和容错。
+				for _, idx := range row[1:] {
+					groups = append(groups, object{"attempts": []int{idx}})
+				}
+				continue
 			}
-			groups = append(groups, group)
+			groups = append(groups, object{"quality": keys[row[0]], "attempts": row[1:]})
 		}
 		return object{"groups": groups, "failures": failures}
 	case "engines":

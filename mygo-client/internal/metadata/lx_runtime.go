@@ -7,13 +7,15 @@ import (
 	"strings"
 )
 
+const AudioProbeTimeoutMS = 4000
+
 func lxRuntime(m object) any {
 	const initial = 12000
 	const fallback = 7000
 	const limit = 4
 	switch m["cmd"] {
 	case "policy":
-		return object{"total": 50000, "probe": 4000, "alternatives": 15000}
+		return object{"total": 50000, "probe": AudioProbeTimeoutMS, "alternatives": 15000}
 	case "attempt":
 		sources := list(m, "platforms")
 		steps := []object{}

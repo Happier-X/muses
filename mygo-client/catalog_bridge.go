@@ -68,7 +68,7 @@ func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []
 			return b
 		}
 	case "probe":
-		return catalogMedia(ctx, command.URL, false, command.ExpectedMS)
+		return audioProbes.check(ctx, command.URL, command.ExpectedMS)
 	case "candidates":
 		return catalogCandidates(ctx, data, lookup)
 	}
@@ -112,14 +112,18 @@ func catalogMedia(ctx context.Context, rawURL string, image bool, expected int64
 		}
 		return data
 	}
-	if strings.HasPrefix(kind, "text/") || strings.HasSuffix(kind, "/json") || strings.HasSuffix(kind, "+json") {
+	if strings.HasPrefix(kind, "image/") || strings.HasPrefix(kind, "text/") || strings.HasSuffix(kind, "/json") || strings.HasSuffix(kind, "+json") {
+		return nil
+	}
+	limit := int64(1)
+	if inspect {
+		limit = 65536
+	}
+	prefix, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil || len(prefix) == 0 {
 		return nil
 	}
 	if inspect {
-		prefix, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
-		if err != nil {
-			return nil
-		}
 		actual := audioHeaderDuration(prefix)
 		if actual > 0 && actual+20000 < expected && float64(actual) < float64(expected)*0.75 {
 			return nil

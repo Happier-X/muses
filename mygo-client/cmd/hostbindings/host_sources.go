@@ -4726,14 +4726,10 @@ var hostSources = map[string]map[string]string{
 			"        for (group in plan.groups) {\n" +
 			"            val level = group.quality?.let { requireNotNull(LxQuality.fromKey(it)) }\n" +
 			"            val attempts = group.attempts.map(candidates::get)\n" +
-			"            suspend fun resolve(script: LoadedLxScript) =\n" +
-			"                requireNotNull(script.engine).getMusicUrl(platform, level, musicInfoJson).takeIf { acceptUrl(it.url) }\n" +
-			"\n" +
-			"            if (level == null) {\n" +
-			"                for (candidate in attempts) resolve(candidate)?.let { return it }\n" +
-			"            } else {\n" +
-			"                race(attempts, failures) { resolve(it)?.copy(quality = level) }?.let { return it }\n" +
-			"            }\n" +
+			"            race(attempts, failures) { script ->\n" +
+			"                val result = requireNotNull(script.engine).getMusicUrl(platform, level, musicInfoJson)\n" +
+			"                if (!acceptUrl(result.url)) null else if (level == null) result else result.copy(quality = level)\n" +
+			"            }?.let { return it }\n" +
 			"        }\n" +
 			"        throw resolutionError(platform, \"解析播放地址\", failures)\n" +
 			"    }\n" +
@@ -8964,6 +8960,21 @@ var hostSources = map[string]map[string]string{
 			"            }\n" +
 			"        }\n" +
 			"    }\n" +
+			"    @Test fun `本地音源首个脚本失败后继续使用下一个脚本`() = runBlocking {\n" +
+			"        Harness(useDefaultResolver = true).use { h ->\n" +
+			"            val url = h.server.url(\"/fallback\").toString()\n" +
+			"            h.lx.register(\"不可用\", \"\"\"\n" +
+			"                lx.on('request', () => Promise.reject(new Error('不可用')));\n" +
+			"                lx.send('inited', {sources: {local: {actions: ['musicUrl'], qualitys: []}}});\n" +
+			"            \"\"\".trimIndent())\n" +
+			"            h.lx.register(\"备用\", \"\"\"\n" +
+			"                lx.on('request', () => Promise.resolve('$url'));\n" +
+			"                lx.send('inited', {sources: {local: {actions: ['musicUrl'], qualitys: []}}});\n" +
+			"            \"\"\".trimIndent())\n" +
+			"            assertEquals(url, h.lx.resolveMusicUrlInfo(\"local\", \"{}\").url)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
 			"    @Test fun `完整文件核验失败后排除试听地址并尝试同平台同档其他脚本`() = runBlocking {\n" +
 			"        Harness(useDefaultResolver = true).use { h ->\n" +
 			"            for ((name, delay) in listOf(\"trial\" to 0, \"full\" to 200)) {\n" +

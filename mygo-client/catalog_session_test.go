@@ -87,6 +87,11 @@ func TestCatalogMedia(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "audio/flac")
 		switch r.URL.Path {
+		case "/short":
+			w.Write([]byte{1})
+		case "/picture":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("png"))
 		case "/deny":
 			w.WriteHeader(403)
 		case "/text":
@@ -108,7 +113,7 @@ func TestCatalogMedia(t *testing.T) {
 		want     string
 	}{
 		{"image", "/image", 0, "png"}, {"image", "/image-large", 0, ""}, {"image", "/not-image", 0, ""},
-		{"probe", "/deny", 240000, ""}, {"probe", "/text", 240000, ""}, {"probe", "/json", 240000, ""},
+		{"probe", "/empty", 240000, ""}, {"probe", "/picture", 240000, ""}, {"probe", "/deny", 240000, ""}, {"probe", "/text", 240000, ""}, {"probe", "/json", 240000, ""},
 		{"probe", "/short", 60000, "\x01"}, {"probe", "/sample", 240000, ""}, {"probe", "/full", 240000, "\x01"}, {"probe", "/unknown", 240000, "\x01"},
 	} {
 		b, _ := json.Marshal(catalogCommand{Op: tc.op, URL: server.URL + tc.path, ExpectedMS: tc.duration})

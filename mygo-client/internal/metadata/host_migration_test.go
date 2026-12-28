@@ -169,3 +169,23 @@ func TestDownloadCandidateOrderAndBackup(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLocalResolutionGroups(t *testing.T) {
+	script := func(keys ...string) object {
+		return object{"declaration": object{"actions": []string{"musicUrl"}, "qualitys": keys}}
+	}
+	plan := step(t, "routing", object{"cmd": "plan", "requested": "320k", "platform": "local", "exact": true,
+		"sources": []object{script(), script("320k"), script(), script("128k"), script("320k")}})
+	groups := list(plan, "groups")
+	if len(groups) != 3 {
+		t.Fatal(plan)
+	}
+	for i, want := range [][]int{{0}, {2}, {1, 4}} {
+		if !slices.Equal(as[[]int](get(groups[i], "attempts")), want) {
+			t.Fatal(plan)
+		}
+	}
+	if get(groups[0], "quality") != nil || get(groups[1], "quality") != nil || get(groups[2], "quality") != "320k" {
+		t.Fatal(plan)
+	}
+}
