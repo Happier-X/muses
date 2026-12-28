@@ -124,7 +124,7 @@ func displayOnlineTracks(ctx context.Context, ids []string) ([]savedOnlineSong, 
 	}
 	e, err := readEndpoint()
 	if err != nil {
-		return pending, nil
+		return desktopReferences(ctx, ids, nil)
 	}
 	var response struct{ Songs []savedOnlineSong }
 	probe, cancel := context.WithTimeout(ctx, time.Second)

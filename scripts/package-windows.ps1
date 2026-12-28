@@ -18,7 +18,9 @@ try {
     & go -C mygo-client build -mod=readonly -trimpath -ldflags "-H=windowsgui -X main.windowsReleaseVersion=$Version" -o (Join-Path $payload 'Muses.exe') .
     if ($LASTEXITCODE -ne 0) { throw 'MyGo Windows 构建失败' }
 
-    & (Join-Path $PSScriptRoot 'package-engine.ps1') -Version $Version -Destination "$release/payload/engine"
+    $sources = Join-Path $repoRoot 'core/lxsdk/src/jvmShared/resources/lxscripts'
+    if (-not (Test-Path -LiteralPath (Join-Path $sources 'index.tsv'))) { throw '内置音源索引缺失' }
+    Copy-Item -LiteralPath $sources -Destination $payload -Recurse -Force
     & (Join-Path $PSScriptRoot 'package-decoder.ps1') -BuildDir $out -Destination (Join-Path $payload 'decoder')
 
     $defines = "/DAppVersion=$Version", "/DPayloadPath=$payload", "/DOutputPath=$out"

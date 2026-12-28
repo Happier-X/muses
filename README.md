@@ -61,21 +61,16 @@ Muses 是一款跨平台音乐播放器。你可以在同一个曲库里浏览�
 
 ## 参与开发
 
-安卓与 Windows 共用基于 [MyGo](https://github.com/egoist/mygo) 的 Go 客户端。安卓宿主负责系统媒体服务和权限，Windows 配套服务提供在线音源、下载等功能。两端的运行方式和验收步骤见[客户端开发指南](mygo-client/README.md)。
+安卓与 Windows 共用基于 [MyGo](https://github.com/egoist/mygo) 的 Go 客户端。安卓宿主负责系统媒体服务和权限，Windows 客户端直接运行在线音源、下载和刮削等功能。两端的运行方式和验收步骤见[客户端开发指南](mygo-client/README.md)。
 
 ### 在 Windows 上运行
 
-准备 Go 1.27.3 或更高版本、JDK 21 和 PowerShell。播放远程音乐或解码 WAV、MP3 以外的格式时，请将 FFmpeg 加入系统路径。
+准备 Go 1.27.3 或更高版本 和 PowerShell。播放远程音乐或解码 WAV、MP3 以外的格式时，请将 FFmpeg 加入系统路径。
 
-克隆仓库后，在根目录打开一个终端，启动配套服务。
-
-```powershell
-./gradlew.bat :engine-host:run
-```
-
-等服务启动完成，在仓库根目录另开一个终端，运行客户端。
+在仓库根目录运行以下命令。
 
 ```powershell
+$env:MUSES_LX_BUNDLE_DIR = (Resolve-Path ./core/lxsdk/src/jvmShared/resources/lxscripts).Path
 go -C mygo-client mod download
 go -C mygo-client run .
 ```
@@ -106,7 +101,7 @@ pwsh -NoProfile -File ./mygo-client/android.ps1
 | 安卓权限、资源和渠道 | [安卓应用](app/) |
 | 媒体、数据、网络和音源服务 | [核心模块](core/) |
 | 刮削和后台任务 | [功能模块](feature/) |
-| Windows 配套服务 | [桌面服务](engine-host/) |
+| 旧版数据兼容测试 | [旧版服务](engine-host/) |
 | 打包与发布 | [打包脚本](scripts/) · [发布流程](.github/workflows/release.yml) |
 
 部分宿主代码由 Gradle 在构建时生成。请修改宿主绑定目录中的生成逻辑，直接修改 `build` 下的文件会在重新构建时丢失。
@@ -128,11 +123,12 @@ go -C mygo-client vet ./...
 go -C mygo-client test -count=1 ./...
 ```
 
-修改双端共用代码后，在新的终端中重新生成安卓原生库，构建两个安卓渠道和 Windows 配套服务，并将 Windows 客户端与服务一起验证。
+修改双端共用代码后，在新的终端中重新生成安卓原生库，构建两个安卓渠道并运行 Windows 客户端测试。
 
 ```powershell
 ./mygo-client/android.ps1 -Architectures @('amd64','arm64','arm')
-./gradlew.bat :app:assembleMusesDebug :app:assembleMiuiDebug :engine-host:installDist
+./gradlew.bat :app:assembleMusesDebug :app:assembleMiuiDebug
+go -C mygo-client test ./...
 ```
 
 </details>

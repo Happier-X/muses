@@ -82,7 +82,7 @@ Windows 桌面歌词开关、锁定、字号和颜色写入 `desktop-lyrics-v1.j
 
 MyGo 播放器和搜索结果的爱心状态由 Go 统一计算。曲库歌曲固定喜欢，在线歌曲按 ID 或标准化的曲名和歌手查找，最后一次手动选择优先。Windows 批量读取搜索、推荐和榜单的爱心时，直接匹配 Go 页面缓存与本地收藏记录。单曲优先使用恢复队列、已保存的引用和页面数据，找不到目标时再查询宿主。展示队列和封面只尝试连接已运行的引擎，握手文件过期时可从缓存或收藏补齐，不触发引擎重启。保存时 Go 提交需要替换的位置，原 DataStore 在同一次写入中核对收藏版本与目标歌曲。发生冲突时客户端重新读取并计算，最多尝试三次。网络超时不会自动重发写入。
 
-安卓媒体通知和后台播放记录由宿主服务承载，悬浮歌词由 Go 绘制。Windows 客户端仍需配套的 `engine-host` 提供在线音源、下载、刮削写回及系统存储等服务。客户端与引擎需要一起更新。运行 `./gradlew.bat :engine-host:installDist` 后，可设置 `MUSES_ENGINE_TEST=1` 运行 `go -C mygo-client test -count=1 -run TestExploreEngine .`，在隔离目录验证真实宿主写入与 Go 读取。
+安卓媒体通知和后台播放记录由宿主服务承载，悬浮歌词由 Go 绘制。Windows 客户端在进程内处理在线音源、下载、刮削写回和设置保存。运行 `go -C mygo-client test -count=1 -run TestStandalone .` 可用隔离曲库和模拟服务测试独立运行。只有额外检查旧宿主兼容性时需要 JDK。运行 `./gradlew.bat :engine-host:installDist` 后，可设置 `MUSES_ENGINE_TEST=1` 运行 `go -C mygo-client test -count=1 -run TestExploreEngine .`，在隔离目录验证真实宿主写入与 Go 读取。
 
 在 Windows 上运行以下命令，使用仓库导出的 Room 结构测试读写、回滚和版本保护。测试不访问个人曲库。
 
@@ -95,13 +95,15 @@ MyGo 播放器和搜索结果的爱心状态由 Go 统一计算。曲库歌曲�
 
 曲库读取和播放控制各自在后台运行，刷新期间可以切歌。播放命令和状态查询保持串行，未选曲且没有播放或缓冲时，Windows 每五秒查询一次状态，播放命令随时可以唤醒查询循环。
 
-正式安装包自带曲库服务、精简 JRE 和 FFmpeg 解码组件。MyGo 管理队列、播放控制和音频输出。打开 Muses 时连接已有曲库服务，或从安装目录启动服务。从旧 MSI 版升级时，先退出旧版，再运行安装包并按提示迁移。
+Windows 安装包仅包含客户端、图标、内置音源和 FFmpeg 解码组件。构建和运行均无需安装 Java。旧宿主仍在运行时，客户端使用其已建立的会话，避免两个进程同时写入偏好数据。升级前请退出旧程序。
+
+Windows 标签写回支持普通 MP3 和 FLAC。撤销前会核对写回后的文件摘要和曲库记录。旧版历史缺少原始标签头时仅供查看。WebDAV 写回需要强实体标签和明确的文件长度，上传失败时可到下载页补传或导出。
 
 在“我的”→“音源”中点击“添加音源”→“本地音源”并选择目录，客户端会扫描该目录及其子目录，读取新歌曲的标题、艺术家、专辑、封面和内嵌歌词。文件留在原位置。向目录添加文件后，下拉曲库刷新，或在音源条目操作菜单选择“扫描”重扫。扫描会保留已入库曲目的标签和稳定 ID，失败或异常锐减时沿用原有曲库。
 
 ### 打包和发布预检
 
-安装 Go 1.27.3、JDK 21 和 Inno Setup 6，在仓库根目录执行以下命令。打包脚本会下载并校验固定版本的 FFmpeg 解码组件。
+安装 Go 1.27.3 和 Inno Setup 6，在仓库根目录执行以下命令。打包脚本会下载并校验固定版本的 FFmpeg 解码组件。
 
 ```powershell
 pwsh -File scripts/package-windows.ps1 -Version 0.9.9
@@ -111,25 +113,18 @@ pwsh -File scripts/package-windows.ps1 -Version 0.9.9
 
 ### 从源码开发
 
-已有服务运行时直接启动 Go 客户端。否则先配置 JDK 21，在单独终端启动无界面服务。开发时可在系统 PATH 中准备 FFmpeg，用于播放远程曲目和其他编码格式。
+在系统路径中准备 FFmpeg，用于播放远程曲目和其他编码格式。然后运行以下命令。
 
 ```powershell
-./gradlew.bat :engine-host:run
-```
-
-等服务写出握手文件，再开一个终端。
-
-```powershell
+$env:MUSES_LX_BUNDLE_DIR = (Resolve-Path ./core/lxsdk/src/jvmShared/resources/lxscripts).Path
 cd mygo-client
 go mod download
 go run .
 ```
 
-`rpc_windows.go` 每次请求都读取 `%LOCALAPPDATA%\Muses\engine.json`，仅访问回环地址，携带握手中的 Bearer 令牌。兼容开发模式 47821 空令牌。本地 WAV 和 MP3 由 MyGo 自带解码器处理。WebDAV、在线曲目和其他格式由 FFmpeg 流式解码，再交给同一个 MyGo 播放器。服务重启后点刷新。
+`rpc_windows.go` 每次请求都读取 `%LOCALAPPDATA%\Muses\engine.json`，仅访问回环地址，携带握手中的 Bearer 令牌。兼容开发模式 47821 空令牌。本地 WAV 和 MP3 由 MyGo 自带解码器处理。WebDAV、在线曲目和其他格式由 FFmpeg 流式解码，再交给同一个 MyGo 播放器。
 
-Windows 播放 WebDAV 曲目时，Go 以仅限本机的临时地址向解码器提供分段读取，切换曲目时关闭旧地址。只缓存长度已知且完整的响应。再次播放前优先比对实体标签，缺少标签时比对修改时间和长度。校验请求遇到网络故障时允许使用已有缓存，服务器拒绝访问时不复用。未缓存时仅读取文件开头补全标签，保留原时长。普通入库 LRC 和译文由 Go 读取，逐字歌词仍由原服务解析。
-
-自行启动的开发服务可在对应终端按 Ctrl+C 结束。
+Windows 播放 WebDAV 曲目时，Go 以仅限本机的临时地址向解码器提供分段读取，切换曲目时关闭旧地址。只缓存长度已知且完整的响应。再次播放前优先比对实体标签，缺少标签时比对修改时间和长度。校验请求遇到网络故障时允许使用已有缓存，服务器拒绝访问时不复用。未缓存时仅读取文件开头补全标签，保留原时长。入库歌词、译文和逐字歌词由 Go 读取。
 
 ## Android
 

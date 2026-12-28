@@ -31,7 +31,9 @@ ButtonFinish=完成(&F)
 Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; Flags: unchecked
 
 [Files]
-Source: "{#PayloadPath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadPath}\Muses.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadPath}\decoder\*"; DestDir: "{app}\decoder"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadPath}\lxscripts\*"; DestDir: "{app}\lxscripts"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\mygo-client\muses.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]

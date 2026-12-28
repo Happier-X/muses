@@ -30,13 +30,11 @@ func downloadView(ctx context.Context) (liveDownloads, error) {
 			return liveDownloads{}, err
 		}
 	}
-	uploads, err := readPendingUploads()
+	live, err := desktopSnapshot(ctx)
 	if err != nil {
-		return liveDownloads{}, err
+		return live, err
 	}
-	var offline liveDownloads
-	offline.ScrapeUploads = uploads
-	return resolveDownloads(ctx, offline, true)
+	return resolveDownloads(ctx, live, len(live.ScheduledTaskIDs) == 0)
 }
 
 func readPendingUploads() ([]pendingScrapeUpload, error) {

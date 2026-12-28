@@ -101,8 +101,8 @@ func missingFavorites(index favoriteIndex, candidates []song) []song {
 type favoriteRecord struct {
 	Liked bool
 	Track struct {
-		ID, Reference, Title, Artist, Album, CoverURI string
-		DurationMs                                    int64
+		ID, SourceID, Reference, Title, Artist, Album, CoverURI string
+		DurationMs                                              int64
 	}
 }
 

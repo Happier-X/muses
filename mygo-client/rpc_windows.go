@@ -43,6 +43,9 @@ func media(ctx context.Context, path, id string, out any) error {
 
 func call(ctx context.Context, path string, body any, out any) error {
 	e, err := readEndpoint()
+	if errors.Is(err, errEngineNotStarted) && desktopRoute(path) {
+		return desktopCall(ctx, path, body, out)
+	}
 	if err != nil {
 		if err = ensureEngineFn(ctx); err != nil {
 			return err
@@ -61,6 +64,9 @@ func call(ctx context.Context, path string, body any, out any) error {
 	// Windows 的 ConnectEx 返回 Winsock 错误码，和 Go 的通用 ECONNREFUSED 不同。
 	if !errors.Is(err, windows.WSAECONNREFUSED) {
 		return err
+	}
+	if desktopRoute(path) {
+		return desktopCall(ctx, path, body, out)
 	}
 	if ensureErr := ensureEngineFn(ctx); ensureErr != nil {
 		return ensureErr

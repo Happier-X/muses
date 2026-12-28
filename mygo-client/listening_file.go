@@ -84,7 +84,11 @@ func writePlayerFileWithRename(path string, saved any, rename func(string, strin
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".player-*.tmp")
+	return writePlayerBytes(path, data, rename)
+}
+
+func writePlayerBytes(path string, data []byte, rename func(string, string) error) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".player-*.tmp")
 	if err != nil {
 		return err
 	}

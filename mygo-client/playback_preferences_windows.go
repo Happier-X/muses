@@ -101,7 +101,7 @@ func builtinLxStatus(ctx context.Context, enabled *bool) (builtinLxPreferences, 
 	if err != nil {
 		return builtinLxPreferences{}, err
 	}
-	data := builtinLxPreferences{Enabled: p.Bool(key, true), Status: "使用在线音源时检查更新"}
+	data := builtinLxPreferences{Enabled: p.Bool(key, true), Status: "内置音源随客户端更新"}
 	if e, err := readEndpoint(); err == nil {
 		probe, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()

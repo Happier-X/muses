@@ -36,10 +36,11 @@ type lxInitReply struct {
 	Error string `json:"error"`
 }
 
-func pumpLxInit(ctx context.Context, vm *qjs.Runtime, client *http.Client) (*workflow.LXCapabilities, error) {
+func pumpLxInit(ctx context.Context, vm *qjs.Runtime, client *http.Client, request *lxInvocation) (*workflow.LXCapabilities, error) {
 	const parallel = 8
 	done := make(chan lxInitReply, parallel)
 	active, total := 0, 0
+	invoked := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -51,8 +52,9 @@ func pumpLxInit(ctx context.Context, vm *qjs.Runtime, client *http.Client) (*wor
 		raw := v.String()
 		v.Free()
 		var state struct {
-			Payload string
-			Tasks   []lxInitTask
+			Payload, Result string
+			Failed          bool
+			Tasks           []lxInitTask
 		}
 		if raw == "" || len(raw) > 2*maxLxScriptBytes || json.Unmarshal([]byte(raw), &state) != nil {
 			return nil, nil
@@ -71,16 +73,44 @@ func pumpLxInit(ctx context.Context, vm *qjs.Runtime, client *http.Client) (*wor
 				return nil, nil
 			}
 			var ok bool
-			task.plan, ok = workflow.LXReadPlan(task.Options)
+			if request != nil {
+				task.plan, ok = workflow.LXRequestPlan(task.Options)
+			} else {
+				task.plan, ok = workflow.LXReadPlan(task.Options)
+			}
 			if !ok {
 				return nil, nil
 			}
 		}
-		if state.Payload != "" {
+		if state.Failed {
+			return nil, errors.New("音源处理请求失败")
+		}
+		if invoked && state.Result != "" {
+			request.value = workflow.LXResponse(request.method, state.Result)
+			return nil, ctx.Err()
+		}
+		if !invoked && state.Payload != "" {
 			if len(state.Payload) > maxLxScriptBytes || !json.Valid([]byte(state.Payload)) {
 				return nil, nil
 			}
-			return workflow.LXDeclaredCapabilities(state.Payload), ctx.Err()
+			if request == nil || request.method == "" {
+				return workflow.LXDeclaredCapabilities(state.Payload), ctx.Err()
+			}
+			code := workflow.LXInvokeScript(request.path, request.method, request.quality, state.Payload)
+			if code == "" {
+				return nil, nil
+			}
+			invoked = true
+			result, err := vm.Eval("request.js", qjs.Code(code+"\n;void 0;"))
+			if err != nil {
+				return nil, err
+			}
+			result.Free()
+			for _, task := range state.Tasks {
+				active++
+				go task.run(ctx, client, done)
+			}
+			continue
 		}
 		for _, task := range state.Tasks {
 			active++
@@ -141,7 +171,11 @@ func readLxResponse(ctx context.Context, client *http.Client, address string, pl
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(*plan.Timeout)*time.Millisecond)
 		defer cancel()
 	}
-	req, err := http.NewRequestWithContext(ctx, plan.Method, address, nil)
+	var input io.Reader
+	if plan.Body != nil {
+		input = strings.NewReader(*plan.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, plan.Method, address, input)
 	if err != nil || !validLxURL(req.URL) {
 		return "", errors.New("脚本请求地址无效")
 	}

@@ -16,7 +16,7 @@ import (
 // JavaScript 只提交任务，由同一个协程负责回送结果。后台任务不持有虚拟机。
 const lxProbeBridge = `
 (() => {
-  let payload = "", unsupported = false, seq = 0;
+  let payload = "", result = "", failed = false, unsupported = false, seq = 0;
   const pending = new Map(), tasks = [];
   const schedule = task => new Promise((resolve, reject) => {
     const id = ++seq;
@@ -25,6 +25,8 @@ const lxProbeBridge = `
   });
   const native = Object.assign(globalThis.__native, {
     log() {},
+    resolve(slot, value) { if(slot==="desktop") result=value || "null"; },
+    reject(slot) { if(slot==="desktop") failed=true; },
     sleep(ms) { return schedule({kind:"sleep", ms:Math.trunc(ms)}); },
     http(url, options) { return schedule({kind:"http", url, options}); },
     send(event, data) { if (event === "inited") payload = data; }
@@ -37,7 +39,7 @@ const lxProbeBridge = `
     }
   });
   Object.defineProperty(globalThis, "__musesStep", {
-    value: () => unsupported ? "" : JSON.stringify({payload, tasks:tasks.splice(0)})
+    value: () => unsupported ? "" : JSON.stringify({payload, result, failed, tasks:tasks.splice(0)})
   });
   Object.defineProperty(globalThis, "__musesFinish", {
     value: raw => {
@@ -89,14 +91,22 @@ func inspectInstalledLxScript(ctx context.Context, source string) (*workflow.LXC
 }
 
 // 只共享编译后的 WebAssembly 模块，脚本全局变量和堆不跨预检复用。
-func runLxInit(ctx context.Context, source string, client *http.Client) (info *workflow.LXCapabilities, err error) {
+func runLxInit(ctx context.Context, source string, client *http.Client) (*workflow.LXCapabilities, error) {
+	return runLxVM(ctx, source, client, nil)
+}
+
+func runLxVM(ctx context.Context, source string, client *http.Client, request *lxInvocation) (info *workflow.LXCapabilities, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if len(source) > maxLxScriptBytes {
 		return nil, errors.New("脚本超过 2 MiB")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	timeout := 8 * time.Second
+	if request != nil {
+		timeout = 15 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// 虚拟机在中断后的资源释放阶段也可能抛出异常，不能让外部脚本终止客户端。
 	defer func() {
@@ -123,7 +133,7 @@ func runLxInit(ctx context.Context, source string, client *http.Client) (info *w
 		}
 		v.Free()
 	}
-	return pumpLxInit(ctx, vm, client)
+	return pumpLxInit(ctx, vm, client, request)
 }
 
 func nativeLxStage(ctx context.Context, body map[string]string, result *lxValidation) (bool, error) {
@@ -137,6 +147,11 @@ func nativeLxStage(ctx context.Context, body map[string]string, result *lxValida
 	if err != nil || info == nil {
 		return false, err
 	}
+	return saveLxDraft(ctx, body, result, info)
+}
+
+func saveLxDraft(ctx context.Context, body map[string]string, result *lxValidation, info *workflow.LXCapabilities) (bool, error) {
+	source := body["script"]
 	// 与宿主共用草稿、有效期、替换校验和保存入口，预检不直接写入脚本文件。
 	req := map[string]any{"op": "sourceManager", "cmd": "stage", "script": source, "name": workflow.LXMeta(source)["name"], "platforms": info.Platforms}
 	for _, key := range []string{"id", "url"} {

@@ -4,9 +4,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$release = 'autobuild-2026-12-15-12-47'
-$archiveName = 'ffmpeg-n8.1.4-24-ge1b5b997de-win64-lgpl-shared-8.1.zip'
-$expectedHash = '6684797693953d52ce21d7a52e5a20233bcdd9e5fd9535f5c172ce694c5b4928'
+$release = 'autobuild-2026-12-27-12-42'
+$archiveName = 'ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-shared-8.1.zip'
+$expectedHash = 'aa0866a71d5569ad691dd35e5cbd1bf593ac4426309e103c37f980ecb066818c'
 $archive = Join-Path $BuildDir $archiveName
 $download = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$release/$archiveName"
 if (-not (Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $expectedHash) {
@@ -27,6 +27,6 @@ Get-ChildItem -LiteralPath $bin -File -Filter '*.dll' | Copy-Item -Destination $
 @"
 FFmpeg 解码组件，使用 LGPL 共享库构建
 二进制发布包：$download
-对应源码：https://github.com/FFmpeg/FFmpeg/archive/e1b5b997dee0661170964a965341a55672c39dcf.tar.gz
-构建脚本：https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/0b392d468c422feddf541738819e53fcc5a857c4
+对应源码：https://github.com/FFmpeg/FFmpeg/archive/aa9f7a5289e6f597d472ac07999080a699975ce7.tar.gz
+构建脚本：https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/a205323295fe2ab7b3b7c459c73cd5b025fdce48
 "@ | Set-Content -LiteralPath (Join-Path $Destination 'FFmpeg-来源.txt') -Encoding utf8

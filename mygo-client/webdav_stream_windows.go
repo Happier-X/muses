@@ -30,29 +30,10 @@ func webDavPlayback(ctx context.Context, row songRow) (playbackSourceResult, err
 	var result playbackSourceResult
 	davCredentials.RLock()
 	defer davCredentials.RUnlock()
-	settings, err := loadWebDavSettings(ctx, row.SourceID)
+	session, err := desktopDAV(ctx, row)
 	if err != nil {
 		return result, err
 	}
-	root, err := validateWebDavURL(settings.URL)
-	if err != nil {
-		return result, err
-	}
-	prefix := strings.TrimRight(root.String(), "/")
-	relative, ok := strings.CutPrefix(row.Path, prefix+"/")
-	if _, pathErr := checkedWebDavPath(relative); !ok || pathErr != nil || strings.ContainsAny(relative, "\\\x00") {
-		return result, errors.New("歌曲地址不属于当前 WebDAV 音源")
-	}
-	if settings.Username == "" || strings.Contains(settings.Username, ":") {
-		return result, errors.New(playbackWebDAVAuth)
-	}
-	password, err := sourcePassword(settings.ID)
-	if err != nil {
-		return result, err
-	}
-	defer clear(password)
-	session := newDAVStream(buildWebDavURL(prefix, relative), settings.Username, password)
-	session.cache = cacheForDAV(row.Path)
 	track := songFromRow(row)
 	result.Song, result.SourceType, result.stream = &track, "WEBDAV", session
 	if session.validated(ctx) {
@@ -237,4 +218,31 @@ func (s *davStream) tagFile(ctx context.Context) (string, func()) {
 		return "", noop
 	}
 	return f.Name(), remove
+}
+
+func desktopDAV(ctx context.Context, row songRow) (*davStream, error) {
+	settings, err := loadWebDavSettings(ctx, row.SourceID)
+	if err != nil {
+		return nil, err
+	}
+	root, err := validateWebDavURL(settings.URL)
+	if err != nil {
+		return nil, err
+	}
+	prefix := strings.TrimRight(root.String(), "/")
+	relative, ok := strings.CutPrefix(row.Path, prefix+"/")
+	if _, pathErr := checkedWebDavPath(relative); !ok || pathErr != nil || strings.ContainsAny(relative, "\\\x00") {
+		return nil, errors.New("歌曲地址不属于当前 WebDAV 音源")
+	}
+	if settings.Username == "" || strings.Contains(settings.Username, ":") {
+		return nil, errors.New(playbackWebDAVAuth)
+	}
+	password, err := sourcePassword(settings.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(password)
+	session := newDAVStream(buildWebDavURL(prefix, relative), settings.Username, password)
+	session.cache = cacheForDAV(row.Path)
+	return session, nil
 }
