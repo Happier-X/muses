@@ -13,7 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 type endpoint contract.EngineEndpoint
@@ -57,17 +58,21 @@ func call(ctx context.Context, path string, body any, out any) error {
 		return e.request(ctx, local, path, body, out)
 	}
 	err = send(e)
-	if err == nil || !errors.Is(err, syscall.ECONNREFUSED) {
+	// Windows 的 ConnectEx 返回 Winsock 错误码，和 Go 的通用 ECONNREFUSED 不同。
+	if !errors.Is(err, windows.WSAECONNREFUSED) {
 		return err
 	}
 	if ensureErr := ensureEngineFn(ctx); ensureErr != nil {
-		return err
+		return ensureErr
 	}
 	fresh, readErr := readEndpoint()
 	if readErr != nil {
-		return err
+		return readErr
 	}
-	return send(fresh)
+	if err = send(fresh); errors.Is(err, windows.WSAECONNREFUSED) {
+		return errors.New("无法连接本机 Muses 引擎，请重试")
+	}
+	return err
 }
 
 func readEndpoint() (endpoint, error) {

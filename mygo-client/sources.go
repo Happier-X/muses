@@ -162,7 +162,6 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan, scr
 			sources.Set(value.sources)
 		}
 	}, nil)
-	ui.Dynamic(func() { chartMessage(loadError.Get()) })
 	ui.DynamicOn(func() bool { return len(sources.Get()) > 0 }, func(hasSources bool) {
 		if !hasSources {
 			refreshablePlaceholder(refreshing, refresh, func() string {
@@ -173,6 +172,7 @@ func (v *screen) visibleSources(router *ui.Router, localScan localMusicScan, scr
 			}, loadError.Get)
 			return
 		}
+		ui.Dynamic(func() { chartMessage(loadError.Get()) })
 		list := ui.List(sources, func(source musicSource) string { return source.ID }, func(source musicSource, _ ui.ListRow) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Padding(8, 12), s.Gap(6), s.Align(s.Center),
 				s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {

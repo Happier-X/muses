@@ -8,8 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -147,7 +148,7 @@ func TestCallRestartsEngineWhenHandshakeStale(t *testing.T) {
 	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		attempts++
 		if attempts == 1 {
-			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connectex", windows.WSAECONNREFUSED)}
 		}
 		if r.Header.Get("Authorization") != "Bearer fresh" {
 			t.Fatal("未使用新的握手认证")
