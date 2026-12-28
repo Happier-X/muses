@@ -141,6 +141,21 @@ func TestPlaybackSessionOnlineRoundTrip(t *testing.T) {
 		t.Fatal(registers)
 	}
 }
+func TestSnapshotQueueIDs(t *testing.T) {
+	live := []string{"a", "b"}
+	first := snapshotQueueIDs(live, nil)
+	again := snapshotQueueIDs(live, first)
+	if &again[0] != &first[0] {
+		t.Fatal("仅更新播放进度时应复用队列快照")
+	}
+	live[0], live[1] = live[1], live[0]
+	next := snapshotQueueIDs(live, first)
+	live[0] = "c"
+	if !slices.Equal(first, []string{"a", "b"}) || !slices.Equal(next, []string{"b", "a"}) {
+		t.Fatal("重新排序和后续编辑不应修改已发布的队列", first, next)
+	}
+}
+
 func TestImportOldOnlineReferences(t *testing.T) {
 	testRoomLibrary(t)
 	writePersonal(t, map[string]any{

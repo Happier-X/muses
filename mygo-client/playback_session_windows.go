@@ -149,6 +149,14 @@ func (p *windowsPlayback) restoreSession(ctx context.Context) {
 	}
 }
 
+// 播放器会原地修改队列。界面和磁盘快照只共享已经冻结的副本。
+func snapshotQueueIDs(current, saved []string) []string {
+	if saved != nil && slices.Equal(current, saved) {
+		return saved
+	}
+	return append([]string{}, current...)
+}
+
 func (p *windowsPlayback) saveSession(ctx context.Context) {
 	if !p.sessionRead || ctx.Err() != nil {
 		return
@@ -165,7 +173,7 @@ func (p *windowsPlayback) saveSession(ctx context.Context) {
 	}
 	p.lastSessionSave = time.Now()
 	snapshot := playbackSession{
-		Original: append([]string{}, p.original...), Queue: append([]string{}, p.queue...),
+		Original: snapshotQueueIDs(p.original, last.Original), Queue: snapshotQueueIDs(p.queue, last.Queue),
 		SongID: songID, PositionMs: position,
 		ShuffleEnabled: p.current.ShuffleEnabled, RepeatMode: p.current.RepeatMode,
 	}

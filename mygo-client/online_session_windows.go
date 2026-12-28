@@ -17,8 +17,10 @@ func (s *playbackSession) importOnline() error {
 	if len(ids) == 0 {
 		return nil
 	}
-	if len(s.OnlineSongs) > 0 && len(queueReferences(ids, s.OnlineSongs)) == len(ids) {
-		s.OnlineSongs = queueReferences(ids, s.OnlineSongs)
+	refs := newQueueReferenceSet(ids)
+	refs.collect(s.OnlineSongs)
+	if refs.missing == 0 {
+		s.OnlineSongs = refs.ordered(ids)
 		return nil
 	}
 	p, err := preferences.Load(filepath.Join(appDataDirectory(), "muses_settings.preferences_pb"), "playback_snapshot", "recent_plays")
@@ -31,9 +33,9 @@ func (s *playbackSession) importOnline() error {
 			return err
 		}
 	}
+	refs.collect(snapshot.OnlineSongs)
 	var history struct{ Entries []json.RawMessage }
-	var recent []savedOnlineSong
-	if json.Unmarshal([]byte(p.String("recent_plays")), &history) == nil {
+	if refs.missing > 0 && json.Unmarshal([]byte(p.String("recent_plays")), &history) == nil {
 		cutoff := time.Now().Add(-183 * 24 * time.Hour).UnixMilli()
 		for _, raw := range history.Entries {
 			var row struct {
@@ -47,12 +49,15 @@ func (s *playbackSession) importOnline() error {
 			if ms, e := row.PlayedAt.Int64(); e != nil || ms < cutoff {
 				continue
 			}
-			v := *row.OnlineTrack
+			v := row.OnlineTrack
 			v.ID, v.Title, v.CoverURI = row.SongID, row.Title, row.CoverURI
-			recent = append(recent, v)
+			refs.add(v)
+			if refs.missing == 0 {
+				break
+			}
 		}
 	}
-	s.OnlineSongs = queueReferences(ids, s.OnlineSongs, snapshot.OnlineSongs, recent)
+	s.OnlineSongs = refs.ordered(ids)
 	return nil
 }
 

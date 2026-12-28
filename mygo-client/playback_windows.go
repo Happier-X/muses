@@ -457,7 +457,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	out.SourceNotice = sourceNotice
 	out.HistoryRevision = p.historyRevision
 	out.TagsRevision = p.tagsRevision
-	out.Queue = slices.Clone(p.queue)
+	out.Queue = snapshotQueueIDs(p.queue, p.savedSession.Queue)
 	if index := slices.Index(p.queue, p.current.SongID); index >= 0 {
 		out.QueueIndex = &index
 	}

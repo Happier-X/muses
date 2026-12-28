@@ -66,26 +66,29 @@ func historyPlaybackQueue(ctx context.Context, id string, ids []string) (playbac
 	if err != nil {
 		return playbackQueue{}, err
 	}
-	q.Online = queueReferences(online, active)
-	if len(q.Online) < len(online) {
+	refs := newQueueReferenceSet(online)
+	refs.collect(active)
+	if refs.missing > 0 {
 		entries, err := onlineHistory(ctx, online)
 		if err != nil {
 			return playbackQueue{}, err
 		}
-		var saved []savedOnlineSong
 		for _, entry := range entries {
-			if t := entry.OnlineTrack; t != nil {
-				saved = append(saved, savedOnlineSong{ID: entry.SongID, Title: entry.Title, CoverURI: strValue(entry.CoverURI), SourceID: t.SourceID, Path: t.Path, Artist: strValue(t.Artist), Album: strValue(t.Album), DurationMS: t.DurationMs})
+			if refs.missing == 0 {
+				break
+			}
+			if t := entry.OnlineTrack; t != nil && refs.tracks[entry.SongID] == nil {
+				refs.add(&savedOnlineSong{
+					ID: entry.SongID, Title: entry.Title, CoverURI: strValue(entry.CoverURI),
+					SourceID: t.SourceID, Path: t.Path, Artist: strValue(t.Artist),
+					Album: strValue(t.Album), DurationMS: t.DurationMs,
+				})
 			}
 		}
-		q.Online = queueReferences(online, active, saved)
 	}
-	available := map[string]bool{}
-	for _, t := range q.Online {
-		available[t.ID] = true
-	}
+	q.Online = refs.ordered(online)
 	for _, key := range ids {
-		if _, ok := local[key]; ok || available[key] {
+		if _, ok := local[key]; ok || refs.tracks[key] != nil {
 			q.Queue = append(q.Queue, key)
 		}
 	}
@@ -107,20 +110,50 @@ func onlineQueueIDs(queue []string) []string {
 	return ids
 }
 
-func queueReferences(ids []string, groups ...[]savedOnlineSong) []savedOnlineSong {
-	found := make(map[string]savedOnlineSong)
-	for _, group := range groups {
-		for _, v := range group {
-			if _, ok := found[v.ID]; !ok && validTrackReference(v.Path) {
-				found[v.ID] = v
-			}
-		}
+// 只校验队列需要的引用，按来源优先级保留首个有效值。
+type queueReferenceSet struct {
+	tracks  map[string]*savedOnlineSong
+	missing int
+}
+
+func newQueueReferenceSet(ids []string) queueReferenceSet {
+	tracks := make(map[string]*savedOnlineSong, len(ids))
+	for _, id := range ids {
+		tracks[id] = nil
 	}
+	return queueReferenceSet{tracks: tracks, missing: len(tracks)}
+}
+
+func (s *queueReferenceSet) add(track *savedOnlineSong) {
+	if prev, wanted := s.tracks[track.ID]; wanted && prev == nil && validTrackReference(track.Path) {
+		s.tracks[track.ID] = track
+		s.missing--
+	}
+}
+
+func (s *queueReferenceSet) collect(group []savedOnlineSong) {
+	for i := range group {
+		if s.missing == 0 {
+			break
+		}
+		s.add(&group[i])
+	}
+}
+
+func (s queueReferenceSet) ordered(ids []string) []savedOnlineSong {
 	result := make([]savedOnlineSong, 0, len(ids))
 	for _, id := range ids {
-		if v, ok := found[id]; ok {
-			result = append(result, v)
+		if v := s.tracks[id]; v != nil {
+			result = append(result, *v)
 		}
 	}
 	return result
+}
+
+func queueReferences(ids []string, groups ...[]savedOnlineSong) []savedOnlineSong {
+	refs := newQueueReferenceSet(ids)
+	for _, group := range groups {
+		refs.collect(group)
+	}
+	return refs.ordered(ids)
 }
