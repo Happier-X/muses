@@ -6021,14 +6021,6 @@ var hostSources = map[string]map[string]string{
 			"    }\n" +
 			"\n" +
 			"    /** 各平台的同档位资源全部不可用后才降档，歌词与封面使用最终下载的曲目引用。 */\n" +
-			"    private suspend fun alternatives(ref: OnlineTrackRef): List<OnlineTrackRef> {\n" +
-			"        val provider = candidateProvider ?: return emptyList()\n" +
-			"        val platforms = lx.musicPlatforms()\n" +
-			"        val items = hostOptional { withTimeoutOrNull(resolution.alternatives) { provider.candidates(ref, platforms) } }\n" +
-			"            ?: return emptyList()\n" +
-			"        return HostApi.Download.routingAlternatives(ref, platforms, items).map(items::get)\n" +
-			"    }\n" +
-			"\n" +
 			"    private suspend fun downloadAudio(\n" +
 			"        task: DownloadTask, ref: OnlineTrackRef, requested: LxQuality, scratch: File,\n" +
 			"    ): Triple<OnlineTrackRef, String, DownloadAudioQuality?> {\n" +
@@ -6037,7 +6029,6 @@ var hostSources = map[string]map[string]string{
 			"        val items = mutableListOf(ref)\n" +
 			"        val fallback = File(scratch.parentFile, \"audio.fallback\")\n" +
 			"        val files = store.audioFiles\n" +
-			"        var backupQuality: DownloadAudioQuality? = null\n" +
 			"        val rejected = mutableSetOf<String>()\n" +
 			"        var lastError: Exception? = null\n" +
 			"        var truncated: DownloadQualityUnavailable? = null\n" +
@@ -6046,15 +6037,19 @@ var hostSources = map[string]map[string]string{
 			"                currentCoroutineContext().ensureActive()\n" +
 			"                when (state.Next) {\n" +
 			"                    \"alternatives\" -> {\n" +
-			"                        items.addAll(alternatives(ref))\n" +
-			"                        state = HostApi.Download.attemptAlternatives(state = state, count = items.size - 1)\n" +
+			"                        val platforms = lx.musicPlatforms()\n" +
+			"                        val candidates = hostOptional {\n" +
+			"                            withTimeoutOrNull(resolution.alternatives) { candidateProvider?.candidates(ref, platforms) }\n" +
+			"                        }.orEmpty()\n" +
+			"                        state = HostApi.Download.attemptAlternatives(state, ref, platforms, candidates)\n" +
+			"                        state.Candidates.forEach { items.add(candidates[it]) }\n" +
 			"                        continue\n" +
 			"                    }\n" +
 			"                    \"restore\" -> {\n" +
 			"                        if (files == null) fallback.copyTo(scratch, overwrite = true)\n" +
 			"                        else check(files.backup(taskId, \"restore\")) { \"备用音频恢复失败\" }\n" +
 			"                        transitions.taskRestore(taskId, quality = state.BackupLevel, bytes = scratch.length())\n" +
-			"                        return Triple(items[state.BackupIndex], state.BackupExt, backupQuality)\n" +
+			"                        return Triple(items[state.BackupIndex], state.BackupExt, state.Best)\n" +
 			"                    }\n" +
 			"                    \"throw\" -> throw (if (state.PreferTruncated) truncated else null) ?: lastError\n" +
 			"                        ?: IllegalStateException(state.Reason)\n" +
@@ -6082,7 +6077,6 @@ var hostSources = map[string]map[string]string{
 			"                    if (state.Save) {\n" +
 			"                        if (files == null) scratch.copyTo(fallback, overwrite = true)\n" +
 			"                        else check(files.backup(taskId, \"save\")) { \"备用音频保存失败\" }\n" +
-			"                        backupQuality = actual\n" +
 			"                    }\n" +
 			"                } catch (e: TimeoutCancellationException) {\n" +
 			"                    currentCoroutineContext().ensureActive()\n" +
@@ -6094,10 +6088,8 @@ var hostSources = map[string]map[string]string{
 			"                    if (!state.KeepError) lastError = e\n" +
 			"                } catch (e: DownloadQualityUnavailable) {\n" +
 			"                    lastError = e\n" +
-			"                    if (e.truncated) {\n" +
-			"                        truncated = e\n" +
-			"                        url?.let { rejected.add(it.url) }\n" +
-			"                    }\n" +
+			"                    if (e.truncated) truncated = e\n" +
+			"                    if (e.truncated || state.Multi) url?.let { rejected.add(it.url) }\n" +
 			"                    state = HostApi.Download.attemptUnavailable(\n" +
 			"                        state = state,\n" +
 			"                        truncated = e.truncated,\n" +
@@ -9090,6 +9082,26 @@ var hostSources = map[string]map[string]string{
 			"                assertEquals(listOf(\"tx\"), metadataPlatforms)\n" +
 			"                assertEquals(\"flac\", File(done.savedLocation!!).extension)\n" +
 			"            }\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `降档时跳过已失效地址并继续尝试新地址`() = runBlocking {\n" +
+			"        Harness(candidateProvider = OnlineTrackCandidateProvider { _, _ -> emptyList() }).use { h ->\n" +
+			"            h.settings.setDownloadPreferredQuality(\"flac\")\n" +
+			"            h.resolveTrackOverride = { _, quality ->\n" +
+			"                val path = if (quality == LxQuality.Q_128K) \"/valid\" else \"/expired\"\n" +
+			"                LxMusicUrl(h.server.url(path).toString(), quality)\n" +
+			"            }\n" +
+			"            h.server.dispatcher = object : Dispatcher() {\n" +
+			"                override fun dispatch(request: RecordedRequest) = if (request.path == \"/valid\")\n" +
+			"                    MockResponse().setBody(Buffer().write(wav())) else MockResponse().setResponseCode(403)\n" +
+			"            }\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.start(setOf(h.store.load().single().id), h.target).join()\n" +
+			"            h.await(DownloadStatus.COMPLETED)\n" +
+			"            assertEquals(2, h.server.requestCount)\n" +
+			"            assertEquals(\"/expired\", h.server.takeRequest(2, TimeUnit.SECONDS)?.path)\n" +
+			"            assertEquals(\"/valid\", h.server.takeRequest(2, TimeUnit.SECONDS)?.path)\n" +
 			"        }\n" +
 			"    }\n" +
 			"\n" +

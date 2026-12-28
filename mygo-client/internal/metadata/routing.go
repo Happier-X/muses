@@ -127,20 +127,6 @@ func routing(m object) any {
 			}
 		}
 		return platforms
-	case "alternatives":
-		platforms = as[[]string](m["platforms"])
-		type ref struct{ platform, info string }
-		key := func(r any) ref { return ref{val(r, "platform"), val(r, "musicInfoJson")} }
-		seen := map[ref]bool{key(m["original"]): true}
-		out := []int{}
-		for i, r := range list(m, "items") {
-			k := key(r)
-			if !seen[k] && slices.Contains(platforms, k.platform) {
-				seen[k] = true
-				out = append(out, i)
-			}
-		}
-		return out
 	case "resolution":
 		reason := "无法为源 '" + val(m, "platform") + "' " + val(m, "operation") + "。"
 		if failures := as[[]string](m["failures"]); len(failures) > 0 {

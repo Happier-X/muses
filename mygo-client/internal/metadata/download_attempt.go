@@ -14,6 +14,7 @@ type attemptState = contract.DownloadAttempt
 func downloadAttempt(m object) any {
 	state := as[attemptState](m["state"])
 	state.Save, state.Reset, state.KeepError, state.Resume = false, false, false, false
+	state.Candidates = nil
 	state.PreferTruncated = state.Multi
 	state.Next = "resolve"
 	advance := false
@@ -24,7 +25,8 @@ func downloadAttempt(m object) any {
 			state.Count = -1
 		}
 	case "alternatives":
-		state.Count = 1 + int32(integer(m["count"]))
+		state.Candidates = downloadCandidates(m)
+		state.Count = 1 + int32(len(state.Candidates))
 	case "url":
 		state.Current = ""
 		state.Actual = nil
@@ -35,7 +37,7 @@ func downloadAttempt(m object) any {
 			key := val(m, "actual")
 			state.Actual = &key
 		}
-		if state.Multi && (m["duplicate"] == true || state.Current != "" && slices.Contains(state.Fetched, state.Current) || m["actual"] != nil && m["actual"] != state.Levels[state.Level]) {
+		if state.Multi && (state.Current != "" && slices.Contains(state.Fetched, state.Current) || m["actual"] != nil && m["actual"] != state.Levels[state.Level]) {
 			advance = true
 		} else {
 			state.Next = "fetch"
@@ -65,15 +67,14 @@ func downloadAttempt(m object) any {
 			state.HasBackup = true
 			state.BackupIndex, state.BackupLevel, state.BackupExt = state.Index, state.Actual, val(m, "extension")
 			state.Save = true
-			if a := obj(m, "actual"); a != nil {
-				best := contract.JsonObject(a)
-				state.Best = &best
-			} else {
-				state.Best = nil
-			}
+			state.Best = as[*contract.DownloadAudioQuality](m["actual"])
 		}
 		advance = true
 	case "unavailable":
+		// 多个平台可能返回同一失效链接。记录摘要，保留同档位的其他地址。
+		if state.Multi && state.Current != "" {
+			state.Fetched = append(state.Fetched, state.Current)
+		}
 		if routing(object{"cmd": "retry", "preview": m["truncated"], "canRetry": m["retry"], "attempt": get(m, "state", "Retry")}) == "repeat" {
 			state.Retry++
 			return state
@@ -116,6 +117,27 @@ func downloadAttempt(m object) any {
 	}
 	return state
 }
+
+// 只返回可用平台的候选下标。保留提供方顺序，曲目正文不随每次尝试往返。
+func downloadCandidates(m object) []int32 {
+	platforms := map[string]bool{}
+	for _, platform := range list(m, "platforms") {
+		platforms[val(platform)] = true
+	}
+	type ref struct{ platform, info string }
+	key := func(item any) ref { return ref{val(item, "platform"), val(item, "musicInfoJson")} }
+	seen := map[ref]bool{key(m["original"]): true}
+	var indices []int32
+	for i, item := range list(m, "items") {
+		k := key(item)
+		if !seen[k] && platforms[k.platform] && strings.TrimSpace(k.platform) != "" && strings.TrimSpace(k.info) != "" {
+			seen[k] = true
+			indices = append(indices, int32(i))
+		}
+	}
+	return indices
+}
+
 func downloadMeta(m object) any {
 	track := obj(m, "track")
 	switch m["cmd"] {

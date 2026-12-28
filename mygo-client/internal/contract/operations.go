@@ -146,28 +146,29 @@ type ReviewNavigation struct {
 }
 
 type DownloadAttempt struct {
-	Resume          bool        `json:"Resume,omitempty" fallback:"false"`
-	Fetched         []string    `json:"Fetched,omitempty" fallback:"emptyList()"`
-	Current         string      `json:"Current,omitempty" fallback:"\"\""`
-	Actual          *string     `json:"Actual,omitempty" fallback:"null"`
-	BackupIndex     int32       `json:"BackupIndex,omitempty" fallback:"0"`
-	BackupLevel     *string     `json:"BackupLevel,omitempty" fallback:"null"`
-	BackupExt       string      `json:"BackupExt,omitempty" fallback:"\"\""`
-	PreferTruncated bool        `json:"PreferTruncated,omitempty" fallback:"false"`
-	KeepError       bool        `json:"KeepError,omitempty" fallback:"false"`
-	Levels          []string    `json:"Levels"`
-	Multi           bool        `json:"Multi"`
-	Started         bool        `json:"Started"`
-	HasBackup       bool        `json:"HasBackup"`
-	Save            bool        `json:"Save"`
-	Reset           bool        `json:"Reset"`
-	Level           int32       `json:"Level"`
-	Index           int32       `json:"Index"`
-	Count           int32       `json:"Count"`
-	Retry           int32       `json:"Retry"`
-	Best            *JsonObject `json:"Best"`
-	Next            string      `json:"Next"`
-	Reason          string      `json:"Reason"`
+	Resume          bool                  `json:"Resume,omitempty" fallback:"false"`
+	Fetched         []string              `json:"Fetched,omitempty" fallback:"emptyList()"`
+	Current         string                `json:"Current,omitempty" fallback:"\"\""`
+	Actual          *string               `json:"Actual,omitempty" fallback:"null"`
+	BackupIndex     int32                 `json:"BackupIndex,omitempty" fallback:"0"`
+	BackupLevel     *string               `json:"BackupLevel,omitempty" fallback:"null"`
+	BackupExt       string                `json:"BackupExt,omitempty" fallback:"\"\""`
+	PreferTruncated bool                  `json:"PreferTruncated,omitempty" fallback:"false"`
+	KeepError       bool                  `json:"KeepError,omitempty" fallback:"false"`
+	Levels          []string              `json:"Levels"`
+	Multi           bool                  `json:"Multi"`
+	Started         bool                  `json:"Started"`
+	HasBackup       bool                  `json:"HasBackup"`
+	Save            bool                  `json:"Save"`
+	Reset           bool                  `json:"Reset"`
+	Level           int32                 `json:"Level"`
+	Index           int32                 `json:"Index"`
+	Count           int32                 `json:"Count"`
+	Retry           int32                 `json:"Retry"`
+	Best            *DownloadAudioQuality `json:"Best"`
+	Candidates      []int32               `json:"Candidates,omitempty" fallback:"emptyList()"`
+	Next            string                `json:"Next"`
+	Reason          string                `json:"Reason"`
 }
 type DownloadAction struct {
 	Operation string            `json:"operation" fallback:"\"\""`

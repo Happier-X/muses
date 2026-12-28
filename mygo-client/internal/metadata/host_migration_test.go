@@ -85,15 +85,15 @@ func TestDownloadAttemptBudget(t *testing.T) {
 	}
 	next("start", "resolve", object{"keys": []string{"128k", "320k"}, "requested": "320k", "multi": true})
 	for i := 0; i < 3; i++ {
-		next("url", "fetch", object{"actual": "320k"})
+		next("url", "fetch", object{"actual": "320k", "url": string(rune(97 + i))})
 		want := "resolve"
 		if i == 2 {
 			want = "alternatives"
 		}
 		next("unavailable", want, object{"truncated": true, "retry": true})
 	}
-	next("alternatives", "resolve", object{"count": 1})
-	next("url", "resolve", object{"duplicate": true})
+	next("alternatives", "resolve", object{"platforms": []string{"tx"}, "items": []object{{"platform": "tx", "musicInfoJson": "{}"}}})
+	next("url", "resolve", object{"url": "a", "actual": "320k"})
 	if integer(get(state, "Level")) != 1 || integer(get(state, "Index")) != 0 {
 		t.Fatal(state)
 	}
@@ -134,5 +134,38 @@ func TestStorageAndScanLimits(t *testing.T) {
 	v := step(t, "scanPlan", object{"cmd": "rows", "prefix": "/music/", "collection": "content://audio", "unknown": "?", "rows": [][]string{{"1", "a", "/music/a", "歌", "?", "专辑", "-1"}, {"2", "b", "/music2/b", "", "", "", "0"}}})
 	if rows := v.([]any); len(rows) != 1 || get(rows[0], "storeArtist") != nil || !strings.HasSuffix(val(rows[0], "path"), "/1") {
 		t.Fatal(v)
+	}
+}
+
+func TestDownloadCandidateOrderAndBackup(t *testing.T) {
+	ref := func(platform, info string) object { return object{"platform": platform, "musicInfoJson": info} }
+	original := ref("kw", "1")
+	second := ref("tx", "2")
+	var state any = attemptState{Multi: true, Index: 1, Count: -1, Levels: []string{"flac"}}
+	send := func(event string, args object) attemptState {
+		t.Helper()
+		args["event"], args["state"] = event, state
+		state = step(t, "downloadAttempt", args)
+		return as[attemptState](state)
+	}
+	got := send("alternatives", object{
+		"original": original, "platforms": []string{"kw", "tx"},
+		"items": []object{original, second, second, ref("other", "3"), ref("tx", "  "), ref("kw", "4")},
+	})
+	if got.Count != 3 || got.Index != 1 || len(got.Candidates) != 2 || got.Candidates[0] != 1 || got.Candidates[1] != 5 {
+		t.Fatal(got)
+	}
+	for i, rate := range []int{256, 128} {
+		got = send("url", object{"actual": "flac", "url": []string{"one", "two"}[i]})
+		if got.Next != "fetch" || len(got.Candidates) != 0 {
+			t.Fatal(got)
+		}
+		got = send("audio", object{"selected": "FLAC", "extension": "mp3", "actual": object{"lossless": false, "codec": "mp3", "bitrate": rate}})
+		if got.Save != (i == 0) {
+			t.Fatal(got)
+		}
+	}
+	if got.Next != "restore" || got.BackupIndex != 1 || got.BackupExt != "mp3" || got.Best == nil || got.Best.Bitrate != 256 {
+		t.Fatal(got)
 	}
 }
