@@ -364,8 +364,9 @@ func (v *screen) libraryShell() {
 		v.bindPlatformNavigation()
 		compact := ui.NewSignal(false)
 		window := ui.Current().Size()
+		desktop := ui.NewMemo(func() bool { return v.windowMaximized != nil && window.Get().Width >= desktopLayoutWidth })
 		canCompact := func() bool {
-			return dockSection(navigation.Get().Path()) != "" && v.player.Get().SongID != "" && window.Get().Width >= 320
+			return !desktop.Get() && dockSection(navigation.Get().Path()) != "" && v.player.Get().SongID != "" && window.Get().Width >= 320
 		}
 		ui.Watch(func() string { return navigation.Get().Path() }, func(_, _ string) { compact.Set(false) })
 		ui.Watch(searchOpen.Get, func(_, _ bool) { compact.Set(false) })
@@ -382,8 +383,13 @@ func (v *screen) libraryShell() {
 			return 0
 		}, ui.SpringOptions{Stiffness: 520, Damping: 40.13})
 		compactIconScale := func() float32 { return 1 - .14*min(1, max(0, compactProgress.Get())) }
-		ui.Box().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
 			ui.DynamicOn(navigation.Get, func(router *ui.Router) {
+				ui.DynamicOn(desktop.Get, func(wide bool) {
+					if wide {
+						desktopNavigation(router, query.Get, navigate)
+					}
+				})
 				router.View(func(route *ui.Route) {
 					page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10))
 					page.Children(func() {
@@ -524,12 +530,15 @@ func (v *screen) libraryShell() {
 									}
 									return map[string]string{"songId": id}
 								}, libraryScroll, localMusic.bindRefresh, func() float32 {
+									if desktop.Get() {
+										return 0
+									}
 									return dockVisibleInset(fusedDock(), safe.Get().Bottom)
 								})
 							}
 						})
 					})
-				}).Style(s.Height(s.Fill), s.Width(s.Fill))
+				}).Style(s.Height(s.Fill), s.Width(0), s.Grow(1))
 			})
 		})
 		view := ui.Current()
@@ -545,21 +554,27 @@ func (v *screen) libraryShell() {
 				view.Toast(msg)
 			}
 		})
-		ui.DynamicOn(navigation.Get, func(router *ui.Router) {
-			ui.DynamicOn(func() bool { return dockRoute(router.Path()) != "" }, func(floating bool) {
-				dock := ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.PaddingBottom(func() float32 { return safe.Get().Bottom + 8 }))
-				if floating {
-					dock.Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0))
-				}
-				dock.Children(func() {
-					ui.DynamicOn(fusedDock, func(fused bool) {
-						ui.Column().Style(s.Width(s.Fill), dockLayoutMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
-							if fused {
-								v.compactPlayerDock(router, query.Get, navigate, artwork, playerOverlay, compactIconScale, func() { compact.Set(false) })
-								return
-							}
-							v.miniPlayer(artwork, openQueue, playerOverlay)
-							bottomNavigation(router, query.Get, navigate)
+		ui.DynamicOn(desktop.Get, func(wide bool) {
+			if wide {
+				v.miniPlayerBar(artwork, openQueue, miniDesktop, playerOverlay, false)
+				return
+			}
+			ui.DynamicOn(navigation.Get, func(router *ui.Router) {
+				ui.DynamicOn(func() bool { return dockRoute(router.Path()) != "" }, func(floating bool) {
+					dock := ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.PaddingBottom(func() float32 { return safe.Get().Bottom + 8 }))
+					if floating {
+						dock.Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0))
+					}
+					dock.Children(func() {
+						ui.DynamicOn(fusedDock, func(fused bool) {
+							ui.Column().Style(s.Width(s.Fill), dockLayoutMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
+								if fused {
+									v.compactPlayerDock(router, query.Get, navigate, artwork, playerOverlay, compactIconScale, func() { compact.Set(false) })
+									return
+								}
+								v.miniPlayer(artwork, openQueue, playerOverlay)
+								bottomNavigation(router, query.Get, navigate)
+							})
 						})
 					})
 				})

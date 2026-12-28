@@ -50,7 +50,7 @@ type playerOverlay struct {
 	mounted     *ui.Signal[bool]
 	progress    *ui.Animated
 	anchor      ui.Rect
-	compact     bool
+	layout      miniLayout
 	panel       ui.Element
 	titleHeight float32
 	miniLyric   func() miniLyricSubtitle
@@ -70,9 +70,9 @@ func newPlayerOverlay() *playerOverlay {
 	return player
 }
 
-func (player *playerOverlay) open(anchor ui.Rect, compact bool) {
+func (player *playerOverlay) open(anchor ui.Rect, layout miniLayout) {
 	player.anchor = anchor
-	player.compact = compact
+	player.layout = layout
 	player.mounted.Set(true)
 	player.progress.Set(1)
 }
@@ -116,7 +116,7 @@ func (player *playerOverlay) artworkPose(stage ui.Element, side float32) s.Trans
 	if panel.Empty() || target.Empty() {
 		return s.Transform{Scale: 1}
 	}
-	coverSize := miniPlayerCoverSize(player.compact)
+	coverSize := miniPlayerCoverSize(player.layout == miniCompact)
 	// 面板本身已经移动，封面只需补足相对于面板的位移。
 	return s.Transform{
 		X:       (12 + coverSize/2 - (target.X - panel.X + target.W/2)) * remaining,
@@ -144,31 +144,32 @@ func (v *screen) immersivePlayer(artwork func(string) trackArtwork, openQueue fu
 					s.Background(func() s.Color { return s.RGBA(0, 0, 0, .28*player.progress.Get()) })).Children(func() {
 				panel := ui.Box().Style(s.Position(s.Absolute), s.Overflow(s.Clip), s.Background(s.Palette.Surface),
 					s.Left(func() float32 { return player.anchor.X * (1 - player.progress.Get()) }),
-					s.Top(func() float32 { return player.anchor.Y + (titleHeight-player.anchor.Y)*player.progress.Get() }),
+					s.Top(func() float32 { return player.anchor.Y * (1 - player.progress.Get()) }),
 					s.Width(func() float32 {
 						return player.anchor.W + (window.Get().Width-player.anchor.W)*player.progress.Get()
 					}),
 					s.Height(func() float32 {
-						return player.anchor.H + (window.Get().Height-titleHeight-player.anchor.H)*player.progress.Get()
+						return player.anchor.H + (window.Get().Height-player.anchor.H)*player.progress.Get()
 					}),
 					s.Radius(func() float32 { return 28 * (1 - player.progress.Get()) }),
 				)
 				player.panel = panel
 				panel.Children(func() {
 					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0),
-						s.Width(func() float32 { return window.Get().Width }), s.Height(func() float32 { return window.Get().Height - titleHeight }),
+						s.Width(func() float32 { return window.Get().Width }), s.Height(func() float32 { return window.Get().Height }),
 					).Children(func() { v.detail(artwork, openQueue, player) })
 					ui.Box().Style(s.Position(s.Absolute),
 						s.Left(func() float32 { return player.anchor.X * player.progress.Get() }),
-						s.Top(func() float32 { return player.anchor.Y - titleHeight - player.collapseOffsetY() }),
+						s.Top(func() float32 { return player.anchor.Y * player.progress.Get() }),
 						s.Width(player.anchor.W), s.Height(player.anchor.H),
 						s.Opacity(func() float32 { return max(0, 1-player.progress.Get()/.16) }),
 					).Hidden(func() bool { return player.progress.Get() >= .16 }).IgnoreInput(true).Children(func() {
-						v.miniPlayerBar(artwork, openQueue, player.compact, player, true)
+						v.miniPlayerBar(artwork, openQueue, player.layout, player, true)
 					})
 				})
 				if v.windowMaximized != nil {
-					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill)).
+					dark := ui.DarkTheme()
+					ui.Themed(func() *ui.Theme { return dark }).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(titleHeight), s.Background(s.Transparent)).
 						Children(func() { desktopTitleBar(v.window, v.windowMaximized) })
 				}
 			})

@@ -58,7 +58,7 @@ func TestStartupUpdateDismissDuringDownloadKeepsOffer(t *testing.T) {
 	}
 }
 
-func TestDetailRoundTrip(t *testing.T) {
+func newDetailTestScreen(t *testing.T) *screen {
 	base := t.TempDir()
 	t.Setenv("LOCALAPPDATA", base)
 	t.Setenv("APPDATA", base)
@@ -71,7 +71,7 @@ func TestDetailRoundTrip(t *testing.T) {
 	}
 	const id = "online:歌 +&/1"
 	old := local
-	defer func() { local = old }()
+	t.Cleanup(func() { local = old })
 	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/settings/playback" && r.Method == "GET" {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
@@ -100,6 +100,61 @@ func TestDetailRoundTrip(t *testing.T) {
 	v.sourceRemoval = ui.NewSignal("")
 	v.queueAdded = make(map[string]song)
 	v.viewContext = context.Background()
+	return &v
+}
+
+func TestDesktopLayout(t *testing.T) {
+	v := newDetailTestScreen(t)
+	v.windowMaximized = ui.NewSignal(false)
+	tt := ui.NewTester(v.content, 1200, 760)
+	defer checkAndCloseUI(t, tt)
+	tt.Advance(time.Second)
+	img := tt.Image()
+	if img.RGBAAt(4, 2) != img.RGBAAt(4, 48) {
+		t.Error("标题栏与页面背景不一致")
+	}
+	if tab, ok := tt.Find("曲库"); !ok || tab.X >= 184 || tab.Y >= 300 {
+		t.Fatalf("未显示侧栏 %+v", tab)
+	}
+	for _, label := range []string{"上一首", "播放进度", "下一首"} {
+		if r, ok := tt.Find(label); !ok || r.Y < 680 {
+			t.Errorf("桌面播放栏缺少 %s %+v", label, r)
+		}
+	}
+	if err := tt.Click("曲库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if r, ok := tt.Find("冬雪"); !ok || r.X < 184 {
+		t.Fatalf("曲库布局错误 %+v", r)
+	}
+	tt.Resize(500, 700)
+	tt.Advance(time.Second)
+	if _, ok := tt.Find("下一首"); ok {
+		t.Error("窄窗口仍在显示桌面播放栏")
+	}
+	if _, ok := tt.Find("冬雪"); !ok {
+		t.Error("调整宽度后丢失当前页面")
+	}
+	tt.Resize(1200, 760)
+	tt.Advance(time.Second)
+	if err := tt.Click("播放详情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	img = tt.Image()
+	// 流光背景本身有渐变，检查标题栏交界处是否存在突变。
+	a, b := img.RGBAAt(4, desktopTitleBarHeight-1), img.RGBAAt(4, desktopTitleBarHeight)
+	if math.Abs(float64(a.R)-float64(b.R)) > 2 || math.Abs(float64(a.G)-float64(b.G)) > 2 || math.Abs(float64(a.B)-float64(b.B)) > 2 {
+		t.Error("播放背景未延伸至标题栏")
+	}
+	if _, ok := tt.Find("关闭窗口"); !ok {
+		t.Error("播放时丢失窗口控件")
+	}
+}
+
+func TestDetailRoundTrip(t *testing.T) {
+	v := newDetailTestScreen(t)
 	tt := ui.NewTester(v.content, 320, 540)
 	defer checkAndCloseUI(t, tt)
 	tt.SetInsets(36, 0, 24, 0)
@@ -119,7 +174,7 @@ func TestDetailRoundTrip(t *testing.T) {
 	click("播放详情")
 	waitText(t, tt, "无封面")
 	tt.Advance(playerOpenAnimation.Duration)
-	checkPlayerHeadingAndControls(t, tt, &v)
+	checkPlayerHeadingAndControls(t, tt, v)
 	full := tt.Image()
 	if heading, ok := tt.Find("春雨"); !ok || heading.Y < 36 {
 		t.Errorf("播放标题应避开状态栏，实际位置 %+v", heading)

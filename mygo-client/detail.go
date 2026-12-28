@@ -70,7 +70,7 @@ func (v *screen) detail(artwork func(string) trackArtwork, openQueue func(), pla
 		safe := ctx.SafeArea()
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Dynamic(func() s.Attr {
 			in := safe.Get()
-			return s.Padding(in.Top, in.Right, in.Bottom, in.Left)
+			return s.Padding(in.Top+player.titleHeight, in.Right, in.Bottom, in.Left)
 		})).Children(func() {
 			v.detailContent(artwork, contentColor, openQueue, player)
 		})
@@ -288,7 +288,7 @@ func (v *screen) currentTrack() song {
 
 func (v *screen) miniPlayer(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 18, 8), coverMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
-		v.miniPlayerBar(artwork, openQueue, false, player, false)
+		v.miniPlayerBar(artwork, openQueue, miniNormal, player, false)
 	})
 }
 
@@ -299,7 +299,16 @@ func miniPlayerCoverSize(compact bool) float32 {
 	return 40
 }
 
-func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func(), compact bool, player *playerOverlay, transition bool) {
+type miniLayout int
+
+const (
+	miniNormal miniLayout = iota
+	miniCompact
+	miniDesktop
+)
+
+func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func(), layout miniLayout, player *playerOverlay, transition bool) {
+	compact := layout == miniCompact
 	coverSize := miniPlayerCoverSize(compact)
 	var lyric func() miniLyricSubtitle
 	if player != nil {
@@ -307,7 +316,9 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 	}
 	noTrack := func() bool { return v.player.Get().SongID == "" }
 	bar := ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28))
-	if !transition {
+	if layout == miniDesktop {
+		bar.Style(s.Radius(0), s.Height(72), s.Shrink(0), s.Background(s.Palette.Surface))
+	} else if !transition {
 		bar.Style(s.Background(s.Palette.Surface), dockShadow)
 	}
 	if !transition {
@@ -323,7 +334,7 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 		currentSong := func() string { return v.player.Get().SongID }
 		openPlayer := func() {
 			if player != nil && !transition {
-				player.open(bar.Bounds(), compact)
+				player.open(bar.Bounds(), layout)
 			}
 		}
 		if transition {
@@ -356,7 +367,18 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 		} else {
 			miniPlayerSwipe(currentSong, openPlayer, func(direction string) { v.send(control(direction)) }, showInfo)
 		}
+		if layout == miniDesktop {
+			ui.Column().Style(s.Width(0), s.Grow(2), s.Padding(0, 18)).Children(func() {
+				ui.DynamicOn(currentSong, func(id string) {
+					v.seekBar(id, func() int64 { return v.player.Get().PositionMs })
+				})
+			})
+		}
 		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
+			disabled := func() bool { return noTrack() || v.busy.Get() }
+			if layout == miniDesktop {
+				mediaButton(func() string { return "上一首" }, func() *ui.SVG { return previousIcon }, 40, 18, disabled, func() { v.send(control("previous")) })
+			}
 			ui.DynamicOn(v.playbackLoading, func(loading bool) {
 				if loading {
 					ui.Box().Style(s.Size(40), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
@@ -366,6 +388,9 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 				}
 				mediaButton(v.playPauseLabel, v.playPauseIcon, 40, 18, func() bool { return noTrack() || v.busy.Get() }, func() { v.send(control("toggle")) })
 			})
+			if layout == miniDesktop {
+				mediaButton(func() string { return "下一首" }, func() *ui.SVG { return nextIcon }, 40, 18, disabled, func() { v.send(control("next")) })
+			}
 			if !compact && openQueue != nil {
 				queueButton(18, openQueue)
 			}

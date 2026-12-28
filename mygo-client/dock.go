@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/url"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,10 +12,49 @@ import (
 )
 
 const dockScrollSpace = 136
+const desktopLayoutWidth = 900
 
 func dockListPadding(spacing float32) s.Attr {
 	safe := ui.Current().SafeArea()
-	return s.PaddingBottom(func() float32 { return dockScrollSpace + spacing + safe.Get().Bottom })
+	window := ui.Current().Size()
+	return s.PaddingBottom(func() float32 {
+		if runtime.GOOS == "windows" && window.Get().Width >= desktopLayoutWidth {
+			return spacing
+		}
+		return dockScrollSpace + spacing + safe.Get().Bottom
+	})
+}
+
+func desktopNavigation(router *ui.Router, query func() string, navigate func(string)) {
+	view := ui.Current()
+	ui.Column().Style(s.Width(184), s.Height(s.Fill), s.Shrink(0), s.Padding(12), s.Gap(6)).Children(func() {
+		for _, tab := range append(slices.Clone(dockTabs), dockTab{"/search", "搜索", dockSearchIcon}) {
+			active := func() bool { return dockSection(router.Path()) == tab.path }
+			color := func() s.Color {
+				if active() {
+					return s.Palette.Accent
+				}
+				return s.Palette.Text
+			}
+			ui.Button("").Label(tab.label).Checked(active).Style(flatControl(), s.Width(s.Fill), s.Height(42),
+				s.Radius(10), s.Padding(0, 14), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(12),
+				s.Background(func() s.Color {
+					if active() {
+						return view.Theme().Resolve(s.Palette.Accent).Alpha(.14)
+					}
+					return s.Transparent
+				}), s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() {
+				if tab.path == "/search" {
+					openDockSearch(router, query, navigate)
+				} else if router.Path() != tab.path {
+					navigate(tab.path)
+				}
+			}).Children(func() {
+				ui.Icon(tab.icon).Style(s.FontSize(20), s.TextColor(color))
+				ui.Text(tab.label).Style(s.FontSize(14), s.TextColor(color))
+			})
+		}
+	})
 }
 
 // 列表末尾始终预留展开态空间，定位按钮则紧贴当前可见的迷你条。
@@ -173,7 +214,7 @@ func (v *screen) compactPlayerDock(router *ui.Router, libraryQuery func() string
 			dockCircle("展开导航", icon, 22, iconScale, func() bool { return false }, expand)
 		})
 		ui.Box().Style(s.Width(0), s.Grow(1), s.Height(s.Fill)).Children(func() {
-			v.miniPlayerBar(artwork, nil, true, player, false)
+			v.miniPlayerBar(artwork, nil, miniCompact, player, false)
 		})
 		dockSearchPill(router, libraryQuery, navigate, true, iconScale)
 	})
@@ -190,17 +231,21 @@ func dockSearchPill(router *ui.Router, libraryQuery func() string, navigate func
 		size = 22
 	}
 	dockCircle("搜索", dockSearchIcon, size, scale, func() bool { return !compact && searching() }, func() {
-		if searching() {
-			return
-		}
-		target := "/search"
-		if router.Path() == "/" {
-			if keyword := strings.TrimSpace(libraryQuery()); keyword != "" {
-				target += "?keyword=" + url.QueryEscape(keyword)
-			}
-		}
-		navigate(target)
+		openDockSearch(router, libraryQuery, navigate)
 	})
+}
+
+func openDockSearch(router *ui.Router, libraryQuery func() string, navigate func(string)) {
+	if router.Path() == "/search" {
+		return
+	}
+	target := "/search"
+	if router.Path() == "/" {
+		if keyword := strings.TrimSpace(libraryQuery()); keyword != "" {
+			target += "?keyword=" + url.QueryEscape(keyword)
+		}
+	}
+	navigate(target)
 }
 
 func dockCircle(label string, icon *ui.SVG, size float32, scale func() float32, selected func() bool, action func()) {

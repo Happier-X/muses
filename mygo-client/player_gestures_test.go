@@ -106,7 +106,7 @@ func TestPlayerDismissDragFollowsPageHeightAndSettles(t *testing.T) {
 		handle = attachPlayerDismiss(page, &lyricDismissRegion{}, func() bool { return false }, player)
 	}, 400, 600)
 	defer checkAndCloseUI(t, tt)
-	player.open(ui.Rect{}, false)
+	player.open(ui.Rect{}, miniNormal)
 	tt.Advance(time.Second)
 	gesture := func(kind ui.PointerEventKind, y float32) {
 		handle(ui.PointerEvent{Kind: kind, Window: ui.Point{X: 100, Y: y}})

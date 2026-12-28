@@ -22,7 +22,7 @@ var (
 
 func desktopTitleBar(window func() *mygo.Window, maximized *ui.Signal[bool]) {
 	ui.Row().DragWindow().Style(s.Width(s.Fill), s.Height(desktopTitleBarHeight), s.Shrink(0),
-		s.Align(s.Center), s.Background(s.Palette.Surface),
+		s.Align(s.Center), s.Background(s.Transparent),
 	).Children(func() {
 		ui.Row().Style(s.Width(0), s.Grow(1), s.Height(s.Fill), s.Padding(0, 12, 0, 12),
 			s.Align(s.Center), s.Gap(8)).Children(func() {
