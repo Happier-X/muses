@@ -28,7 +28,7 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 		selected := ui.NewSignal("")
 		expanded := ui.NewSet[string]()
 		playingID := ui.NewMemo(func() string {
-			player := v.player.Get()
+			player := v.playerStatus()
 			if player.IsPlaying {
 				return player.SongID
 			}

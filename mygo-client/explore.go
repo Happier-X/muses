@@ -504,7 +504,7 @@ func (v *screen) searchSongRow(page searchPage, track song, scope, platform stri
 				if scope == "library-search" {
 					trailingText = "播放"
 				}
-				v.songRowWithDetails(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID },
+				v.songRowWithDetails(track, subtitle, action, func() bool { return v.playerStatus().SongID == track.ID },
 					scope == "search", liked, trailingText)
 			})
 			if scope == "search" {

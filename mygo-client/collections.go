@@ -107,7 +107,7 @@ func (v *screen) songListWithJump(results func() []song, row func(song), scroll 
 		if configure != nil {
 			configure(list)
 		}
-		currentID := ui.NewMemo(func() string { return v.player.Get().SongID })
+		currentID := ui.NewMemo(func() string { return v.playerStatus().SongID })
 		currentIndex := ui.NewMemo(func() int {
 			id := currentID.Get()
 			return slices.IndexFunc(results(), func(track song) bool { return track.ID == id })

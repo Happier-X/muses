@@ -226,7 +226,7 @@ func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool
 		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
 				v.songRowWithDetails(track, track.subtitle(), play(track, false),
-					func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
+					func() bool { return v.playerStatus().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
 			})
 			v.songActionButton(songActions{track: track, onlineSearch: true})
 		})

@@ -36,7 +36,7 @@ func (v *screen) songRowWithActions(track song, subtitle string, playAction comm
 	row.Children(func() {
 		ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
 			v.songRowWithDetails(track, subtitle, playAction,
-				func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked }, "")
+				func() bool { return v.playerStatus().SongID == track.ID }, false, func() bool { return liked }, "")
 		})
 		v.songMoreButton(track)
 	})
@@ -296,7 +296,7 @@ func (v *screen) playerControls(id string, position func() int64, openQueue func
 }
 
 func (v *screen) playbackModeButtons() {
-	repeatOne := func() bool { return v.player.Get().RepeatMode == "one" }
+	repeatOne := func() bool { return v.playerStatus().RepeatMode == "one" }
 	mediaButton(func() string {
 		if repeatOne() {
 			return "单曲循环，点击切换为列表循环"
@@ -314,7 +314,7 @@ func (v *screen) playbackModeButtons() {
 		}
 		v.send(command{path: "/player/repeat", body: map[string]string{"mode": mode}})
 	})
-	shuffle := func() bool { return v.player.Get().ShuffleEnabled }
+	shuffle := func() bool { return v.playerStatus().ShuffleEnabled }
 	mediaButton(func() string {
 		if shuffle() {
 			return "随机播放，点击切换为顺序播放"
@@ -365,7 +365,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 		value.Set(synced)
 	}
 	seek := func(fraction float64, duration int64) {
-		if duration > 0 && !v.busy.Get() && v.player.Get().SongID == id {
+		if duration > 0 && !v.busy.Get() && v.player.Peek().SongID == id {
 			ms := seekPosition(fraction, duration)
 			v.send(command{path: "/player/seek", body: map[string]any{"songId": id, "positionMs": ms}})
 		}
@@ -374,7 +374,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 		if dragging.Get() || v.busy.Get() {
 			return -1
 		}
-		return progressFraction(position(), v.player.Get().DurationMs)
+		return progressFraction(position(), v.playerStatus().DurationMs)
 	}, func(fraction, _ float64) {
 		if fraction >= 0 {
 			syncPlayer(fraction)
@@ -383,18 +383,18 @@ func (v *screen) seekBar(id string, position func() int64) {
 	// 键盘和辅助功能会直接改变滑块值，因此也走寻址；轮询回填的值不发送。
 	ui.Watch(value.Get, func(value, _ float64) {
 		if !dragging.Get() && value != synced {
-			seek(value, v.player.Get().DurationMs)
+			seek(value, v.player.Peek().DurationMs)
 		}
 	})
 	ui.SliderBase(value, 0.0, 1.0).Label("播放进度").DragAxis(s.Horizontal).
-		Disabled(func() bool { return v.busy.Get() || v.player.Get().DurationMs <= 0 }).
+		Disabled(func() bool { return v.busy.Get() || v.playerStatus().DurationMs <= 0 }).
 		Style(s.Width(s.Fill), s.Height(spanHeight), s.Justify(s.Center)).OnPointer(func(event ui.PointerEvent) {
 		if event.Button != 0 {
 			return
 		}
 		switch event.Kind {
 		case ui.PointerPress:
-			dragDuration = v.player.Get().DurationMs
+			dragDuration = v.player.Peek().DurationMs
 			dragging.Set(true)
 		case ui.PointerRelease:
 			if dragging.Get() {
@@ -402,7 +402,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 				dragging.Set(false)
 			}
 		case ui.PointerCancel:
-			syncPlayer(progressFraction(position(), v.player.Get().DurationMs))
+			syncPlayer(progressFraction(position(), v.player.Peek().DurationMs))
 			dragging.Set(false)
 		}
 	}).Children(func() {
@@ -418,7 +418,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 			if dragging.Get() {
 				return playerClock(seekPosition(value.Get(), dragDuration))
 			}
-			if duration := v.player.Get().DurationMs; duration > 0 {
+			if duration := v.playerStatus().DurationMs; duration > 0 {
 				return playerClock(seekPosition(value.Get(), duration))
 			}
 			return playerClock(position())
@@ -429,7 +429,7 @@ func (v *screen) seekBar(id string, position func() int64) {
 			}
 		})
 		ui.Text(func() string {
-			if duration := v.player.Get().DurationMs; duration > 0 {
+			if duration := v.playerStatus().DurationMs; duration > 0 {
 				return playerClock(duration)
 			}
 			return "--:--"
@@ -496,7 +496,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 			ui.Dynamic(func() {
 				message := v.commandError.Get()
 				if message == "" {
-					message = v.player.Get().PlaybackError
+					message = v.playerStatus().PlaybackError
 				}
 				if message != "" {
 					ui.Text(message).Style(s.Width(s.Fill), s.MaxLines(2))
@@ -558,9 +558,9 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 								return song{}
 							}
 							id := queue[i]
-							state := v.player.Get()
-							if state.SongID == id && state.Song != nil {
-								return *state.Song
+							state := v.playerStatus()
+							if state.SongID == id && state.HasSong {
+								return state.Song
 							}
 							if track, ok := tracks.Get()[id]; ok {
 								return *track
@@ -602,4 +602,35 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 			})
 		})
 	})
+}
+
+// 播放时钟和队列由各自的控件订阅。曲目信息按值比较，避免重复解码产生的新指针触发刷新。
+type playerStatus struct {
+	SongID                                 string
+	Song                                   song
+	HasSong                                bool
+	IsPlaying, IsBuffering, ShuffleEnabled bool
+	RepeatMode, PlaybackError              string
+	DurationMs, TagsRevision               int64
+}
+
+func statusOf(p state) playerStatus {
+	status := playerStatus{SongID: p.SongID, IsPlaying: p.IsPlaying, IsBuffering: p.IsBuffering,
+		ShuffleEnabled: p.ShuffleEnabled, RepeatMode: p.RepeatMode, PlaybackError: p.PlaybackError,
+		DurationMs: p.DurationMs, TagsRevision: p.TagsRevision}
+	if p.Song != nil {
+		status.Song, status.HasSong = *p.Song, true
+	}
+	return status
+}
+
+func (v *screen) bindPlayerStatus() {
+	v.statusView = ui.NewMemo(func() playerStatus { return statusOf(v.player.Get()) }).Get
+}
+
+func (v *screen) playerStatus() playerStatus {
+	if v.statusView != nil {
+		return v.statusView()
+	}
+	return statusOf(v.player.Get())
 }

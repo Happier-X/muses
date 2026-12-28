@@ -40,7 +40,7 @@ func (v *screen) statisticsScreen(router *ui.Router, scroll *ui.ScrollState) {
 			return
 		}
 		playingID := ui.NewMemo(func() string {
-			player := v.player.Get()
+			player := v.playerStatus()
 			if player.IsPlaying {
 				return player.SongID
 			}

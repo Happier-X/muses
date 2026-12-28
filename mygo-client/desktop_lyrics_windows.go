@@ -68,7 +68,7 @@ func (v *screen) desktopLyrics(artwork func(string) trackArtwork) {
 		if !v.preferences.Get().DesktopLyrics {
 			return desktopLyricRequest{}
 		}
-		player := v.player.Get()
+		player := v.playerStatus()
 		return desktopLyricRequest{player.SongID, player.TagsRevision}
 	})
 	snapshot := ui.NewSignal[*desktopLyricSnapshot](nil)

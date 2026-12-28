@@ -68,6 +68,7 @@ type screen struct {
 	windowMaximized                         *ui.Signal[bool]
 	songs                                   *ui.Signal[*library]
 	player                                  *ui.Signal[state]
+	statusView                              func() playerStatus
 	preferences                             *ui.Signal[playbackSettings]
 	settingsBusy                            *ui.Signal[bool]
 	settingsError                           *ui.Signal[string]
@@ -104,7 +105,7 @@ func (v *screen) send(cmd command) {
 }
 
 func (v *screen) playbackLoading() bool {
-	player := v.player.Get()
+	player := v.playerStatus()
 	return (v.trackCommandPending != nil && v.trackCommandPending.Get()) ||
 		(v.nativeOpening != nil && v.nativeOpening.Get()) || (player.SongID != "" && player.IsBuffering)
 }
@@ -193,14 +194,14 @@ func (v *screen) runPlayback(ctx context.Context, post func(func()), request fun
 				v.playerError.Set(message(err))
 			}
 			if err == nil {
-				if len(v.queueAdded) > 0 && (current.path == "/player/queue-add" || !slices.Equal(v.player.Get().Queue, data.Queue)) {
+				if len(v.queueAdded) > 0 && (current.path == "/player/queue-add" || !slices.Equal(v.player.Peek().Queue, data.Queue)) {
 					for id := range v.queueAdded {
 						if !slices.Contains(data.Queue, id) {
 							delete(v.queueAdded, id)
 						}
 					}
 				}
-				previousTagsRevision := v.player.Get().TagsRevision
+				previousTagsRevision := v.player.Peek().TagsRevision
 				v.player.Set(data)
 				if data.TagsRevision != previousTagsRevision {
 					select {
@@ -243,6 +244,7 @@ func (v *screen) runPlayback(ctx context.Context, post func(func()), request fun
 
 func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen)) <-chan struct{} {
 	v := &screen{songs: ui.NewSignal[*library](nil), player: ui.NewSignalFunc(state{}, nil), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal(""), busy: ui.NewSignal(true), requests: make(chan command, 1)}
+	v.bindPlayerStatus()
 	v.window = window
 	v.navigationSnapshot = snapshot
 	if runtime.GOOS == "windows" {
@@ -367,7 +369,7 @@ func (v *screen) libraryShell() {
 		window := ui.Current().Size()
 		desktop := ui.NewMemo(func() bool { return v.windowMaximized != nil && window.Get().Width >= desktopLayoutWidth })
 		canCompact := func() bool {
-			return !desktop.Get() && dockSection(navigation.Get().Path()) != "" && v.player.Get().SongID != "" && window.Get().Width >= 320
+			return !desktop.Get() && dockSection(navigation.Get().Path()) != "" && v.playerStatus().SongID != "" && window.Get().Width >= 320
 		}
 		ui.Watch(func() string { return navigation.Get().Path() }, func(_, _ string) { compact.Set(false) })
 
@@ -537,7 +539,7 @@ func (v *screen) libraryShell() {
 		})
 		view := ui.Current()
 		ui.Watch(func() string {
-			for _, msg := range []string{v.playerError.Get(), v.commandError.Get(), v.player.Get().PlaybackError} {
+			for _, msg := range []string{v.playerError.Get(), v.commandError.Get(), v.playerStatus().PlaybackError} {
 				if msg != "" {
 					return msg
 				}
@@ -582,14 +584,14 @@ func (v *screen) libraryShell() {
 }
 
 func (v *screen) playPauseLabel() string {
-	if v.player.Get().IsPlaying {
+	if v.playerStatus().IsPlaying {
 		return "暂停"
 	}
 	return "继续"
 }
 
 func (v *screen) playPauseIcon() *ui.SVG {
-	if v.player.Get().IsPlaying {
+	if v.playerStatus().IsPlaying {
 		return pauseIcon
 	}
 	return playIcon
@@ -608,7 +610,7 @@ func (v *screen) executeSongAction(action command) {
 
 func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult bool, liked func() bool, trailingText string) {
 	playing := ui.NewMemo(func() bool {
-		player := v.player.Get()
+		player := v.playerStatus()
 		return player.SongID == track.ID && player.IsPlaying && current()
 	})
 	label := func() string {

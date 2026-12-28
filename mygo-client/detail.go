@@ -45,7 +45,7 @@ func (v *screen) detail(artwork func(string) trackArtwork, openQueue func(), pla
 	playerTheme.SurfaceHover = s.RGBA(255, 255, 255, 0.12)
 	playerTheme.SurfacePressed = s.RGBA(255, 255, 255, 0.18)
 	displayed := ui.NewSignal(trackArtwork{})
-	ui.Watch(func() trackArtwork { return artwork(v.player.Get().SongID) }, func(cover, _ trackArtwork) {
+	ui.Watch(func() trackArtwork { return artwork(v.playerStatus().SongID) }, func(cover, _ trackArtwork) {
 		if !cover.pending {
 			displayed.Set(cover)
 		}
@@ -95,7 +95,7 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 	var dismissRegion lyricDismissRegion
 	dismissPointer := attachPlayerDismiss(page, &dismissRegion, func() bool { return wide.Get() || lyrics.Get() }, player)
 	page.Children(func() {
-		ui.DynamicOn(func() string { return v.player.Get().SongID }, func(id string) {
+		ui.DynamicOn(func() string { return v.playerStatus().SongID }, func(id string) {
 			if id == "" {
 				ui.Text("未选曲")
 				return
@@ -149,10 +149,10 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 			}
 			showLyrics := func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Y(player.collapseOffsetY), ui.LiveOpacity(player.contentAlpha)).Children(func() {
-					epoch := ui.NewMemo(func() int64 { return v.player.Get().TagsRevision })
+					epoch := ui.NewMemo(func() int64 { return v.playerStatus().TagsRevision })
 					ui.DynamicOn(epoch.Get, func(_ int64) {
 						loadPart(id, loadLyrics, func(lines []lyricLine) {
-							lyricsView(lines, position, func() bool { return v.player.Get().IsPlaying }, v.preferences.Get, contentColor, &dismissRegion, func(ms int64) {
+							lyricsView(lines, position, func() bool { return v.playerStatus().IsPlaying }, v.preferences.Get, contentColor, &dismissRegion, func(ms int64) {
 								player := v.player.Peek()
 								if player.SongID != id || v.busy.Peek() {
 									return
@@ -209,7 +209,7 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 		})
 		type playbackFailure struct{ songID, message string }
 		ui.DynamicOn(func() playbackFailure {
-			current := v.player.Get()
+			current := v.playerStatus()
 			return playbackFailure{current.SongID, current.PlaybackError}
 		}, func(failure playbackFailure) {
 			if failure.message == "" {
@@ -242,7 +242,7 @@ func (v *screen) lyricPosition(id string) func() int64 {
 	view := ui.Current()
 	position := ui.NewSignal[int64](0)
 	loop := ui.OnFrame(func(frame ui.Frame) bool {
-		state := v.player.Get()
+		state := v.player.Peek()
 		if state.SongID != id || !state.IsPlaying || state.SampledAt.IsZero() {
 			return false
 		}
@@ -266,9 +266,9 @@ func (v *screen) lyricPosition(id string) func() int64 {
 }
 
 func (v *screen) currentTrack() song {
-	p := v.player.Get()
-	if p.Song != nil {
-		return *p.Song
+	p := v.playerStatus()
+	if p.HasSong {
+		return p.Song
 	}
 	if p.SongID == "" {
 		return song{}
@@ -314,7 +314,7 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 	if player != nil {
 		lyric = player.miniLyric
 	}
-	noTrack := func() bool { return v.player.Get().SongID == "" }
+	noTrack := func() bool { return v.playerStatus().SongID == "" }
 	bar := ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Align(s.Center), s.Padding(0, 12), s.Gap(10), s.Radius(28))
 	if layout == miniDesktop {
 		bar.Style(s.Radius(0), s.Height(72), s.Shrink(0), s.Background(s.Palette.Surface))
@@ -331,7 +331,7 @@ func (v *screen) miniPlayerBar(artwork func(string) trackArtwork, openQueue func
 		}))
 	}
 	bar.Children(func() {
-		currentSong := func() string { return v.player.Get().SongID }
+		currentSong := func() string { return v.playerStatus().SongID }
 		openPlayer := func() {
 			if player != nil && !transition {
 				player.open(bar.Bounds(), layout)
@@ -447,7 +447,7 @@ func (v *screen) observeMiniLyrics(load func(context.Context, string) ([]lyricLi
 		revision int64
 	}
 	request := ui.NewMemo(func() lyricRequest {
-		player := v.player.Get()
+		player := v.playerStatus()
 		if v.preferences.Get().MiniLyrics {
 			return lyricRequest{player.SongID, player.TagsRevision}
 		}
@@ -492,8 +492,8 @@ func (v *screen) observeMiniLyrics(load func(context.Context, string) ([]lyricLi
 func (v *screen) playingArtwork() func(string) trackArtwork {
 	view := ui.Current()
 	result := ui.NewSignal(trackArtwork{})
-	current := ui.NewMemo(func() string { return v.player.Get().SongID })
-	revision := ui.NewMemo(func() int64 { return v.player.Get().TagsRevision })
+	current := ui.NewMemo(func() string { return v.playerStatus().SongID })
+	revision := ui.NewMemo(func() int64 { return v.playerStatus().TagsRevision })
 	var cancel context.CancelFunc
 	ui.OnCleanup(func() {
 		if cancel != nil {
@@ -518,7 +518,7 @@ func (v *screen) playingArtwork() func(string) trackArtwork {
 		go func() {
 			cover, _ := fetchArtwork(ctx, id, true)
 			view.Post(func() {
-				if ctx.Err() == nil && v.player.Get().SongID == id {
+				if ctx.Err() == nil && v.player.Peek().SongID == id {
 					result.Set(cover)
 				}
 			})
@@ -593,6 +593,10 @@ func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string,
 // 桌面长列表中，新进入视口的行会追上仍在延迟移动的行。桌面只使用列表自身的滚动动画。
 const staggerLyrics = runtime.GOOS != "windows"
 
+func lyricLineClock(points []int64, position func() int64) func() int64 {
+	return ui.NewMemo(func() int64 { return lyricIntervalStart(points, position()) }).Get
+}
+
 func lyricsView(lines []lyricLine, position func() int64, playing func() bool, preferences func() playbackSettings,
 	contentColor func() s.Color, dismissRegion *lyricDismissRegion, seek func(int64),
 ) {
@@ -600,19 +604,22 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 		ui.Text("暂无歌词").Style(s.TextColor(s.Palette.TextMuted))
 		return
 	}
-	current := ui.NewMemo(func() int { return activeLine(lines, position()) })
 	lineEnds, maxEnds := lyricLineEnds(lines)
-	firstActive := ui.NewMemo(func() int { return firstActiveLyricLine(lines, maxEnds, position()) })
 	timed := lines[0].MS >= 0
 	var gaps []lyricInterlude
 	if timed {
 		gaps = sourceLyricInterludes(lines)
 	}
+
+	points := lyricBoundaries(lines, lineEnds, gaps)
+	lineTime := lyricLineClock(points, position)
+	current := ui.NewMemo(func() int { return activeLine(lines, lineTime()) })
+	firstActive := ui.NewMemo(func() int { return firstActiveLyricLine(lines, maxEnds, lineTime()) })
 	activeGap := ui.NewMemo(func() int {
 		if len(gaps) == 0 {
 			return -1
 		}
-		return activeLyricInterlude(gaps, position())
+		return activeLyricInterlude(gaps, lineTime())
 	})
 	focusLine := ui.NewMemo(func() int {
 		if gap := activeGap.Get(); gap >= 0 {
@@ -709,7 +716,7 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 				if firstActive.Get() < 0 {
 					return current.Get() == i
 				}
-				ms := position()
+				ms := lineTime()
 				return line.MS <= ms && ms < lineEnds[i]
 			})
 			var focusStyle s.Attr
@@ -738,15 +745,12 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 					if strings.TrimSpace(voice.Text) == "" {
 						return
 					}
-					end := lyricAuthoredEnd(voice)
-					if end <= voice.MS {
-						end = lineEnds[i]
-					}
+					end := lyricVoiceEnd(voice, lineEnds[i])
 					voiceActive := ui.NewMemo(func() bool {
 						if activeGap.Get() >= 0 {
 							return false
 						}
-						ms := position()
+						ms := lineTime()
 						return voice.MS <= ms && ms < end
 					})
 					padding := s.Padding(4, 0, 4, 14)

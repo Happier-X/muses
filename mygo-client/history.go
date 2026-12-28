@@ -144,7 +144,7 @@ func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 				}
 				subtitle += " · " + time.UnixMilli(row.entry.PlayedAt).Local().Format("15:04")
 				action := command{path: "/player/play", body: map[string]any{"songId": track.ID, "scope": "history", "songIds": row.queue}}
-				v.songRowWithSubtitle(track, subtitle, action, func() bool { return v.player.Get().SongID == track.ID })
+				v.songRowWithSubtitle(track, subtitle, action, func() bool { return v.playerStatus().SongID == track.ID })
 			}).EstimatedRowHeight(songRowHeight).
 				KeepOffset(func() bool { return scroll.Y() <= 0 }).
 				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12, 16, 12))

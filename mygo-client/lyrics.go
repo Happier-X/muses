@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"muses/mygo-client/internal/lyric"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -225,14 +227,55 @@ func activeLine(lines []lyricLine, ms int64) int {
 	if i <= 0 {
 		return i
 	}
-	words := lines[i].Syllables
-	if len(words) == 0 {
-		words = lines[i].RomanizationSyllables
-	}
-	if len(words) > 0 && words[0].StartTimeMS >= 0 && ms < words[0].StartTimeMS {
+	if ms < lyricFirstWordMS(lines[i]) {
 		return i - 1
 	}
 	return i
+}
+
+func lyricFirstWordMS(line lyricLine) int64 {
+	words := line.Syllables
+	if len(words) == 0 {
+		words = line.RomanizationSyllables
+	}
+	if len(words) > 0 && words[0].StartTimeMS >= 0 {
+		return words[0].StartTimeMS
+	}
+	return line.MS
+}
+
+func lyricVoiceEnd(voice lyricLine, fallback int64) int64 {
+	if end := lyricAuthoredEnd(voice); end > voice.MS {
+		return end
+	}
+	return fallback
+}
+
+// 行高亮和滚动目标只在这些时刻变化。逐字填充和间奏动画仍使用连续播放时间。
+func lyricBoundaries(lines []lyricLine, ends []int64, gaps []lyricInterlude) []int64 {
+	points := make([]int64, 0, len(lines)*2+len(gaps)*2)
+	for i, line := range lines {
+		points = append(points, line.MS, ends[i])
+		if start := lyricFirstWordMS(line); start > line.MS {
+			points = append(points, start)
+		}
+		for _, voice := range line.Accompaniment {
+			points = append(points, voice.MS, lyricVoiceEnd(voice, ends[i]))
+		}
+	}
+	for _, gap := range gaps {
+		points = append(points, gap.startMS, gap.nextMS)
+	}
+	slices.Sort(points)
+	return slices.Compact(points)
+}
+
+func lyricIntervalStart(points []int64, ms int64) int64 {
+	i := sort.Search(len(points), func(i int) bool { return points[i] > ms })
+	if i == 0 {
+		return math.MinInt64
+	}
+	return points[i-1]
 }
 
 func loadLyrics(ctx context.Context, id string) ([]lyricLine, error) {

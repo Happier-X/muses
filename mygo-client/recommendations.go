@@ -246,7 +246,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 					}
 					ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
 						v.songRowWithDetails(track, subtitle, command{path: "/player/play", body: recommendationPlayArgs(data.PageID, track.ID, "false")},
-							func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
+							func() bool { return v.playerStatus().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
 					})
 					v.songActionButton(songActions{
 						track: track, feedbackBusy: working.Get,
