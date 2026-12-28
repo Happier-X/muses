@@ -423,9 +423,17 @@ type MetadataPolicy struct {
 	Cover  int64 `json:"cover"`
 	Limit  int32 `json:"limit"`
 }
+type DownloadEmbedResult struct {
+	Hash  string `json:"hash"`
+	Cover bool   `json:"cover"`
+}
+type DownloadLyricPlan struct {
+	Lyrics *string `json:"lyrics" fallback:"null"`
+	Match  bool    `json:"match"`
+}
 type DownloadArt struct {
-	Url   *string `json:"url" fallback:"null"`
-	Local bool    `json:"local"`
+	Urls  []string `json:"urls"`
+	Local bool     `json:"local"`
 }
 type QueueStart struct {
 	Index    int32 `json:"index"`

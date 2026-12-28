@@ -63,6 +63,8 @@ var Models = []Model{
 	{"scrape", UploadSummary{}, nil},
 	{"scrape", MetadataPolicy{}, nil},
 	{"scrape", DownloadArt{}, nil},
+	{"scrape", DownloadEmbedResult{}, nil},
+	{"scrape", DownloadLyricPlan{}, nil},
 	{"scrape", QueueStart{}, nil},
 	{"scrape", PlaySelection{}, nil},
 	{"scrape", DisplayMetadata{}, nil},

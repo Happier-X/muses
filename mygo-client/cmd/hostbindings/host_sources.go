@@ -2643,6 +2643,8 @@ var hostSources = map[string]map[string]string{
 			"\n" +
 			"// 同一个偏好文件只能有一个活动实例。凭据和设置共用引擎的数据目录。\n" +
 			"internal object DesktopQueueFile : com.muses.player.core.download.DownloadQueueFile {\n" +
+			"    override fun embedRemote(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, urls: List<String>) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.embedRemoteTags(id, name, changes, urls)\n" +
 			"    override fun embed(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, cover: ByteArray?): String? {\n" +
 			"        if (cover != null && cover.size > 8 * 1024 * 1024) return null\n" +
 			"        return com.muses.player.core.scrape.NativeApi.embedDownloadTags(id, name, changes, cover?.let { java.util.Base64.getEncoder().encodeToString(it) })\n" +
@@ -5949,9 +5951,13 @@ var hostSources = map[string]map[string]string{
 			"        val audio = File(scratch.parentFile, downloadBaseName(task.track) + \".\" + extension)\n" +
 			"        transitions.taskMetadata(task.id)\n" +
 			"        rate(task, audio, measured, warnings)\n" +
-			"        val (lyrics, cover) = collectMetadata(task, audioRef, warnings)\n" +
+			"        val (lyrics, art, failed) = collectMetadata(task, audioRef)\n" +
 			"        val tags = HostApi.Download.prepareDownloadTags(track = task.track.copy(lyrics = null), lyrics = lyrics)\n" +
-			"        val digest = if (extension == \"mp3\" || extension == \"flac\") store.audioFiles?.embed(task.id, audio.name, tags, cover) else null\n" +
+			"        val files = store.audioFiles.takeIf { extension == \"mp3\" || extension == \"flac\" }\n" +
+			"        val native = if (art.local) null else files?.embedRemote(task.id, audio.name, tags, art.urls)\n" +
+			"        val cover = if (native == null) readDownloadCover(art.urls) else null\n" +
+			"        warnings.addAll(HostApi.Download.metadataWarnings(failed = failed, lyrics = lyrics, cover = native?.cover ?: (cover != null)))\n" +
+			"        val digest = native?.hash ?: files?.embed(task.id, audio.name, tags, cover)\n" +
 			"        var written = digest != null\n" +
 			"        val hash = digest ?: run {\n" +
 			"            scratch.copyTo(audio, overwrite = true)\n" +
@@ -6118,34 +6124,50 @@ var hostSources = map[string]map[string]string{
 			"        }\n" +
 			"    }\n" +
 			"\n" +
-			"    private suspend fun collectMetadata(task: DownloadTask, ref: OnlineTrackRef, warnings: MutableList<String>): Pair<String?, ByteArray?> {\n" +
+			"    private data class DownloadMetadata(\n" +
+			"        val lyrics: String?, val art: com.muses.player.core.scrape.DownloadArt, val failed: Boolean,\n" +
+			"    )\n" +
+			"\n" +
+			"    private suspend fun collectMetadata(task: DownloadTask, ref: OnlineTrackRef): DownloadMetadata {\n" +
 			"        val seed = HostApi.Download.downloadMetaSeed(track = task.track, ref = ref)\n" +
-			"        var lyrics = seed.lyrics\n" +
 			"        val policy = HostApi.Download.metadataPolicy()\n" +
 			"        var failed = false\n" +
-			"        hostAttempt({\n" +
+			"        val script = hostAttempt({\n" +
 			"            val raw = withTimeoutOrNull(policy.script) { metadata.resolveLyrics(ref) }\n" +
-			"            val script = raw?.let { LxLyricParser.parse(it.lyric, it.tlyric, it.rlyric, it.lxlyric) }\n" +
-			"            val doc = if (script?.lines?.any { it.syllables.isNotEmpty() } == true) script else\n" +
-			"                withTimeoutOrNull(policy.match) { lyricsMatcher?.matchDocument(task.track.id, task.track.title,\n" +
-			"                    task.track.artist, task.track.album, task.track.durationMs, songPath = ref.encode()) } ?: script\n" +
-			"            if (doc != null) lyrics = HostApi.Download.downloadMetaLyrics(\n" +
-			"                lines = doc.lines.map { it.copy(syllables = emptyList()) },\n" +
-			"            )\n" +
-			"        }) { _ -> failed = true }\n" +
+			"            raw?.let { LxLyricParser.parse(it.lyric, it.tlyric, it.rlyric, it.lxlyric) }?.let { doc ->\n" +
+			"                HostApi.Download.downloadMetaLyrics(\n" +
+			"                    lines = doc.lines.map { it.copy(syllables = emptyList()) },\n" +
+			"                    timed = doc.lines.any { it.syllables.isNotEmpty() && it.timeMs >= 0 && it.text.isNotBlank() },\n" +
+			"                )\n" +
+			"            }\n" +
+			"        }) { _ -> failed = true; null }\n" +
+			"        val matched = if (script?.match == false) null else hostAttempt({\n" +
+			"            withTimeoutOrNull(policy.match) {\n" +
+			"                lyricsMatcher?.matchDocument(task.track.id, task.track.title, task.track.artist,\n" +
+			"                    task.track.album, task.track.durationMs, songPath = ref.encode())\n" +
+			"            }?.let { doc ->\n" +
+			"                HostApi.Download.downloadMetaLyrics(lines = doc.lines.map { it.copy(syllables = emptyList()) }, timed = false).lyrics\n" +
+			"            }\n" +
+			"        }) { _ -> failed = true; null }\n" +
 			"        val resolved = hostOptional { withTimeoutOrNull(policy.cover) { metadata.resolveCover(ref) } }\n" +
 			"        val art = HostApi.Download.metadataArt(original = seed.cover, resolved = resolved)\n" +
-			"        val cover = hostOptional {\n" +
-			"            art.url?.let { url ->\n" +
-			"                if (art.local) File(java.net.URI(url)).inputStream().use { it.readCoverBytes(policy.limit) }\n" +
+			"        return DownloadMetadata(matched ?: script?.lyrics ?: seed.lyrics, art, failed)\n" +
+			"    }\n" +
+			"\n" +
+			"    private suspend fun readDownloadCover(urls: List<String>): ByteArray? {\n" +
+			"        if (urls.isEmpty()) return null\n" +
+			"        val policy = HostApi.Download.metadataPolicy()\n" +
+			"        for (url in urls) {\n" +
+			"            val bytes = hostOptional {\n" +
+			"                if (url.startsWith(\"file://\")) File(java.net.URI(url)).inputStream().use { it.readCoverBytes(policy.limit) }\n" +
 			"                else network(Request.Builder().url(url.toHttpUrl()).build()) { response ->\n" +
 			"                    check(response.isSuccessful)\n" +
 			"                    response.body?.byteStream()?.use { it.readCoverBytes(policy.limit) }\n" +
 			"                }\n" +
 			"            }\n" +
+			"            if (bytes != null && bytes.isNotEmpty()) return bytes\n" +
 			"        }\n" +
-			"        warnings.addAll(HostApi.Download.metadataWarnings(failed = failed, lyrics = lyrics, cover = cover != null))\n" +
-			"        return lyrics to cover\n" +
+			"        return null\n" +
 			"    }\n" +
 			"\n" +
 			"    private suspend fun upload(files: List<File>, target: DownloadTarget, taskId: String, recoverUpload: Boolean): SavedDownload {\n" +

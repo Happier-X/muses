@@ -37,20 +37,29 @@ func downloadControl(m object) any {
 	case "metadataPolicy":
 		return object{"script": 12000, "match": 20000, "cover": 8000, "limit": 8 << 20}
 	case "art":
-		url := val(m, "resolved")
-		if strings.TrimSpace(url) == "" {
-			url = val(m, "original")
+		urls := []string{}
+		local := false
+		for _, key := range []string{"resolved", "original"} {
+			uri := str(m, key)
+			if uri == "" || len(urls) > 0 && urls[0] == uri {
+				continue
+			}
+			if strings.HasPrefix(uri, "file://") {
+				if key != "original" {
+					continue
+				}
+				local = true
+			} else if !strings.HasPrefix(uri, "https://") && !strings.HasPrefix(uri, "http://") {
+				continue
+			}
+			urls = append(urls, uri)
 		}
-		if strings.TrimSpace(url) == "" {
-			return object{"local": false}
-		}
-		return object{"url": url, "local": strings.HasPrefix(url, "file://")}
+		return object{"urls": urls, "local": local}
 	case "warnings":
 		messages := []string{}
-		if m["failed"] == true {
+		if m["failed"] == true && str(m, "lyrics") == "" {
 			messages = append(messages, "歌词获取失败")
-		}
-		if str(m, "lyrics") == "" {
+		} else if str(m, "lyrics") == "" {
 			messages = append(messages, "未找到歌词")
 		}
 		if m["cover"] != true {

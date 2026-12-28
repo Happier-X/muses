@@ -169,7 +169,7 @@ var Methods = []Method{
 	{"downloadExport", "downloadControl", "export", "found:b busy:b scheduled:b! path:s", result[*string]()},
 	{"downloadIntegrity", "downloadControl", "integrity", "valid:b hash:s expected:s export:b", result[*string]()},
 	{"downloadMetaLibrary", "downloadMeta", "library", "target:j track:j physical:s location:s lyrics:s", result[*Song]()},
-	{"downloadMetaLyrics", "downloadMeta", "lyrics", "lines:j", result[string]()},
+	{"downloadMetaLyrics", "downloadMeta", "lyrics", "lines:j timed:b!", result[DownloadLyricPlan]()},
 	{"downloadMetaSeed", "downloadMeta", "seed", "track:j ref:j", result[DownloadSeed]()},
 	{"downloadMetaTarget", "downloadMeta", "target", "previous:j target:j changed:b", result[*string]()},
 	{"downloadMetaUpload", "downloadMeta", "upload", "server:j original:s url:s", result[string]()},

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -98,7 +99,7 @@ func TestDownloadTagsSamples(t *testing.T) {
 			}
 			req.Changes = contract.ScrapeChanges{Title: new("修改标题"), Lyrics: new("")}
 			req.Art = nil
-			if writeDownloadTags(t.Context(), req) == "" {
+			if writeDownloadTags(t.Context(), &req) == "" {
 				t.Fatal("再次写入失败")
 			}
 			tags, ok = probePlaybackTags(t.Context(), path)
@@ -121,7 +122,7 @@ func TestDownloadTagsGuard(t *testing.T) {
 		if err := os.WriteFile(part, b, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if writeDownloadTags(t.Context(), req) != "" {
+		if writeDownloadTags(t.Context(), &req) != "" {
 			t.Fatal("未回退特殊或损坏的文件")
 		}
 	}
@@ -130,16 +131,16 @@ func TestDownloadTagsGuard(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if writeDownloadTags(ctx, req) != "" {
+	if writeDownloadTags(ctx, &req) != "" {
 		t.Fatal("取消仍写入")
 	}
 	req.Art = []byte("<html>")
-	if writeDownloadTags(t.Context(), req) != "" {
+	if writeDownloadTags(t.Context(), &req) != "" {
 		t.Fatal("接受了错误封面")
 	}
 	req.Art = nil
 	req.Name = "../外部.mp3"
-	if writeDownloadTags(t.Context(), req) != "" {
+	if writeDownloadTags(t.Context(), &req) != "" {
 		t.Fatal("接受了外部路径")
 	}
 	if got, err := os.ReadFile(file); err != nil || string(got) != "原缓存" {
@@ -194,5 +195,51 @@ func TestDownloadTagsLargeCover(t *testing.T) {
 	tags, ok := probePlaybackTags(t.Context(), path)
 	if !ok || tags.Title != "中文标题" || tags.Lyrics != "第一行\n第二行" || !bytes.Equal(tags.Cover, cover.Bytes()) {
 		t.Fatalf("回读失败 %q %q %d", tags.Title, tags.Lyrics, len(tags.Cover))
+	}
+}
+
+func TestDownloadRemoteCover(t *testing.T) {
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			w.Write(imageData.Bytes())
+		case "/large":
+			w.Header().Set("Content-Length", fmt.Sprint(coverInputLimit+1))
+		case "/html":
+			w.Write([]byte("<html>"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	part := downloadAudioFixture(t)
+	frames := append([]byte{255, 251, 144, 0}, make([]byte, 1024)...)
+	if err := os.WriteFile(part, frames, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct {
+		urls  []string
+		cover bool
+	}{
+		{[]string{srv.URL + "/html", srv.URL + "/ok"}, true},
+		{[]string{srv.URL + "/large", srv.URL + "/missing"}, false},
+		{[]string{"file://" + part}, false},
+		{nil, false},
+	} {
+		name := fmt.Sprintf("样本%d.mp3", i)
+		data, _ := json.Marshal(map[string]any{"cmd": "remote", "id": "test-audio", "name": name, "urls": tc.urls, "changes": map[string]string{"lyrics": "测试文本"}})
+		var reply struct{ Value *contract.DownloadEmbedResult }
+		raw := downloadTagsReply(t.Context(), data)
+		if json.Unmarshal(raw, &reply) != nil || reply.Value == nil || reply.Value.Cover != tc.cover {
+			t.Fatalf("%d: %s", i, raw)
+		}
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(part), name))
+		if err != nil || !bytes.HasSuffix(b, frames) || !bytes.Contains(b, []byte("测试文本")) || bytes.Contains(b, imageData.Bytes()) != tc.cover || reply.Value.Hash != fmt.Sprintf("%x", sha256.Sum256(b)) {
+			t.Fatalf("第%d组文件回读失败 %v", i, err)
+		}
 	}
 }

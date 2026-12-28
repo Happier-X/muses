@@ -136,18 +136,23 @@ func downloadMeta(m object) any {
 		return object{}
 	case "lyrics":
 		lines := []string{}
+		usable := false
 		for _, v := range list(m, "lines") {
 			ms := longValue(get(v, "timeMs"))
 			if ms < 0 {
 				continue
 			}
+			usable = usable || str(v, "text") != "" || str(v, "translation") != ""
 			time := fmt.Sprintf("[%02d:%02d.%02d]", ms/60000, ms/1000%60, ms/10%100)
 			lines = append(lines, time+val(v, "text"))
 			if str(v, "translation") != "" {
 				lines = append(lines, time+val(v, "translation"))
 			}
 		}
-		return strings.Join(lines, "\n")
+		if !usable {
+			return object{"match": true}
+		}
+		return object{"lyrics": strings.Join(lines, "\n"), "match": m["timed"] != true}
 	case "target":
 		if m["previous"] == nil || m["changed"] != true {
 			return nil
