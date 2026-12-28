@@ -37,6 +37,9 @@ func TestExploreEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.save("tracks-7", catalogSnapshot[catalogSong]{time.Now().UnixMilli(), songs})
+	// 升级前中断的任务必须通过真实引擎迁入独立文件，不得自动开始传输。
+	const legacyQueue = `[{"id":"pre-upgrade","status":"DOWNLOADING","track":{"id":"online:wy:before","sourceId":"online","reference":"muslx://wy/e30","title":"升级前"},"downloadedBytes":123,"totalBytes":456,"resumeValidator":"checkpoint"}]`
+	writePersonal(t, map[string]any{"download_queue_v1": legacyQueue})
 	java := filepath.Join(os.Getenv("JAVA_HOME"), "bin", "java.exe")
 	cmd := exec.Command(java, "-Duser.home="+dir, "-cp", "../engine-host/build/install/engine-host/lib/*", "com.muses.player.engine.EngineHostKt")
 	cmd.Stderr = os.Stderr
@@ -52,6 +55,19 @@ func TestExploreEngine(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+	migrated, err := readLiveDownloads(ctx)
+	if err != nil || len(migrated.Tasks) != 1 || migrated.Tasks[0].Status != "PAUSED" || migrated.Tasks[0].Active || migrated.Tasks[0].Bytes != 123 || migrated.Tasks[0].TotalBytes != 456 {
+		t.Fatal("旧队列恢复失败", migrated, err)
+	}
+	if raw, err := os.ReadFile(downloadQueuePath()); err != nil || !strings.Contains(string(raw), "checkpoint") {
+		t.Fatal("丢失续传标记", err)
+	}
+	if _, err := changeDownload(ctx, "remove", "pre-upgrade", ""); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := preferences.Load(cfg.LegacySettings, "download_queue_v1"); err != nil || old.String("download_queue_v1") != legacyQueue {
+		t.Fatal("迁移不应修改旧队列", err)
 	}
 	coverServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
@@ -80,6 +96,15 @@ func TestExploreEngine(t *testing.T) {
 		t.Fatalf("读取宿主写入的下载队列失败 %+v %v", downloads.Tasks, err)
 	}
 	taskID := downloads.Tasks[0].ID
+	if raw, err := os.ReadFile(downloadQueuePath()); err != nil || !strings.Contains(string(raw), taskID) {
+		t.Fatal("下载任务未写入独立队列", err)
+	}
+	if old, err := preferences.Load(cfg.LegacySettings, "download_queue_v1"); err != nil || strings.Contains(old.String("download_queue_v1"), taskID) {
+		t.Fatal("新任务不应写入旧偏好", err)
+	}
+	if uri, _ := resolveCover(ctx, "download:"+taskID); uri != extra.CoverURL {
+		t.Fatal("下载封面未读取独立队列", uri)
+	}
 	liveQueue, err := readLiveDownloads(ctx)
 	if err != nil || liveQueue.ScheduledScrapeIDs == nil {
 		t.Fatal("下载批次协议未启用", err)

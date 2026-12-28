@@ -53,6 +53,10 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			w.Write([]byte("[]"))
 			return
 		}
+		if cmd.Op == "downloadQueue" {
+			w.Write(downloadQueueReply(r.Context(), data))
+			return
+		}
 		if cmd.Op == "invalidateDAV" {
 			if cmd.URL == "" {
 				w.Write([]byte("false"))

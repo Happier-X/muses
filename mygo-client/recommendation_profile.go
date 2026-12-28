@@ -255,7 +255,7 @@ func readRecProfile(ctx context.Context) (recProfile, []recDownload, error) {
 		_ = json.Unmarshal([]byte(data.String("recent_plays")), &history)
 		p.listen(library, history.Entries, recStats(data), time.Now().UnixMilli())
 	}
-	prefs, err := preferences.Load(cfg.LegacySettings, "download_queue_v1")
+	prefs, err := downloadPreferencesSnapshot(cfg.LegacySettings)
 	if err != nil {
 		return p, nil, err
 	}

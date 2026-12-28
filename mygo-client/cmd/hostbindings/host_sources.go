@@ -2642,6 +2642,27 @@ var hostSources = map[string]map[string]string{
 			"import java.io.File\n" +
 			"\n" +
 			"// 同一个偏好文件只能有一个活动实例。凭据和设置共用引擎的数据目录。\n" +
+			"internal object DesktopQueueFile : com.muses.player.core.download.DownloadQueueFile {\n" +
+			"    private val root get() = File(PlatformDirs.appDataDir())\n" +
+			"    override fun read(): String? = try {\n" +
+			"        java.nio.file.Files.readString(File(root, \"downloads-v1.json\").toPath())\n" +
+			"    } catch (_: java.nio.file.NoSuchFileException) { null }\n" +
+			"\n" +
+			"    override fun commit(previous: String?, next: String) {\n" +
+			"        val revision = previous?.let {\n" +
+			"            java.security.MessageDigest.getInstance(\"SHA-256\").digest(it.encodeToByteArray()).joinToString(\"\") { b -> \"%02x\".format(b) }\n" +
+			"        }\n" +
+			"        val staged = File.createTempFile(\".muses-queue-\", \".tmp\", root)\n" +
+			"        try {\n" +
+			"            staged.writeText(next)\n" +
+			"            check(com.muses.player.core.scrape.NativeApi.commitQueue(staged.name, revision))\n" +
+			"        } finally { staged.delete() }\n" +
+			"    }\n" +
+			"\n" +
+			"    override fun progress(id: String, patch: com.muses.player.core.download.TransferPatch) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.queueProgress(id, patch)\n" +
+			"}\n" +
+			"\n" +
 			"internal val engineSettings by lazy { createDataStore() }\n" +
 			"internal val engineCredentials by lazy { PlatformCredentials(engineSettings) }\n" +
 			"\n" +

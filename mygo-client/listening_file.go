@@ -72,6 +72,10 @@ func listeningWatchPath(legacy string) string {
 }
 
 func writePlayerFile(path string, saved any) error {
+	return writePlayerFileWithRename(path, saved, os.Rename)
+}
+
+func writePlayerFileWithRename(path string, saved any, rename func(string, string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -96,7 +100,7 @@ func writePlayerFile(path string, saved any) error {
 		}
 		return closeErr
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := rename(tmp.Name(), path); err != nil {
 		os.Remove(tmp.Name())
 		return err
 	}

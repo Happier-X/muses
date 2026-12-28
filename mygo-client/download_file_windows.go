@@ -1,0 +1,236 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"muses/mygo-client/internal/contract"
+	"muses/mygo-client/internal/preferences"
+)
+
+func downloadQueuePath() string { return filepath.Join(appDataDirectory(), "downloads-v1.json") }
+
+var invalidDownloadQueue = errors.New("下载队列格式异常，已保留原文件")
+
+// Windows 读取队列时可能短暂阻止替换。只重试重命名，保持写锁并复用已刷盘的文件。
+func renameDownloadQueue(ctx context.Context, from, to string) error {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := os.Rename(from, to)
+		if attempt >= 10 || (!errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION)) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// 独立队列一旦存在，即使为空也不能重新导入旧任务。
+func downloadPreferencesSnapshot(path string, keys ...string) (preferences.Snapshot, error) {
+	raw, err := os.ReadFile(downloadQueuePath())
+	if errors.Is(err, os.ErrNotExist) {
+		return preferences.Load(path, append(keys, "download_queue_v1")...)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, invalidDownloadQueue
+	}
+	prefs := preferences.Snapshot{}
+	if len(keys) > 0 {
+		prefs, err = preferences.Load(path, keys...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	prefs["download_queue_v1"] = string(raw)
+	return prefs, nil
+}
+
+type downloadFileRequest struct {
+	Cmd, Stage, ID string
+	Revision       *string
+	Patch          contract.TransferPatch
+}
+
+func downloadQueueReply(ctx context.Context, data []byte) []byte {
+	var req downloadFileRequest
+	if json.Unmarshal(data, &req) != nil {
+		return []byte(`{"error":"下载队列请求无效"}`)
+	}
+	ok, err := updateDownloadFile(ctx, req)
+	if err != nil {
+		msg := "无法保存下载队列，请刷新后重试"
+		if errors.Is(err, invalidDownloadQueue) || errors.Is(err, staleDownloadQueue) {
+			msg = err.Error()
+		}
+		reply, _ := json.Marshal(map[string]string{"error": msg})
+		return reply
+	}
+	if ok {
+		return []byte(`{"value":true}`)
+	}
+	return []byte(`{"value":false}`)
+}
+
+var staleDownloadQueue = errors.New("下载队列已变化，请刷新后重试")
+var queueStageName = regexp.MustCompile(`^\.muses-queue-[0-9]+\.tmp$`)
+
+// 宿主将完整候选写到同目录，回调只传临时文件名和原版本，避免歌词等大字段超过消息限制。
+func updateDownloadFile(ctx context.Context, req downloadFileRequest) (bool, error) {
+	path := downloadQueuePath()
+	unlock, err := lockPlayerFile(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	raw, err := os.ReadFile(path)
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
+		return false, err
+	}
+	switch req.Cmd {
+	case "commit":
+		if !queueStageName.MatchString(req.Stage) {
+			return false, invalidDownloadQueue
+		}
+		if missing != (req.Revision == nil) || !missing && fmt.Sprintf("%x", sha256.Sum256(raw)) != *req.Revision {
+			return false, staleDownloadQueue
+		}
+		if !missing {
+			if _, _, err = downloadRows(raw, "", ""); err != nil {
+				return false, err
+			}
+		}
+		stage := filepath.Join(filepath.Dir(path), req.Stage)
+		info, err := os.Lstat(stage)
+		if err != nil || !info.Mode().IsRegular() {
+			return false, invalidDownloadQueue
+		}
+		// 核对并刷盘同一个临时文件，避免把整份队列再写一次。
+		f, err := os.OpenFile(stage, os.O_RDWR, 0)
+		if err != nil {
+			return false, err
+		}
+		actual, err := f.Stat()
+		if err == nil && !os.SameFile(info, actual) {
+			err = invalidDownloadQueue
+		}
+		if err == nil {
+			var next []byte
+			next, err = io.ReadAll(f)
+			if err == nil {
+				_, _, err = downloadRows(next, "", "")
+			}
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		if e := f.Close(); err == nil {
+			err = e
+		}
+		if err != nil {
+			return false, err
+		}
+		if err = ctx.Err(); err != nil {
+			return false, err
+		}
+		err = renameDownloadQueue(ctx, stage, path)
+		return err == nil, err
+	case "progress":
+		if missing {
+			return false, staleDownloadQueue
+		}
+		return saveQueueProgress(ctx, path, raw, req.ID, req.Patch)
+	}
+	return false, invalidDownloadQueue
+}
+
+func downloadRows(raw []byte, id string, phase contract.DownloadStatus) ([]json.RawMessage, int, error) {
+	var rows []json.RawMessage
+	if json.Unmarshal(raw, &rows) != nil || rows == nil {
+		return nil, -1, invalidDownloadQueue
+	}
+	seen := make(map[string]bool, len(rows))
+	index := -1
+	for i, row := range rows {
+		var key struct {
+			Status contract.DownloadStatus
+			ID     string
+			Track  *struct{ ID string }
+		}
+		if json.Unmarshal(row, &key) != nil || key.ID == "" || seen[key.ID] || key.Track == nil || key.Track.ID == "" {
+			return nil, -1, invalidDownloadQueue
+		}
+		seen[key.ID] = true
+		if key.ID == id && key.Status == phase {
+			index = i
+		}
+	}
+	return rows, index, nil
+}
+
+// 进度只覆盖对应阶段的计数和提示，保留歌曲引用、歌词与未知字段。
+func saveQueueProgress(ctx context.Context, path string, raw []byte, id string, p contract.TransferPatch) (bool, error) {
+	rows, i, err := downloadRows(raw, id, p.Phase)
+	if err != nil || i < 0 {
+		return false, err
+	}
+	row := rows[i]
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(row, &fields); err != nil {
+		return false, err
+	}
+	changed := false
+	set := func(k string, v any, clear bool) {
+		if clear {
+			if _, ok := fields[k]; ok {
+				delete(fields, k)
+				changed = true
+			}
+			return
+		}
+		data, _ := json.Marshal(v)
+		if string(data) != "null" && string(data) != string(fields[k]) {
+			fields[k] = data
+			changed = true
+		}
+	}
+	switch p.Phase {
+	case "DOWNLOADING":
+		set("downloadedBytes", p.DownloadedBytes, false)
+		set("totalBytes", p.TotalBytes, p.ClearTotalBytes)
+		set("resumeValidator", p.ResumeValidator, p.ClearResumeValidator)
+	case "UPLOADING":
+		set("transferredBytes", p.TransferredBytes, false)
+		set("transferMessage", p.TransferMessage, p.ClearTransferMessage)
+	default:
+		return false, invalidDownloadQueue
+	}
+	if !changed {
+		return false, nil
+	}
+	if rows[i], err = json.Marshal(fields); err != nil {
+		return false, err
+	}
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
+	err = writePlayerFileWithRename(path, rows, func(from, to string) error { return renameDownloadQueue(ctx, from, to) })
+	return err == nil, err
+}

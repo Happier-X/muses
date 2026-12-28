@@ -84,7 +84,7 @@ object NativeApi {
 		}
 		fmt.Fprintf(out, "        val response = %s(bytes).decodeToString()\n", send)
 		switch op {
-		case "scriptStore", "libraryRepository":
+		case "scriptStore", "libraryRepository", "downloadQueue":
 			out.WriteString("        return nativeValue(response)\n")
 		case "sourceManager":
 			out.WriteString("        return nativeEnvelope(response)\n")

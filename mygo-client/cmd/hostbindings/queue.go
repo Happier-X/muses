@@ -17,6 +17,23 @@ import androidx.datastore.preferences.core.*
 import com.muses.player.core.data.repository.*
 import com.muses.player.core.model.download.*
 import com.muses.player.core.scrape.HostApi
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private suspend fun <R> queueTransaction(store: DataStore<Preferences>, read: (Preferences) -> R): R {
+    var result: Result<R>? = null
+    store.edit { result = Result.success(read(it)) }
+    return checkNotNull(result).getOrThrow()
+}
+
+interface DownloadQueueFile {
+    fun read(): String?
+    fun commit(previous: String?, next: String)
+    fun progress(id: String, patch: TransferPatch): Boolean
+}
 
 private fun List<DownloadTask>.summaryRows() = map {
     QueueRow(it.id, it.status, it.localAudioPath != null, it.target?.kind?.name, it.track.trackKey())
@@ -43,22 +60,55 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 		}
 		b.WriteString(")\n\n")
 	}
-	b.WriteString(`class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
+	b.WriteString(`class DownloadQueueStore(private val dataStore: DataStore<Preferences>, private val file: DownloadQueueFile? = null) {
     private val queue = SavedData.downloads
-    val tasks = queue.observe(dataStore)
+    private val revision = MutableStateFlow(0L)
+    private val lock = Mutex()
+    val tasks = if (file == null) queue.observe(dataStore) else revision.map { load() }
     val defaultTarget = SavedData.target.observe(dataStore)
     suspend fun setDefaultTarget(target: DownloadTarget) = SavedData.target.save(dataStore, target)
-    suspend fun load() = queue.load(dataStore)
-    suspend fun update(transform: (List<DownloadTask>) -> List<DownloadTask>) = queue.update(dataStore, transform)
-
-    suspend fun saveProgress(id: String, patch: TransferPatch) = queue.transact(dataStore) { _, rows ->
-        val index = rows.indexOfFirst { it.id == id && it.status == patch.phase }
-        if (index < 0) return@transact null to Unit
-        val next = patch.merge(rows[index])
-        if (next == rows[index]) null to Unit else rows.toMutableList().apply { set(index, next) } to Unit
+    suspend fun load(): List<DownloadTask> {
+        val raw = file?.read() ?: return queue.load(dataStore)
+        return Json.decodeFromString(raw)
     }
 
-    suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? = queue.transact(dataStore) { prefs, rows ->
+    private suspend fun <R> transact(plan: (Preferences, List<DownloadTask>) -> Pair<List<DownloadTask>?, R>): R {
+        val backend = file ?: return queue.transact(dataStore, plan)
+        return lock.withLock {
+            // 收藏和默认音质仍在同一偏好事务中核对，队列单独提交。
+            var changed = false
+            val result = queueTransaction(dataStore) { prefs ->
+                val raw = backend.read()
+                val rows = if (raw == null) queue.read(prefs) else Json.decodeFromString<List<DownloadTask>>(raw)
+                val (next, value) = plan(prefs, rows)
+                if (next != null && next != rows) {
+                    backend.commit(raw, Json.encodeToString(next))
+                    changed = true
+                }
+                value
+            }
+            if (changed) revision.value++
+            result
+        }
+    }
+
+    suspend fun update(transform: (List<DownloadTask>) -> List<DownloadTask>) =
+        transact { _, rows -> transform(rows) to Unit }
+
+    suspend fun saveProgress(id: String, patch: TransferPatch) {
+        if (file != null) {
+            lock.withLock { if (file.progress(id, patch)) revision.value++ }
+            return
+        }
+        transact { _, rows ->
+            val index = rows.indexOfFirst { it.id == id && it.status == patch.phase }
+            if (index < 0) return@transact null to Unit
+            val next = patch.merge(rows[index])
+            if (next == rows[index]) null to Unit else rows.toMutableList().apply { set(index, next) } to Unit
+        }
+    }
+
+    suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? = transact { prefs, rows ->
         val saved = SavedData.favorites.read(prefs)
         val edit = HostApi.Library.queueFavorites(rows.summaryRows(), plan, saved.bookmarks(), prefs[SavedData.quality])
         if (edit == null) null to null else {
@@ -67,7 +117,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
         }
     }
 
-    private suspend fun commit(task: DownloadTask, previous: String?) = queue.transact(dataStore) { _, rows ->
+    private suspend fun commit(task: DownloadTask, previous: String?) = transact { _, rows ->
         val edit = HostApi.Download.downloadCommit(task.track.id, previous, rows.summaryRows())
         val next = edit.index?.let { i ->
             if (i == -1) rows + task else rows.toMutableList().apply { set(i, task) }
@@ -83,7 +133,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 	}
 	return b.String() + `    suspend fun transition(cmd: String, id: String? = null, ids: () -> Set<String> = { emptySet() },
         expected: Map<String, String>? = null, target: DownloadTarget? = null, quality: String? = null
-    ): Set<String> = queue.transact(dataStore) { _, rows ->
+    ): Set<String> = transact { _, rows ->
         val edit = HostApi.Library.queue(cmd, id, ids(), expected, quality, rows.summaryRows(), target)
         val next = if (edit.patches.isEmpty()) null else rows.map { edit.patches[it.id]?.merge(it) ?: it }
         next?.takeUnless { it == rows } to edit.accepted.toSet()
