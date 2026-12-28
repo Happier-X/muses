@@ -249,7 +249,34 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 	for _, op := range []struct{ name, param, cmd string }{{"recoverInterrupted", "", "\"recover\""}, {"pause", "id: String?", "\"pause\", id"}} {
 		fmt.Fprintf(&b, "    suspend fun %s(%s) = transition(%s)\n", op.name, op.param, op.cmd)
 	}
-	return b.String() + `    suspend fun startBatch(requested: Set<String>, target: DownloadTarget, expected: Map<String, String>?,
+	return b.String() + `    suspend fun stopBatch(id: String?, remove: Boolean, monitor: Any, cancel: () -> kotlinx.coroutines.Job?) {
+        val request = QueueTransition(if (remove) "remove" else "pause", id, emptyList(), null, null, null)
+        var stopping: kotlinx.coroutines.Job? = null
+        val result = if (file == null) null else lock.withLock {
+            synchronized(monitor) {
+                scheduler.dispatch(request).also {
+                    if (it.changed) revision.value++
+                    if (it.stopToken != null) stopping = cancel()
+                }
+            }
+        }
+        if (result != null && !result.legacy) {
+            val token = result.stopToken ?: return
+            // 等待执行协程写回取消或保存结果，期间不占用队列锁。
+            stopping?.join()
+            lock.withLock {
+                val done = scheduler.dispatch(request.copy(stopToken = token))
+                check(!done.legacy && done.stopToken == null) { "下载队列已变化，请刷新后重试" }
+                if (done.changed) revision.value++
+            }
+            return
+        }
+        val job = synchronized(monitor) { if (scheduler.pause(id)) cancel() else null }
+        job?.join()
+        if (remove) this.remove(requireNotNull(id)) else pause(id)
+    }
+
+    suspend fun startBatch(requested: Set<String>, target: DownloadTarget, expected: Map<String, String>?,
         monitor: Any, running: () -> Boolean, onLaunch: () -> Unit) {
         if (requested.isEmpty()) return
         if (file != null) lock.withLock {

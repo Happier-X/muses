@@ -5816,8 +5816,14 @@ var hostSources = map[string]map[string]string{
 			"        }.getOrDefault(true)\n" +
 			"    }\n" +
 			"\n" +
+			"    private val downloadCommands = kotlinx.coroutines.sync.Mutex()\n" +
+			"\n" +
 			"    fun start(requested: Set<String>, defaultTarget: DownloadTarget, expected: Map<String, String>? = null) = scope.launch {\n" +
 			"        ready.await()\n" +
+			"        downloadCommands.withLock { launchBatch(requested, defaultTarget, expected) }\n" +
+			"    }\n" +
+			"\n" +
+			"    private suspend fun launchBatch(requested: Set<String>, defaultTarget: DownloadTarget, expected: Map<String, String>?) {\n" +
 			"        store.startBatch(requested, defaultTarget, expected, schedulerLock, { batch?.isActive == true }) {\n" +
 			"            try { runningChanged(true) } catch (_: Exception) {\n" +
 			"                scheduler.reset()\n" +
@@ -5859,19 +5865,16 @@ var hostSources = map[string]map[string]string{
 			"        }\n" +
 			"    }\n" +
 			"\n" +
-			"    fun pause(id: String? = null) = scope.launch {\n" +
-			"        ready.await()\n" +
-			"        if (id == null) scrapeJobs.toList().forEach { it.cancel() }\n" +
-			"        val stopping = synchronized(schedulerLock) {\n" +
-			"            if (scheduler.pause(id)) active?.also { it.cancel() } else null\n" +
-			"        }\n" +
-			"        stopping?.join()\n" +
-			"        store.pause(id)\n" +
-			"    }\n" +
+			"    fun pause(id: String? = null) = stopDownload(id, false)\n" +
 			"\n" +
-			"    fun remove(id: String) = scope.launch {\n" +
-			"        pause(id).join()\n" +
-			"        store.remove(id)\n" +
+			"    fun remove(id: String) = stopDownload(id, true)\n" +
+			"\n" +
+			"    private fun stopDownload(id: String?, remove: Boolean) = scope.launch {\n" +
+			"        ready.await()\n" +
+			"        downloadCommands.withLock {\n" +
+			"            if (id == null) scrapeJobs.toList().forEach { it.cancel() }\n" +
+			"            store.stopBatch(id, remove, schedulerLock) { active?.also { it.cancel() } }\n" +
+			"        }\n" +
 			"    }\n" +
 			"\n" +
 			"    suspend fun configureTask(id: String, target: DownloadTarget? = null, quality: String? = null): Boolean {\n" +

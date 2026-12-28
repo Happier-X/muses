@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -19,6 +20,7 @@ type downloadScheduler struct {
 	pending          []string
 	active, starting string
 	running          bool
+	stopping         *downloadStop
 }
 
 // 直接返回文件中的任务，避免重新编码时覆盖省略字段的默认值或丢失歌词。
@@ -46,6 +48,8 @@ func (s *downloadScheduler) dispatch(ctx context.Context, r downloadFileRequest)
 		return result, staleDownloadQueue
 	}
 	switch r.Request.Cmd {
+	case "pause", "remove":
+		return s.stop(ctx, r)
 	case "start":
 	case "configure":
 		// 以当前会话为准，避免旧快照允许更改正在排队的歌曲。
@@ -70,8 +74,82 @@ func (s *downloadScheduler) dispatch(ctx context.Context, r downloadFileRequest)
 	return result, nil
 }
 
+type downloadStop struct {
+	cmd, id, token string
+}
+
+// 调用方持有调度锁。等待中的任务直接提交；活动任务要先让宿主取消并等待协程退出。
+// 确认绑定操作、任务和会话，在等待期间允许执行器取走其他任务。
+func (s *downloadScheduler) stop(ctx context.Context, r downloadFileRequest) (contract.QueueResult, error) {
+	result := contract.QueueResult{Accepted: []string{}}
+	cmd, id := r.Request.Cmd, ""
+	if r.Request.Id != nil {
+		id = *r.Request.Id
+		if id == "" {
+			return result, invalidDownloadQueue
+		}
+	} else if cmd == "remove" {
+		return result, invalidDownloadQueue
+	}
+
+	pending, cancel := workflow.PauseDownloads(s.pending, s.active, id)
+	if token := r.Request.StopToken; token != nil {
+		stop := s.stopping
+		if stop == nil || stop.cmd != cmd || stop.id != id || stop.token != *token {
+			return result, staleDownloadQueue
+		}
+	} else if cancel && s.active != "" {
+		// 尚未迁移的偏好队列沿用宿主事务。
+		if _, err := os.Stat(downloadQueuePath()); errors.Is(err, os.ErrNotExist) {
+			result.Legacy = true
+			return result, nil
+		} else if err != nil {
+			return result, err
+		}
+		stop := &downloadStop{cmd: cmd, id: id, token: rand.Text()}
+		s.stopping = stop
+		s.pending = pending
+		result.StopToken = &stop.token
+		return result, nil
+	}
+
+	if cmd == "remove" {
+		r.Cmd, r.ID = "remove", id
+	} else {
+		r.Cmd = "transition"
+	}
+	value, err := editDownloadQueue(ctx, r)
+	if err != nil {
+		return result, err
+	}
+	switch v := value.(type) {
+	case nil:
+		result.Legacy = true
+	case bool:
+		result.Changed = v
+	case contract.QueueResult:
+		result.Legacy, result.Changed = v.Legacy, v.Changed
+	default:
+		return result, invalidDownloadQueue
+	}
+	if result.Legacy {
+		return result, nil
+	}
+	s.pending = pending
+	if r.Request.StopToken != nil {
+		s.stopping = nil
+		if cancel {
+			s.active, s.starting = "", ""
+		}
+	}
+	return result, nil
+}
+
 func (s *downloadScheduler) add(ids []string) bool {
 	s.pending = workflow.MergeDownloadStarts(s.pending, ids, s.starting)
+	if stop := s.stopping; stop != nil && (stop.id == "" && len(s.pending) > 0 || slices.Contains(s.pending, stop.id)) {
+		s.stopping = nil
+	}
 	if s.running || len(s.pending) == 0 {
 		return false
 	}
@@ -101,6 +179,7 @@ func (s *downloadScheduler) step(ctx context.Context, r downloadFileRequest) (do
 		if s.session != r.Session {
 			s.reset()
 			s.session = r.Session
+			s.stopping = nil
 		}
 		return step, nil
 	}

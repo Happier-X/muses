@@ -245,3 +245,146 @@ func TestDispatchQueueIsolation(t *testing.T) {
 		t.Fatal(launched.Load(), changed.Load(), s.pending)
 	}
 }
+
+func TestDownloadStopCoordination(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	var s downloadScheduler
+	step := func(event, id string) downloadStep {
+		t.Helper()
+		result, err := s.step(ctx, downloadFileRequest{Session: "engine", Event: event, ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	dispatch := func(req contract.QueueTransition) contract.QueueResult {
+		t.Helper()
+		data, _ := json.Marshal(downloadFileRequest{Cmd: "dispatch", Session: "engine", Request: req})
+		raw := s.reply(ctx, data)
+		var out struct{ Value *contract.QueueResult }
+		if json.Unmarshal(raw, &out) != nil || out.Value == nil || out.Value.Accepted == nil {
+			t.Fatal(string(raw))
+		}
+		return *out.Value
+	}
+	execute := func(binding string) {
+		t.Helper()
+		req := downloadFileRequest{Cmd: "execute", ID: "a", Arguments: json.RawMessage("{}")}
+		for _, m := range contract.Methods {
+			if m.Name == binding {
+				req.Binding = m.ID()
+				break
+			}
+		}
+		changed, err := editDownloadQueue(ctx, req)
+		if err != nil || changed != true {
+			t.Fatal(binding, changed, err)
+		}
+	}
+	step("open", "")
+	remove := contract.QueueTransition{Cmd: "remove", Id: new("a")}
+	if result := dispatch(remove); !result.Legacy || result.Changed {
+		t.Fatal(result)
+	}
+	raw := `[{"id":"a","track":{"id":"one"},"status":"WAITING"},{"id":"b","track":{"id":"two"},"status":"WAITING"},{"id":"c","track":{"id":"three"},"status":"WAITING"},{"id":"d","track":{"id":"four"},"status":"WAITING"}]`
+	if _, err := updateDownloadFile(ctx, stageQueue(t, raw, nil)); err != nil {
+		t.Fatal(err)
+	}
+	dispatch(contract.QueueTransition{Cmd: "start", Ids: []string{"a", "b", "c", "d"}})
+	step("next", "")
+	execute("taskBegin")
+	step("begun", "a")
+	for _, req := range []contract.QueueTransition{{Cmd: "pause", Id: new("b")}, {Cmd: "remove", Id: new("c")}} {
+		if r := dispatch(req); !r.Changed || r.StopToken != nil {
+			t.Fatal("等待任务不应取消当前协程", r)
+		}
+	}
+	if ids := step("snapshot", "").Scheduled; !slices.Equal(ids, []string{"d", "a"}) {
+		t.Fatal(ids)
+	}
+	result := dispatch(remove)
+	if result.StopToken == nil || result.Changed {
+		t.Fatal("必须先取消协程", result)
+	}
+	remove.StopToken = result.StopToken
+	expectStale := func(req contract.QueueTransition) {
+		t.Helper()
+		if _, err := s.dispatch(ctx, downloadFileRequest{Session: "engine", Request: req}); !errors.Is(err, staleDownloadQueue) {
+			t.Fatal(req, err)
+		}
+	}
+	expectStale(remove)
+	expectStale(contract.QueueTransition{Cmd: "pause", Id: remove.Id, StopToken: result.StopToken})
+	execute("taskCancel")
+	step("next", "")
+	if r := dispatch(remove); !r.Changed || r.StopToken != nil {
+		t.Fatal(r)
+	}
+	expectStale(remove)
+	if s.active != "d" {
+		t.Fatal("误清理了下一条任务", s.active)
+	}
+	data, err := os.ReadFile(downloadQueuePath())
+	var rows []contract.DownloadTask
+	if err != nil || json.Unmarshal(data, &rows) != nil || len(rows) != 2 || rows[0].Id != "b" || rows[0].Status != "PAUSED" || rows[1].Id != "d" {
+		t.Fatal(string(data), err)
+	}
+}
+
+func TestDownloadStopRetry(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	var s downloadScheduler
+	raw := `[{"id":"a","track":{"id":"one"},"status":"WAITING"},{"id":"b","track":{"id":"two"},"status":"WAITING"},{"id":"c","track":{"id":"three"},"status":"PENDING_UPLOAD","localAudioPath":"cache"}]`
+	if _, err := updateDownloadFile(ctx, stageQueue(t, raw, nil)); err != nil {
+		t.Fatal(err)
+	}
+	run := func(event string) {
+		t.Helper()
+		if _, err := s.step(ctx, downloadFileRequest{Session: "engine", Event: event, ID: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(r contract.QueueTransition) contract.QueueResult {
+		t.Helper()
+		out, err := s.dispatch(ctx, downloadFileRequest{Session: "engine", Request: r})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	run("open")
+	start := contract.QueueTransition{Cmd: "start", Ids: []string{"a", "b"}}
+	call(start)
+	run("next")
+	pause := contract.QueueTransition{Cmd: "pause"}
+	pause.StopToken = call(pause).StopToken
+	if pause.StopToken == nil || len(s.pending) != 0 {
+		t.Fatal("未暂停整个批次")
+	}
+	run("next")
+	if r := call(pause); !r.Changed || r.StopToken != nil {
+		t.Fatal(r)
+	}
+	data, err := os.ReadFile(downloadQueuePath())
+	var rows []contract.DownloadTask
+	if err != nil || json.Unmarshal(data, &rows) != nil || len(rows) != 3 || rows[0].Status != "PAUSED" || rows[1].Status != "PAUSED" || rows[2].Status != "PENDING_UPLOAD" {
+		t.Fatal(string(data), err)
+	}
+	call(start)
+	run("next")
+	run("begun")
+	del := contract.QueueTransition{Cmd: "remove", Id: new("a")}
+	del.StopToken = call(del).StopToken
+	if del.StopToken == nil {
+		t.Fatal("缺少取消确认")
+	}
+	call(start)
+	if _, err := s.dispatch(ctx, downloadFileRequest{Session: "engine", Request: del}); !errors.Is(err, staleDownloadQueue) {
+		t.Fatal("重试后的旧删除指令生效", err)
+	}
+	if !slices.Equal(s.pending, []string{"b", "a"}) {
+		t.Fatal(s.pending)
+	}
+}

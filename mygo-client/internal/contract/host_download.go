@@ -138,19 +138,21 @@ type DownloadCommit struct {
 }
 
 type QueueTransition struct {
-	Cmd      string             `json:"cmd"`
-	Id       *string            `json:"id"`
-	Ids      []string           `json:"ids"`
-	Expected *map[string]string `json:"expected"`
-	Target   *DownloadTarget    `json:"target"`
-	Quality  *string            `json:"quality"`
+	Cmd       string             `json:"cmd"`
+	Id        *string            `json:"id"`
+	Ids       []string           `json:"ids"`
+	Expected  *map[string]string `json:"expected"`
+	Target    *DownloadTarget    `json:"target"`
+	Quality   *string            `json:"quality"`
+	StopToken *string            `json:"stopToken,omitempty" fallback:"null"`
 }
 
 type QueueResult struct {
-	Launch   bool     `json:"launch" fallback:"false"`
-	Legacy   bool     `json:"legacy"`
-	Changed  bool     `json:"changed"`
-	Accepted []string `json:"accepted"`
+	Launch    bool     `json:"launch" fallback:"false"`
+	Legacy    bool     `json:"legacy"`
+	Changed   bool     `json:"changed"`
+	Accepted  []string `json:"accepted"`
+	StopToken *string  `json:"stopToken,omitempty" fallback:"null"`
 }
 
 type FavoriteQueueResult struct {
