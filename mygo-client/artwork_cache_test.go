@@ -1,0 +1,263 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func testArtworkBitmap(t *testing.T, red uint8) trackArtwork {
+	t.Helper()
+	bitmap, err := ui.DecodeBitmapScaled(testThumbnailPNG(t, red), 384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return trackArtwork{bitmap: bitmap}
+}
+
+func TestArtworkCacheCoalescesAndReuses(t *testing.T) {
+	cache := &artworkCache{ttl: time.Minute}
+	art := testArtworkBitmap(t, 100)
+	var calls atomic.Int32
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	fetch := func(ctx context.Context, id string, _ bool) (trackArtwork, error) {
+		calls.Add(1)
+		started <- struct{}{}
+		select {
+		case <-release:
+			return trackArtwork{id: id, bitmap: art.bitmap}, nil
+		case <-ctx.Done():
+			return trackArtwork{id: id}, ctx.Err()
+		}
+	}
+	go func() {
+		<-started
+		time.Sleep(20 * time.Millisecond)
+		close(release)
+	}()
+	const count = 6
+	results := make([]trackArtwork, count)
+	errs := make([]error, count)
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i], errs[i] = cache.load(context.Background(), "song", false, fetch)
+		}(i)
+	}
+	wg.Wait()
+	for i, result := range results {
+		if errs[i] != nil || result.bitmap != art.bitmap || result.pending {
+			t.Fatalf("第 %d 个请求未复用封面: %v", i, errs[i])
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("并发请求应合并为一次，实际 %d 次", calls.Load())
+	}
+	if hit, ok := cache.lookup("song", false); !ok || hit.bitmap != art.bitmap {
+		t.Fatal("完成后未保留可用缓存")
+	}
+}
+
+func TestArtworkCacheColorUpgrade(t *testing.T) {
+	cache := &artworkCache{ttl: time.Minute}
+	art := testArtworkBitmap(t, 130)
+	var calls atomic.Int32
+	fetch := func(_ context.Context, id string, color bool) (trackArtwork, error) {
+		calls.Add(1)
+		cover := trackArtwork{id: id, bitmap: art.bitmap}
+		if color {
+			cover.flow = &flowCover{width: 1, height: 1, pixels: []uint32{0}}
+		}
+		return cover, nil
+	}
+	plain, err := cache.load(context.Background(), "song", false, fetch)
+	if err != nil || plain.flow != nil || calls.Load() != 1 {
+		t.Fatal("普通列表请求不应计算取色")
+	}
+	colored, err := cache.load(context.Background(), "song", true, fetch)
+	if err != nil || colored.flow == nil || calls.Load() != 2 {
+		t.Fatal("播放页请求应补充取色并缓存")
+	}
+	reused, err := cache.load(context.Background(), "song", false, fetch)
+	if err != nil || reused.bitmap != art.bitmap || reused.flow == nil || calls.Load() != 2 {
+		t.Fatal("已取色封面应同时供列表复用")
+	}
+}
+
+func TestArtworkCacheWaitsForColoredRequest(t *testing.T) {
+	cache := &artworkCache{ttl: time.Minute}
+	art := testArtworkBitmap(t, 140)
+	var calls atomic.Int32
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	fetch := func(ctx context.Context, id string, color bool) (trackArtwork, error) {
+		if calls.Add(1) == 1 {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return trackArtwork{id: id}, ctx.Err()
+			}
+		}
+		cover := trackArtwork{id: id, bitmap: art.bitmap}
+		if color {
+			cover.flow = &flowCover{width: 1, height: 1, pixels: []uint32{0}}
+		}
+		return cover, nil
+	}
+	plainDone := make(chan trackArtwork, 1)
+	go func() {
+		cover, _ := cache.load(context.Background(), "song", false, fetch)
+		plainDone <- cover
+	}()
+	<-started
+	coloredDone := make(chan trackArtwork, 1)
+	go func() {
+		cover, _ := cache.load(context.Background(), "song", true, fetch)
+		coloredDone <- cover
+	}()
+	close(release)
+	if plain := <-plainDone; plain.bitmap != art.bitmap {
+		t.Fatal("普通请求未取得缩略图")
+	}
+	if colored := <-coloredDone; colored.bitmap != art.bitmap || colored.flow == nil {
+		t.Fatal("等待中的取色请求未升级")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("应合并普通加载并升级一次取色，实际 %d 次", calls.Load())
+	}
+}
+
+func TestArtworkCacheFailuresAndInvalidation(t *testing.T) {
+	cache := &artworkCache{ttl: time.Minute}
+	art := testArtworkBitmap(t, 150)
+	var calls atomic.Int32
+	fetch := func(_ context.Context, id string, _ bool) (trackArtwork, error) {
+		if calls.Add(1) == 1 {
+			return trackArtwork{id: id}, errors.New("读取失败")
+		}
+		return trackArtwork{id: id, bitmap: art.bitmap}, nil
+	}
+	if _, err := cache.load(context.Background(), "song", false, fetch); err == nil {
+		t.Fatal("失败结果应返回错误")
+	}
+	if hit, err := cache.load(context.Background(), "song", false, fetch); err != nil || hit.bitmap != art.bitmap {
+		t.Fatal("失败结果不应缓存，重试应成功")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("失败后应重新加载，实际 %d 次", calls.Load())
+	}
+	cache.invalidate("song")
+	if _, ok := cache.lookup("song", false); ok {
+		t.Fatal("失效后不应继续命中旧封面")
+	}
+	if _, err := cache.load(context.Background(), "song", false, fetch); err != nil || calls.Load() != 3 {
+		t.Fatal("失效后应重新加载")
+	}
+}
+
+func TestArtworkCacheEvictsByLimitAndTTL(t *testing.T) {
+	cache := &artworkCache{maxEntries: 2}
+	art := testArtworkBitmap(t, 80)
+	cache.remember("a", art, false)
+	cache.remember("b", art, false)
+	if _, ok := cache.lookup("a", false); !ok {
+		t.Fatal("最近使用的封面被错误淘汰")
+	}
+	cache.remember("c", art, false)
+	if _, ok := cache.lookup("b", false); ok {
+		t.Fatal("超过条目上限时未淘汰最旧封面")
+	}
+	if _, ok := cache.lookup("a", false); !ok {
+		t.Fatal("刚使用的封面不应被淘汰")
+	}
+	bytesCache := &artworkCache{maxEntries: 10, maxBytes: artworkMemory(art) * 2}
+	bytesCache.remember("a", art, false)
+	bytesCache.remember("b", art, false)
+	bytesCache.remember("c", art, false)
+	if _, ok := bytesCache.lookup("a", false); ok {
+		t.Fatal("超过容量上限时未淘汰最旧封面")
+	}
+	now := time.Unix(1000, 0)
+	ttlCache := &artworkCache{ttl: time.Minute, now: func() time.Time { return now }}
+	ttlCache.remember("a", art, false)
+	if _, ok := ttlCache.lookup("a", false); !ok {
+		t.Fatal("未过期封面应命中")
+	}
+	now = now.Add(time.Minute + time.Second)
+	ttlCache.remember("b", art, false)
+	ttlCache.mu.Lock()
+	_, retained := ttlCache.entries["a"]
+	ttlCache.mu.Unlock()
+	if retained {
+		t.Fatal("写入新封面前应清理过期项")
+	}
+	now = now.Add(time.Minute + time.Second)
+	if _, ok := ttlCache.lookup("b", false); ok {
+		t.Fatal("过期封面应失效")
+	}
+}
+
+func TestArtworkCacheCancellationDoesNotBreakSharedLoad(t *testing.T) {
+	cache := &artworkCache{ttl: time.Minute}
+	art := testArtworkBitmap(t, 60)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	fetch := func(_ context.Context, id string, _ bool) (trackArtwork, error) {
+		calls.Add(1)
+		started <- struct{}{}
+		<-release
+		return trackArtwork{id: id, bitmap: art.bitmap}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := cache.load(ctx, "song", false, fetch)
+		firstDone <- err
+	}()
+	<-started
+	secondDone := make(chan error, 1)
+	go func() {
+		cover, err := cache.load(context.Background(), "song", false, fetch)
+		if err == nil && cover.bitmap == nil {
+			err = errors.New("缺少封面")
+		}
+		secondDone <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		cache.mu.Lock()
+		waiters := 0
+		if call := cache.inflight["song"]; call != nil {
+			waiters = call.waiters
+		}
+		cache.mu.Unlock()
+		if waiters >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("第二个请求未加入共享加载")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-firstDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消的等待者应返回取消错误: %v", err)
+	}
+	close(release)
+	if err := <-secondDone; err != nil {
+		t.Fatalf("剩余等待者不应被取消影响: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("共享加载被重复执行: %d", calls.Load())
+	}
+}

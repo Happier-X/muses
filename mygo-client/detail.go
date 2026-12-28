@@ -504,8 +504,11 @@ func (v *screen) playingArtwork() func(string) trackArtwork {
 		id       string
 		revision int64
 	}
-	ui.Watch(func() artworkKey { return artworkKey{current.Get(), revision.Get()} }, func(key, _ artworkKey) {
+	ui.Watch(func() artworkKey { return artworkKey{current.Get(), revision.Get()} }, func(key, prev artworkKey) {
 		id := key.id
+		if id != "" && id == prev.id && key.revision != prev.revision {
+			artworkMemoryCache.invalidate(id)
+		}
 		if cancel != nil {
 			cancel()
 		}
@@ -538,14 +541,17 @@ func fetchArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwor
 	if id == "" {
 		return cover, nil
 	}
+	return artworkMemoryCache.load(ctx, id, sampleColor, loadArtwork)
+}
+
+func loadArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwork, error) {
+	cover := trackArtwork{id: id}
 	select {
 	case artworkRequests <- struct{}{}:
 		defer func() { <-artworkRequests }()
 	case <-ctx.Done():
 		return cover, ctx.Err()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
 	data, err := loadCover(ctx, id)
 	if err != nil || len(data) == 0 {
 		return cover, nil
