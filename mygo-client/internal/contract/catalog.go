@@ -29,7 +29,7 @@ var Models = []Model{
 	{"scrape", TagOrigin{}, nil},
 	{"feature.scrape", BatchIntent{}, nil},
 	{"client.download", CopyStep{}, nil},
-	{"client.download", CopyChunk{}, nil},
+	{"client.download", LocalCopyState{}, nil},
 	{"scrape", PlaybackTags{}, nil},
 	{"scrape", TimelineRestore{}, nil},
 	{"scrape", CandidateRef{}, nil},

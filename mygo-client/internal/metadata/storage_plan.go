@@ -81,8 +81,8 @@ func storagePlan(m object) any {
 			return root + "/" + rel
 		}
 		return root
-	case "stageCopy":
-		return copyBlock(m)
+	case "startLocalCopy", "continueLocalCopy", "finishLocalCopy":
+		return localCopyCommand(m)
 	case "copyStep":
 		plan := obj(m, "plan")
 		i := integer(m["index"])

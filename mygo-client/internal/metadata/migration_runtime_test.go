@@ -1,10 +1,7 @@
 package metadata
 
 import (
-	"bytes"
-	"fmt"
 	"muses/mygo-client/internal/contract"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -23,34 +20,6 @@ func TestDragAndTap(t *testing.T) {
 	}
 	if touch(2, -120)>>48 != contract.TouchMove || touch(1, 0)>>48 != contract.TouchSave|contract.TouchEnd {
 		t.Fatal("拖动结束状态异常")
-	}
-}
-func TestCopyBlockResume(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "source")
-	tmp := ".muses-test.part"
-	data := bytes.Repeat([]byte{4}, 4<<20+3)
-	for path, b := range map[string][]byte{src: data, filepath.Join(dir, tmp): nil} {
-		if err := os.WriteFile(path, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	m := object{"folder": dir, "source": src, "temporary": tmp, "offset": 0, "length": fmt.Sprint(len(data))}
-	a := copyBlock(m)
-	if get(a, "done") != false || get(copyBlock(m), "error") == nil {
-		t.Fatal(a)
-	}
-	m["offset"] = fmt.Sprint(get(a, "offset"))
-	if get(copyBlock(m), "done") != true {
-		t.Fatal(m)
-	}
-	actual, err := os.ReadFile(filepath.Join(dir, tmp))
-	if err != nil || !bytes.Equal(data, actual) {
-		t.Fatal(err, len(actual))
-	}
-	m["temporary"] = "../" + tmp
-	if get(copyBlock(m), "error") == nil {
-		t.Fatal("接受了非法文件名")
 	}
 }
 func TestBatchAndLookup(t *testing.T) {

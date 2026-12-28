@@ -627,10 +627,12 @@ type CopyStep struct {
 	Fatal   bool    `json:"fatal" fallback:"false"`
 	Done    bool    `json:"done" fallback:"false"`
 }
-type CopyChunk struct {
-	Offset int64   `json:"offset" fallback:"0"`
-	Done   bool    `json:"done" fallback:"false"`
-	Error  *string `json:"error" fallback:"null"`
+type LocalCopyState struct {
+	Session  string  `json:"session" fallback:"\"\""`
+	Location *string `json:"location" fallback:"null"`
+	Offset   int64   `json:"offset" fallback:"0"`
+	Done     bool    `json:"done" fallback:"false"`
+	Error    *string `json:"error" fallback:"null"`
 }
 type BatchIntent struct {
 	Effect  string       `json:"effect"`

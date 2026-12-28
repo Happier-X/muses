@@ -6741,13 +6741,10 @@ var hostSources = map[string]map[string]string{
 	"shellJvm": {
 		"DownloadStorage.jvm": "package com.muses.player.download\n" +
 			"\n" +
-			"import com.muses.player.core.scrape.HostNotice\n" +
-			"\n" +
 			"import com.muses.player.core.model.download.DownloadTarget\n" +
 			"import com.muses.player.core.model.download.DownloadTask\n" +
 			"import com.muses.player.core.data.repository.SettingsRepository\n" +
 			"import java.io.File\n" +
-			"import java.nio.file.Files\n" +
 			"import com.muses.player.core.scrape.HostApi\n" +
 			"import kotlinx.coroutines.currentCoroutineContext\n" +
 			"import kotlinx.coroutines.ensureActive\n" +
@@ -6764,29 +6761,30 @@ var hostSources = map[string]map[string]string{
 			"        // 设备下载目录可由用户自定义；未设置时落用户主目录的 Downloads/Muses\n" +
 			"        val copy = DownloadCopy(files, target, settings.downloadDeviceDirectory.first(),\n" +
 			"            File(System.getProperty(\"user.home\"), \"Downloads/Muses\"), progress)\n" +
-			"        val directory = File(copy.plan.root)\n" +
-			"        require(directory.isAbsolute) { HostNotice.InvalidDirectory.text }\n" +
-			"        directory.mkdirs()\n" +
-			"        check(directory.isDirectory) { HostNotice.DirectoryUnavailable.text }\n" +
-			"        val root = directory.canonicalFile\n" +
 			"        val result = copy.save { file, _ ->\n" +
-			"            val destination = File(root, file.name).canonicalFile\n" +
-			"            require(destination.parentFile == root) { HostNotice.Filename.text }\n" +
-			"            val staging = Files.createTempFile(root.toPath(), \".muses-\", \".part\")\n" +
+			"            var state = HostApi.Storage.startLocalCopy(file.absolutePath, copy.plan.root, file.length())\n" +
+			"            state.error?.let { error(it) }\n" +
+			"            val session = state.session\n" +
+			"            var offset = 0L\n" +
+			"            var closed = false\n" +
 			"            try {\n" +
-			"                val length = file.length()\n" +
-			"                var offset = 0L\n" +
 			"                while (true) {\n" +
 			"                    currentCoroutineContext().ensureActive()\n" +
-			"                    val block = HostApi.Storage.stageCopy(file.absolutePath, root.path, staging.fileName.toString(), offset, length)\n" +
-			"                    block.error?.let { error(it) }\n" +
-			"                    copy.advance(block.offset - offset)\n" +
-			"                    offset = block.offset\n" +
-			"                    if (block.done) break\n" +
+			"                    state.error?.let { error(it) }\n" +
+			"                    copy.advance(state.offset - offset)\n" +
+			"                    offset = state.offset\n" +
+			"                    if (state.done) break\n" +
+			"                    currentCoroutineContext().ensureActive()\n" +
+			"                    state = HostApi.Storage.continueLocalCopy(session, offset)\n" +
 			"                }\n" +
 			"                currentCoroutineContext().ensureActive()\n" +
-			"                Files.move(staging, destination.toPath()).toString()\n" +
-			"            } finally { staging.toFile().delete() }\n" +
+			"                val saved = HostApi.Storage.finishLocalCopy(session, true)\n" +
+			"                closed = true\n" +
+			"                saved.error?.let { error(it) }\n" +
+			"                requireNotNull(saved.location)\n" +
+			"            } finally {\n" +
+			"                if (!closed) runCatching { HostApi.Storage.finishLocalCopy(session, false) }\n" +
+			"            }\n" +
 			"        }\n" +
 			"        return result.copy(physicalPath = result.location)\n" +
 			"    }\n" +
@@ -9956,6 +9954,22 @@ var hostSources = map[string]map[string]string{
 			"        buffer.putInt(16); buffer.putShort(1); buffer.putShort(1); buffer.putInt(sampleRate); buffer.putInt(sampleRate * 2)\n" +
 			"        buffer.putShort(2); buffer.putShort(16); buffer.put(\"data\".toByteArray()); buffer.putInt(size - 44)\n" +
 			"        return bytes\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun localSaveCancellationBeforeCommitAllowsRetry() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            val storage = createDownloadStorage(h.settings)\n" +
+			"            val source = File(h.root, \"待保存.wav\").apply { writeBytes(wav()) }\n" +
+			"            val destination = File(h.target.directory, source.name)\n" +
+			"            assertFailsWith<CancellationException> {\n" +
+			"                storage.save(listOf(source), h.target) { _, _ -> throw CancellationException(\"中止保存\") }\n" +
+			"            }\n" +
+			"            assertTrue(source.isFile)\n" +
+			"            assertTrue(requireNotNull(destination.parentFile.listFiles()).isEmpty())\n" +
+			"            val saved = storage.save(listOf(source), h.target) { _, _ -> }\n" +
+			"            assertEquals(destination.canonicalFile, File(saved.location).canonicalFile)\n" +
+			"            assertContentEquals(source.readBytes(), destination.readBytes())\n" +
+			"        }\n" +
 			"    }\n" +
 			"\n" +
 			"    @Test fun localExistingAudioIsNeverOverwritten() = runBlocking {\n" +
