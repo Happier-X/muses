@@ -1,0 +1,211 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestDownloadListGrouping(t *testing.T) {
+	q := downloadQueue{
+		Tasks: []downloadTask{
+			{ID: "done", Status: "COMPLETED"},
+			{ID: "same", Status: "PENDING_UPLOAD"},
+			{ID: "active", Active: true, Status: "DOWNLOADING"},
+			{ID: "waiting", Status: "WAITING"},
+		},
+		ScrapeUploads:    []pendingScrapeUpload{{ID: "same", Title: "待补传文件"}},
+		MissingFavorites: 3,
+	}
+	m := makeDownloadList(q)
+	var keys []downloadRowKey
+	for _, row := range m.rows {
+		keys = append(keys, row.key)
+	}
+	expected := []downloadRowKey{{"header", ""}, {"upload", "same"}, {"group", "进行中"}, {"task", "active"}, {"group", "待处理"}, {"task", "same"}, {"task", "waiting"}, {"group", "已完成"}, {"task", "done"}}
+	if !slices.Equal(keys, expected) || m.header.total != 5 || m.header.pendingUploads != 2 || !m.header.active || m.header.missingFavorites != 3 {
+		t.Fatal(keys, m.header)
+	}
+	if m.upload("same").Title != "待补传文件" || m.task("same").Status != "PENDING_UPLOAD" {
+		t.Fatal("补传和下载编号冲突")
+	}
+	if m.task("removed").ID != "" || m.upload("removed").ID != "" {
+		t.Fatal("已删除任务仍可见")
+	}
+}
+
+func TestDownloadListProgressAndCoverLifetime(t *testing.T) {
+	q := downloadQueue{}
+	for i := range 2000 {
+		title := fmt.Sprintf("队列歌曲 %04d", i)
+		q.Tasks = append(q.Tasks, downloadTask{Title: title, ID: title, CoverID: title, Status: "WAITING", Quality: "无损"})
+	}
+	first := &q.Tasks[0]
+	first.Active = true
+	first.Status = "DOWNLOADING"
+	first.TotalBytes = 1024
+	first.Bytes = 256
+	var model *ui.Signal[*downloadListModel]
+	var calls, started atomic.Int32
+	requested := make(chan context.Context, 4)
+	cover := func(ctx context.Context, id string) (*ui.Bitmap, error) {
+		started.Add(1)
+		if id == "队列歌曲 0000" {
+			calls.Add(1)
+			select {
+			case requested <- ctx:
+			case <-ctx.Done():
+			}
+			<-ctx.Done()
+		}
+		return nil, nil
+	}
+	var action, taskID string
+	no := func() bool { return false }
+	tt := ui.NewTester(func() {
+		model = ui.NewSignal(makeDownloadList(q))
+		expanded := ui.NewSet[string]()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			downloadQueueContent(model.Get, func() string { return "" }, expanded, no, no, func(op, id string) { action, taskID = op, id }, func(string) {}, cover)
+		})
+	}, 640, 720)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	var firstRequest context.Context
+	select {
+	case firstRequest = <-requested:
+	case <-time.After(2 * time.Second):
+		t.Fatal("没有加载首行封面")
+	}
+	if !tt.HasExactText("256 B / 1.0 KB · 25%") || tt.HasExactText("队列歌曲 1999") || len(tt.Texts()) > 300 {
+		t.Fatalf("列表显示异常，共 %d 个文本", len(tt.Texts()))
+	}
+	if err := tt.Click("查看 队列歌曲 0000 的下载详情"); err != nil {
+		t.Fatal(err)
+	}
+	next := q
+	next.Tasks = slices.Clone(q.Tasks)
+	next.Tasks[0].Bytes = 768
+	model.Set(makeDownloadList(next))
+	tt.Frame()
+	if !tt.HasExactText("768 B / 1.0 KB · 75%") || !tt.HasExactText("所选：无损") {
+		t.Fatal(tt.Texts())
+	}
+	if firstRequest.Err() != nil || calls.Load() != 1 || started.Load() > 50 {
+		t.Fatal("刷新进度不应重载封面或加载全部任务", calls.Load(), started.Load())
+	}
+	if err := tt.Click("暂停 队列歌曲 0000"); err != nil || action != "pause" || taskID != first.ID {
+		t.Fatal(action, taskID, err)
+	}
+	next.Tasks = next.Tasks[1:]
+	model.Set(makeDownloadList(next))
+	tt.Frame()
+	select {
+	case <-firstRequest.Done():
+	case <-time.After(time.Second):
+		t.Fatal("移除任务后未取消封面请求")
+	}
+	if tt.HasExactText(first.Title) {
+		t.Fatal("已删除任务残留")
+	}
+}
+
+func TestDownloadFeedCancelsObsoleteLoads(t *testing.T) {
+	var visible *ui.Signal[bool]
+	var feed downloadFeed
+	requests := make(chan context.Context, 4)
+	tt := ui.NewTester(func() {
+		visible = ui.NewSignal(true)
+		ui.DynamicOn(visible.Get, func(show bool) {
+			if !show {
+				return
+			}
+			feed = newDownloadFeed(func() bool { return false }, func(ctx context.Context) (downloadQueue, error) {
+				select {
+				case requests <- ctx:
+				case <-ctx.Done():
+				}
+				<-ctx.Done()
+				return downloadQueue{}, ctx.Err()
+			})
+		})
+	}, 420, 600)
+	defer checkAndCloseUI(t, tt)
+	get := func() context.Context {
+		t.Helper()
+		select {
+		case ctx := <-requests:
+			return ctx
+		case <-time.After(time.Second):
+			t.Fatal("没有开始读取")
+		}
+		return nil
+	}
+	tt.Frame()
+	first := get()
+	feed.refresh()
+	tt.Frame()
+	second := get()
+	if first.Err() != context.Canceled || second.Err() != nil {
+		t.Fatal("刷新没有替换旧请求")
+	}
+	visible.Set(false)
+	tt.Frame()
+	if second.Err() != context.Canceled {
+		t.Fatal("离开页面没有取消读取")
+	}
+	tt.Advance(time.Minute)
+	if len(requests) != 0 {
+		t.Fatal("退出后仍发起请求")
+	}
+}
+
+func TestDownloadFeedRetriesKeepLastSnapshot(t *testing.T) {
+	var calls atomic.Int32
+	var feed downloadFeed
+	tt := ui.NewTester(func() {
+		feed = newDownloadFeed(func() bool { return false }, func(context.Context) (downloadQueue, error) {
+			n := calls.Add(1)
+			if n == 2 || n == 3 {
+				return downloadQueue{}, fmt.Errorf("队列暂时不可用")
+			}
+			return downloadQueue{Tasks: []downloadTask{{ID: "keep", Title: fmt.Sprintf("版本 %d", n)}}}, nil
+		})
+	}, 420, 600)
+	defer checkAndCloseUI(t, tt)
+	wait := func(done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			tt.Advance(time.Millisecond)
+			if done() {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("队列未按预期更新", calls.Load(), feed.loadError.Peek())
+	}
+	wait(func() bool { return feed.model.Peek() != nil })
+	first := feed.model.Peek()
+	tt.Advance(13 * time.Second)
+	wait(func() bool { return calls.Load() == 2 && feed.loadError.Peek() != "" })
+	if feed.model.Peek() != first {
+		t.Fatal("读取失败时不应清空任务")
+	}
+	// 手动刷新仍然返回相同错误，随后应再次自动重试。
+	feed.refresh()
+	wait(func() bool { return calls.Load() == 3 && !feed.refreshing.Peek() })
+	if feed.model.Peek() != first || feed.loadError.Peek() == "" {
+		t.Fatal("重复失败后丢失旧快照或错误信息")
+	}
+	tt.Advance(5 * time.Second)
+	wait(func() bool { return feed.model.Peek() != first })
+	if feed.loadError.Peek() != "" || feed.model.Peek().task("keep").Title != "版本 4" {
+		t.Fatal("重试成功后未恢复")
+	}
+}
