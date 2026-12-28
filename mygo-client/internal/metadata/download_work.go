@@ -7,6 +7,8 @@ import (
 	"reflect"
 )
 
+const DownloadTagWarning = "歌曲信息内嵌失败，已跳过，可稍后刮削"
+
 // 大音频始终在临时目录中。宿主只负责平台标签、网络及持久化调用。
 func downloadWork(m object) any {
 	task := obj(m, "task")
@@ -57,7 +59,7 @@ func downloadWork(m object) any {
 			return object{"error": "本地音频完整性核验失败"}
 		}
 		if m["written"] != true {
-			result["warning"] = "歌曲信息内嵌失败，已跳过，可稍后刮削"
+			result["warning"] = DownloadTagWarning
 		}
 		return result
 	case "destination":

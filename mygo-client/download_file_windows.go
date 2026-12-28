@@ -67,6 +67,7 @@ func downloadPreferencesSnapshot(path string, keys ...string) (preferences.Snaps
 
 type downloadFileRequest struct {
 	Cmd, Stage, ID, Name string
+	Written              bool
 	Session, Event       string
 	Requested            []string
 	Uploading            bool
@@ -91,6 +92,8 @@ func (scheduler *downloadScheduler) reply(ctx context.Context, data []byte) []by
 	var value any
 	var err error
 	switch req.Cmd {
+	case "cacheStage", "cacheFinish", "cacheClean":
+		value, err = downloadCache(ctx, req)
 	case "inspect":
 		value, err = inspectDownloadFile(ctx, req.ID, req.Name)
 	case "backup":
@@ -104,6 +107,9 @@ func (scheduler *downloadScheduler) reply(ctx context.Context, data []byte) []by
 	}
 	if err != nil {
 		msg := "无法保存下载队列，请刷新后重试"
+		if req.Cmd == "cacheStage" || req.Cmd == "cacheFinish" {
+			msg = "本地音频缓存写入失败，请检查磁盘空间后重试"
+		}
 		if req.Cmd == "inspect" {
 			msg = "无法读取下载音频，请重试"
 		}

@@ -30,6 +30,9 @@ private suspend fun <R> queueTransaction(store: DataStore<Preferences>, read: (P
 }
 
 interface DownloadAudioFiles {
+    fun stage(id: String, name: String): String
+    fun finish(id: String, name: String, stage: String, written: Boolean): com.muses.player.download.CacheResult
+    fun clean(id: String, event: String, name: String): Boolean
     fun embedRemote(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, urls: List<String>): com.muses.player.core.scrape.DownloadEmbedResult?
     fun embed(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, cover: ByteArray?): String?
     fun inspect(id: String, name: String): com.muses.player.core.media.scanner.DownloadInspection?

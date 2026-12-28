@@ -2651,6 +2651,11 @@ var hostSources = map[string]map[string]string{
 			"    }\n" +
 			"    override fun inspect(id: String, name: String) = com.muses.player.core.scrape.NativeApi.inspectDownload(id, name)\n" +
 			"    override fun backup(id: String, event: String) = com.muses.player.core.scrape.NativeApi.downloadBackup(id, event)\n" +
+			"    override fun stage(id: String, name: String) = com.muses.player.core.scrape.NativeApi.stageDownloadCache(id, name)\n" +
+			"    override fun finish(id: String, name: String, stage: String, written: Boolean) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.finishDownloadCache(id, name, stage, written)\n" +
+			"    override fun clean(id: String, event: String, name: String) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.cleanDownloadCache(id, event, name)\n" +
 			"    private val root get() = File(PlatformDirs.appDataDir())\n" +
 			"    override fun read(): String? = try {\n" +
 			"        java.nio.file.Files.readString(File(root, \"downloads-v1.json\").toPath())\n" +
@@ -5926,8 +5931,11 @@ var hostSources = map[string]map[string]string{
 			"                }\n" +
 			"                transitions.taskComplete(task.id, location = saved.location, warnings = warnings, total = total, skipped = saved.skippedExisting)\n" +
 			"            }\n" +
-			"            scratch.delete()\n" +
-			"            audio.delete()\n" +
+			"            val cacheFiles = store.audioFiles\n" +
+			"            if (cacheFiles == null) {\n" +
+			"                scratch.delete()\n" +
+			"                audio.delete()\n" +
+			"            } else hostOptional { cacheFiles.clean(task.id, \"complete\", audio.name) }\n" +
 			"        } catch (e: CancellationException) {\n" +
 			"            withContext(NonCancellable) { transitions.taskCancel(task.id) }\n" +
 			"            throw e\n" +
@@ -5960,17 +5968,32 @@ var hostSources = map[string]map[string]string{
 			"        val digest = native?.hash ?: files?.embed(task.id, audio.name, tags, cover)\n" +
 			"        var written = digest != null\n" +
 			"        val hash = digest ?: run {\n" +
-			"            scratch.copyTo(audio, overwrite = true)\n" +
-			"            written = hostAttempt({ tagPort.writeTags(audio, tags, cover).ok }) { _ -> false }\n" +
-			"            if (!written) scratch.copyTo(audio, overwrite = true)\n" +
-			"            val cache = HostApi.Download.confirmCache(file = audio.absolutePath, written = written)\n" +
+			"            val cacheFiles = store.audioFiles\n" +
+			"            val cache = if (cacheFiles == null) {\n" +
+			"                scratch.copyTo(audio, overwrite = true)\n" +
+			"                written = hostAttempt({ tagPort.writeTags(audio, tags, cover).ok }) { _ -> false }\n" +
+			"                if (!written) scratch.copyTo(audio, overwrite = true)\n" +
+			"                HostApi.Download.confirmCache(file = audio.absolutePath, written = written)\n" +
+			"            } else {\n" +
+			"                val stage = cacheFiles.stage(task.id, audio.name)\n" +
+			"                try {\n" +
+			"                    val edit = File(audio.parentFile, stage)\n" +
+			"                    written = hostAttempt({ tagPort.writeTags(edit, tags, cover).ok }) { _ -> false }\n" +
+			"                    currentCoroutineContext().ensureActive()\n" +
+			"                    cacheFiles.finish(task.id, audio.name, stage, written)\n" +
+			"                } catch (e: Exception) {\n" +
+			"                    hostOptional { cacheFiles.clean(task.id, \"abort\", stage) }\n" +
+			"                    throw e\n" +
+			"                }\n" +
+			"            }\n" +
 			"            cache.error?.let { error(it) }\n" +
 			"            cache.warning?.let(warnings::add)\n" +
 			"            requireNotNull(cache.hash)\n" +
 			"        }\n" +
 			"        val embedded = lyrics.takeIf { written }\n" +
 			"        transitions.taskCached(task.id, audio.absolutePath, hash, warnings, embedded)\n" +
-			"        scratch.delete()\n" +
+			"        val cacheFiles = store.audioFiles\n" +
+			"        if (cacheFiles == null) scratch.delete() else hostOptional { cacheFiles.clean(task.id, \"part\", \"\") }\n" +
 			"        return audio to embedded\n" +
 			"    }\n" +
 			"\n" +
@@ -6044,7 +6067,7 @@ var hostSources = map[string]map[string]string{
 			"                    state = HostApi.Download.attemptUrl(state, resolved.quality?.key, resolved.url)\n" +
 			"                    if (state.Next != \"fetch\") continue\n" +
 			"                    if (state.Reset) {\n" +
-			"                        scratch.delete()\n" +
+			"                        resetPart(taskId, scratch)\n" +
 			"                        transitions.taskReset(taskId)\n" +
 			"                    }\n" +
 			"                    transitions.taskDownloading(taskId, quality = resolved.quality?.key)\n" +
@@ -6086,6 +6109,12 @@ var hostSources = map[string]map[string]string{
 			"        }\n" +
 			"    }\n" +
 			"\n" +
+			"    private fun resetPart(taskId: String, scratch: File) {\n" +
+			"        val files = store.audioFiles\n" +
+			"        if (files == null) scratch.delete()\n" +
+			"        else check(files.clean(taskId, \"part\", \"\")) { \"无法清理旧音频分片，请重试\" }\n" +
+			"    }\n" +
+			"\n" +
 			"    private suspend fun fetchAudio(taskId: String, resolved: com.muses.player.core.lxsdk.LxMusicUrl, scratch: File): Pair<String, DownloadAudioQuality?> {\n" +
 			"        val current = store.load().firstOrNull { it.id == taskId }\n" +
 			"        val validator = HostApi.Download.resumeToken(quality = resolved.quality?.key, requested = current?.requestedQuality, validator = current?.resumeValidator)\n" +
@@ -6097,7 +6126,7 @@ var hostSources = map[string]map[string]string{
 			"                validateAudioDuration(inspection.durationMs, current.track)\n" +
 			"            } catch (e: DownloadQualityUnavailable) {\n" +
 			"                // 试听分片不能续传、不能作为音质降档的备用音频保存。\n" +
-			"                scratch.delete()\n" +
+			"                resetPart(taskId, scratch)\n" +
 			"                transitions.taskReset(taskId)\n" +
 			"                throw e\n" +
 			"            }\n" +

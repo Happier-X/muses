@@ -121,37 +121,11 @@ func manageDownloadBackup(ctx context.Context, id, event string) bool {
 		info, err := dir.Lstat(backup)
 		return err == nil && info.Mode().IsRegular() && info.Size() > 0 && ctx.Err() == nil && dir.Rename(backup, part) == nil
 	case "save":
-		info, err := dir.Lstat(part)
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return false
-		}
-		src, err := dir.Open(part)
-		if err != nil {
-			return false
-		}
-		defer src.Close()
 		name := ".fallback-" + rand.Text() + ".tmp"
-		dst, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
+		if copyPart(ctx, dir, name, nil) != nil {
 			return false
 		}
 		defer dir.Remove(name)
-		for left := info.Size(); left > 0 && ctx.Err() == nil; {
-			n, e := io.CopyN(dst, src, min(left, 1<<20))
-			if e != nil {
-				err = e
-				break
-			}
-			left -= n
-		}
-		if err == nil && ctx.Err() == nil {
-			err = dst.Sync()
-		}
-		closeErr := dst.Close()
-		after, e := src.Stat()
-		if err != nil || closeErr != nil || e != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
-			return false
-		}
 		return ctx.Err() == nil && dir.Rename(name, backup) == nil
 	}
 	return false
