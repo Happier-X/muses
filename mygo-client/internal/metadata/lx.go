@@ -3,6 +3,8 @@ package metadata
 import (
 	_ "embed"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -39,6 +41,43 @@ func LXMeta(source string) map[string]string {
 	}
 	return meta
 }
+
+// LXBootstrap 让独立预检和宿主执行使用相同的脚本环境。
+func LXBootstrap(raw string) string {
+	meta := LXMeta(raw)
+	meta["rawScript"] = raw
+	return lxBootstrap + "\nglobalThis.lx.currentScriptInfo = " + jsJSON(meta) + ";"
+}
+
+// LXPlatforms 复用宿主的声明解析规则，确保预检只接受有效的平台对象。
+func LXPlatforms(raw string) []string {
+	return slices.Sorted(maps.Keys(lxDescriptor(raw)))
+}
+
+func lxDescriptor(raw string) object {
+	var data object
+	decode([]byte(raw), &data)
+	out := object{}
+	for name, v := range obj(data, "sources") {
+		if obj(v) == nil {
+			continue
+		}
+		row := object{"platform": name}
+		copyText(row, obj(v), "name", "type")
+		for _, key := range []string{"actions", "qualitys"} {
+			values := []string{}
+			for _, x := range list(v, key) {
+				if s, ok := scalar(x); ok {
+					values = append(values, s)
+				}
+			}
+			row[key] = values
+		}
+		out[name] = row
+	}
+	return out
+}
+
 func jsJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 func lx(m object) any {
 	raw := val(m, "raw")
@@ -46,31 +85,9 @@ func lx(m object) any {
 	case "meta":
 		return LXMeta(raw)
 	case "boot":
-		meta := LXMeta(raw)
-		meta["rawScript"] = raw
-		return lxBootstrap + "\nglobalThis.lx.currentScriptInfo = " + jsJSON(meta) + ";"
+		return LXBootstrap(raw)
 	case "descriptor":
-		var data object
-		decode([]byte(raw), &data)
-		out := object{}
-		for name, v := range obj(data, "sources") {
-			if obj(v) == nil {
-				continue
-			}
-			row := object{"platform": name}
-			copyText(row, obj(v), "name", "type")
-			for _, key := range []string{"actions", "qualitys"} {
-				values := []string{}
-				for _, x := range list(v, key) {
-					if s, ok := scalar(x); ok {
-						values = append(values, s)
-					}
-				}
-				row[key] = values
-			}
-			out[name] = row
-		}
-		return out
+		return lxDescriptor(raw)
 	case "request":
 		var info object
 		if !json.Valid([]byte(raw)) || !decode([]byte(raw), &info) || info == nil {

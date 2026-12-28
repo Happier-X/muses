@@ -19,6 +19,17 @@ func checkLxEngine(t *testing.T, ctx context.Context) {
 			http.Redirect(w, r, "/1", 302)
 			return
 		}
+		if r.URL.Path == "/2" {
+			// 替换脚本依赖宿主的二进制工具，验证预检回退后仍能使用相同的保存入口。
+			fmt.Fprint(w, `/**
+ * @name 本地测试
+ * @version 2
+ */
+const buffer = lx.utils.buffer;
+const key = buffer.bufToString(buffer.from("kw","utf8"), "utf8");
+lx.send("inited", {sources:{[key]:{actions:["musicUrl"],qualitys:["320k"]}}});`)
+			return
+		}
 		fmt.Fprintf(w, "/**\n * @name 本地测试\n * @version %s\n */\nlx.send('inited', { sources: { kw: { actions: ['musicUrl'], qualitys: ['320k'] } } });", r.URL.Path[1:])
 	}))
 	defer server.Close()
@@ -55,6 +66,13 @@ func checkLxEngine(t *testing.T, ctx context.Context) {
 	}
 	scripts, err = loadLxScripts(ctx)
 	if err != nil || len(scripts) != 1 || scripts[0].Enabled || scripts[0].Name != "修改名称" || scripts[0].Version != "2" || scripts[0].ID != first.ID {
+		t.Fatal(scripts, err)
+	}
+	if err := call(ctx, "/sources/lx-enabled", map[string]any{"id": first.ID, "enabled": true}, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	scripts, err = loadLxScripts(ctx)
+	if err != nil || len(scripts) != 1 || !scripts[0].Enabled || len(scripts[0].Platforms) != 1 || scripts[0].Platforms[0] != "kw" || len(scripts[0].QualityKeys) != 1 || scripts[0].QualityKeys[0] != "320k" {
 		t.Fatal(scripts, err)
 	}
 	if err := call(ctx, "/sources/lx-delete", map[string]string{"id": first.ID}, &struct{}{}); err != nil {

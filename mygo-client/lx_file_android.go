@@ -13,3 +13,7 @@ func pickLxScript(ctx context.Context) (string, error) {
 	}
 	return readLxScript(bytes.NewReader(result.Bytes))
 }
+
+func nativeLxStage(context.Context, map[string]string, *lxValidation) (bool, error) {
+	return false, nil
+}

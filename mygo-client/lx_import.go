@@ -102,7 +102,10 @@ func validateLxScript(ctx context.Context, source, address, id string) (lxValida
 	if id != "" {
 		body["id"] = id
 	}
-	err = call(ctx, "/sources/lx-stage", body, &result)
+	handled, err := nativeLxStage(ctx, body, &result)
+	if !handled && err == nil {
+		err = call(ctx, "/sources/lx-stage", body, &result)
+	}
 	if err == nil && result.Token == "" {
 		err = errors.New("脚本校验未返回确认凭据")
 	}
