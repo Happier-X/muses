@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -68,6 +69,8 @@ type downloadFileRequest struct {
 	Revision       *string
 	Patch          contract.TransferPatch
 	Request        contract.QueueTransition
+	Task           json.RawMessage
+	Previous       *string
 }
 
 func downloadQueueReply(ctx context.Context, data []byte) []byte {
@@ -77,8 +80,8 @@ func downloadQueueReply(ctx context.Context, data []byte) []byte {
 	}
 	var value any
 	var err error
-	if req.Cmd == "transition" {
-		value, err = transitionDownloadQueue(ctx, req.Request)
+	if req.Cmd == "transition" || req.Cmd == "insert" || req.Cmd == "remove" {
+		value, err = editDownloadQueue(ctx, req)
 	} else {
 		value, err = updateDownloadFile(ctx, req)
 	}
@@ -191,7 +194,7 @@ func parseDownloadRows(raw []byte, id string, phase contract.DownloadStatus, sum
 		}
 		seen[key.ID] = true
 		if summary != nil {
-			item := contract.QueueRow{Id: key.ID, Status: key.Status, Local: key.LocalAudioPath != nil}
+			item := contract.QueueRow{Track: contract.TrackKey{Id: key.Track.ID}, Id: key.ID, Status: key.Status, Local: key.LocalAudioPath != nil}
 			if item.Status == "" {
 				item.Status = "WAITING"
 			}
@@ -269,32 +272,79 @@ func writeDownloadRows(ctx context.Context, path string, rows []json.RawMessage)
 	return writePlayerFileWithRename(path, rows, func(from, to string) error { return renameDownloadQueue(ctx, from, to) })
 }
 
-// 状态判断和写入共用同一把锁，旧设置仅在独立文件尚未建立时交回宿主迁移。
-func transitionDownloadQueue(ctx context.Context, req contract.QueueTransition) (contract.QueueResult, error) {
+// 检查旧任务和写入必须在同一把锁内完成，防止过期的替换或删除影响新任务。
+func editDownloadQueue(ctx context.Context, req downloadFileRequest) (any, error) {
+	path := downloadQueuePath()
+	unlock, err := lockPlayerFile(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if req.Cmd == "transition" {
+			return contract.QueueResult{Legacy: true, Accepted: []string{}}, nil
+		}
+		// 尚未迁移，由宿主从旧设置读取后首次提交完整队列。
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var summary []contract.QueueRow
+	rows, _, err := parseDownloadRows(raw, "", "", &summary)
+	if err != nil {
+		return nil, err
+	}
+	switch req.Cmd {
+	case "insert":
+		var task contract.DownloadTask
+		if json.Unmarshal(req.Task, &task) != nil || task.Id == "" || task.Track.Id == "" {
+			return nil, invalidDownloadQueue
+		}
+		edit := workflow.PlanDownloadCommit(summary, task.Track.Id, req.Previous)
+		if edit.Index == nil {
+			return edit, nil
+		}
+		for _, row := range summary {
+			if row.Id == task.Id {
+				return nil, staleDownloadQueue
+			}
+		}
+		if *edit.Index < 0 {
+			rows = append(rows, req.Task)
+		} else {
+			rows[*edit.Index] = req.Task
+		}
+		return edit, writeDownloadRows(ctx, path, rows)
+	case "remove":
+		for i, row := range summary {
+			if row.Id != req.ID {
+				continue
+			}
+			// 暂停完成后若任务又被启动，不能在传输过程中删除记录。
+			if row.Status.Active() {
+				return nil, staleDownloadQueue
+			}
+			return true, writeDownloadRows(ctx, path, slices.Delete(rows, i, i+1))
+		}
+		return false, nil
+	case "transition":
+		result, err := applyQueueTransition(req.Request, rows, summary)
+		if err == nil && result.Changed {
+			err = writeDownloadRows(ctx, path, rows)
+		}
+		return result, err
+	}
+	return nil, invalidDownloadQueue
+}
+
+func applyQueueTransition(req contract.QueueTransition, rows []json.RawMessage, summary []contract.QueueRow) (contract.QueueResult, error) {
 	result := contract.QueueResult{Accepted: []string{}}
 	switch req.Cmd {
 	case "start", "pause", "configure", "recover":
 	default:
 		return result, invalidDownloadQueue
-	}
-	path := downloadQueuePath()
-	unlock, err := lockPlayerFile(ctx, path)
-	if err != nil {
-		return result, err
-	}
-	defer unlock()
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		result.Legacy = true
-		return result, nil
-	}
-	if err != nil {
-		return result, err
-	}
-	var summary []contract.QueueRow
-	rows, _, err := parseDownloadRows(raw, "", "", &summary)
-	if err != nil {
-		return result, err
 	}
 	edit := workflow.PlanQueueTransition(req, summary)
 	if edit.Accepted == nil {
@@ -307,7 +357,7 @@ func transitionDownloadQueue(ctx context.Context, req contract.QueueTransition) 
 			continue
 		}
 		var row downloadEdit
-		if err = json.Unmarshal(rows[i], &row.fields); err != nil {
+		if err := json.Unmarshal(rows[i], &row.fields); err != nil {
 			return result, err
 		}
 		row.set("status", patch.Status, false)
@@ -315,14 +365,12 @@ func transitionDownloadQueue(ctx context.Context, req contract.QueueTransition) 
 		row.set("target", patch.Target, false)
 		row.set("error", patch.Error, patch.ClearError)
 		if row.changed {
+			var err error
 			if rows[i], err = json.Marshal(row.fields); err != nil {
 				return result, err
 			}
 			result.Changed = true
 		}
 	}
-	if result.Changed {
-		err = writeDownloadRows(ctx, path, rows)
-	}
-	return result, err
+	return result, nil
 }

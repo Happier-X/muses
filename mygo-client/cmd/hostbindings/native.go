@@ -71,6 +71,10 @@ object NativeApi {
 		}
 		fmt.Fprintf(out, "    %sfun %s(%s): %s {\n", prefix, m.Name, strings.Join(params, ", "), typ)
 		fmt.Fprintf(out, "        val bytes = buildJsonObject {\n            put(\"op\", %q)\n            %s\n        }.toString().encodeToByteArray()\n", op, strings.Join(fields, "\n            "))
+		// 单条任务携带大段歌词时仍走同目录临时文件，不突破回调大小限制。
+		if m.Name == "insertQueueTask" {
+			out.WriteString("        if (bytes.size > 1048576) return null\n")
+		}
 		if op == "libraryRepository" || op == "metadata" {
 			out.WriteString("        require(bytes.size <= GoMetadata.limit) { \"请求数据过大，请减少批量处理数量\" }\n")
 		}

@@ -32,6 +32,8 @@ private suspend fun <R> queueTransaction(store: DataStore<Preferences>, read: (P
 interface DownloadQueueFile {
     fun read(): String?
     fun commit(previous: String?, next: String)
+    fun insert(task: DownloadTask, previous: String?): DownloadCommit?
+    fun remove(id: String): Boolean?
     fun transition(request: QueueTransition): QueueResult
     fun progress(id: String, patch: TransferPatch): Boolean
 }
@@ -118,12 +120,30 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
         }
     }
 
-    private suspend fun commit(task: DownloadTask, previous: String?) = transact { _, rows ->
-        val edit = HostApi.Download.downloadCommit(task.track.id, previous, rows.summaryRows())
-        val next = edit.index?.let { i ->
-            if (i == -1) rows + task else rows.toMutableList().apply { set(i, task) }
+    suspend fun remove(id: String) {
+        if (file != null) lock.withLock {
+            file.remove(id)?.let { changed ->
+                if (changed) revision.value++
+                return
+            }
         }
-        next to edit
+        update { rows -> rows.filterNot { it.id == id } }
+    }
+
+    private suspend fun commit(task: DownloadTask, previous: String?): DownloadCommit {
+        if (file != null) lock.withLock {
+            file.insert(task, previous)?.let { edit ->
+                if (edit.index != null) revision.value++
+                return edit
+            }
+        }
+        return transact { _, rows ->
+            val edit = HostApi.Download.downloadCommit(task.track.id, previous, rows.summaryRows())
+            val next = edit.index?.let { i ->
+                if (i == -1) rows + task else rows.toMutableList().apply { set(i, task) }
+            }
+            next to edit
+        }
     }
 `)
 	for _, op := range []struct{ name, param, arg, ret string }{{"enqueue", "", "null", "index != null"}, {"enqueueOrReplace", ", previous: String?", "previous", "message"}} {

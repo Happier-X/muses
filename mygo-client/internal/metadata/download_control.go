@@ -107,23 +107,7 @@ func downloadControl(m object) any {
 		}
 		return -1
 	case "commit":
-		index := -1
-		for i, v := range list(m, "queue") {
-			if get(v, "track", "id") == m["id"] {
-				index = i
-				break
-			}
-		}
-		if m["previous"] != nil {
-			queue := list(m, "queue")
-			if index < 0 || get(queue[index], "id") != m["previous"] || get(queue[index], "status") != "COMPLETED" {
-				return contract.DownloadCommit{Message: "下载队列已变更，请重试"}
-			}
-		} else if index >= 0 {
-			return contract.DownloadCommit{Message: "歌曲已在下载队列中"}
-		}
-		position := int32(index)
-		return contract.DownloadCommit{Message: "已添加到下载队列", Index: &position}
+		return PlanDownloadCommit(as[[]contract.QueueRow](m["queue"]), val(m, "id"), as[*string](m["previous"]))
 	case "export":
 		switch {
 		case m["found"] != true:
@@ -171,4 +155,24 @@ func downloadControl(m object) any {
 		return "阶段=" + val(m, "phase") + "；" + val(m, "message") + "\n" + strings.Join(lines, "\n")
 	}
 	return nil
+}
+
+// 两端共用按歌曲去重和按原任务编号替换的规则。负一表示追加，空索引表示拒绝。
+func PlanDownloadCommit(rows []contract.QueueRow, track string, previous *string) contract.DownloadCommit {
+	for i, row := range rows {
+		if row.Track.Id != track {
+			continue
+		}
+		if previous == nil {
+			return contract.DownloadCommit{Message: "歌曲已在下载队列中"}
+		}
+		if row.Id != *previous || row.Status != "COMPLETED" {
+			return contract.DownloadCommit{Message: "下载队列已变更，请重试"}
+		}
+		return contract.DownloadCommit{Message: "已添加到下载队列", Index: new(int32(i))}
+	}
+	if previous != nil {
+		return contract.DownloadCommit{Message: "下载队列已变更，请重试"}
+	}
+	return contract.DownloadCommit{Message: "已添加到下载队列", Index: new(int32(-1))}
 }

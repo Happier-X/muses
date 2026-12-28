@@ -2659,6 +2659,11 @@ var hostSources = map[string]map[string]string{
 			"        } finally { staged.delete() }\n" +
 			"    }\n" +
 			"\n" +
+			"    override fun insert(task: com.muses.player.core.model.download.DownloadTask, previous: String?) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.insertQueueTask(task, previous)\n" +
+			"\n" +
+			"    override fun remove(id: String) = com.muses.player.core.scrape.NativeApi.removeQueueTask(id)\n" +
+			"\n" +
 			"    override fun transition(request: com.muses.player.core.download.QueueTransition) =\n" +
 			"        com.muses.player.core.scrape.NativeApi.transitionQueue(request)\n" +
 			"\n" +
@@ -5839,7 +5844,7 @@ var hostSources = map[string]map[string]string{
 			"\n" +
 			"    fun remove(id: String) = scope.launch {\n" +
 			"        pause(id).join()\n" +
-			"        store.update { it.filterNot { task -> task.id == id } }\n" +
+			"        store.remove(id)\n" +
 			"    }\n" +
 			"\n" +
 			"    suspend fun configureTask(id: String, target: DownloadTarget? = null, quality: String? = null): Boolean {\n" +

@@ -210,3 +210,69 @@ func TestDownloadQueueTransitions(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestDownloadQueueInsertAndRemove(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	call := func(body string) string {
+		t.Helper()
+		return string(downloadQueueReply(ctx, []byte(body)))
+	}
+	const insert = `{"cmd":"insert","task":{"id":"new","track":{"id":"song","lyrics":"原歌词"},"quality":"flac"}}`
+	if reply := call(insert); reply != `{"value":null}` {
+		t.Fatal(reply)
+	}
+	initial := `[{"id":"active","track":{"id":"other"},"status":"DOWNLOADING","downloadedBytes":123,"extra":9},{"id":"old","track":{"id":"song"},"status":"COMPLETED"}]`
+	if _, err := updateDownloadFile(ctx, stageQueue(t, initial, nil)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(body, part string) {
+		t.Helper()
+		reply := call(body)
+		if !bytes.Contains([]byte(reply), []byte(part)) {
+			t.Fatal(body, reply)
+		}
+	}
+	check(insert, "歌曲已在下载队列中")
+	check(`{"cmd":"remove","id":"active"}`, "队列已变化")
+	check(`{"cmd":"insert","previous":"active","task":{"id":"other2","track":{"id":"other"}}}`, "队列已变更")
+	check(`{"cmd":"insert","task":{"id":"active","track":{"id":"third"}}}`, "队列已变化")
+	if string(queueBytes(t)) != initial {
+		t.Fatal("拒绝操作时改写了队列")
+	}
+	replace := `{"cmd":"insert","previous":"old","task":{"id":"new","track":{"id":"song","lyrics":"原歌词"},"quality":"flac"}}`
+	check(replace, `"index":1`)
+	check(replace, "队列已变更")
+	check(`{"cmd":"remove","id":"old"}`, `"value":false`)
+	check(`{"cmd":"insert","task":{"id":"last","track":{"id":"third"}}}`, `"index":-1`)
+	raw := queueBytes(t)
+	var rows []contract.DownloadTask
+	if json.Unmarshal(raw, &rows) != nil || len(rows) != 3 || rows[0].DownloadedBytes != 123 || rows[1].Id != "new" || rows[1].Quality != "flac" || rows[1].Track.Lyrics == nil || *rows[1].Track.Lyrics != "原歌词" || rows[2].Id != "last" || !bytes.Contains(raw, []byte(`"extra":9`)) {
+		t.Fatal(string(raw))
+	}
+	check(`{"cmd":"remove","id":"new"}`, `"value":true`)
+	check(`{"cmd":"remove","id":"new"}`, `"value":false`)
+	check(insert, `"index":-1`)
+}
+
+func TestDownloadQueueConcurrentInsert(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	if _, err := updateDownloadFile(ctx, stageQueue(t, "[]", nil)); err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	for i := range 5 {
+		group.Go(func() {
+			task := fmt.Sprintf(`{"id":"task%d","track":{"id":"same"}}`, i)
+			if _, err := editDownloadQueue(ctx, downloadFileRequest{Cmd: "insert", Task: json.RawMessage(task)}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	group.Wait()
+	rows, _, err := downloadRows(queueBytes(t), "", "")
+	if err != nil || len(rows) != 1 {
+		t.Fatal(len(rows), err)
+	}
+}

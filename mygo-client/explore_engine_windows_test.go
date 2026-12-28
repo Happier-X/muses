@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"muses/mygo-client/internal/preferences"
 	"net/http"
 	"net/http/httptest"
@@ -136,6 +137,23 @@ func TestExploreEngine(t *testing.T) {
 	if q := changeTask("target", "DEVICE::"); len(q.Tasks) != 1 || q.Tasks[0].TargetKey != "DEVICE::" {
 		t.Fatal(q.Tasks)
 	}
+	// 模拟下载已完成但文件丢失，重新添加应原位替换且使用新编号。
+	var completed []map[string]json.RawMessage
+	if err := json.Unmarshal(queueBytes(t), &completed); err != nil || len(completed) != 1 {
+		t.Fatal(err)
+	}
+	completed[0]["status"] = json.RawMessage(`"COMPLETED"`)
+	if err := writePlayerFile(downloadQueuePath(), completed); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(ctx, "/library/download-enqueue", map[string]string{"songId": "online:wy:900"}, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := loadDownloadQueue(ctx)
+	if err != nil || len(replaced.Tasks) != 1 || replaced.Tasks[0].ID == taskID || replaced.Tasks[0].Status != "WAITING" || replaced.Tasks[0].QualityKey != "flac" {
+		t.Fatal("重新入队失败", replaced.Tasks, err)
+	}
+	taskID = replaced.Tasks[0].ID
 	if q := changeTask("remove", ""); len(q.Tasks) != 0 {
 		t.Fatal(q.Tasks)
 	}
