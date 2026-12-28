@@ -50,8 +50,12 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		var cmd catalogCommand
-		if json.Unmarshal(data, &cmd) != nil || len(data) > 1<<20 && cmd.Op != "parseLyrics" && cmd.Op != "metadata" && cmd.Op != "scriptStore" && cmd.Op != "libraryRepository" && cmd.Op != "sourceManager" {
+		if json.Unmarshal(data, &cmd) != nil || len(data) > 1<<20 && cmd.Op != "parseLyrics" && cmd.Op != "metadata" && cmd.Op != "scriptStore" && cmd.Op != "libraryRepository" && cmd.Op != "sourceManager" && cmd.Op != "downloadTags" {
 			w.Write([]byte("[]"))
+			return
+		}
+		if cmd.Op == "downloadTags" {
+			w.Write(downloadTagsReply(r.Context(), data))
 			return
 		}
 		if cmd.Op == "downloadQueue" {

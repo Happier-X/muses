@@ -2643,6 +2643,10 @@ var hostSources = map[string]map[string]string{
 			"\n" +
 			"// 同一个偏好文件只能有一个活动实例。凭据和设置共用引擎的数据目录。\n" +
 			"internal object DesktopQueueFile : com.muses.player.core.download.DownloadQueueFile {\n" +
+			"    override fun embed(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, cover: ByteArray?): String? {\n" +
+			"        if (cover != null && cover.size > 8 * 1024 * 1024) return null\n" +
+			"        return com.muses.player.core.scrape.NativeApi.embedDownloadTags(id, name, changes, cover?.let { java.util.Base64.getEncoder().encodeToString(it) })\n" +
+			"    }\n" +
 			"    override fun inspect(id: String, name: String) = com.muses.player.core.scrape.NativeApi.inspectDownload(id, name)\n" +
 			"    override fun backup(id: String, event: String) = com.muses.player.core.scrape.NativeApi.downloadBackup(id, event)\n" +
 			"    private val root get() = File(PlatformDirs.appDataDir())\n" +
@@ -5943,18 +5947,23 @@ var hostSources = map[string]map[string]string{
 			"        val requested = LxQuality.fromKey(task.quality) ?: LxQuality.DEFAULT\n" +
 			"        val (audioRef, extension, measured) = downloadAudio(task.id, ref, requested, scratch)\n" +
 			"        val audio = File(scratch.parentFile, downloadBaseName(task.track) + \".\" + extension)\n" +
-			"        scratch.copyTo(audio, overwrite = true)\n" +
 			"        transitions.taskMetadata(task.id)\n" +
 			"        rate(task, audio, measured, warnings)\n" +
 			"        val (lyrics, cover) = collectMetadata(task, audioRef, warnings)\n" +
 			"        val tags = HostApi.Download.prepareDownloadTags(track = task.track.copy(lyrics = null), lyrics = lyrics)\n" +
-			"        val written = hostAttempt({ tagPort.writeTags(audio, tags, cover).ok }) { _ -> false }\n" +
-			"        if (!written) scratch.copyTo(audio, overwrite = true)\n" +
-			"        val cache = HostApi.Download.confirmCache(file = audio.absolutePath, written = written)\n" +
-			"        cache.error?.let { error(it) }\n" +
-			"        cache.warning?.let(warnings::add)\n" +
+			"        val digest = if (extension == \"mp3\" || extension == \"flac\") store.audioFiles?.embed(task.id, audio.name, tags, cover) else null\n" +
+			"        var written = digest != null\n" +
+			"        val hash = digest ?: run {\n" +
+			"            scratch.copyTo(audio, overwrite = true)\n" +
+			"            written = hostAttempt({ tagPort.writeTags(audio, tags, cover).ok }) { _ -> false }\n" +
+			"            if (!written) scratch.copyTo(audio, overwrite = true)\n" +
+			"            val cache = HostApi.Download.confirmCache(file = audio.absolutePath, written = written)\n" +
+			"            cache.error?.let { error(it) }\n" +
+			"            cache.warning?.let(warnings::add)\n" +
+			"            requireNotNull(cache.hash)\n" +
+			"        }\n" +
 			"        val embedded = lyrics.takeIf { written }\n" +
-			"        transitions.taskCached(task.id, audio.absolutePath, requireNotNull(cache.hash), warnings, embedded)\n" +
+			"        transitions.taskCached(task.id, audio.absolutePath, hash, warnings, embedded)\n" +
 			"        scratch.delete()\n" +
 			"        return audio to embedded\n" +
 			"    }\n" +

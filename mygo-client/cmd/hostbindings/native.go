@@ -75,6 +75,9 @@ object NativeApi {
 		if m.Name == "insertQueueTask" || m.Name == "queueExecution" || m.Name == "commitQueueFavorites" {
 			out.WriteString("        if (bytes.size > 1048576) return null\n")
 		}
+		if op == "downloadTags" {
+			out.WriteString("        if (bytes.size > GoMetadata.limit) return null\n")
+		}
 		if op == "libraryRepository" || op == "metadata" {
 			out.WriteString("        require(bytes.size <= GoMetadata.limit) { \"请求数据过大，请减少批量处理数量\" }\n")
 		}
@@ -88,7 +91,7 @@ object NativeApi {
 		}
 		fmt.Fprintf(out, "        val response = %s(bytes).decodeToString()\n", send)
 		switch op {
-		case "scriptStore", "libraryRepository", "downloadQueue":
+		case "scriptStore", "libraryRepository", "downloadQueue", "downloadTags":
 			out.WriteString("        return nativeValue(response)\n")
 		case "sourceManager":
 			out.WriteString("        return nativeEnvelope(response)\n")
