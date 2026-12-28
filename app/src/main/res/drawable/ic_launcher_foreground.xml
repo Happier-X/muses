@@ -1,11 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 占位图标：播放三角形，后续里程碑替换正式图标 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#FF7FB5FF"
-        android:pathData="M44,36 L76,54 L44,72 Z" />
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <group android:translateX="10" android:translateY="8">
+        <path android:pathData="M33 63V39C33 34 39 32 42 36L41 48V65C41 72 35 76 28 76C17 76 18 64 28 63Q30 62.5 33 63Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="33"
+                    android:startY="36"
+                    android:endX="33"
+                    android:endY="74"
+                    android:startColor="#80D8FF"
+                    android:endColor="#FFFFFF" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M33 41V39C33 33 40 31 44 36L58 51L60 55L56 60Q54 62 51 59L41 48Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="37"
+                    android:startY="37"
+                    android:endX="58"
+                    android:endY="60"
+                    android:startColor="#FFFFFF"
+                    android:endColor="#A8E7FF" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M49 56.8Q52 60 55 55L69 32C72 26 80 28 80 34V63C80 70 74 74 67 74C56 74 57 62 67 61Q69 60.5 72 61V45L60 59Q56 64 51 59Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="70"
+                    android:startY="32"
+                    android:endX="70"
+                    android:endY="71"
+                    android:startColor="#FFFFFF"
+                    android:endColor="#F0FBFF" />
+            </aapt:attr>
+        </path>
+    </group>
 </vector>
