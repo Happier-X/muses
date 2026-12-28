@@ -1,5 +1,7 @@
 package contract
 
+import "strings"
+
 type PlaybackSnapshot struct {
 	Items         []QueueItem       `json:"items" fallback:"emptyList()"`
 	OriginalOrder []QueueItem       `json:"originalOrder" fallback:"emptyList()"`
@@ -63,6 +65,17 @@ type DownloadAudioQuality struct {
 	SampleRate int32  `json:"sampleRate"`
 	Bitrate    int64  `json:"bitrate"`
 	Codec      string `json:"codec"`
+}
+
+// HigherThan 仅在音质明确提升时允许替换。无损的位深和采样率不能一升一降。
+func (a DownloadAudioQuality) HigherThan(b DownloadAudioQuality) bool {
+	if a.Lossless != b.Lossless {
+		return a.Lossless
+	}
+	if a.Lossless {
+		return b.BitDepth > 0 && b.SampleRate > 0 && a.BitDepth >= b.BitDepth && a.SampleRate >= b.SampleRate && (a.BitDepth > b.BitDepth || a.SampleRate > b.SampleRate)
+	}
+	return strings.TrimSpace(a.Codec) != "" && a.Codec == b.Codec && b.Bitrate > 0 && a.Bitrate > b.Bitrate
 }
 
 type DownloadInspection struct {

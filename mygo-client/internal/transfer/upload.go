@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"muses/mygo-client/internal/contract"
 )
 
 type uploadOptions struct {
@@ -40,6 +42,7 @@ var davClient = func() *http.Client {
 
 type remote struct{ uri, tag, date string }
 type uploader struct {
+	incoming *contract.DownloadAudioQuality
 	*job
 	uploadOptions
 	root *os.Root
@@ -132,7 +135,7 @@ func (u *uploader) verify(ctx context.Context, uri string) bool {
 	return n == 0 && e == io.EOF
 }
 
-// 音质仍由两端共用的音频标签库读取。会话只暴露临时文件名。
+// 同一上传会话只探测一次待上传文件。探测失败时保留宿主的兼容路径。
 func (u *uploader) higher(ctx context.Context, r remote, ext string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -155,8 +158,17 @@ func (u *uploader) higher(ctx context.Context, r remote, ext string) bool {
 	}
 	defer u.root.Remove(path)
 	n, err := io.Copy(f, io.LimitReader(res.Body, maxAudio+1))
-	if f.Close() != nil || err != nil || n > maxAudio {
+	if f.Close() != nil || err != nil || n == 0 || n > maxAudio {
 		return false
+	}
+	if u.incoming != nil {
+		result, err := u.inspect(ctx, u.task, name)
+		if ctx.Err() != nil {
+			return false
+		}
+		if err == nil && result != nil && result.Quality != nil {
+			return u.incoming.HigherThan(*result.Quality)
+		}
 	}
 	u.mu.Lock()
 	u.state.Probe = name
@@ -327,7 +339,7 @@ func (j *job) upload(ctx context.Context, base string, r command) error {
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 {
 		return errors.New("无效的待上传音频")
 	}
-	u := uploader{j, *opts, root, path, info.Size()}
+	u := uploader{job: j, uploadOptions: *opts, root: root, path: path, size: info.Size()}
 	uri := parsed.JoinPath(url.PathEscape(opts.Name)).String()
 	target, err := u.head(ctx, uri)
 	if err != nil {
@@ -357,6 +369,11 @@ func (j *job) upload(ctx context.Context, base string, r command) error {
 			}
 			if item.uri != "" {
 				old = append(old, item)
+			}
+		}
+		if len(old) > 0 && j.inspect != nil {
+			if result, err := j.inspect(ctx, j.task, opts.Name); err == nil && result != nil {
+				u.incoming = result.Quality
 			}
 		}
 		for _, o := range old {

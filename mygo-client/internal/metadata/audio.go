@@ -140,14 +140,7 @@ func audioFlow(m object) any {
 }
 
 func higherQuality(a, b object) bool {
-	if a["lossless"] != b["lossless"] {
-		return a["lossless"] == true
-	}
-	if a["lossless"] == true {
-		ad, ar, bd, br := integer(a["bitDepth"]), integer(a["sampleRate"]), integer(b["bitDepth"]), integer(b["sampleRate"])
-		return bd > 0 && br > 0 && ad >= bd && ar >= br && (ad > bd || ar > br)
-	}
-	return str(a, "codec") != "" && a["codec"] == b["codec"] && integer(b["bitrate"]) > 0 && integer(a["bitrate"]) > integer(b["bitrate"])
+	return a != nil && b != nil && as[contract.DownloadAudioQuality](a).HigherThan(as[contract.DownloadAudioQuality](b))
 }
 func qualityReport(m object) object {
 	a := obj(m, "actual")

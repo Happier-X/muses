@@ -6,7 +6,6 @@ import (
 	"io"
 	"muses/mygo-client/internal/lyric"
 	metasearch "muses/mygo-client/internal/metadata"
-	"muses/mygo-client/internal/transfer"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -15,8 +14,6 @@ import (
 )
 
 var sourceManager metasearch.SourceManager
-
-var audioTransfers transfer.Manager
 
 type catalogCommand struct {
 	Op, URL    string

@@ -27,6 +27,7 @@ type snapshot struct {
 	Validator, Error, Extension string
 }
 type job struct {
+	inspect         Inspector
 	answer          chan bool
 	mu              sync.Mutex
 	state           snapshot
@@ -110,9 +111,13 @@ func (j *job) report() snapshot {
 	return state
 }
 
+type Inspector func(ctx context.Context, task, name string) (*contract.DownloadInspection, error)
+
 type Manager struct {
-	mu   sync.Mutex
-	jobs map[string]*job
+	// 创建会话前设置。没有原生探测能力的平台仍交由宿主比较。
+	Inspect Inspector
+	mu      sync.Mutex
+	jobs    map[string]*job
 }
 
 var identifier = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
@@ -149,7 +154,7 @@ func (m *Manager) open(r command, base string) *job {
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	j := &job{uploading: r.Upload != nil, answer: make(chan bool, 1), task: r.Task, done: make(chan struct{}), cancel: cancel}
+	j := &job{inspect: m.Inspect, uploading: r.Upload != nil, answer: make(chan bool, 1), task: r.Task, done: make(chan struct{}), cancel: cancel}
 	m.jobs[r.ID] = j
 	// 平台进程丢失后，终止无人接收的下载并回收状态。
 	j.expiry = time.AfterFunc(time.Minute, func() { j.cancel(); <-j.done; m.remove(r.ID, j) })

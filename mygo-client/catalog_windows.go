@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"muses/mygo-client/internal/contract"
+	"muses/mygo-client/internal/transfer"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -82,5 +83,7 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 		w.Write(dispatchCatalogCommand(r.Context(), cmd, data, lookup))
 	})
 }
+
+var audioTransfers = transfer.Manager{Inspect: inspectDownloadFile}
 
 func transferDirectory() string { return filepath.Join(appDataDirectory(), "pending-downloads") }
