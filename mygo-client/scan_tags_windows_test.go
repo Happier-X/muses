@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -50,18 +51,88 @@ func TestScanTaggedAudioSamples(t *testing.T) {
 	}
 	for _, tc := range []struct{ ext, quality string }{{"mp3", "HQ"}, {"flac", "SQ"}} {
 		t.Run(tc.ext, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "测试歌曲."+tc.ext)
-			cmd := exec.CommandContext(t.Context(), ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-				"-b:a", "320k", "-metadata", "title=夜色", "-metadata", "artist=乐队", "-metadata", "album=测试专辑", "-metadata", "lyrics=[00:00.00]第一句", path)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatal(err, string(out))
-			}
+			path := makeTaggedSample(t, ffmpeg, tc.ext)
 			track := scannedFile{Path: path}
-			readLocalTags(t.Context(), probe, "", scanTarget{}, &track)
+			target := scanTarget{ID: "test", Cache: t.TempDir()}
+			if !readLocalHeader(target, &track) || !track.Cover {
+				t.Fatal("未直接读出文件头和封面")
+			}
+			original := scannedFile{Path: path}
+			probeLocalTags(t.Context(), probe, ffmpeg, target, &original)
+			if track.Title != original.Title || track.Album != original.Album || track.Artist != original.Artist || track.Lyrics != original.Lyrics || track.Cover != original.Cover || track.Quality != original.Quality {
+				t.Fatalf("与外部探测不一致 %+v %+v", track, original)
+			}
 			if !track.Tagged || track.Title != "夜色" || track.Artist != "乐队" || track.Album != "测试专辑" || track.Lyrics != "[00:00.00]第一句" ||
 				track.Quality != tc.quality || track.DurationMS < 950 || track.DurationMS > 1100 {
 				t.Fatalf("%+v", track)
 			}
 		})
+	}
+}
+
+func makeTaggedSample(t testing.TB, ffmpeg, ext string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "测试歌曲."+ext)
+	cmd := exec.CommandContext(t.Context(), ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+		"-f", "lavfi", "-i", "color=blue:size=32x32:duration=0.04", "-map", "0:a", "-map", "1:v", "-c:v", "png", "-disposition:v", "attached_pic",
+		"-b:a", "320k", "-metadata", "title=夜色", "-metadata", "artist=乐队", "-metadata", "album=测试专辑", "-metadata", "lyrics=[00:00.00]第一句", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	return path
+}
+
+func TestLocalHeaderFallback(t *testing.T) {
+	for _, tc := range []struct {
+		ext  string
+		data []byte
+	}{
+		{"flac", append(flacHeader(3), 0x84, 0, 0, 8, 255, 255, 255, 255, 0, 0, 0, 0)},
+		{"flac", append(flacHeader(3), 0x86, 255, 255, 255)},
+		{"mp3", []byte("ID3\x04\x00\x00\x7f\x7f\x7f\x7f")},
+		{"mp3", []byte("ID3\x03\x00\x00\x00\x00\x00\x0aTIT2\xff\xff\xff\xff\x00\x00")},
+	} {
+		path := filepath.Join(t.TempDir(), "异常."+tc.ext)
+		if err := os.WriteFile(path, tc.data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		before := scannedFile{Path: path}
+		got := before
+		if readLocalHeader(scanTarget{}, &got) || got != before {
+			t.Fatal("异常文件应完整回退", got)
+		}
+	}
+}
+
+func BenchmarkLocalTags(b *testing.B) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		b.Skip("未安装 ffmpeg")
+	}
+	probe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		b.Skip("未安装 ffprobe")
+	}
+	for _, ext := range []string{"flac", "mp3"} {
+		path := makeTaggedSample(b, ffmpeg, ext)
+		target := scanTarget{ID: "test", Cache: b.TempDir()}
+		for _, tc := range []struct {
+			name string
+			fast bool
+		}{{"外部探测", false}, {"文件头", true}} {
+			b.Run(ext+"/"+tc.name, func(b *testing.B) {
+				for b.Loop() {
+					track := scannedFile{Path: path}
+					if tc.fast {
+						readLocalTags(b.Context(), probe, ffmpeg, target, &track)
+					} else {
+						probeLocalTags(b.Context(), probe, ffmpeg, target, &track)
+					}
+					if !track.Tagged || !track.Cover {
+						b.Fatal("未读到标签或封面")
+					}
+				}
+			})
+		}
 	}
 }

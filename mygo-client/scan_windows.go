@@ -207,6 +207,13 @@ func (stream probeStream) quality() string {
 var scanTagKey = strings.NewReplacer("_", "", "-", "", " ", "")
 
 func readLocalTags(ctx context.Context, probe, decoder string, target scanTarget, track *scannedFile) {
+	if ctx.Err() != nil || readLocalHeader(target, track) {
+		return
+	}
+	probeLocalTags(ctx, probe, decoder, target, track)
+}
+
+func probeLocalTags(ctx context.Context, probe, decoder string, target scanTarget, track *scannedFile) {
 	const fields = "format=duration:format_tags:stream=codec_name,codec_type,bit_rate,sample_rate,bits_per_sample,bits_per_raw_sample,duration:stream_tags:stream_disposition=attached_pic"
 	data, err := scanOutput(ctx, probe, 2<<20, "-v", "error", "-protocol_whitelist", "file", "-show_entries", fields, "-of", "json", "-i", track.Path)
 	if err != nil {
@@ -264,6 +271,10 @@ func readLocalTags(ctx context.Context, probe, decoder string, target scanTarget
 	if err != nil || len(image) == 0 {
 		return
 	}
+	saveLocalCover(target, track, image)
+}
+
+func saveLocalCover(target scanTarget, track *scannedFile, image []byte) {
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(target.ID+"|"+track.Path)))
 	if os.MkdirAll(target.Cache, 0700) != nil {
 		return
