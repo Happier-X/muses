@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 )
 
 // 大音频始终在临时目录中。宿主只负责平台标签、网络及持久化调用。
@@ -120,29 +119,7 @@ func downloadWork(m object) any {
 		if m["quality"] == m["requested"] {
 			return m["validator"]
 		}
-	case "transfer":
-		row := obj(m, "row")
-		upload := m["upload"] == true
-		next := val(row, "Next")
-		result := object{"progress": row["Ready"] == true, "notice": upload && val(row, "Message") != val(m, "previous")}
-		switch {
-		case !upload && row["Unavailable"] == true:
-			result["unavailable"] = true
-		case upload && row["Expired"] == true:
-			result["expired"] = true
-		case val(row, "Error") != "":
-			result["error"] = row["Error"]
-		case row["Done"] == true:
-			result["done"] = true
-		case next == "quality":
-			name := val(row, "Probe")
-			if !strings.HasPrefix(name, "quality-") || strings.ContainsAny(name, "/\\") {
-				result["error"] = "无效的音质探测文件"
-			}
-		case next != "poll":
-			result["error"] = "无效的传输状态"
-		}
-		return result
+
 	}
 	return nil
 }

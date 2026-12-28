@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
+
+	"muses/mygo-client/internal/contract"
 )
 
 type command struct {
@@ -15,7 +18,8 @@ type command struct {
 	Higher                                      bool
 }
 type snapshot struct {
-	Next string
+	Next     string
+	Decision contract.TransferDecision
 	uploadState
 	Ready, Done, Unavailable    bool
 	Bytes                       int64
@@ -23,22 +27,59 @@ type snapshot struct {
 	Validator, Error, Extension string
 }
 type job struct {
-	answer chan bool
-	mu     sync.Mutex
-	state  snapshot
-	done   chan struct{}
-	cancel context.CancelFunc
-	expiry *time.Timer
-	task   string
+	answer          chan bool
+	mu              sync.Mutex
+	state           snapshot
+	done            chan struct{}
+	cancel          context.CancelFunc
+	expiry          *time.Timer
+	task            string
+	progressChanged bool
+	lastMessage     string
 }
 
 func (j *job) progress(n int64, total *int64, tag string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	j.progressChanged = j.progressChanged || !j.state.Ready || j.state.Bytes != n || j.state.Validator != tag ||
+		(j.state.Total == nil) != (total == nil) || total != nil && j.state.Total != nil && *total != *j.state.Total
 	j.state.Ready = true
 	j.state.Bytes = n
 	j.state.Total = total
 	j.state.Validator = tag
+}
+
+// 在同一把锁内取得传输状态和宿主需要执行的操作，避免第二次跨进程查询。
+// 最后一帧再次提交进度，确保终态转换前保存续传信息。
+func (j *job) report() snapshot {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	state := j.state
+	plan := &state.Decision
+	plan.Progress = j.progressChanged || state.Done && state.Ready
+	plan.Notice = state.Message != j.lastMessage
+	j.progressChanged = false
+	j.lastMessage = state.Message
+	switch {
+	case state.Unavailable:
+		plan.Unavailable = true
+	case state.Expired:
+		plan.Expired = true
+	case state.Error != "":
+		plan.Error = &state.Error
+	case state.Done:
+		plan.Done = true
+	case state.Probe != "":
+		if !strings.HasPrefix(state.Probe, "quality-") || strings.ContainsAny(state.Probe, "/\\") {
+			msg := "无效的音质探测文件"
+			plan.Error = &msg
+		} else {
+			state.Next = "quality"
+		}
+	default:
+		state.Next = "poll"
+	}
+	return state
 }
 
 type Manager struct {
@@ -129,15 +170,7 @@ func (m *Manager) Dispatch(data []byte, base string) []byte {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	j.mu.Lock()
-	state := j.state
-	if !state.Done {
-		state.Next = "poll"
-		if state.Probe != "" {
-			state.Next = "quality"
-		}
-	}
-	j.mu.Unlock()
+	state := j.report()
 	if state.Done {
 		<-j.done
 		m.remove(r.ID, j)
@@ -147,6 +180,7 @@ func (m *Manager) Dispatch(data []byte, base string) []byte {
 }
 
 func failure() []byte {
-	data, _ := json.Marshal(snapshot{Done: true, Error: "下载会话无效或已过期，请重试"})
+	msg := "下载会话无效或已过期，请重试"
+	data, _ := json.Marshal(snapshot{Done: true, Error: msg, Decision: contract.TransferDecision{Error: &msg}})
 	return data
 }

@@ -60,7 +60,6 @@ var Methods = []Method{
 	{"durationFailure", "downloadWork", "duration", "actual:n expected:n", result[*string]()},
 	{"failureReport", "downloadWork", "failure", "phase:s! commit:b! type:s causes:j", result[DownloadFailure]()},
 	{"resumeToken", "downloadWork", "probe", "quality:s requested:s validator:s", result[*string]()},
-	{"transferDecision", "downloadWork", "transfer", "row:j upload:b previous:s", result[TransferDecision]()},
 	{"readDraft", "draft", "read", "doc:j", result[ReviewDraft]()},
 	{"scheduleAdd", "downloadControl", "scheduleAdd", "pending:j requested:j running:b", result[ScheduleDecision]()},
 	{"schedulePause", "downloadControl", "schedulePause", "pending:j active:s id:s", result[ScheduleDecision]()},

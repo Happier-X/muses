@@ -58,19 +58,27 @@ func (j *job) download(ctx context.Context, base string, r command) error {
 		if err != nil {
 			return networkError(err)
 		}
-		if resp.StatusCode == 416 && attempt == 0 {
+		// 有些音源会忽略 If-Range，不能把新版文件拼到旧分片上。
+		// 只重试一次，确认新响应可写之前保留原分片。
+		if offset > 0 && (resp.StatusCode == http.StatusRequestedRangeNotSatisfiable ||
+			resp.StatusCode == http.StatusPartialContent && validatorChanged(resp.Header, r.Validator)) {
 			resp.Body.Close()
-			if err := root.Remove(path); err != nil && !os.IsNotExist(err) {
-				return errors.New("不能重置过期分片")
-			}
 			offset = 0
-			j.progress(0, nil, "")
 			continue
 		}
 		defer resp.Body.Close()
 		return j.save(ctx, root, path, resp, offset, r.Validator)
 	}
 	return errors.New("续传位置无效")
+}
+
+func validatorChanged(headers http.Header, previous string) bool {
+	name := "Last-Modified"
+	if strings.HasPrefix(previous, "\"") {
+		name = "ETag"
+	}
+	current := headers.Get(name)
+	return current != "" && current != previous
 }
 
 func networkError(err error) error {
@@ -111,9 +119,6 @@ func (j *job) save(ctx context.Context, root *os.Root, path string, resp *http.R
 		}
 		size = end - start + 1
 		if offset > 0 {
-			if tag := resp.Header.Get("ETag"); strings.HasPrefix(previous, "\"") && tag != "" && tag != previous {
-				return errors.New("续传文件已变化，请重试")
-			}
 			if validator == "" {
 				validator = previous
 			}
@@ -153,6 +158,9 @@ func (j *job) save(ctx context.Context, root *os.Root, path string, resp *http.R
 			idle.Reset(time.Minute)
 			if int64(n) > maxAudio-offset {
 				return errors.New("音频文件超过支持的大小")
+			}
+			if length != nil && int64(n) > *length-offset {
+				return errors.New("音源返回的数据超过声明的分片长度")
 			}
 			if _, err = f.Write(buf[:n]); err != nil {
 				return errors.New("写入下载分片失败，请检查剩余空间")

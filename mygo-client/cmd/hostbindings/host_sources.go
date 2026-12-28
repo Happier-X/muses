@@ -6115,7 +6115,7 @@ var hostSources = map[string]map[string]string{
 			"                val previous = state\n" +
 			"                val update = exchange(previous?.Next ?: \"start\")\n" +
 			"                state = update\n" +
-			"                val plan = HostApi.Download.transferDecision(row = update, upload = upload != null, previous = previous?.Message)\n" +
+			"                val plan = update.Decision\n" +
 			"                if (upload == null && plan.progress) transitions.taskProgress(taskId, update.Bytes, update.Total, update.Validator)\n" +
 			"                if (upload != null && (plan.progress || plan.notice)) hostAttempt({\n" +
 			"                    transitions.taskUpload(taskId, update.Bytes.takeIf { plan.progress }, update.Message.takeIf { plan.notice })\n" +

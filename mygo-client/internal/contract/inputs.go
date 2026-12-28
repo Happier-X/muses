@@ -251,7 +251,6 @@ var Inputs = map[string]reflect.Type{
 	"savedResult.target":              result[DownloadTarget](),
 	"savedResult.saved":               result[SavedDownload](),
 	"failureReport.causes":            result[[]DownloadCause](),
-	"transferDecision.row":            result[TransferState](),
 	"tagWebDav.server":                result[*Source](),
 	"tagUpload.changes":               result[ScrapeChanges](),
 	"selectedWrites.ids":              result[[]string](),

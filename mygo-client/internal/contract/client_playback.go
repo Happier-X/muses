@@ -23,21 +23,22 @@ type DownloadLibraryDuplicate struct {
 }
 
 type TransferState struct {
-	Next        string   `json:"Next" fallback:"\"poll\""`
-	Location    string   `json:"Location" fallback:"\"\""`
-	Message     string   `json:"Message" fallback:"\"\""`
-	Probe       *string  `json:"Probe" fallback:"null"`
-	Expired     bool     `json:"Expired" fallback:"false"`
-	Skipped     bool     `json:"Skipped" fallback:"false"`
-	Warnings    []string `json:"Warnings" fallback:"emptyList()"`
-	Ready       bool     `json:"Ready"`
-	Done        bool     `json:"Done"`
-	Unavailable bool     `json:"Unavailable"`
-	Bytes       int64    `json:"Bytes"`
-	Total       *int64   `json:"Total"`
-	Validator   string   `json:"Validator"`
-	Error       string   `json:"Error"`
-	Extension   string   `json:"Extension"`
+	Decision    TransferDecision `json:"Decision"`
+	Next        string           `json:"Next" fallback:"\"poll\""`
+	Location    string           `json:"Location" fallback:"\"\""`
+	Message     string           `json:"Message" fallback:"\"\""`
+	Probe       *string          `json:"Probe" fallback:"null"`
+	Expired     bool             `json:"Expired" fallback:"false"`
+	Skipped     bool             `json:"Skipped" fallback:"false"`
+	Warnings    []string         `json:"Warnings" fallback:"emptyList()"`
+	Ready       bool             `json:"Ready"`
+	Done        bool             `json:"Done"`
+	Unavailable bool             `json:"Unavailable"`
+	Bytes       int64            `json:"Bytes"`
+	Total       *int64           `json:"Total"`
+	Validator   string           `json:"Validator"`
+	Error       string           `json:"Error"`
+	Extension   string           `json:"Extension"`
 }
 
 type StoragePlan struct {
