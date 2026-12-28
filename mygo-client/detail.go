@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -491,6 +490,7 @@ func (v *screen) observeMiniLyrics(load func(context.Context, string) ([]lyricLi
 }
 
 func (v *screen) playingArtwork() func(string) trackArtwork {
+	view := ui.Current()
 	result := ui.NewSignal(trackArtwork{})
 	current := ui.NewMemo(func() string { return v.player.Get().SongID })
 	revision := ui.NewMemo(func() int64 { return v.player.Get().TagsRevision })
@@ -517,7 +517,7 @@ func (v *screen) playingArtwork() func(string) trackArtwork {
 		cancel = stop
 		go func() {
 			cover, _ := fetchArtwork(ctx, id, true)
-			mygo.RunOnMain(func() {
+			view.Post(func() {
 				if ctx.Err() == nil && v.player.Get().SongID == id {
 					result.Set(cover)
 				}

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -22,6 +21,7 @@ type localMusicScan struct {
 func (v *screen) newLocalMusicScan() localMusicScan {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop)
+	view := ui.Current()
 	scanning := ui.NewSignal(false)
 	refreshing := ui.NewSignal(false)
 	status := ui.NewSignal("")
@@ -43,7 +43,7 @@ func (v *screen) newLocalMusicScan() localMusicScan {
 		}
 		go func() {
 			result, err := scanMusicLibrary(ctx, pickFolder, func() {
-				mygo.RunOnMain(func() {
+				view.Post(func() {
 					if ctx.Err() == nil {
 						if pickFolder {
 							status.Set("正在扫描音乐文件夹…")
@@ -53,7 +53,7 @@ func (v *screen) newLocalMusicScan() localMusicScan {
 					}
 				})
 			})
-			mygo.RunOnMain(func() {
+			view.Post(func() {
 				if ctx.Err() != nil {
 					return
 				}

@@ -152,6 +152,52 @@ func TestDesktopLyricsContinuousScroll(t *testing.T) {
 	}
 }
 
+func TestDesktopKeyboardAndMenu(t *testing.T) {
+	v := newDetailTestScreen(t)
+	v.windowMaximized = ui.NewSignal(false)
+	v.requests = make(chan command, 1)
+	tt := ui.NewTester(v.content, 1200, 760)
+	defer checkAndCloseUI(t, tt)
+	tt.SetSystemMenus(true)
+	tt.Advance(time.Second)
+	if err := tt.Click("曲库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Key(0, ui.KeyUp)
+	tt.Advance(time.Second)
+	if _, ok := tt.Find("猜你喜欢"); !ok {
+		t.Fatal("侧栏方向键没有切回首页", tt.Texts())
+	}
+	tt.Key(ui.Ctrl, ui.Key2)
+	tt.Advance(time.Second)
+	if err := tt.RightClick("冬雪"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("播放"); err != nil {
+		t.Fatal(err, tt.Menu())
+	}
+	select {
+	case cmd := <-v.requests:
+		if cmd.path != "/player/play" || cmd.body.(map[string]string)["songId"] != "b" {
+			t.Fatal(cmd)
+		}
+	default:
+		t.Fatal("右键菜单未播放所选歌曲")
+	}
+	v.busy.Set(false)
+	tt.Key(ui.Ctrl, ui.KeyF)
+	tt.Advance(time.Second)
+	if !tt.Focused("搜索关键词") {
+		t.Fatal("快捷搜索未聚焦输入框", tt.Texts())
+	}
+	tt.Key(ui.Ctrl, ui.Key2)
+	tt.Advance(time.Second)
+	if _, ok := tt.Find("冬雪"); !ok {
+		t.Fatal("无法从搜索框切回曲库")
+	}
+}
+
 func TestDesktopLayout(t *testing.T) {
 	v := newDetailTestScreen(t)
 	v.windowMaximized = ui.NewSignal(false)

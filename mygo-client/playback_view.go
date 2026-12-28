@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +23,17 @@ func (v *screen) librarySongRow(track song, playAction command) {
 }
 
 func (v *screen) songRowWithActions(track song, subtitle string, playAction command, liked bool) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4))
+	if runtime.GOOS == "windows" {
+		view := ui.Current()
+		row.ContextMenu(func(menu *ui.Menu) {
+			menu.Item("播放").Disabled(v.busy.Peek()).OnClick(func() { v.executeSongAction(playAction) })
+			menu.Item("复制歌曲名").OnClick(func() { view.WriteClipboard(track.Title) })
+			menu.Separator()
+			menu.Item("更多操作").OnClick(func() { v.songMenu.Set(&songActions{track: track}) })
+		})
+	}
+	row.Children(func() {
 		ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
 			v.songRowWithDetails(track, subtitle, playAction,
 				func() bool { return v.player.Get().SongID == track.ID }, false, func() bool { return liked }, "")

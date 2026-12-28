@@ -80,7 +80,7 @@ type librarySearchResult struct {
 	err             string
 }
 
-func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *ui.ScrollState) {
+func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *ui.ScrollState, focusSearch *ui.Signal[bool]) {
 	query := ui.NewSignal("")
 	entryKeyword := ""
 	platform := ui.NewSignal("")
@@ -230,13 +230,19 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			}
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 16)).Children(func() {
-			ui.SearchField(query).Placeholder(func() string {
+			field := ui.SearchField(query).Placeholder(func() string {
 				if lyrics.Get() {
 					return "输入记得的一句歌词"
 				}
 				return "搜索曲库或在线"
 			}).OnSubmit(submit).Label("搜索关键词").Style(s.Grow(1), s.Width(0), s.Height(44),
 				s.Background(s.Palette.Surface), s.BorderWidth(0), s.Radius(22), s.FontSize(16))
+			ui.Watch(focusSearch.Get, func(focus, _ bool) {
+				if focus {
+					field.Focus()
+					focusSearch.Set(false)
+				}
+			})
 			mediaButton(func() string { return "搜索" }, func() *ui.SVG { return dockSearchIcon }, 40, 22,
 				func() bool { return false }, submit)
 		})
@@ -709,7 +715,7 @@ var dockSearchIcon = playbackIcon("M10 3a7 7 0 1 0 4.8 12.1l5 5 1.4-1.4-5-5A7 7 
 var dockSelectionMotion = ui.Animate(&ui.Transition{Pose: true,
 	Animation: ui.Animation{Spring: ui.SpringOptions{Stiffness: 520, Damping: 39}}})
 
-func bottomNavigation(router *ui.Router, libraryQuery func() string, navigate func(string)) {
+func bottomNavigation(router *ui.Router, navigate func(string)) {
 	active := ui.NewMemo(func() string { return dockSection(router.Path()) })
 	ui.DynamicOn(func() bool { return active.Get() != "" }, func(visible bool) {
 		if !visible {
@@ -754,7 +760,7 @@ func bottomNavigation(router *ui.Router, libraryQuery func() string, navigate fu
 					}
 				})
 			})
-			dockSearchButton(router, libraryQuery, navigate)
+			dockSearchButton(router, navigate)
 		})
 	})
 }

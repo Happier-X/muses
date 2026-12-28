@@ -8,22 +8,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestDockSearchIsTopLevelAndPreservesLibraryKeyword(t *testing.T) {
+func TestDockSearchIsTopLevel(t *testing.T) {
 	var router *ui.Router
 	tt := ui.NewTester(func() {
 		navigation := ui.NewSignal(newDockRouter("/"))
 		ui.DynamicOn(navigation.Get, func(current *ui.Router) {
 			router = current
 			current.View(func(_ *ui.Route) {})
-			dockSearchButton(current, func() string { return " 春雨 +" }, func(target string) { navigation.Set(newDockRouter(target)) })
+			dockSearchButton(current, func(target string) { navigation.Set(newDockRouter(target)) })
 		})
 	}, 400, 600)
 	defer checkAndCloseUI(t, tt)
 	if err := tt.Click("搜索"); err != nil {
 		t.Fatal(err)
 	}
-	if router.Path() != "/search" || router.Query("keyword") != "春雨 +" || router.CanGoBack() {
-		t.Fatalf("底栏搜索应替换一级页面并带入曲库搜索词，实际为 %q", router.Location())
+	if router.Path() != "/search" || router.CanGoBack() {
+		t.Fatalf("底栏搜索应替换一级页面，实际为 %q", router.Location())
 	}
 	router.Push("/collection")
 	router.Back()
@@ -39,7 +39,7 @@ func TestDockNavigationFromDetails(t *testing.T) {
 		ui.DynamicOn(navigation.Get, func(current *ui.Router) {
 			router = current
 			current.View(func(_ *ui.Route) {})
-			bottomNavigation(current, func() string { return "" }, func(target string) { navigation.Set(newDockRouter(target)) })
+			bottomNavigation(current, func(target string) { navigation.Set(newDockRouter(target)) })
 		})
 	}, 400, 600)
 	defer checkAndCloseUI(t, tt)

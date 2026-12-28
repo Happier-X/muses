@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -57,20 +56,6 @@ func (p state) positionAt(now time.Time) int64 {
 	return position
 }
 
-func filter(songs []song, q string) []song {
-	q = strings.ToLower(strings.TrimSpace(q))
-	if q == "" {
-		return songs
-	}
-	var result []song
-	for _, s := range songs {
-		if strings.Contains(strings.ToLower(s.Title), q) || strings.Contains(strings.ToLower(s.Artist), q) || strings.Contains(strings.ToLower(s.Album), q) {
-			result = append(result, s)
-		}
-	}
-	return result
-}
-
 func clock(ms int64) string {
 	sec := max(0, ms) / 1000
 	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
@@ -101,11 +86,6 @@ type command struct {
 	path   string
 	body   any
 	before func() bool
-}
-
-type filteredLibraryPlay struct {
-	SongID  string   `json:"songId"`
-	SongIDs []string `json:"songIds"`
 }
 
 func play(id string) command {

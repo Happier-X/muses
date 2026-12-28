@@ -7,7 +7,6 @@ import (
 	"log"
 	"runtime"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -117,127 +116,126 @@ func message(err error) string {
 	return ""
 }
 
-// 单一工作协程串行处理轮询和操作，避免旧状态覆盖切歌结果。
-func (v *screen) run(ctx context.Context) {
-	const reloadLibrary = "reload-library"
+// 曲库读取与播放命令独立执行。容量为一的刷新队列合并扫描和标签更新，
+// 一次只读取一个快照，保证主线程按顺序接收结果。
+func (v *screen) runLibrary(ctx context.Context, post func(func()), load func(context.Context, *library) error) {
+	loadedPreferences := false
+	for ctx.Err() == nil {
+		request, cancel := context.WithTimeout(ctx, 35*time.Second)
+		var data library
+		err := load(request, &data)
+		cancel()
+		var preferences *playbackSettings
+		if err == nil && !loadedPreferences {
+			var prefs playbackSettings
+			preferenceRequest, stop := context.WithTimeout(ctx, 4*time.Second)
+			if readPlaybackSettings(preferenceRequest, &prefs) == nil {
+				preferences = &prefs
+				loadedPreferences = true
+			}
+			stop()
+		}
+		post(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			v.libraryError.Set(message(err))
+			if err == nil {
+				v.songs.Set(&data)
+			}
+			if preferences != nil && v.preferences.Get().Quality == "" {
+				v.preferences.Set(*preferences)
+			}
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-v.reload:
+		}
+	}
+}
+
+// 轮询和播放命令仍串行执行，避免旧状态覆盖切歌结果。
+func (v *screen) run(ctx context.Context, post func(func())) {
 	playback := newPlayback(func() {
-		mygo.RunOnMain(func() {
+		post(func() {
 			if ctx.Err() == nil {
 				v.nativeOpening.Set(true)
 			}
 		})
 	})
 	defer playback.finish()
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	cmd := command{path: reloadLibrary}
-	backgroundRefresh := false
-	loadedPreferences := false
-	go v.checkStartupUpdate(ctx)
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		current := cmd
-		background := backgroundRefresh
-		backgroundRefresh = false
+	v.runPlayback(ctx, post, playback.request)
+}
+
+func (v *screen) runPlayback(ctx context.Context, post func(func()), request func(context.Context, command, *state) error) {
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	cmd := command{path: "/player/state"}
+	for first := true; ctx.Err() == nil; first = false {
+		current, initial := cmd, first
 		timeout := 15 * time.Second
-		if current.path == reloadLibrary {
-			timeout = 35 * time.Second
-		}
 		if current.path == "/player/source-remove" {
 			timeout = 2 * time.Minute
 		}
-		request, cancel := context.WithTimeout(ctx, timeout)
-		if current.path == reloadLibrary {
-			var data library
-			err := loadLibrary(request, &data)
-			var preferences *playbackSettings
-			if err == nil && !loadedPreferences {
-				var prefs playbackSettings
-				preferenceRequest, stop := context.WithTimeout(ctx, 4*time.Second)
-				if readPlaybackSettings(preferenceRequest, &prefs) == nil {
-					preferences = &prefs
-					loadedPreferences = true
-				}
-				stop()
-			}
-			mygo.RunOnMain(func() {
-				if ctx.Err() != nil {
-					return
-				}
-				v.libraryError.Set(message(err))
-				if err == nil {
-					v.songs.Set(&data)
-				}
-				if preferences != nil && v.preferences.Get().Quality == "" {
-					v.preferences.Set(*preferences)
-				}
-				if !background {
-					v.busy.Set(false)
-				}
-			})
-		} else {
-			var data state
-			err := playback.request(request, current, &data)
-			data.SampledAt = time.Now()
-			mygo.RunOnMain(func() {
-				if ctx.Err() != nil {
-					return
-				}
-				if current.body != nil {
-					v.commandError.Set(message(err))
-				} else {
-					v.playerError.Set(message(err))
-				}
-				if err == nil {
-					if len(v.queueAdded) > 0 && (current.path == "/player/queue-add" || !slices.Equal(v.player.Get().Queue, data.Queue)) {
-						for id := range v.queueAdded {
-							if !slices.Contains(data.Queue, id) {
-								delete(v.queueAdded, id)
-							}
-						}
-					}
-					previousTagsRevision := v.player.Get().TagsRevision
-					v.player.Set(data)
-					if data.TagsRevision != previousTagsRevision {
-						select {
-						case v.reload <- struct{}{}:
-						default:
-						}
-					}
-					if v.onPlayback != nil {
-						v.onPlayback(data)
-					}
-					v.playerError.Set("")
-					if current.path == "/player/source-remove" {
-						v.sourceRemoval.Set(data.SourceNotice)
-						select {
-						case v.reload <- struct{}{}:
-						default:
-						}
-					}
-				}
-				v.nativeOpening.Set(false)
-				if current.body != nil {
-					v.trackCommandPending.Set(false)
-					v.busy.Set(false)
-				}
-			})
-		}
+		req, cancel := context.WithTimeout(ctx, timeout)
+		var data state
+		err := request(req, current, &data)
 		cancel()
-		if current.path == reloadLibrary {
-			cmd = command{path: "/player/state"}
-			continue
+		data.SampledAt = time.Now()
+		post(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			if current.body != nil {
+				v.commandError.Set(message(err))
+			} else {
+				v.playerError.Set(message(err))
+			}
+			if err == nil {
+				if len(v.queueAdded) > 0 && (current.path == "/player/queue-add" || !slices.Equal(v.player.Get().Queue, data.Queue)) {
+					for id := range v.queueAdded {
+						if !slices.Contains(data.Queue, id) {
+							delete(v.queueAdded, id)
+						}
+					}
+				}
+				previousTagsRevision := v.player.Get().TagsRevision
+				v.player.Set(data)
+				if data.TagsRevision != previousTagsRevision {
+					select {
+					case v.reload <- struct{}{}:
+					default:
+					}
+				}
+				if v.onPlayback != nil {
+					v.onPlayback(data)
+				}
+				v.playerError.Set("")
+				if current.path == "/player/source-remove" {
+					v.sourceRemoval.Set(data.SourceNotice)
+					select {
+					case v.reload <- struct{}{}:
+					default:
+					}
+				}
+			}
+			v.nativeOpening.Set(false)
+			if initial || current.body != nil {
+				v.trackCommandPending.Set(false)
+				v.busy.Set(false)
+			}
+		})
+		interval := time.Second
+		if runtime.GOOS == "windows" && err == nil && data.SongID == "" && !data.IsPlaying && !data.IsBuffering {
+			interval = 5 * time.Second
 		}
+		timer.Reset(interval)
 		select {
 		case <-ctx.Done():
 			return
 		case cmd = <-v.requests:
-		case <-v.reload:
-			cmd = command{path: reloadLibrary}
-			backgroundRefresh = true
-		case <-tick.C:
+		case <-timer.C:
 			cmd = command{path: "/player/state"}
 		}
 	}
@@ -265,10 +263,13 @@ func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen
 	ctx, cancel := context.WithCancel(context.Background())
 	v.viewContext = ctx
 	ui.OnCleanup(cancel)
+	post := ui.Current().Post
+	go v.runLibrary(ctx, post, loadLibrary)
+	go v.checkStartupUpdate(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		v.run(ctx)
+		v.run(ctx, post)
 	}()
 	v.content()
 	ready(v)
@@ -295,34 +296,17 @@ func (v *screen) content() {
 }
 
 func (v *screen) libraryShell() {
-	query := ui.NewSignal("")
-	searchOpen := ui.NewSignal(false)
 	libraryScroll := ui.NewScrollState()
-	searchScroll := ui.NewScrollState()
 	librarySections := map[string]*ui.ScrollState{
 		"/": libraryScroll, "/albums": ui.NewScrollState(), "/artists": ui.NewScrollState(),
 	}
-	ui.Watch(func() string { return strings.ToLower(strings.TrimSpace(query.Get())) }, func(_, _ string) {
-		searchScroll.ScrollTo(0, 0)
-	})
 	localMusic := v.newLocalMusicScan()
-	results := ui.NewMemoFunc(func() []song {
+	results := func() []song {
 		if data := v.songs.Get(); data != nil {
-			return filter(data.Songs, query.Get())
+			return data.Songs
 		}
 		return nil
-	}, func(a, b []song) bool { return false })
-	filteredIDs := ui.NewMemoFunc(func() []string {
-		if strings.TrimSpace(query.Get()) == "" {
-			return nil
-		}
-		tracks := results.Get()
-		ids := make([]string, len(tracks))
-		for index, track := range tracks {
-			ids[index] = track.ID
-		}
-		return ids
-	}, nil)
+	}
 	ctx := ui.Current()
 	safe := ctx.SafeArea()
 	row := s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
@@ -362,6 +346,23 @@ func (v *screen) libraryShell() {
 			}
 		}
 		v.bindPlatformNavigation()
+		focusSearch := ui.NewSignal(false)
+		if runtime.GOOS == "windows" {
+			for i, key := range []ui.Key{ui.Key1, ui.Key2, ui.Key3} {
+				ui.Shortcut(ui.Ctrl, key, func() {
+					target := dockTabs[i].path
+					if navigation.Peek().Path() != target {
+						navigate(target)
+					}
+				})
+			}
+			ui.Shortcut(ui.Ctrl, ui.KeyF, func() {
+				focusSearch.Set(true)
+				if navigation.Peek().Path() != "/search" {
+					navigate("/search")
+				}
+			})
+		}
 		compact := ui.NewSignal(false)
 		window := ui.Current().Size()
 		desktop := ui.NewMemo(func() bool { return v.windowMaximized != nil && window.Get().Width >= desktopLayoutWidth })
@@ -369,7 +370,7 @@ func (v *screen) libraryShell() {
 			return !desktop.Get() && dockSection(navigation.Get().Path()) != "" && v.player.Get().SongID != "" && window.Get().Width >= 320
 		}
 		ui.Watch(func() string { return navigation.Get().Path() }, func(_, _ string) { compact.Set(false) })
-		ui.Watch(searchOpen.Get, func(_, _ bool) { compact.Set(false) })
+
 		ui.Watch(canCompact, func(enabled, _ bool) {
 			if !enabled {
 				compact.Set(false)
@@ -384,12 +385,12 @@ func (v *screen) libraryShell() {
 		}, ui.SpringOptions{Stiffness: 520, Damping: 40.13})
 		compactIconScale := func() float32 { return 1 - .14*min(1, max(0, compactProgress.Get())) }
 		ui.Row().Style(s.Grow(1), s.Height(0), s.Width(s.Fill)).Children(func() {
+			ui.DynamicOn(desktop.Get, func(wide bool) {
+				if wide {
+					desktopNavigation(navigation, navigate)
+				}
+			})
 			ui.DynamicOn(navigation.Get, func(router *ui.Router) {
-				ui.DynamicOn(desktop.Get, func(wide bool) {
-					if wide {
-						desktopNavigation(router, query.Get, navigate)
-					}
-				})
 				router.View(func(route *ui.Route) {
 					page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10))
 					page.Children(func() {
@@ -404,9 +405,6 @@ func (v *screen) libraryShell() {
 								scroll = ui.NewScrollState()
 							}
 							bindDockScroll(page, func() *ui.ScrollState {
-								if path == "/" && searchOpen.Get() {
-									return searchScroll
-								}
 								return scroll
 							}, compact, func() bool {
 								return navigation.Get() == router && router.Path() == path && canCompact()
@@ -493,7 +491,7 @@ func (v *screen) libraryShell() {
 							return
 						}
 						if route.Match("/search") {
-							v.onlineSearchScreen(router, route, scroll)
+							v.onlineSearchScreen(router, route, scroll, focusSearch)
 							return
 						}
 						if route.Match("/chart") {
@@ -505,14 +503,13 @@ func (v *screen) libraryShell() {
 							return
 						}
 						libraryHeader(router, "/", nil)
-						ui.Dynamic(func() {
-							data := v.songs.Get()
-							if data == nil || len(data.Songs) == 0 {
+						ui.DynamicOn(func() bool { return len(results()) > 0 }, func(hasSongs bool) {
+							if !hasSongs {
 								return
 							}
 							ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
-								count := func() string { return fmt.Sprint(len(data.Songs)) }
-								v.shuffleSongsButton(results.Get, count, collectionSelection{})
+								count := func() string { return fmt.Sprint(len(results())) }
+								v.shuffleSongsButton(results, count, collectionSelection{})
 							})
 						})
 						ui.Dynamic(func() {
@@ -520,14 +517,11 @@ func (v *screen) libraryShell() {
 								ui.Text(err).Style(s.MaxLines(2))
 							}
 						})
-						ui.DynamicOn(func() bool { return v.songs.Get() != nil && len(results.Get()) == 0 }, func(empty bool) {
+						ui.DynamicOn(func() bool { return v.songs.Get() != nil && len(results()) == 0 }, func(empty bool) {
 							if empty {
 								libraryRefreshPlaceholder(func() string { return "空空如也~" }, localMusic.bindRefresh)
 							} else {
-								v.librarySongsList(results.Get, func(id string) any {
-									if ids := filteredIDs.Peek(); len(ids) > 0 {
-										return filteredLibraryPlay{SongID: id, SongIDs: ids}
-									}
+								v.librarySongsList(results, func(id string) any {
 									return map[string]string{"songId": id}
 								}, libraryScroll, localMusic.bindRefresh, func() float32 {
 									if desktop.Get() {
@@ -569,11 +563,11 @@ func (v *screen) libraryShell() {
 						ui.DynamicOn(fusedDock, func(fused bool) {
 							ui.Column().Style(s.Width(s.Fill), dockLayoutMotion, s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
 								if fused {
-									v.compactPlayerDock(router, query.Get, navigate, artwork, playerOverlay, compactIconScale, func() { compact.Set(false) })
+									v.compactPlayerDock(router, navigate, artwork, playerOverlay, compactIconScale, func() { compact.Set(false) })
 									return
 								}
 								v.miniPlayer(artwork, openQueue, playerOverlay)
-								bottomNavigation(router, query.Get, navigate)
+								bottomNavigation(router, navigate)
 							})
 						})
 					})
@@ -605,6 +599,13 @@ func (v *screen) songRowWithSubtitle(track song, subtitle string, action command
 	v.songRowWithDetails(track, subtitle, action, current, false, func() bool { return false }, "")
 }
 
+func (v *screen) executeSongAction(action command) {
+	if v.busy.Peek() || (action.before != nil && !action.before()) {
+		return
+	}
+	v.send(action)
+}
+
 func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult bool, liked func() bool, trailingText string) {
 	playing := ui.NewMemo(func() bool {
 		player := v.player.Get()
@@ -617,10 +618,7 @@ func (v *screen) songRowWithDetails(track song, subtitle string, action command,
 		return track.label()
 	}
 	ui.Button("").Label(label).Disabled(v.busy.Get).OnClick(func() {
-		if action.before != nil && !action.before() {
-			return
-		}
-		v.send(action)
+		v.executeSongAction(action)
 	}).
 		Style(flatControl(), s.Width(s.Fill), s.Height(64), s.Padding(10, 12), s.Radius(8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
