@@ -146,6 +146,7 @@ type ReviewNavigation struct {
 }
 
 type DownloadAttempt struct {
+	Resume          bool        `json:"Resume,omitempty" fallback:"false"`
 	Fetched         []string    `json:"Fetched,omitempty" fallback:"emptyList()"`
 	Current         string      `json:"Current,omitempty" fallback:"\"\""`
 	Actual          *string     `json:"Actual,omitempty" fallback:"null"`

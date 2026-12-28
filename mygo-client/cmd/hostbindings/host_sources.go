@@ -5958,7 +5958,7 @@ var hostSources = map[string]map[string]string{
 			"    private suspend fun prepareAudio(task: DownloadTask, ref: OnlineTrackRef, scratch: File,\n" +
 			"        warnings: MutableList<String>): Pair<File, String?> {\n" +
 			"        val requested = LxQuality.fromKey(task.quality) ?: LxQuality.DEFAULT\n" +
-			"        val (audioRef, extension, measured) = downloadAudio(task.id, ref, requested, scratch)\n" +
+			"        val (audioRef, extension, measured) = downloadAudio(task, ref, requested, scratch)\n" +
 			"        val audio = File(scratch.parentFile, downloadBaseName(task.track) + \".\" + extension)\n" +
 			"        transitions.taskMetadata(task.id)\n" +
 			"        rate(task, audio, measured, warnings)\n" +
@@ -6009,10 +6009,10 @@ var hostSources = map[string]map[string]string{
 			"\n" +
 			"    private val resolution by lazy { HostApi.Source.resolutionPolicy() }\n" +
 			"\n" +
-			"    private suspend fun resolveDownloadAudio(taskId: String, ref: OnlineTrackRef, quality: LxQuality,\n" +
+			"    private suspend fun resolveDownloadAudio(task: DownloadTask, ref: OnlineTrackRef, quality: LxQuality,\n" +
 			"        rejected: Set<String>): com.muses.player.core.lxsdk.LxMusicUrl {\n" +
 			"        resolveAudio?.let { return it(ref, quality) }\n" +
-			"        val expected = store.load().firstOrNull { it.id == taskId }?.track?.durationMs?.takeIf { it > 0 }\n" +
+			"        val expected = task.track.durationMs.takeIf { it > 0 }\n" +
 			"            ?: ref.expectedDurationMs()\n" +
 			"        return lx.resolveMusicUrlInfo(ref.platform, ref.musicInfoJson, quality, downloadFallback = true,\n" +
 			"            acceptUrl = { url -> url !in rejected && (urlProbe == null ||\n" +
@@ -6030,8 +6030,9 @@ var hostSources = map[string]map[string]string{
 			"    }\n" +
 			"\n" +
 			"    private suspend fun downloadAudio(\n" +
-			"        taskId: String, ref: OnlineTrackRef, requested: LxQuality, scratch: File,\n" +
+			"        task: DownloadTask, ref: OnlineTrackRef, requested: LxQuality, scratch: File,\n" +
 			"    ): Triple<OnlineTrackRef, String, DownloadAudioQuality?> {\n" +
+			"        val taskId = task.id\n" +
 			"        var state = HostApi.Download.attemptStart(state = null, requested = requested.key, multi = candidateProvider != null)\n" +
 			"        val items = mutableListOf(ref)\n" +
 			"        val fallback = File(scratch.parentFile, \"audio.fallback\")\n" +
@@ -6065,16 +6066,17 @@ var hostSources = map[string]map[string]string{
 			"                val quality = requireNotNull(LxQuality.fromKey(state.Levels[level]))\n" +
 			"                var url: com.muses.player.core.lxsdk.LxMusicUrl? = null\n" +
 			"                try {\n" +
-			"                    val resolved = withTimeout(resolveTimeoutMs) { resolveDownloadAudio(taskId, item, quality, rejected) }\n" +
+			"                    val resolved = withTimeout(resolveTimeoutMs) { resolveDownloadAudio(task, item, quality, rejected) }\n" +
 			"                    url = resolved\n" +
-			"                    state = HostApi.Download.attemptUrl(state, resolved.quality?.key, resolved.url)\n" +
+			"                    state = HostApi.Download.attemptUrl(state, resolved.quality?.key, resolved.url,\n" +
+			"                        previous = task.requestedQuality, resumable = !task.resumeValidator.isNullOrBlank())\n" +
 			"                    if (state.Next != \"fetch\") continue\n" +
 			"                    if (state.Reset) {\n" +
 			"                        resetPart(taskId, scratch)\n" +
 			"                        transitions.taskReset(taskId)\n" +
 			"                    }\n" +
 			"                    transitions.taskDownloading(taskId, quality = resolved.quality?.key)\n" +
-			"                    val (ext, actual) = fetchAudio(taskId, resolved, scratch)\n" +
+			"                    val (ext, actual) = fetchAudio(task, resolved.url, scratch, task.resumeValidator.takeIf { state.Resume })\n" +
 			"                    state = HostApi.Download.attemptAudio(state, quality.name, actual.takeIf { state.Multi }, ext)\n" +
 			"                    if (state.Next == \"accept\") return Triple(item, ext, actual)\n" +
 			"                    if (state.Save) {\n" +
@@ -6118,21 +6120,17 @@ var hostSources = map[string]map[string]string{
 			"        else check(files.clean(taskId, \"part\", \"\")) { \"无法清理旧音频分片，请重试\" }\n" +
 			"    }\n" +
 			"\n" +
-			"    private suspend fun fetchAudio(taskId: String, resolved: com.muses.player.core.lxsdk.LxMusicUrl, scratch: File): Pair<String, DownloadAudioQuality?> {\n" +
-			"        val current = store.load().firstOrNull { it.id == taskId }\n" +
-			"        val validator = HostApi.Download.resumeToken(quality = resolved.quality?.key, requested = current?.requestedQuality, validator = current?.resumeValidator)\n" +
-			"        val extension = runTransfer(taskId, resolved.url, validator = validator).Extension\n" +
+			"    private suspend fun fetchAudio(task: DownloadTask, url: String, scratch: File, validator: String?): Pair<String, DownloadAudioQuality?> {\n" +
+			"        val extension = runTransfer(task.id, url, validator = validator).Extension\n" +
 			"        if (extension.isEmpty()) throw DownloadQualityUnavailable(HostNotice.AudioUnsupported.text)\n" +
-			"        val inspection = inspectAudio(taskId, scratch, extension)\n" +
-			"        if (current != null) {\n" +
-			"            try {\n" +
-			"                validateAudioDuration(inspection.durationMs, current.track)\n" +
-			"            } catch (e: DownloadQualityUnavailable) {\n" +
-			"                // 试听分片不能续传、不能作为音质降档的备用音频保存。\n" +
-			"                resetPart(taskId, scratch)\n" +
-			"                transitions.taskReset(taskId)\n" +
-			"                throw e\n" +
-			"            }\n" +
+			"        val inspection = inspectAudio(task.id, scratch, extension)\n" +
+			"        try {\n" +
+			"            validateAudioDuration(inspection.durationMs, task.track)\n" +
+			"        } catch (e: DownloadQualityUnavailable) {\n" +
+			"            // 试听分片不能续传、不能作为音质降档的备用音频保存。\n" +
+			"            resetPart(task.id, scratch)\n" +
+			"            transitions.taskReset(task.id)\n" +
+			"            throw e\n" +
 			"        }\n" +
 			"        return extension to inspection.quality\n" +
 			"    }\n" +
@@ -9444,6 +9442,24 @@ var hostSources = map[string]map[string]string{
 			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
 			"            h.manager.start(setOf(id), h.target).join()\n" +
 			"            assertEquals(DownloadStatus.COMPLETED, h.await(DownloadStatus.COMPLETED).status)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun `切换到不同音质时不复用旧分片和校验标记`() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            val task = h.store.load().single()\n" +
+			"            val part = File(h.root, \"cache/\" + task.id + \"/audio.part\")\n" +
+			"            part.parentFile!!.mkdirs()\n" +
+			"            part.writeBytes(ByteArray(128))\n" +
+			"            h.store.update { listOf(task.copy(status = DownloadStatus.PAUSED, requestedQuality = \"320k\",\n" +
+			"                downloadedBytes = 128L, resumeValidator = \"old-version\")) }\n" +
+			"            h.manager.start(setOf(task.id), h.target).join()\n" +
+			"            assertEquals(\"128k\", h.await(DownloadStatus.COMPLETED).requestedQuality)\n" +
+			"            val request = h.server.takeRequest(2, TimeUnit.SECONDS)!!\n" +
+			"            assertNull(request.getHeader(\"Range\"))\n" +
+			"            assertNull(request.getHeader(\"If-Range\"))\n" +
 			"        }\n" +
 			"    }\n" +
 			"\n" +

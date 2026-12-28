@@ -117,10 +117,6 @@ func downloadWork(m object) any {
 			message = routing(object{"cmd": "failure", "type": m["type"], "messages": messages})
 		}
 		return object{"message": message, "detail": downloadControl(object{"cmd": "diagnostic", "phase": m["phase"], "message": message, "causes": causes})}
-	case "probe":
-		if m["quality"] == m["requested"] {
-			return m["validator"]
-		}
 
 	}
 	return nil

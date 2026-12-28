@@ -13,7 +13,7 @@ type attemptState = contract.DownloadAttempt
 
 func downloadAttempt(m object) any {
 	state := as[attemptState](m["state"])
-	state.Save, state.Reset, state.KeepError = false, false, false
+	state.Save, state.Reset, state.KeepError, state.Resume = false, false, false, false
 	state.PreferTruncated = state.Multi
 	state.Next = "resolve"
 	advance := false
@@ -39,7 +39,12 @@ func downloadAttempt(m object) any {
 			advance = true
 		} else {
 			state.Next = "fetch"
-			state.Reset = state.Multi && (state.Started || state.Index > 0 || state.Level > 0)
+			// 续传只认任务开始前的音质。换源或重试时不能复用第一次请求的分片。
+			state.Reset = state.Started || state.Multi && (state.Index > 0 || state.Level > 0)
+			if m["resumable"] == true {
+				state.Resume = !state.Reset && str(m, "actual") != "" && m["actual"] == m["previous"]
+				state.Reset = !state.Resume
+			}
 			state.Started = true
 			return state
 		}
