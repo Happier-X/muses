@@ -101,6 +101,40 @@ func (p *pendingTracks) set(songs []savedOnlineSong) {
 	defer p.mu.Unlock()
 	p.songs = songs
 }
+
+// 只读取未登记的恢复队列。请求引擎时不持有这把锁。
+func (p *pendingTracks) lookup(ids []string) []savedOnlineSong {
+	p.mu.Lock()
+	songs := p.songs
+	p.mu.Unlock()
+	if len(songs) == 0 {
+		return nil
+	}
+	return queueReferences(ids, songs)
+}
+
+// 队列和封面只查询已运行的引擎。即使握手文件过期也不触发重启。
+func displayOnlineTracks(ctx context.Context, ids []string) ([]savedOnlineSong, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	pending := restoredTracks.lookup(ids)
+	if len(pending) == len(ids) {
+		return pending, nil
+	}
+	e, err := readEndpoint()
+	if err != nil {
+		return pending, nil
+	}
+	var response struct{ Songs []savedOnlineSong }
+	probe, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := e.request(probe, local, "/player/online-tracks", map[string][]string{"songIds": ids}, &response); err != nil {
+		return pending, err
+	}
+	return queueReferences(ids, pending, response.Songs), ctx.Err()
+}
+
 func (p *pendingTracks) register(ctx context.Context, e endpoint) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

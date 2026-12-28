@@ -5,9 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestSelectionPrecedence(t *testing.T) {
@@ -43,8 +47,6 @@ func TestFavoriteSelectionConflict(t *testing.T) {
 	local.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		var response any
 		switch r.URL.Path {
-		case "/explore/favorite-candidates":
-			response = favoriteSnapshot{Targets: []song{{ID: "fixed", Title: "ALPHA", Artist: "甲"}, {ID: "x2", Title: "回声", Artist: "Artist"}, {ID: "missing", Title: "失效", Artist: "甲"}}, Saved: []savedFavorite{{ID: "x", Title: "回声", Artist: "甲（Artist）", Liked: true}}}
 		case favoriteSelectionPath:
 			var req struct {
 				SongID, Revision string
@@ -74,10 +76,6 @@ func TestFavoriteSelectionConflict(t *testing.T) {
 		raw, err := json.Marshal(response)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(raw)))}, err
 	})
-	ids, err := pageFavorites(t.Context(), []string{"page"})
-	if err != nil || len(ids) != 2 || !ids["fixed"] || !ids["x2"] {
-		t.Fatal(ids, err)
-	}
 	liked := false
 	state, err := requestFavorite(t.Context(), "x2", &liked)
 	if err != nil || state.Liked || reads != 2 || writes != 2 {
@@ -131,4 +129,97 @@ func TestDownloadFavoriteCandidates(t *testing.T) {
 	check(0)
 	body = `{"tasks":[{"id":"task"}],"missingFavorites":7}`
 	check(7)
+}
+
+func TestFavoriteDisplayWithoutEngine(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	if _, err := db.Exec("UPDATE songs SET artist='甲' WHERE id='a'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(os.Getenv("LOCALAPPDATA"), "Muses", "engine.json")); err != nil {
+		t.Fatal(err)
+	}
+	withoutEngine(t)
+	ctx := t.Context()
+	tracks := []savedOnlineSong{
+		{ID: "online:fixed", Title: "ALPHA", Artist: "甲", Path: "muslx://wy/YQ"},
+		{ID: "online:x2", Title: "回声", Artist: "Artist", Path: "muslx://wy/Yg", CoverURI: "https://example.invalid/catalog"},
+		{ID: "online:missing", Title: "失效", Artist: "甲", Path: "muslx://wy/Yw"},
+	}
+	currentCatalog.mu.Lock()
+	previous := currentCatalog.pages
+	currentCatalog.pages = []catalogPage{{id: "page", tracks: tracks}}
+	currentCatalog.mu.Unlock()
+	t.Cleanup(func() {
+		currentCatalog.mu.Lock()
+		currentCatalog.pages = previous
+		currentCatalog.mu.Unlock()
+		restoredTracks.set(nil)
+	})
+	records := []map[string]any{{"liked": true, "track": map[string]string{"id": "online:x", "title": "回声", "artist": "甲（Artist）", "reference": "muslx://wy/YQ"}}}
+	save := func() {
+		raw, err := json.Marshal(records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePersonal(t, map[string]any{"favorite_songs_v1": string(raw)})
+	}
+	save()
+	ids, err := pageFavorites(ctx, []string{"page", "page", "expired"})
+	if err != nil || len(ids) != 2 || !ids["online:fixed"] || !ids["online:x2"] {
+		t.Fatal(ids, err)
+	}
+	state, err := requestFavorite(ctx, "online:x2", nil)
+	if err != nil || state.Fixed || !state.Liked {
+		t.Fatal(state, err)
+	}
+	state, err = requestFavorite(ctx, "online:fixed", nil)
+	if err != nil || !state.Fixed || !state.Liked {
+		t.Fatal(state, err)
+	}
+	records = append(records, map[string]any{"liked": false, "track": map[string]string{"id": "online:x2", "title": "回声", "artist": "Artist", "reference": "muslx://wy/Yg"}})
+	save()
+	ids, err = pageFavorites(ctx, []string{"page"})
+	if err != nil || len(ids) != 1 || !ids["online:fixed"] {
+		t.Fatal(ids, err)
+	}
+	if _, uri := resolveCover(ctx, "online:x2"); uri != tracks[1].CoverURI {
+		t.Fatal(uri)
+	}
+	restored := tracks[1]
+	restored.Title = "恢复曲目"
+	restored.CoverURI = "https://example.invalid/restored"
+	restoredTracks.set([]savedOnlineSong{restored})
+	queue, err := loadQueueTracks(ctx, []string{"online:x2", "online:fixed", "a"})
+	if err != nil || len(queue) != 3 || queue[restored.ID].Title != restored.Title {
+		t.Fatal(queue, err)
+	}
+	if _, uri := resolveCover(ctx, restored.ID); uri != restored.CoverURI {
+		t.Fatal(uri)
+	}
+	state, err = requestFavorite(ctx, restored.ID, nil)
+	if err != nil || state.Liked {
+		t.Fatal(state, err)
+	}
+	if len(restoredTracks.lookup([]string{restored.ID})) != 1 {
+		t.Fatal("展示时丢失了待登记的曲目")
+	}
+	writePersonal(t, map[string]any{"favorite_songs_v1": "{"})
+	if _, err := pageFavorites(ctx, []string{"page"}); err == nil {
+		t.Fatal("损坏的收藏不应被当作空列表")
+	}
+}
+
+func TestDisplayStaleHandshakeDoesNotRestartEngine(t *testing.T) {
+	testRoomLibrary(t)
+	withoutEngine(t)
+	local.Transport = roundTrip(func(*http.Request) (*http.Response, error) { return nil, windows.WSAECONNREFUSED })
+	writePersonal(t, map[string]any{"favorite_songs_v1": `[{"liked":true,"track":{"id":"online:stored","title":"收藏","reference":"muslx://wy/YQ","coverUri":"https://example.invalid/saved"}}]`})
+	queue, err := loadQueueTracks(t.Context(), []string{"online:stored", "a"})
+	if err != nil || len(queue) != 2 || queue["online:stored"].Title != "收藏" {
+		t.Fatal(queue, err)
+	}
+	if _, uri := resolveCover(t.Context(), "online:stored"); uri != "https://example.invalid/saved" {
+		t.Fatal(uri)
+	}
 }

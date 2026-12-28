@@ -85,8 +85,8 @@ func (index selectionIndex) decision(fixed favoriteIndex, target song) (favorite
 }
 
 func pageFavorites(ctx context.Context, pages []string) (map[string]bool, error) {
-	var snapshot favoriteSnapshot
-	if err := call(ctx, "/explore/favorite-candidates", map[string][]string{"pageIds": pages}, &snapshot); err != nil {
+	snapshot, err := pageFavoriteSnapshot(ctx, pages)
+	if err != nil {
 		return nil, err
 	}
 	if snapshot.Targets == nil || snapshot.Saved == nil {
@@ -124,6 +124,12 @@ func requestFavorite(ctx context.Context, id string, liked *bool) (favoriteState
 	}
 	if fixedLocal {
 		return favoriteState{Liked: true, Fixed: true}, nil
+	}
+	// 写入仍由宿主校验版本和目标曲目，不能使用展示时的旧快照。
+	if liked == nil {
+		if state, found, err := localFavoriteState(ctx, id); found || err != nil {
+			return state, err
+		}
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		var snapshot favoriteSnapshot

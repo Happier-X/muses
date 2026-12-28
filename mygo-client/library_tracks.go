@@ -110,8 +110,8 @@ func loadQueueTracks(ctx context.Context, ids []string) (map[string]song, error)
 	if err != nil || len(onlineIDs) == 0 {
 		return found, err
 	}
-	active, err := activeOnlineTracks(ctx, onlineIDs)
-	if err != nil {
+	active, sessionErr := displayOnlineTracks(ctx, onlineIDs)
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	for _, t := range active {
@@ -132,5 +132,8 @@ func loadQueueTracks(ctx context.Context, ids []string) (map[string]song, error)
 			}
 		}
 	}
-	return found, nil
+	if err := completeQueueTracks(ctx, missing, found, sessionErr); err != nil {
+		return nil, err
+	}
+	return found, ctx.Err()
 }

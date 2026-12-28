@@ -25,7 +25,7 @@ func resolveCover(ctx context.Context, id string) (primary, fallback string) {
 		return primary, ""
 	}
 	if strings.HasPrefix(id, "online:") {
-		if active, err := activeOnlineTracks(ctx, []string{id}); err == nil {
+		if active, err := displayOnlineTracks(ctx, []string{id}); err == nil {
 			for _, t := range active {
 				if t.ID == id && t.CoverURI != "" {
 					return "", t.CoverURI

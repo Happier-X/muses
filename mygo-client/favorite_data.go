@@ -98,7 +98,18 @@ func missingFavorites(index favoriteIndex, candidates []song) []song {
 	return missing
 }
 
-func onlineFavorites(ctx context.Context) ([]song, error) {
+type favoriteRecord struct {
+	Liked bool
+	Track struct {
+		ID, Reference, Title, Artist, Album, CoverURI string
+		DurationMs                                    int64
+	}
+}
+
+func readFavoriteRecords(ctx context.Context) ([]favoriteRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cfg, err := platformUpdateConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -111,15 +122,17 @@ func onlineFavorites(ctx context.Context) ([]song, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	var selections []struct {
-		Liked bool
-		Track struct {
-			ID, Reference, Title, Artist, Album, CoverURI string
-			DurationMs                                    int64
-		}
-	}
+	var selections []favoriteRecord
 	if json.Unmarshal([]byte(raw), &selections) != nil {
 		return nil, errors.New("收藏数据格式无效")
+	}
+	return selections, ctx.Err()
+}
+
+func onlineFavorites(ctx context.Context) ([]song, error) {
+	selections, err := readFavoriteRecords(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var result []song
 	for _, item := range selections {
