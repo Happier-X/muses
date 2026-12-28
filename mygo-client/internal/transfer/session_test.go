@@ -9,42 +9,54 @@ import (
 
 func TestReportChangesAndFinalProgress(t *testing.T) {
 	var j job
-	if s := j.report(); s.Next != "poll" || s.Decision.Progress || s.Decision.Notice {
+	if s := j.report(); s.Next != "poll" || s.Decision.Patch != nil {
 		t.Fatal(s)
 	}
 	total := int64(12)
 	j.progress(0, &total, "v1")
-	if !j.report().Decision.Progress {
-		t.Fatal("首个进度丢失")
+	if p := j.report().Decision.Patch; p == nil || p.Phase != "DOWNLOADING" || p.DownloadedBytes == nil || *p.DownloadedBytes != 0 || p.TotalBytes == nil || *p.TotalBytes != 12 || p.ResumeValidator == nil || *p.ResumeValidator != "v1" {
+		t.Fatal(p)
 	}
 	same := total
 	j.progress(0, &same, "v1")
-	if j.report().Decision.Progress {
+	if j.report().Decision.Patch != nil {
 		t.Fatal("相同进度不应重复写入")
 	}
 	j.progress(0, &total, "v2")
-	if !j.report().Decision.Progress {
+	if p := j.report().Decision.Patch; p == nil || p.ResumeValidator == nil || *p.ResumeValidator != "v2" {
 		t.Fatal("续传标记变化未保存")
 	}
 	j.progress(0, nil, "v2")
-	if !j.report().Decision.Progress {
+	if p := j.report().Decision.Patch; p == nil || !p.ClearTotalBytes {
 		t.Fatal("总大小变化未保存")
 	}
-	j.progress(5, nil, "v2")
-	j.state.Message = "正在上传"
-	if d := j.report().Decision; !d.Progress || !d.Notice {
-		t.Fatal(d)
-	}
-	if d := j.report().Decision; d.Progress || d.Notice {
-		t.Fatal(d)
-	}
-	j.state.Message = ""
-	if d := j.report().Decision; d.Progress || !d.Notice {
-		t.Fatal(d)
+	j.progress(5, nil, "")
+	if p := j.report().Decision.Patch; p == nil || !p.ClearResumeValidator || p.DownloadedBytes == nil || *p.DownloadedBytes != 5 {
+		t.Fatal(p)
 	}
 	j.state.Done = true
-	if d := j.report().Decision; !d.Progress || !d.Done || d.Error != nil {
+	if d := j.report().Decision; d.Patch == nil || !d.Done || d.Error != nil {
 		t.Fatal(d)
+	}
+}
+
+func TestUploadPatchSeparatesProgressAndMessage(t *testing.T) {
+	j := job{uploading: true}
+	j.progress(5, nil, "")
+	j.state.Message = "正在上传"
+	if p := j.report().Decision.Patch; p == nil || p.Phase != "UPLOADING" || p.TransferredBytes == nil || *p.TransferredBytes != 5 || p.TransferMessage == nil || *p.TransferMessage != "正在上传" {
+		t.Fatal(p)
+	}
+	if j.report().Decision.Patch != nil {
+		t.Fatal("重复写入上传状态")
+	}
+	j.state.Message = ""
+	if p := j.report().Decision.Patch; p == nil || p.TransferredBytes != nil || !p.ClearTransferMessage {
+		t.Fatal(p)
+	}
+	j.progress(9, nil, "")
+	if p := j.report().Decision.Patch; p == nil || p.TransferMessage != nil || p.ClearTransferMessage || p.DownloadedBytes != nil || p.TransferredBytes == nil || *p.TransferredBytes != 9 {
+		t.Fatal(p)
 	}
 }
 

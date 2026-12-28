@@ -195,7 +195,7 @@ func TestChangedValidatorRestartsOnce(t *testing.T) {
 				if string(data) != "abc" || state.Decision.Error == nil || state.Decision.Done {
 					t.Fatal(string(data), state)
 				}
-			} else if string(data) != "NEWXYZ" || !state.Decision.Done || !state.Decision.Progress || state.Validator != tc.next {
+			} else if string(data) != "NEWXYZ" || !state.Decision.Done || state.Decision.Patch == nil || state.Validator != tc.next {
 				t.Fatal(string(data), state)
 			}
 		})

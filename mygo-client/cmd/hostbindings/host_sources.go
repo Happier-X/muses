@@ -5698,6 +5698,8 @@ var hostSources = map[string]map[string]string{
 			"\n" +
 			"    private var active: Job? = null\n" +
 			"    private var activeId: String? = null\n" +
+			"    // 仅在选中任务到写入 PREPARING 之间占位。状态提交后由队列事务判定能否重试。\n" +
+			"    private var startingId: String? = null\n" +
 			"    private var pendingStarts = emptyList<String>()\n" +
 			"    private val schedulerLock = Any()\n" +
 			"    fun scheduledTaskIds(): Set<String> = synchronized(schedulerLock) {\n" +
@@ -5766,7 +5768,7 @@ var hostSources = map[string]map[string]string{
 			"        val ids = store.transition(\"start\", ids = { requested }, expected = expected, target = defaultTarget)\n" +
 			"        if (ids.isEmpty()) return@launch\n" +
 			"        synchronized(schedulerLock) {\n" +
-			"            val schedule = HostApi.Download.scheduleAdd(pending = pendingStarts, requested = ids, running = batch?.isActive == true)\n" +
+			"            val schedule = HostApi.Download.scheduleAdd(pending = pendingStarts, requested = ids, running = batch?.isActive == true, starting = startingId)\n" +
 			"            pendingStarts = schedule.pending\n" +
 			"            if (!schedule.launch) return@synchronized\n" +
 			"            try { runningChanged(true) } catch (_: Exception) {\n" +
@@ -5787,12 +5789,13 @@ var hostSources = map[string]map[string]string{
 			"                            null\n" +
 			"                        } else {\n" +
 			"                            activeId = task.id\n" +
+			"                            startingId = task.id\n" +
 			"                            launch(start = CoroutineStart.LAZY) { scrapeRetryLock.withLock { execute(task) } }\n" +
 			"                                .also { active = it }\n" +
 			"                        }\n" +
 			"                    } ?: break\n" +
 			"                    next.join()\n" +
-			"                    synchronized(schedulerLock) { if (active === next) { activeId = null; active = null } }\n" +
+			"                    synchronized(schedulerLock) { if (active === next) { startingId = null; activeId = null; active = null } }\n" +
 			"                }\n" +
 			"            }\n" +
 			"        }\n" +
@@ -5836,6 +5839,7 @@ var hostSources = map[string]map[string]string{
 			"    private suspend fun execute(task: DownloadTask) {\n" +
 			"        try {\n" +
 			"            transitions.taskBegin(task.id)\n" +
+			"            synchronized(schedulerLock) { startingId = null }\n" +
 			"            val preparation = HostApi.Download.prepareDownload(task.summary())\n" +
 			"            preparation.error?.let { error(it) }\n" +
 			"            if (!preparation.cached && !confirmLibraryDuplicate(task.track.toSong(), task.quality)) {\n" +
@@ -6116,10 +6120,10 @@ var hostSources = map[string]map[string]string{
 			"                val update = exchange(previous?.Next ?: \"start\")\n" +
 			"                state = update\n" +
 			"                val plan = update.Decision\n" +
-			"                if (upload == null && plan.progress) transitions.taskProgress(taskId, update.Bytes, update.Total, update.Validator)\n" +
-			"                if (upload != null && (plan.progress || plan.notice)) hostAttempt({\n" +
-			"                    transitions.taskUpload(taskId, update.Bytes.takeIf { plan.progress }, update.Message.takeIf { plan.notice })\n" +
-			"                }) { _ -> }\n" +
+			"                plan.patch?.let { patch ->\n" +
+			"                    if (upload == null) store.saveProgress(taskId, patch)\n" +
+			"                    else hostAttempt({ store.saveProgress(taskId, patch) }) { _ -> }\n" +
+			"                }\n" +
 			"                if (plan.unavailable) throw DownloadQualityUnavailable(update.Error)\n" +
 			"                if (plan.expired) throw UploadCommitTimeoutException()\n" +
 			"                plan.error?.let { error(it) }\n" +
@@ -9367,6 +9371,41 @@ var hostSources = map[string]map[string]string{
 			"            assertTrue(snapshot.getValue(\"scheduledTaskIds\").jsonArray.isEmpty())\n" +
 			"            assertFalse(\"tasks\" in snapshot)\n" +
 			"            assertEquals(1, h.store.load().size)\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun progressOnlyChangesMatchingPhase() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.awaitReady()\n" +
+			"            val original = h.store.load().single().copy(status = DownloadStatus.UPLOADING, transferredBytes = 10, transferMessage = \"旧\", localLyrics = \"保留\")\n" +
+			"            h.store.update { listOf(original) }\n" +
+			"            val notice = com.muses.player.core.download.TransferPatch(DownloadStatus.UPLOADING, transferMessage = \"新\")\n" +
+			"            h.store.saveProgress(original.id, notice)\n" +
+			"            assertEquals(original.copy(transferMessage = \"新\"), h.store.load().single())\n" +
+			"            h.store.saveProgress(original.id, notice.copy(transferMessage = null, clearTransferMessage = true))\n" +
+			"            assertEquals(original.copy(transferMessage = null), h.store.load().single())\n" +
+			"            val downloading = original.copy(status = DownloadStatus.DOWNLOADING, resumeValidator = \"旧\", totalBytes = 44)\n" +
+			"            h.store.update { listOf(downloading) }\n" +
+			"            val patch = com.muses.player.core.download.TransferPatch(DownloadStatus.DOWNLOADING,\n" +
+			"                downloadedBytes = 7, clearTotalBytes = true, clearResumeValidator = true)\n" +
+			"            h.store.saveProgress(original.id, patch)\n" +
+			"            val next = downloading.copy(downloadedBytes = 7, totalBytes = null, resumeValidator = null)\n" +
+			"            assertEquals(next, h.store.load().single())\n" +
+			"            h.store.pause(original.id)\n" +
+			"            h.store.saveProgress(original.id, patch.copy(downloadedBytes = 19))\n" +
+			"            assertEquals(next.copy(status = DownloadStatus.PAUSED), h.store.load().single())\n" +
+			"        }\n" +
+			"    }\n" +
+			"\n" +
+			"    @Test fun batchUsesQueueOrderInsteadOfSortedIds() = runBlocking {\n" +
+			"        Harness().use { h ->\n" +
+			"            h.manager.enqueueSong(h.song())\n" +
+			"            h.manager.awaitReady()\n" +
+			"            val seed = h.store.load().single()\n" +
+			"            h.store.update { listOf(seed.copy(id = \"z\"), seed.copy(id = \"done\", status = DownloadStatus.COMPLETED), seed.copy(id = \"a\")) }\n" +
+			"            val ids = h.store.transition(\"start\", ids = { setOf(\"a\", \"done\", \"z\") }, target = h.target)\n" +
+			"            assertEquals(listOf(\"z\", \"a\"), ids.toList())\n" +
 			"        }\n" +
 			"    }\n" +
 			"\n" +

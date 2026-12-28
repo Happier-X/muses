@@ -156,6 +156,8 @@ var Models = []Model{
 	{"model.download", DownloadTask{}, nil},
 	{"download", FavoriteBatch{}, nil},
 	{"download", QueuePatch{}, nil},
+	{"download", QueueChanges{}, nil},
+	{"download", TransferPatch{}, nil},
 	{"download", QueueBookmark{}, nil},
 	{"download", QueueAddition{}, nil},
 	{"download", FavoriteEdit{}, nil},

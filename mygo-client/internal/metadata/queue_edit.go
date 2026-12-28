@@ -65,11 +65,14 @@ func planQueueEdit(m object) any {
 	if !ok {
 		return nil
 	}
+	accepted := make([]string, 0, len(patches))
 	for _, r := range rows {
-		patch := obj(patches, val(r, "id"))
+		id := val(r, "id")
+		patch := obj(patches, id)
 		if patch == nil {
 			continue
 		}
+		accepted = append(accepted, id)
 		switch m["cmd"] {
 		case "start":
 			patch["clearError"] = true
@@ -81,5 +84,5 @@ func planQueueEdit(m object) any {
 			patch["quality"] = m["quality"]
 		}
 	}
-	return patches
+	return object{"patches": patches, "accepted": accepted}
 }

@@ -63,6 +63,25 @@ type FavoriteBatch struct {
 	Resume   map[string]string `json:"resume"`
 }
 
+// 调度顺序使用独立数组，不能依赖序列化后映射的键顺序。
+type QueueChanges struct {
+	Accepted []string              `json:"accepted"`
+	Patches  map[string]QueuePatch `json:"patches"`
+}
+
+// 传输只能更新对应阶段的进度字段。清空字段和保留原值是两种操作。
+type TransferPatch struct {
+	Phase                DownloadStatus `json:"phase"`
+	DownloadedBytes      *int64         `json:"downloadedBytes,omitempty" fallback:"null"`
+	TotalBytes           *int64         `json:"totalBytes,omitempty" fallback:"null"`
+	ClearTotalBytes      bool           `json:"clearTotalBytes,omitempty" fallback:"false"`
+	ResumeValidator      *string        `json:"resumeValidator,omitempty" fallback:"null"`
+	ClearResumeValidator bool           `json:"clearResumeValidator,omitempty" fallback:"false"`
+	TransferredBytes     *int64         `json:"transferredBytes,omitempty" fallback:"null"`
+	TransferMessage      *string        `json:"transferMessage,omitempty" fallback:"null"`
+	ClearTransferMessage bool           `json:"clearTransferMessage,omitempty" fallback:"false"`
+}
+
 type QueuePatch struct {
 	Status     *DownloadStatus `json:"status" fallback:"null"`
 	Error      *string         `json:"error" fallback:"null"`

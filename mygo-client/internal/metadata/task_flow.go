@@ -22,22 +22,6 @@ func taskFlow(m object) any {
 		t["downloadedBytes"], t["totalBytes"], t["resumeValidator"] = 0, nil, nil
 	case "downloading":
 		t["requestedQuality"], t["status"] = m["quality"], "DOWNLOADING"
-	case "progress":
-		t["downloadedBytes"], t["totalBytes"] = m["bytes"], m["total"]
-		t["resumeValidator"] = nil
-		if val(m, "validator") != "" {
-			t["resumeValidator"] = m["validator"]
-		}
-	case "upload":
-		if m["bytes"] != nil {
-			t["transferredBytes"] = m["bytes"]
-		}
-		if m["message"] != nil {
-			t["transferMessage"] = nil
-			if val(m, "message") != "" {
-				t["transferMessage"] = m["message"]
-			}
-		}
 	case "savedBytes":
 		t["transferredBytes"] = m["bytes"]
 		if m["total"] != nil {

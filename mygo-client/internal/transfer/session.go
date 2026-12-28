@@ -34,6 +34,7 @@ type job struct {
 	cancel          context.CancelFunc
 	expiry          *time.Timer
 	task            string
+	uploading       bool
 	progressChanged bool
 	lastMessage     string
 }
@@ -49,6 +50,34 @@ func (j *job) progress(n int64, total *int64, tag string) {
 	j.state.Validator = tag
 }
 
+// 只提交发生变化的字段，续传标记与下载位置始终成对写入。
+func (s snapshot) patch(upload, progress, notice bool) *contract.TransferPatch {
+	if !progress && !(upload && notice) {
+		return nil
+	}
+	if !upload {
+		p := &contract.TransferPatch{Phase: "DOWNLOADING", DownloadedBytes: &s.Bytes, TotalBytes: s.Total, ClearTotalBytes: s.Total == nil}
+		if s.Validator == "" {
+			p.ClearResumeValidator = true
+		} else {
+			p.ResumeValidator = &s.Validator
+		}
+		return p
+	}
+	p := &contract.TransferPatch{Phase: "UPLOADING"}
+	if progress {
+		p.TransferredBytes = &s.Bytes
+	}
+	if notice {
+		if s.Message == "" {
+			p.ClearTransferMessage = true
+		} else {
+			p.TransferMessage = &s.Message
+		}
+	}
+	return p
+}
+
 // 在同一把锁内取得传输状态和宿主需要执行的操作，避免第二次跨进程查询。
 // 最后一帧再次提交进度，确保终态转换前保存续传信息。
 func (j *job) report() snapshot {
@@ -56,8 +85,7 @@ func (j *job) report() snapshot {
 	defer j.mu.Unlock()
 	state := j.state
 	plan := &state.Decision
-	plan.Progress = j.progressChanged || state.Done && state.Ready
-	plan.Notice = state.Message != j.lastMessage
+	plan.Patch = state.patch(j.uploading, j.progressChanged || state.Done && state.Ready, state.Message != j.lastMessage)
 	j.progressChanged = false
 	j.lastMessage = state.Message
 	switch {
@@ -121,7 +149,7 @@ func (m *Manager) open(r command, base string) *job {
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	j := &job{answer: make(chan bool, 1), task: r.Task, done: make(chan struct{}), cancel: cancel}
+	j := &job{uploading: r.Upload != nil, answer: make(chan bool, 1), task: r.Task, done: make(chan struct{}), cancel: cancel}
 	m.jobs[r.ID] = j
 	// 平台进程丢失后，终止无人接收的下载并回收状态。
 	j.expiry = time.AfterFunc(time.Minute, func() { j.cancel(); <-j.done; m.remove(r.ID, j) })

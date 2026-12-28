@@ -130,11 +130,6 @@ func TestTransferFailurePolicy(t *testing.T) {
 	if get(storagePlan(m), "warning") != "附加文件失败" {
 		t.Fatal(m)
 	}
-	row := object{"transferredBytes": 10, "transferMessage": "旧"}
-	taskFlow(object{"cmd": "upload", "task": row, "message": "新"})
-	if row["transferredBytes"] != 10 || row["transferMessage"] != "新" {
-		t.Fatal(row)
-	}
 	for name, ok := range map[string]bool{"muses-v1.2.3.apk": true, "muses-v1.2.3-mi.apk": true, "../muses-v1.2.3.apk": false, "muses-v1.2.3.apk.tmp": false} {
 		if storagePlan(object{"cmd": "package", "name": name}) != ok {
 			t.Fatal(name)

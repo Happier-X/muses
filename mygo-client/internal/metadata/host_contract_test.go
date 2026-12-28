@@ -47,11 +47,8 @@ func TestScheduleTransitions(t *testing.T) {
 	if state["resumeValidator"] != nil || state["downloadedBytes"] != 0 {
 		t.Fatal(state)
 	}
-	taskFlow(object{"cmd": "progress", "task": state, "bytes": 88, "validator": "e"})
-	if state["resumeValidator"] != "e" || state["downloadedBytes"] != 88 {
-		t.Fatal(state)
-	}
 }
+
 func TestLyricDisplayGuards(t *testing.T) {
 	if NotificationPoll(500, 500, true, true, true, true, false) != 3 || NotificationPoll(2499, 500, false, true, false, false, false) != 0 || NotificationPoll(2500, 500, false, true, false, true, true) != 6 || NotificationPoll(3000, 0, true, false, false, true, true) != 1 {
 		t.Fatal("切歌和重试时机错误")
@@ -136,5 +133,22 @@ func TestHostRoutesCovered(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestQueueOrderAndActiveDeduplication(t *testing.T) {
+	edit := obj(step(t, "queueEdit", object{"cmd": "start", "ids": []string{"a", "b", "z", "gone", "busy", "done"}, "queue": []any{
+		object{"id": "z", "status": "WAITING"}, object{"id": "busy", "status": "DOWNLOADING"}, object{"id": "a", "status": "PAUSED"}, object{"id": "done", "status": "COMPLETED"}, object{"id": "b", "status": "FAILED"},
+	}}))
+	if !slices.Equal(as[[]string](edit["accepted"]), []string{"z", "a", "b"}) || len(obj(edit, "patches")) != 3 {
+		t.Fatal(edit)
+	}
+	add := obj(step(t, "downloadControl", object{"cmd": "scheduleAdd", "pending": []string{"p", "p", "a"}, "requested": edit["accepted"], "starting": "a", "running": true}))
+	if add["launch"] != false || !slices.Equal(as[[]string](add["pending"]), []string{"p", "z", "b"}) {
+		t.Fatal(add)
+	}
+	retry := obj(step(t, "downloadControl", object{"cmd": "scheduleAdd", "pending": add["pending"], "requested": []string{"a"}, "running": true}))
+	if retry["launch"] != false || !slices.Equal(as[[]string](retry["pending"]), []string{"p", "z", "b", "a"}) {
+		t.Fatal(retry)
 	}
 }

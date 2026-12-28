@@ -12,9 +12,8 @@ func result[T any]() reflect.Type { return reflect.TypeFor[T]() }
 
 // 每行依次定义宿主方法、工作流、命令、具名参数和响应。多种返回结构共用的命令留给调用方解码。无固定命令的请求使用空字符串。
 var Methods = []Method{
-	{"wyEapi","wyCrypto","","path:s! payload:s!",result[string]()},
+	{"wyEapi", "wyCrypto", "", "path:s! payload:s!", result[string]()},
 	{"scanMerge", "scanPlan", "merge", "standard:j names:j values:j", result[map[string]string]()},
-	{"taskUpload", "taskFlow", "upload", "task:j bytes:n message:s", result[DownloadTask]()},
 	{"resolutionPolicy", "lxRuntime", "policy", "", result[ResolvePolicy]()},
 
 	{"resolutionAttempt", "lxRuntime", "attempt", "platform:s platforms:j", result[[]ResolveAttempt]()},
@@ -61,7 +60,7 @@ var Methods = []Method{
 	{"failureReport", "downloadWork", "failure", "phase:s! commit:b! type:s causes:j", result[DownloadFailure]()},
 	{"resumeToken", "downloadWork", "probe", "quality:s requested:s validator:s", result[*string]()},
 	{"readDraft", "draft", "read", "doc:j", result[ReviewDraft]()},
-	{"scheduleAdd", "downloadControl", "scheduleAdd", "pending:j requested:j running:b", result[ScheduleDecision]()},
+	{"scheduleAdd", "downloadControl", "scheduleAdd", "pending:j requested:j running:b starting:s", result[ScheduleDecision]()},
 	{"schedulePause", "downloadControl", "schedulePause", "pending:j active:s id:s", result[ScheduleDecision]()},
 	{"scheduleNext", "downloadControl", "scheduleNext", "pending:j ids:j statuses:j uploading:b!", result[ScheduleDecision]()},
 	{"downloadView", "downloadControl", "snapshot", "scheduled:j retrying:j active:s uploads:j", result[JsonObject]()},
@@ -97,7 +96,6 @@ var Methods = []Method{
 	{"taskRestore", "taskFlow", "restore", "task:j quality:s bytes:n", result[DownloadTask]()},
 	{"taskReset", "taskFlow", "reset", "task:j", result[DownloadTask]()},
 	{"taskDownloading", "taskFlow", "downloading", "task:j quality:s", result[DownloadTask]()},
-	{"taskProgress", "taskFlow", "progress", "task:j bytes:n total:n validator:s", result[DownloadTask]()},
 	{"taskSavedBytes", "taskFlow", "savedBytes", "task:j bytes:n total:n", result[DownloadTask]()},
 	{"taskNotice", "taskFlow", "notice", "task:j message:s", result[DownloadTask]()},
 	{"taskRated", "taskFlow", "rated", "task:j report:j warnings:j", result[DownloadTask]()},
@@ -242,7 +240,7 @@ var Methods = []Method{
 	{"providerPolicyKind", "providerPolicy", "kind", "status:n timeout:b! invalid:b! network:b!", result[ProviderFailureKind]()},
 	{"providerPolicyMessages", "providerPolicy", "messages", "", result[map[string]string]()},
 	{"providerPolicyPermit", "providerPolicy", "permit", "host:s interval:n!", result[ProviderPermit]()},
-	{"queue", "queueEdit", "", "cmd:s! id:s ids:j expected:j quality:s queue:j target:j", result[map[string]QueuePatch]()},
+	{"queue", "queueEdit", "", "cmd:s! id:s ids:j expected:j quality:s queue:j target:j", result[QueueChanges]()},
 	{"queueChanges", "sessionPlan", "", "cmd:s! items:j known:j", result[[]int32]()},
 	{"queueCommitFavorite", "queue", "commitFavorite", "revision:s request:j count:n!", result[*FavoriteCommit]()},
 	{"queueDownloadPreference", "queue", "downloadPreference", "setting:s value:s absolute:b!", result[string]()},

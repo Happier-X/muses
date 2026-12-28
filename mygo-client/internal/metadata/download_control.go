@@ -11,16 +11,15 @@ var addressInError = regexp.MustCompile("(?i)https?://[^[:space:]]+")
 func downloadControl(m object) any {
 	switch m["cmd"] {
 	case "scheduleAdd":
-		pending := as[[]string](m["pending"])
-		seen := map[string]bool{}
-		for _, id := range pending {
-			seen[id] = true
-		}
-		for _, raw := range list(m, "requested") {
-			id := val(raw)
-			if !seen[id] {
-				pending = append(pending, id)
-				seen[id] = true
+		pending := []string{}
+		seen := map[string]bool{"": true, val(m, "starting"): true}
+		for _, key := range []string{"pending", "requested"} {
+			for _, raw := range list(m, key) {
+				id := val(raw)
+				if !seen[id] {
+					pending = append(pending, id)
+					seen[id] = true
+				}
 			}
 		}
 		return object{"pending": pending, "launch": len(pending) > 0 && m["running"] != true}

@@ -481,12 +481,11 @@ type DownloadFailure struct {
 	Detail  string `json:"detail"`
 }
 type TransferDecision struct {
-	Progress    bool    `json:"progress"`
-	Notice      bool    `json:"notice"`
-	Expired     bool    `json:"expired" fallback:"false"`
-	Unavailable bool    `json:"unavailable" fallback:"false"`
-	Done        bool    `json:"done" fallback:"false"`
-	Error       *string `json:"error" fallback:"null"`
+	Patch       *TransferPatch `json:"patch,omitempty" fallback:"null"`
+	Expired     bool           `json:"expired" fallback:"false"`
+	Unavailable bool           `json:"unavailable" fallback:"false"`
+	Done        bool           `json:"done" fallback:"false"`
+	Error       *string        `json:"error" fallback:"null"`
 }
 
 type TagStage struct {

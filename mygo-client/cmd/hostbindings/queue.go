@@ -24,32 +24,39 @@ private fun List<DownloadTask>.summaryRows() = map {
 
 internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.trackKey(), it.liked) }
 
-private fun QueuePatch.merge(row: DownloadTask) = row.copy(
 `)
-	patch := reflect.TypeFor[contract.QueuePatch]()
-	for f := range patch.Fields() {
-		if f.Type.Kind() != reflect.Pointer {
-			continue
+	for _, patch := range []reflect.Type{reflect.TypeFor[contract.QueuePatch](), reflect.TypeFor[contract.TransferPatch]()} {
+		fmt.Fprintf(&b, "private fun %s.merge(row: DownloadTask) = row.copy(\n", patch.Name())
+		for f := range patch.Fields() {
+			if f.Type.Kind() != reflect.Pointer {
+				continue
+			}
+			k := strings.Split(f.Tag.Get("json"), ",")[0]
+			if _, ok := reflect.TypeFor[contract.DownloadTask]().FieldByName(f.Name); !ok {
+				panic(f.Name)
+			}
+			prefix := ""
+			if _, ok := patch.FieldByName("Clear" + f.Name); ok {
+				prefix = "if (clear" + f.Name + ") null else "
+			}
+			fmt.Fprintf(&b, "    %s = %s%s ?: row.%s,\n", k, prefix, k, k)
 		}
-		k := strings.Split(f.Tag.Get("json"), ",")[0]
-		if _, ok := reflect.TypeFor[contract.DownloadTask]().FieldByName(f.Name); !ok {
-			panic(f.Name)
-		}
-		prefix := ""
-		if _, ok := patch.FieldByName("Clear" + f.Name); ok {
-			prefix = "if (clear" + f.Name + ") null else "
-		}
-		fmt.Fprintf(&b, "    %s = %s%s ?: row.%s,\n", k, prefix, k, k)
+		b.WriteString(")\n\n")
 	}
-	b.WriteString(`)
-
-class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
+	b.WriteString(`class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
     private val queue = SavedData.downloads
     val tasks = queue.observe(dataStore)
     val defaultTarget = SavedData.target.observe(dataStore)
     suspend fun setDefaultTarget(target: DownloadTarget) = SavedData.target.save(dataStore, target)
     suspend fun load() = queue.load(dataStore)
     suspend fun update(transform: (List<DownloadTask>) -> List<DownloadTask>) = queue.update(dataStore, transform)
+
+    suspend fun saveProgress(id: String, patch: TransferPatch) = queue.transact(dataStore) { _, rows ->
+        val index = rows.indexOfFirst { it.id == id && it.status == patch.phase }
+        if (index < 0) return@transact null to Unit
+        val next = patch.merge(rows[index])
+        if (next == rows[index]) null to Unit else rows.toMutableList().apply { set(index, next) } to Unit
+    }
 
     suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? = queue.transact(dataStore) { prefs, rows ->
         val saved = SavedData.favorites.read(prefs)
@@ -77,8 +84,9 @@ class DownloadQueueStore(private val dataStore: DataStore<Preferences>) {
 	return b.String() + `    suspend fun transition(cmd: String, id: String? = null, ids: () -> Set<String> = { emptySet() },
         expected: Map<String, String>? = null, target: DownloadTarget? = null, quality: String? = null
     ): Set<String> = queue.transact(dataStore) { _, rows ->
-        val patch = HostApi.Library.queue(cmd, id, ids(), expected, quality, rows.summaryRows(), target)
-        rows.map { patch[it.id]?.merge(it) ?: it } to patch.keys
+        val edit = HostApi.Library.queue(cmd, id, ids(), expected, quality, rows.summaryRows(), target)
+        val next = if (edit.patches.isEmpty()) null else rows.map { edit.patches[it.id]?.merge(it) ?: it }
+        next?.takeUnless { it == rows } to edit.accepted.toSet()
     }
 }
 `
