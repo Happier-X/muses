@@ -1,0 +1,32 @@
+name: 同步问题测试状态
+
+on:
+  issues:
+    types: [closed, reopened]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-testing-${{ github.event.issue.number }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const api = github.rest.issues
+            const issue = { ...context.repo, issue_number: context.issue.number }
+            // 快速关闭再打开时，以执行时的实际状态为准。
+            const { data } = await api.get(issue)
+            const labels = new Set(data.labels.map(label => label.name))
+            const [next, previous] = data.state === 'closed'
+              ? ['测试通过', '待测试']
+              : ['待测试', '测试通过']
+            if (!labels.has(previous)) return
+            if (!labels.has(next)) {
+              await api.addLabels({ ...issue, labels: [next] })
+            }
+            await api.removeLabel({ ...issue, name: previous })
