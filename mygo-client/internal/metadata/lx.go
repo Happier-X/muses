@@ -49,9 +49,22 @@ func LXBootstrap(raw string) string {
 	return lxBootstrap + "\nglobalThis.lx.currentScriptInfo = " + jsJSON(meta) + ";"
 }
 
-// LXPlatforms 复用宿主的声明解析规则，确保预检只接受有效的平台对象。
-func LXPlatforms(raw string) []string {
-	return slices.Sorted(maps.Keys(lxDescriptor(raw)))
+type LXCapabilities struct {
+	Platforms, QualityKeys []string
+}
+
+// LXDeclaredCapabilities 按平台顺序展开音质，和宿主使用相同的声明解析规则。
+func LXDeclaredCapabilities(raw string) *LXCapabilities {
+	sources := lxDescriptor(raw)
+	if len(sources) == 0 {
+		return nil
+	}
+	result := &LXCapabilities{Platforms: slices.Sorted(maps.Keys(sources))}
+	for _, name := range result.Platforms {
+		keys, _ := obj(sources[name])["qualitys"].([]string)
+		result.QualityKeys = append(result.QualityKeys, keys...)
+	}
+	return result
 }
 
 func lxDescriptor(raw string) object {

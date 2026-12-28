@@ -68,7 +68,13 @@ func TestLxCatalog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	entries, err := loadLxFiles(t.Context(), dir, map[string]string{"active": "新名"}, []lxScript{{ID: "active", Platforms: []string{"kw"}}, {ID: "other", LoadError: "旧错误"}})
+	entries, err := loadLxFiles(t.Context(), dir, map[string]string{"active": "新名"}, func(item *lxScript, source string) error {
+		if item.ID != "active" {
+			t.Fatal("停用和内置脚本不应执行", item.ID)
+		}
+		item.Platforms = []string{"kw"}
+		return nil
+	})
 	if err != nil || len(entries) != 2 {
 		t.Fatal(entries, err)
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
@@ -47,6 +48,11 @@ lx.send("inited", {sources:{[key]:{actions:["musicUrl"],qualitys:["320k"]}}});`)
 	}
 	if len(first.QualityKeys) != 1 || first.QualityKeys[0] != "320k" {
 		t.Fatal(first)
+	}
+	// 对照真实宿主，避免本地解析掩盖脚本注册或保存失败。
+	live, err := lxRuntime(ctx, false)
+	if err != nil || len(live) != 1 || live[0].ID != first.ID || !slices.Equal(live[0].Platforms, first.Platforms) || !slices.Equal(live[0].QualityKeys, first.QualityKeys) {
+		t.Fatal(live, first, err)
 	}
 	details, err := readLxEditDetails(ctx, first.ID)
 	if err != nil || details.URL != original || details.Name != first.Name {

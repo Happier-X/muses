@@ -11,7 +11,7 @@ import (
 	workflow "muses/mygo-client/internal/metadata"
 )
 
-// 导入预检只需要初始化声明。初始化依赖网络、定时器或宿主工具时交给完整运行环境。
+// 导入预检和列表展示只需要初始化声明。初始化依赖网络、定时器或宿主工具时交给完整运行环境。
 const lxProbeBridge = `
 (() => {
   let payload = "", unsupported = false;
@@ -32,7 +32,7 @@ const lxProbeBridge = `
 })();`
 
 // 只共享编译后的 WebAssembly 模块，脚本全局变量和堆不跨预检复用。
-func inspectLxScript(ctx context.Context, source string) (platforms []string, err error) {
+func inspectLxScript(ctx context.Context, source string) (info *workflow.LXCapabilities, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func inspectLxScript(ctx context.Context, source string) (platforms []string, er
 	// 虚拟机在中断后的资源释放阶段也可能抛出异常，不能让外部脚本终止客户端。
 	defer func() {
 		if recover() != nil {
-			platforms, err = nil, ctx.Err()
+			info, err = nil, ctx.Err()
 			if err == nil {
 				err = errors.New("音源脚本预检异常")
 			}
@@ -77,7 +77,7 @@ func inspectLxScript(ctx context.Context, source string) (platforms []string, er
 	if len(raw) > maxLxScriptBytes || !json.Valid([]byte(raw)) {
 		return nil, nil
 	}
-	return workflow.LXPlatforms(raw), ctx.Err()
+	return workflow.LXDeclaredCapabilities(raw), ctx.Err()
 }
 
 func nativeLxStage(ctx context.Context, body map[string]string, result *lxValidation) (bool, error) {
@@ -87,12 +87,12 @@ func nativeLxStage(ctx context.Context, body map[string]string, result *lxValida
 	// 与宿主一致，即使本次脚本超时也不能继续确认上次的草稿。
 	catalogDispatch(ctx, []byte(`{"op":"sourceManager","cmd":"reset"}`), nil)
 	source := body["script"]
-	platforms, err := inspectLxScript(ctx, source)
-	if err != nil || len(platforms) == 0 {
+	info, err := inspectLxScript(ctx, source)
+	if err != nil || info == nil {
 		return false, err
 	}
 	// 与宿主共用草稿、有效期、替换校验和保存入口，预检不直接写入脚本文件。
-	req := map[string]any{"op": "sourceManager", "cmd": "stage", "script": source, "name": workflow.LXMeta(source)["name"], "platforms": platforms}
+	req := map[string]any{"op": "sourceManager", "cmd": "stage", "script": source, "name": workflow.LXMeta(source)["name"], "platforms": info.Platforms}
 	for _, key := range []string{"id", "url"} {
 		if value := body[key]; value != "" {
 			req[key] = value

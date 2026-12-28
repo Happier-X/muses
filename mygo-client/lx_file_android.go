@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	workflow "muses/mygo-client/internal/metadata"
 )
 
 func pickLxScript(ctx context.Context) (string, error) {
@@ -17,3 +18,6 @@ func pickLxScript(ctx context.Context) (string, error) {
 func nativeLxStage(context.Context, map[string]string, *lxValidation) (bool, error) {
 	return false, nil
 }
+
+// 安卓沿用宿主已加载的脚本实例。
+func inspectLxScript(context.Context, string) (*workflow.LXCapabilities, error) { return nil, nil }

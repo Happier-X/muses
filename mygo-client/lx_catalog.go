@@ -51,17 +51,15 @@ func lxMarker(path string) bool {
 	return err == nil
 }
 
-func loadLxFiles(ctx context.Context, dir string, names map[string]string, loaded []lxScript) ([]lxScript, error) {
+type lxDescribeFunc func(*lxScript, string) error
+
+func loadLxFiles(ctx context.Context, dir string, names map[string]string, describe lxDescribeFunc) ([]lxScript, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
-	}
-	runtime := make(map[string]lxScript, len(loaded))
-	for _, item := range loaded {
-		runtime[item.ID] = item
 	}
 	var scripts []lxScript
 	modified := make(map[string]time.Time)
@@ -84,7 +82,8 @@ func loadLxFiles(ctx context.Context, dir string, names map[string]string, loade
 		if err != nil {
 			continue
 		}
-		item := parseLxMetadata(string(data))
+		source := string(data)
+		item := parseLxMetadata(source)
 		item.ID = id
 		if name := names[id]; name != "" {
 			item.Name = name
@@ -93,10 +92,10 @@ func loadLxFiles(ctx context.Context, dir string, names map[string]string, loade
 			item.Name = id
 		}
 		item.Enabled = !lxMarker(filepath.Join(dir, id+".disabled"))
-		if item.Enabled {
-			item.Platforms = runtime[id].Platforms
-			item.QualityKeys = runtime[id].QualityKeys
-			item.LoadError = runtime[id].LoadError
+		if item.Enabled && describe != nil {
+			if err := describe(&item, source); err != nil {
+				return nil, err
+			}
 		}
 		scripts = append(scripts, item)
 		modified[id] = info.ModTime()
@@ -113,11 +112,8 @@ func lxRuntime(ctx context.Context, includeBuiltins bool) ([]lxScript, error) {
 	return live.Scripts, nil
 }
 
-func loadLxScripts(ctx context.Context) ([]lxScript, error) {
-	live, err := lxRuntime(ctx, false)
-	if err != nil {
-		return nil, err
-	}
+// 普通音源列表只需要本地名称，不能因脚本引擎不可用而丢失管理入口。
+func loadLxCatalog(ctx context.Context, describe lxDescribeFunc) ([]lxScript, error) {
 	dir, err := lxDirectory(ctx)
 	if err != nil {
 		return nil, err
@@ -126,7 +122,58 @@ func loadLxScripts(ctx context.Context) ([]lxScript, error) {
 	if err != nil {
 		return nil, err
 	}
-	return loadLxFiles(ctx, dir, names, live)
+	return loadLxFiles(ctx, dir, names, describe)
+}
+
+func loadLxScripts(ctx context.Context) ([]lxScript, error) {
+	return loadLxCatalog(ctx, lxDescriber(ctx, lxRuntime))
+}
+
+// 一次刷新内共用一次宿主查询，包括失败结果。下次刷新可重新连接。
+func lxDescriber(ctx context.Context, fetch func(context.Context, bool) ([]lxScript, error)) lxDescribeFunc {
+	var live map[string]lxScript
+	var hostErr error
+	return func(item *lxScript, source string) error {
+		info, err := inspectLxScript(ctx, source)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			item.LoadError = message(err)
+			if errors.Is(err, context.DeadlineExceeded) {
+				item.LoadError = "脚本初始化超时"
+			}
+			return nil
+		}
+		if info != nil {
+			item.Platforms, item.QualityKeys = info.Platforms, info.QualityKeys
+			return nil
+		}
+		if live == nil {
+			request, cancel := context.WithTimeout(ctx, 8*time.Second)
+			rows, err := fetch(request, false)
+			cancel()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			hostErr = err
+			live = make(map[string]lxScript, len(rows))
+			for _, r := range rows {
+				live[r.ID] = r
+			}
+		}
+		if hostErr != nil {
+			item.LoadError = "脚本引擎连接失败，请刷新重试"
+			return nil
+		}
+		row, ok := live[item.ID]
+		if !ok {
+			item.LoadError = "脚本未加载，请刷新重试"
+			return nil
+		}
+		item.Platforms, item.QualityKeys, item.LoadError = row.Platforms, row.QualityKeys, row.LoadError
+		return nil
+	}
 }
 
 func readLxEditDetails(ctx context.Context, id string) (lxEditDetails, error) {
