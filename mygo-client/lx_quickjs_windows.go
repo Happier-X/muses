@@ -5,18 +5,27 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/fastschema/qjs"
 	workflow "muses/mygo-client/internal/metadata"
 )
 
-// 导入预检和列表展示只需要初始化声明。初始化依赖网络、定时器或宿主工具时交给完整运行环境。
+// JavaScript 只提交任务，由同一个协程负责回送结果。后台任务不持有虚拟机。
 const lxProbeBridge = `
 (() => {
-  let payload = "", unsupported = false;
+  let payload = "", unsupported = false, seq = 0;
+  const pending = new Map(), tasks = [];
+  const schedule = task => new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, {resolve, reject});
+    tasks.push({id, ...task});
+  });
   const native = {
     log() {},
+    sleep(ms) { return schedule({kind:"sleep", ms:Math.trunc(ms)}); },
+    http(url, options) { return schedule({kind:"http", url, options}); },
     send(event, data) { if (event === "inited") payload = data; }
   };
   globalThis.__native = new Proxy(native, {
@@ -26,13 +35,30 @@ const lxProbeBridge = `
       throw new Error("需要宿主能力");
     }
   });
-  Object.defineProperty(globalThis, "__musesDeclaration", {
-    value: () => unsupported ? "" : payload
+  Object.defineProperty(globalThis, "__musesStep", {
+    value: () => unsupported ? "" : JSON.stringify({payload, tasks:tasks.splice(0)})
+  });
+  Object.defineProperty(globalThis, "__musesFinish", {
+    value: raw => {
+      const {id, error, value} = JSON.parse(raw);
+      const task = pending.get(id);
+      pending.delete(id);
+      if (error) task.reject(new Error(error));
+      else task.resolve(value);
+    }
   });
 })();`
 
+func inspectLxScript(ctx context.Context, source string) (*workflow.LXCapabilities, error) {
+	return runLxInit(ctx, source, nil)
+}
+
+func inspectInstalledLxScript(ctx context.Context, source string) (*workflow.LXCapabilities, error) {
+	return runLxInit(ctx, source, lxReadClient)
+}
+
 // 只共享编译后的 WebAssembly 模块，脚本全局变量和堆不跨预检复用。
-func inspectLxScript(ctx context.Context, source string) (info *workflow.LXCapabilities, err error) {
+func runLxInit(ctx context.Context, source string, client *http.Client) (info *workflow.LXCapabilities, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -57,7 +83,7 @@ func inspectLxScript(ctx context.Context, source string) (info *workflow.LXCapab
 	defer vm.Close()
 	for _, part := range []struct{ file, code string }{
 		{"environment.js", lxProbeBridge + workflow.LXBootstrap(source)},
-		{"source.js", source},
+		{"source.js", source + "\n;void 0;"},
 	} {
 		v, err := vm.Eval(part.file, qjs.Code(part.code))
 		if err != nil {
@@ -65,19 +91,7 @@ func inspectLxScript(ctx context.Context, source string) (info *workflow.LXCapab
 		}
 		v.Free()
 	}
-	v, err := vm.Eval("declaration.js", qjs.Code("globalThis.__musesDeclaration()"))
-	if err != nil {
-		return nil, ctx.Err()
-	}
-	defer v.Free()
-	if !v.IsString() {
-		return nil, nil
-	}
-	raw := v.String()
-	if len(raw) > maxLxScriptBytes || !json.Valid([]byte(raw)) {
-		return nil, nil
-	}
-	return workflow.LXDeclaredCapabilities(raw), ctx.Err()
+	return pumpLxInit(ctx, vm, client)
 }
 
 func nativeLxStage(ctx context.Context, body map[string]string, result *lxValidation) (bool, error) {

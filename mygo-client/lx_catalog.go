@@ -134,7 +134,7 @@ func lxDescriber(ctx context.Context, fetch func(context.Context, bool) ([]lxScr
 	var live map[string]lxScript
 	var hostErr error
 	return func(item *lxScript, source string) error {
-		info, err := inspectLxScript(ctx, source)
+		info, err := inspectInstalledLxScript(ctx, source)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

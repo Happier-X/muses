@@ -38,7 +38,7 @@ func TestNativeLxIsolation(t *testing.T) {
 		{`lx.send("inited",{sources:{kw:null,tx:[]}})`, false},
 		{`globalThis.secret=1;lx.send("inited",{sources:{kw:{}}})`, true},
 		{`if(typeof secret!=="undefined")lx.send("inited",{sources:{kw:{}}})`, false},
-		{`setTimeout(()=>{},1);lx.send("inited",{sources:{kw:{}}})`, false},
+		{`setTimeout(()=>{},1);lx.send("inited",{sources:{kw:{}}})`, true},
 		{`try{lx.request("https://example.invalid",{})}catch(e){};lx.send("inited",{sources:{kw:{}}})`, false},
 		{`lx.send("inited",{sources:{kw:{}}});throw new Error("错误")`, false},
 	} {
@@ -119,7 +119,7 @@ func TestNativeLxCatalogRecovery(t *testing.T) {
 		describe := lxDescriber(t.Context(), fetch)
 		a, b, local := lxScript{ID: "a"}, lxScript{ID: "b"}, lxScript{ID: "local"}
 		for _, r := range []*lxScript{&a, &b} {
-			if err := describe(r, `setTimeout(()=>{},1)`); err != nil {
+			if err := describe(r, `lx.utils.buffer.from("x")`); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -7,6 +7,8 @@ import (
 	"mime/multipart"
 	"net/url"
 	"strings"
+
+	"muses/mygo-client/internal/contract"
 )
 
 const lxAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -36,6 +38,20 @@ func orderedForm(raw, key string, fields object) []string {
 		}
 	}
 	return keys
+}
+
+// LXReadPlan 仅将无正文的只读请求交给已启用脚本的原生初始化流程，其他请求由宿主完整执行。
+func LXReadPlan(raw string) (contract.HttpPlan, bool) {
+	var options object
+	if !decode([]byte(raw), &options) || options == nil {
+		return contract.HttpPlan{}, false
+	}
+	method := strings.ToUpper(first(val(options, "method"), "GET"))
+	if (method != "GET" && method != "HEAD") || options["body"] != nil || options["form"] != nil || options["formData"] != nil {
+		return contract.HttpPlan{}, false
+	}
+	plan := as[contract.HttpPlan](requestPlan(object{"cmd": "script", "raw": raw}))
+	return plan, plan.Method == method
 }
 
 func requestPlan(m object) any {
