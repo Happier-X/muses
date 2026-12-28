@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"muses/mygo-client/internal/contract"
+	workflow "muses/mygo-client/internal/metadata"
 	"muses/mygo-client/internal/preferences"
 )
 
@@ -66,6 +67,7 @@ type downloadFileRequest struct {
 	Cmd, Stage, ID string
 	Revision       *string
 	Patch          contract.TransferPatch
+	Request        contract.QueueTransition
 }
 
 func downloadQueueReply(ctx context.Context, data []byte) []byte {
@@ -73,7 +75,13 @@ func downloadQueueReply(ctx context.Context, data []byte) []byte {
 	if json.Unmarshal(data, &req) != nil {
 		return []byte(`{"error":"下载队列请求无效"}`)
 	}
-	ok, err := updateDownloadFile(ctx, req)
+	var value any
+	var err error
+	if req.Cmd == "transition" {
+		value, err = transitionDownloadQueue(ctx, req.Request)
+	} else {
+		value, err = updateDownloadFile(ctx, req)
+	}
 	if err != nil {
 		msg := "无法保存下载队列，请刷新后重试"
 		if errors.Is(err, invalidDownloadQueue) || errors.Is(err, staleDownloadQueue) {
@@ -82,10 +90,8 @@ func downloadQueueReply(ctx context.Context, data []byte) []byte {
 		reply, _ := json.Marshal(map[string]string{"error": msg})
 		return reply
 	}
-	if ok {
-		return []byte(`{"value":true}`)
-	}
-	return []byte(`{"value":false}`)
+	reply, _ := json.Marshal(map[string]any{"value": value})
+	return reply
 }
 
 var staleDownloadQueue = errors.New("下载队列已变化，请刷新后重试")
@@ -162,6 +168,10 @@ func updateDownloadFile(ctx context.Context, req downloadFileRequest) (bool, err
 }
 
 func downloadRows(raw []byte, id string, phase contract.DownloadStatus) ([]json.RawMessage, int, error) {
+	return parseDownloadRows(raw, id, phase, nil)
+}
+
+func parseDownloadRows(raw []byte, id string, phase contract.DownloadStatus, summary *[]contract.QueueRow) ([]json.RawMessage, int, error) {
 	var rows []json.RawMessage
 	if json.Unmarshal(raw, &rows) != nil || rows == nil {
 		return nil, -1, invalidDownloadQueue
@@ -170,19 +180,54 @@ func downloadRows(raw []byte, id string, phase contract.DownloadStatus) ([]json.
 	index := -1
 	for i, row := range rows {
 		var key struct {
-			Status contract.DownloadStatus
-			ID     string
-			Track  *struct{ ID string }
+			Status         contract.DownloadStatus
+			ID             string
+			Track          *struct{ ID string }
+			LocalAudioPath *string
+			Target         *struct{ Kind string }
 		}
 		if json.Unmarshal(row, &key) != nil || key.ID == "" || seen[key.ID] || key.Track == nil || key.Track.ID == "" {
 			return nil, -1, invalidDownloadQueue
 		}
 		seen[key.ID] = true
+		if summary != nil {
+			item := contract.QueueRow{Id: key.ID, Status: key.Status, Local: key.LocalAudioPath != nil}
+			if item.Status == "" {
+				item.Status = "WAITING"
+			}
+			if key.Target != nil {
+				if key.Target.Kind == "" {
+					key.Target.Kind = "DEVICE"
+				}
+				item.Kind = &key.Target.Kind
+			}
+			*summary = append(*summary, item)
+		}
 		if key.ID == id && key.Status == phase {
 			index = i
 		}
 	}
 	return rows, index, nil
+}
+
+type downloadEdit struct {
+	fields  map[string]json.RawMessage
+	changed bool
+}
+
+func (e *downloadEdit) set(key string, value any, clear bool) {
+	if clear {
+		if _, exists := e.fields[key]; exists {
+			delete(e.fields, key)
+			e.changed = true
+		}
+		return
+	}
+	data, _ := json.Marshal(value)
+	if string(data) != "null" && string(data) != string(e.fields[key]) {
+		e.fields[key] = data
+		e.changed = true
+	}
 }
 
 // 进度只覆盖对应阶段的计数和提示，保留歌曲引用、歌词与未知字段。
@@ -191,26 +236,11 @@ func saveQueueProgress(ctx context.Context, path string, raw []byte, id string, 
 	if err != nil || i < 0 {
 		return false, err
 	}
-	row := rows[i]
-	var fields map[string]json.RawMessage
-	if err = json.Unmarshal(row, &fields); err != nil {
+	var edit downloadEdit
+	if err = json.Unmarshal(rows[i], &edit.fields); err != nil {
 		return false, err
 	}
-	changed := false
-	set := func(k string, v any, clear bool) {
-		if clear {
-			if _, ok := fields[k]; ok {
-				delete(fields, k)
-				changed = true
-			}
-			return
-		}
-		data, _ := json.Marshal(v)
-		if string(data) != "null" && string(data) != string(fields[k]) {
-			fields[k] = data
-			changed = true
-		}
-	}
+	set := edit.set
 	switch p.Phase {
 	case "DOWNLOADING":
 		set("downloadedBytes", p.DownloadedBytes, false)
@@ -222,15 +252,77 @@ func saveQueueProgress(ctx context.Context, path string, raw []byte, id string, 
 	default:
 		return false, invalidDownloadQueue
 	}
-	if !changed {
+	if !edit.changed {
 		return false, nil
 	}
-	if rows[i], err = json.Marshal(fields); err != nil {
+	if rows[i], err = json.Marshal(edit.fields); err != nil {
 		return false, err
 	}
 	if err = ctx.Err(); err != nil {
 		return false, err
 	}
-	err = writePlayerFileWithRename(path, rows, func(from, to string) error { return renameDownloadQueue(ctx, from, to) })
+	err = writeDownloadRows(ctx, path, rows)
 	return err == nil, err
+}
+
+func writeDownloadRows(ctx context.Context, path string, rows []json.RawMessage) error {
+	return writePlayerFileWithRename(path, rows, func(from, to string) error { return renameDownloadQueue(ctx, from, to) })
+}
+
+// 状态判断和写入共用同一把锁，旧设置仅在独立文件尚未建立时交回宿主迁移。
+func transitionDownloadQueue(ctx context.Context, req contract.QueueTransition) (contract.QueueResult, error) {
+	result := contract.QueueResult{Accepted: []string{}}
+	switch req.Cmd {
+	case "start", "pause", "configure", "recover":
+	default:
+		return result, invalidDownloadQueue
+	}
+	path := downloadQueuePath()
+	unlock, err := lockPlayerFile(ctx, path)
+	if err != nil {
+		return result, err
+	}
+	defer unlock()
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		result.Legacy = true
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	var summary []contract.QueueRow
+	rows, _, err := parseDownloadRows(raw, "", "", &summary)
+	if err != nil {
+		return result, err
+	}
+	edit := workflow.PlanQueueTransition(req, summary)
+	if edit.Accepted == nil {
+		return result, invalidDownloadQueue
+	}
+	result.Accepted = edit.Accepted
+	for i, item := range summary {
+		patch, ok := edit.Patches[item.Id]
+		if !ok {
+			continue
+		}
+		var row downloadEdit
+		if err = json.Unmarshal(rows[i], &row.fields); err != nil {
+			return result, err
+		}
+		row.set("status", patch.Status, false)
+		row.set("quality", patch.Quality, false)
+		row.set("target", patch.Target, false)
+		row.set("error", patch.Error, patch.ClearError)
+		if row.changed {
+			if rows[i], err = json.Marshal(row.fields); err != nil {
+				return result, err
+			}
+			result.Changed = true
+		}
+	}
+	if result.Changed {
+		err = writeDownloadRows(ctx, path, rows)
+	}
+	return result, err
 }

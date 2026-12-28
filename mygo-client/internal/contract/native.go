@@ -24,6 +24,7 @@ func (m NativeMethod) Async() bool {
 
 var NativeMethods = []NativeMethod{
 	{"commitQueue", "downloadQueue", "commit", result[bool](), []Argument{{"stage", result[string]()}, {"revision", result[*string]()}}},
+	{"transitionQueue", "downloadQueue", "transition", result[QueueResult](), []Argument{{"request", result[QueueTransition]()}}},
 	{"queueProgress", "downloadQueue", "progress", result[bool](), []Argument{{"id", result[string]()}, {"patch", result[TransferPatch]()}}},
 	{"qrc", "metadata", "qrc", result[*string](), []Argument{{"hex", result[string]()}}},
 	{"invalidateDAV", "invalidateDAV", "", result[bool](), []Argument{{"url", result[string]()}}},

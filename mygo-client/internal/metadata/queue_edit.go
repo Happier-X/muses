@@ -86,3 +86,10 @@ func planQueueEdit(m object) any {
 	}
 	return object{"patches": patches, "accepted": accepted}
 }
+
+// 文件队列和偏好队列共用调度规则，避免两端对可启动任务的判断不同。
+func PlanQueueTransition(request contract.QueueTransition, rows []contract.QueueRow) contract.QueueChanges {
+	m := as[object](request)
+	m["queue"] = as[[]any](rows)
+	return as[contract.QueueChanges](planQueueEdit(m))
+}

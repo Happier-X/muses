@@ -32,6 +32,7 @@ private suspend fun <R> queueTransaction(store: DataStore<Preferences>, read: (P
 interface DownloadQueueFile {
     fun read(): String?
     fun commit(previous: String?, next: String)
+    fun transition(request: QueueTransition): QueueResult
     fun progress(id: String, patch: TransferPatch): Boolean
 }
 
@@ -133,10 +134,19 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 	}
 	return b.String() + `    suspend fun transition(cmd: String, id: String? = null, ids: () -> Set<String> = { emptySet() },
         expected: Map<String, String>? = null, target: DownloadTarget? = null, quality: String? = null
-    ): Set<String> = transact { _, rows ->
-        val edit = HostApi.Library.queue(cmd, id, ids(), expected, quality, rows.summaryRows(), target)
-        val next = if (edit.patches.isEmpty()) null else rows.map { edit.patches[it.id]?.merge(it) ?: it }
-        next?.takeUnless { it == rows } to edit.accepted.toSet()
+    ): Set<String> {
+        if (file != null) lock.withLock {
+            val result = file.transition(QueueTransition(cmd, id, ids().toList(), expected, target, quality))
+            if (!result.legacy) {
+                if (result.changed) revision.value++
+                return result.accepted.toSet()
+            }
+        }
+        return transact { _, rows ->
+            val edit = HostApi.Library.queue(cmd, id, ids(), expected, quality, rows.summaryRows(), target)
+            val next = if (edit.patches.isEmpty()) null else rows.map { edit.patches[it.id]?.merge(it) ?: it }
+            next?.takeUnless { it == rows } to edit.accepted.toSet()
+        }
     }
 }
 `

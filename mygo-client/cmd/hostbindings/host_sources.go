@@ -2659,6 +2659,9 @@ var hostSources = map[string]map[string]string{
 			"        } finally { staged.delete() }\n" +
 			"    }\n" +
 			"\n" +
+			"    override fun transition(request: com.muses.player.core.download.QueueTransition) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.transitionQueue(request)\n" +
+			"\n" +
 			"    override fun progress(id: String, patch: com.muses.player.core.download.TransferPatch) =\n" +
 			"        com.muses.player.core.scrape.NativeApi.queueProgress(id, patch)\n" +
 			"}\n" +

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"muses/mygo-client/internal/contract"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -159,5 +161,52 @@ func TestDownloadQueuePreservesInvalidData(t *testing.T) {
 	}
 	if string(queueBytes(t)) != "{" {
 		t.Fatal("覆盖了损坏的文件")
+	}
+}
+
+func TestDownloadQueueTransitions(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	apply := func(request string) contract.QueueResult {
+		t.Helper()
+		raw := downloadQueueReply(ctx, []byte(`{"cmd":"transition","request":`+request+`}`))
+		var response struct{ Value *contract.QueueResult }
+		if json.Unmarshal(raw, &response) != nil || response.Value == nil || response.Value.Accepted == nil {
+			t.Fatal(string(raw))
+		}
+		return *response.Value
+	}
+	if !apply(`{"cmd":"recover"}`).Legacy {
+		t.Fatal("旧设置未交给宿主迁移")
+	}
+	initial := `[{"id":"z","track":{"id":"one"},"target":{},"error":"失败","extra":42},{"id":"a","track":{"id":"two"},"status":"DOWNLOADING","resumeValidator":"tag","downloadedBytes":123},{"id":"b","track":{"id":"three"},"status":"UPLOADING","target":{"kind":"WEBDAV"},"localAudioPath":"saved"},{"id":"c","track":{"id":"four"},"status":"COMPLETED"}]`
+	if _, err := updateDownloadFile(ctx, stageQueue(t, initial, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if r := apply(`{"cmd":"recover"}`); !r.Changed || !slices.Equal(r.Accepted, []string{"a", "b"}) {
+		t.Fatal(r)
+	}
+	if r := apply(`{"cmd":"recover"}`); r.Changed || len(r.Accepted) != 0 {
+		t.Fatal(r)
+	}
+	if r := apply(`{"cmd":"start","ids":["a","b","c","z"],"expected":{"a":"PAUSED","b":"UPLOADING","c":"COMPLETED","z":"WAITING"},"target":{"kind":"LOCAL","directory":"out"}}`); !r.Changed || !slices.Equal(r.Accepted, []string{"z", "a"}) {
+		t.Fatal(r)
+	}
+	if r := apply(`{"cmd":"configure","id":"a","ids":["a"],"quality":"128k"}`); r.Changed || len(r.Accepted) != 0 {
+		t.Fatal(r)
+	}
+	if r := apply(`{"cmd":"configure","id":"a","quality":"128k"}`); !r.Changed {
+		t.Fatal(r)
+	}
+	if r := apply(`{"cmd":"pause"}`); !r.Changed || !slices.Equal(r.Accepted, []string{"z", "a"}) {
+		t.Fatal(r)
+	}
+	var rows []contract.DownloadTask
+	raw := queueBytes(t)
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte(`"extra":42`)) || rows[0].Target.Kind != "" || rows[0].Error != nil || rows[1].Error != nil || rows[1].DownloadedBytes != 123 || *rows[1].ResumeValidator != "tag" || rows[1].Quality != "128k" || rows[1].Target.Directory != "out" || rows[2].Status != "PENDING_UPLOAD" || *rows[2].LocalAudioPath != "saved" || rows[3].Status != "COMPLETED" {
+		t.Fatal(string(raw))
 	}
 }
