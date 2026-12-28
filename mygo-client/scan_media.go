@@ -22,13 +22,6 @@ type localProgress struct {
 var activeLocalScan atomic.Pointer[localProgress]
 var localScanLock sync.Mutex
 
-func readLocalProgress(ctx context.Context, source musicSource, out *scanProgress) error {
-	if current := activeLocalScan.Load(); current != nil && current.id == source.ID {
-		*out = current.value
-	}
-	return nil
-}
-
 const mediaBatchSize = 50
 
 // 媒体库只负责列出系统记录、补建索引和解码文件，Go 统一控制扫描顺序和进度。

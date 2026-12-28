@@ -1,6 +1,6 @@
 # Muses 双端 MyGo 客户端
 
-安卓与 Windows 共用 MyGo 界面和播放、曲库、歌词等业务逻辑。锁定 [MyGo v1.0.0-beta.17](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.17)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
+安卓与 Windows 共用 MyGo 界面和播放、曲库、歌词等业务逻辑。锁定 [MyGo v1.0.0-beta.18](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.18)，需要 Go 1.27.3 或更高版本。以下命令从仓库根目录的 PowerShell 开始。
 
 ## 探索页
 
@@ -138,13 +138,13 @@ GitHub Actions 的测试 APK 流程可生成两个渠道的 MyGo 签名预检包
 
 ```powershell
 go -C mygo-client mod download
-pwsh -NoProfile -File ./mygo-client/android.ps1
-./gradlew.bat :app:assembleMusesDebug
+./mygo-client/android.ps1 -Architectures arm64,arm,amd64
+./gradlew.bat :app:assembleMusesDebug :app:assembleMiuiDebug
 ```
 
 脚本从锁定模块复制官方 Kotlin 宿主到 `app/build/mygo`，由本项目注册插件，交叉编译 `libmygoapp.so`。修改 Go 源码、升级依赖或清理构建目录后需重新运行脚本。宿主、桥接和原生库直接编入主源集。安装 `app/build/outputs/apk/muses/debug/` 下的调试包，启动即进入 MyGo。安装前核对签名，避免为解决签名冲突卸载含有曲库的应用。
 
-`rpc_android.go` 通过 MyGo 原生插件调用 `android/src/Muses.kt`。插件从应用的 Koin 获取 SongDao 和 PlaybackPort，在后台读取数据库，在主线程调用 PlayerConnection，继续使用现有 Media3 PlaybackService。无需 Windows 服务。首次连接尚未完成时可稍后重试播放。
+`rpc_android.go` 通过 MyGo 原生插件调用安卓宿主。Gradle 运行 `cmd/hostbindings` 生成 `PlatformBridge.kt` 和插件实现，修改宿主时请编辑生成器。插件在主线程调用播放控制器，在后台读取数据库并编码回复。宿主销毁时，已取消的请求也会收到一次回复。后台播放由 Media3 服务承担。首次连接尚未完成时可稍后重试播放。
 
 ## 播放详情、封面与歌词
 

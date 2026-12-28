@@ -204,7 +204,7 @@ func builtinLxSetting() {
 		}()
 	}
 	view.Post(func() { load(nil) })
-	repeatWhileVisible(view, 5*time.Second, func() {
+	repeatWhileVisible(5*time.Second, func() {
 		if loaded.Peek() && preferences.Peek().Enabled {
 			load(nil)
 		}

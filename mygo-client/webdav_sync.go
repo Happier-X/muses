@@ -91,7 +91,7 @@ func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState)
 			v.refreshAfterWebDavSync(initial.LastSync)
 		}
 	})
-	repeatWhileVisible(view, 2*time.Second, func() {
+	repeatWhileVisible(2*time.Second, func() {
 		if result.Peek().Busy {
 			send(nil)
 		}

@@ -98,7 +98,7 @@ internal object MusicPermissions {
 internal abstract class PlatformBridge : MyGoPlugin, KoinComponent {
 ` + activityBindings() + `
     private val routes by lazy { HostApi.Bridge.androidRoutes() }
-    protected abstract suspend fun dispatch(host: MyGoActivity, cmd: HostCommand): JSONObject
+    protected abstract suspend fun dispatch(host: MyGoActivity, cmd: HostCommand): JsonObject
     protected abstract suspend fun playback(method: String, args: JSONObject): JSONObject
     protected suspend fun route(host: MyGoActivity, method: String, args: JSONObject): Any = platformCall(host, method, args) ?: when {
         method in routes -> dispatch(host, withContext(Dispatchers.IO) {

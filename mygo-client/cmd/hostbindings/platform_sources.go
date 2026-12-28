@@ -203,11 +203,11 @@ var platformSources = map[bool]map[string]string{
 			"        return HostApi.Media.trackOrder(ordered, online.keys.toList(), local.map { it.id }, saved.keys.toList()).map(pool::get)\n" +
 			"    }\n" +
 			"\n" +
-			"    override suspend fun dispatch(host: MyGoActivity, cmd: HostCommand): JSONObject {\n" +
+			"    override suspend fun dispatch(host: MyGoActivity, cmd: HostCommand): JsonObject {\n" +
 			"        suspend fun authorize(target: com.muses.player.core.model.download.DownloadTarget) =\n" +
 			"            target.kind != DownloadTargetKind.LOCAL || authorizeDownloadTarget(host, target.directory)\n" +
 			"        suspend fun io(task: suspend () -> JsonObject) = withContext(Dispatchers.IO) { task() }\n" +
-			"        val result = cmd.dispatch(onlineSources, { downloadQueue }, recommendations, true,\n" +
+			"        return cmd.dispatch(onlineSources, { downloadQueue }, recommendations, true,\n" +
 			"            { search }, { favorites }, ::recentTrack, { dataSync }, ::authorize,\n" +
 			"            onReview = { singleReview.request(cmd.body) }, onScrape = { scrape.request(cmd.body) },\n" +
 			"            onPickDirectory = {\n" +
@@ -227,7 +227,6 @@ var platformSources = map[bool]map[string]string{
 			"                buildJsonObject {}\n" +
 			"            },\n" +
 			"        )\n" +
-			"        return JSONObject(result.toString())\n" +
 			"    }\n" +
 			"\n" +
 			"    override suspend fun updateInfo(host: MyGoActivity) = JSONObject().put(\"version\", BuildConfig.VERSION_NAME)\n" +

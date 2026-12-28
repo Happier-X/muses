@@ -99,54 +99,61 @@ func (d downloadDuplicate) description() string {
 	return text.String()
 }
 
-func downloadDuplicateDialog() {
+func readDownloadDuplicate(ctx context.Context) (downloadDuplicate, error) {
+	var next downloadDuplicate
+	err := call(ctx, downloadsPath, map[string]string{"action": "duplicate"}, &next)
+	if err == nil {
+		_ = next.loadVersions(ctx)
+	}
+	return next, err
+}
+
+func pollDownloadDuplicates(busy *ui.Signal[bool], read func(context.Context) (downloadDuplicate, error), apply func(downloadDuplicate)) {
 	view := ui.Current()
 	hidden := view.WindowHidden()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancelPoll := func() {}
-	ui.OnCleanup(func() {
-		cancel()
-		cancelPoll()
+	// 仅在上一轮查询交回主线程后释放位置，避免取消后尚未退出的读取与新查询重叠。
+	var stop context.CancelFunc
+	cancelRead := func() {
+		if stop != nil {
+			stop()
+		}
+	}
+	ui.OnCleanup(cancelRead)
+	ui.Watch(func() bool { return hidden.Get() || busy.Get() }, func(paused, _ bool) {
+		if paused {
+			cancelRead()
+		}
 	})
+	repeatWhileVisible(2*time.Second, func() {
+		if stop != nil || hidden.Peek() || busy.Peek() {
+			return
+		}
+		request, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		stop = cancel
+		go func() {
+			next, err := read(request)
+			view.Post(func() {
+				defer cancel()
+				stop = nil
+				if err == nil && request.Err() == nil && !hidden.Peek() && !busy.Peek() {
+					apply(next)
+				}
+			})
+		}()
+	})
+}
+
+func downloadDuplicateDialog() {
+	view := ui.Current()
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
 	type promptText struct{ ID, Message string }
 	prompt := ui.NewSignal(promptText{})
 	busy := ui.NewSignal(false)
 	var answeredID string
-	var poll func()
-	schedule := func() {
-		if hidden.Peek() {
-			return
-		}
-		cancelPoll = view.After(2*time.Second, poll)
-	}
-	poll = func() {
-		if busy.Peek() {
-			schedule()
-			return
-		}
-		go func() {
-			request, stop := context.WithTimeout(ctx, 3*time.Second)
-			defer stop()
-			var next downloadDuplicate
-			err := call(request, downloadsPath, map[string]string{"action": "duplicate"}, &next)
-			if err == nil {
-				_ = next.loadVersions(request)
-			}
-			view.Post(func() {
-				if ctx.Err() != nil {
-					return
-				}
-				if err == nil && !busy.Peek() && (next.ID == "" || next.ID != answeredID) {
-					prompt.Set(promptText{next.ID, next.description()})
-				}
-				schedule()
-			})
-		}()
-	}
-	ui.Watch(hidden.Get, func(isHidden, _ bool) {
-		cancelPoll()
-		if !isHidden {
-			schedule()
+	pollDownloadDuplicates(busy, readDownloadDuplicate, func(next downloadDuplicate) {
+		if next.ID == "" || next.ID != answeredID {
+			prompt.Set(promptText{next.ID, next.description()})
 		}
 	})
 	ui.DynamicOn(prompt.Get, func(item promptText) {

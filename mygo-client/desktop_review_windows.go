@@ -23,10 +23,15 @@ func newDesktopMatch(r songRow) *desktopMatch {
 }
 
 func (m *desktopMatch) search(ctx context.Context, lookup providerLookup) error {
+	return m.querySources(ctx, lookup, false)
+}
+
+func (m *desktopMatch) querySources(ctx context.Context, lookup providerLookup, diagnosticsOnly bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
 	v := &m.view
 	keyword := strings.TrimSpace(v.TitleQuery + " " + v.ArtistQuery + " " + v.AlbumQuery)
+	v.Diagnostics = singleReviewDiagnostics{Query: keyword, Sources: v.MetadataLabel + " / " + v.LyricsLabel}
 	if keyword == "" {
 		return errors.New("请输入歌曲名")
 	}
@@ -36,7 +41,6 @@ func (m *desktopMatch) search(ctx context.Context, lookup providerLookup) error 
 	v.SelectedText = -1
 	v.SelectedCover = -1
 	v.SelectedLyrics = -1
-	v.Diagnostics = singleReviewDiagnostics{Query: keyword}
 	v.SourceFailures = nil
 	v.AI = singleReviewAI{}
 	m.lyrics = nil
@@ -80,6 +84,10 @@ func (m *desktopMatch) search(ctx context.Context, lookup providerLookup) error 
 			diag.Status = "NO_MATCH"
 		}
 		v.Diagnostics.Rows = append(v.Diagnostics.Rows, diag)
+		v.Diagnostics.Completed++
+		if diagnosticsOnly {
+			continue
+		}
 		for j, h := range res.page.Songs {
 			if v.MetadataSource == "all" || v.MetadataSource == platform {
 				t := singleReviewText{Title: h.Name, Artist: h.Artist, Album: h.Album, RecordingID: h.SongID, Source: diag.Source}
@@ -107,6 +115,9 @@ func (m *desktopMatch) search(ctx context.Context, lookup providerLookup) error 
 				}
 			}
 		}
+	}
+	if diagnosticsOnly {
+		return nil
 	}
 	v.FailedSourceCount = len(v.SourceFailures)
 	v.TextGroups = groupTextCandidates(v.Text)
@@ -189,7 +200,7 @@ func (s *scrapeService) searchReview(ctx context.Context, m *desktopMatch, a scr
 	err := func() error {
 		s.Unlock()
 		defer s.Lock()
-		return next.search(request, lookup)
+		return next.querySources(request, lookup, a.Action == "diagnose")
 	}()
 	if s.reviewSearch != job {
 		return changedScrape
@@ -197,6 +208,15 @@ func (s *scrapeService) searchReview(ctx context.Context, m *desktopMatch, a scr
 	s.reviewSearch = nil
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if a.Action == "diagnose" {
+		// 诊断与重新搜索共用查询，但不替换审核中的手动编辑、勾选和歌词原文。
+		if err != nil {
+			v.Diagnostics.Error = err.Error()
+		}
+		m.view.TitleQuery, m.view.ArtistQuery, m.view.AlbumQuery = a.Title, a.Artist, a.Album
+		m.view.Diagnostics = v.Diagnostics
+		return nil
 	}
 	if err != nil {
 		v.Error = err.Error()
@@ -321,5 +341,10 @@ func (s *scrapeService) single(ctx context.Context, a scrapeRequest, out any) er
 	if a.Action != "" {
 		v.Revision++
 	}
-	return desktopReply(out, v)
+	// 只在启动匹配时交付输入，轮询不应触发客户端取消并重启在途的匹配。
+	reply := *v
+	if a.Action != "matchAi" {
+		reply.MatchInput = nil
+	}
+	return desktopReply(out, &reply)
 }

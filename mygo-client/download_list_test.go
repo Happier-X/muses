@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -167,45 +168,48 @@ func TestDownloadFeedCancelsObsoleteLoads(t *testing.T) {
 }
 
 func TestDownloadFeedRetriesKeepLastSnapshot(t *testing.T) {
-	var calls atomic.Int32
-	var feed downloadFeed
-	tt := ui.NewTester(func() {
-		feed = newDownloadFeed(func() bool { return false }, func(context.Context) (downloadQueue, error) {
-			n := calls.Add(1)
-			if n == 2 || n == 3 {
-				return downloadQueue{}, fmt.Errorf("队列暂时不可用")
-			}
-			return downloadQueue{Tasks: []downloadTask{{ID: "keep", Title: fmt.Sprintf("版本 %d", n)}}}, nil
-		})
-	}, 420, 600)
-	defer checkAndCloseUI(t, tt)
-	wait := func(done func() bool) {
-		t.Helper()
-		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
-			tt.Advance(time.Millisecond)
-			if done() {
-				return
-			}
-			time.Sleep(time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		var feed downloadFeed
+		tt := ui.NewTester(func() {
+			feed = newDownloadFeed(func() bool { return false }, func(context.Context) (downloadQueue, error) {
+				n := calls.Add(1)
+				if n == 2 || n == 3 {
+					return downloadQueue{}, fmt.Errorf("队列暂时不可用")
+				}
+				return downloadQueue{Tasks: []downloadTask{{ID: "keep", Title: fmt.Sprintf("版本 %d", n)}}}, nil
+			})
+		}, 420, 600)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		if feed.model.Peek() == nil {
+			t.Fatal("下载队列更新异常", calls.Load(), feed.loadError.Peek())
 		}
-		t.Fatal("队列未按预期更新", calls.Load(), feed.loadError.Peek())
-	}
-	wait(func() bool { return feed.model.Peek() != nil })
-	first := feed.model.Peek()
-	tt.Advance(13 * time.Second)
-	wait(func() bool { return calls.Load() == 2 && feed.loadError.Peek() != "" })
-	if feed.model.Peek() != first {
-		t.Fatal("读取失败时不应清空任务")
-	}
-	// 手动刷新仍然返回相同错误，随后应再次自动重试。
-	feed.refresh()
-	wait(func() bool { return calls.Load() == 3 && !feed.refreshing.Peek() })
-	if feed.model.Peek() != first || feed.loadError.Peek() == "" {
-		t.Fatal("重复失败后丢失旧快照或错误信息")
-	}
-	tt.Advance(5 * time.Second)
-	wait(func() bool { return feed.model.Peek() != first })
-	if feed.loadError.Peek() != "" || feed.model.Peek().task("keep").Title != "版本 4" {
-		t.Fatal("重试成功后未恢复")
-	}
+		first := feed.model.Peek()
+		tt.Advance(13 * time.Second)
+		flushUI(tt)
+		if calls.Load() != 2 || feed.loadError.Peek() == "" {
+			t.Fatal("下载队列更新异常", calls.Load(), feed.loadError.Peek())
+		}
+		if feed.model.Peek() != first {
+			t.Fatal("读取失败时不应清空任务")
+		}
+		// 手动刷新仍然返回相同错误，随后应再次自动重试。
+		feed.refresh()
+		flushUI(tt)
+		if calls.Load() != 3 || feed.refreshing.Peek() {
+			t.Fatal("下载队列更新异常", calls.Load(), feed.loadError.Peek())
+		}
+		if feed.model.Peek() != first || feed.loadError.Peek() == "" {
+			t.Fatal("重复失败后丢失旧快照或错误信息")
+		}
+		tt.Advance(5 * time.Second)
+		flushUI(tt)
+		if feed.model.Peek() == first {
+			t.Fatal("下载队列更新异常", calls.Load(), feed.loadError.Peek())
+		}
+		if feed.loadError.Peek() != "" || feed.model.Peek().task("keep").Title != "版本 4" {
+			t.Fatal("重试成功后未恢复")
+		}
+	})
 }

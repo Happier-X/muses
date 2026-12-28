@@ -287,7 +287,7 @@ func statisticsSong(rank int, song rankedSong, playing func() bool) {
 				songRowText(song.Subtitle, 12, 16, func() s.Color { return s.Palette.TextMuted }, playing, s.Width(s.Fill))
 			}
 		})
-		ui.Text(fmt.Sprintf("%d 次", song.PlayCount)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Textf("%d 次", song.PlayCount).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	})
 }
 

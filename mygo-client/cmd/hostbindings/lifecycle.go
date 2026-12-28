@@ -38,6 +38,34 @@ internal fun registerPlugins() {
 }
 
 private val permissionLock = kotlinx.coroutines.sync.Mutex()
+
+// 即使协程尚未启动就被取消，或发送回复时宿主恰好销毁，也只回复一次。
+internal fun CoroutineScope.replyToPlugin(
+    reply: PluginReply,
+    interruption: () -> HostNotice,
+    route: suspend () -> Any
+): Job {
+    val answered = java.util.concurrent.atomic.AtomicBoolean()
+    val job = launch {
+        try {
+            val result = route()
+            withContext(Dispatchers.Default) {
+                val payload = if (result is JsonObject) JSONObject(result.toString()) else result
+                if (answered.compareAndSet(false, true)) reply.success(payload)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (answered.compareAndSet(false, true))
+                reply.failure(PluginFailure("Muses", HostNotice.Request.detail(failure)))
+        }
+    }
+    job.invokeOnCompletion { cause ->
+        if (cause is CancellationException && answered.compareAndSet(false, true))
+            reply.failure(PluginFailure("Inactive", interruption().text))
+    }
+    return job
+}
 `, contract.PluginID, contract.SettingsPath, contract.StatePath, contract.ScriptByteLimit)
 	for _, g := range contract.PermissionGroups {
 		fmt.Fprintf(&b, `internal suspend fun MyGoActivity.request%s() = permissionLock.withLock {
@@ -105,15 +133,8 @@ func activityBindings() string {
         val activity = PluginHost.activity as? MyGoActivity ?: return reject(HostNotice.Inactive)
         if (method == playerStatePath && !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
             return reject(HostNotice.Background)
-        activity.lifecycleScope.launch {
-            try {
-                reply.success(route(activity, method, args))
-            } catch (cancelled: CancellationException) {
-                interrupted(method, args)?.let(::reject)
-                throw cancelled
-            } catch (failure: Exception) {
-                reply.failure(PluginFailure("Muses", HostNotice.Request.detail(failure)))
-            }
+        activity.lifecycleScope.replyToPlugin(reply, { interrupted(method, args) ?: HostNotice.Inactive }) {
+            route(activity, method, args)
         }
     }
 `, strings.Join(flows, ", "), strings.Join(keys, ""))

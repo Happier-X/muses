@@ -135,7 +135,7 @@ func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openRev
 		act := func(action, id string) { send(map[string]any{"action": action, "id": id}) }
 		refresh := func() { act("refreshQueue", "") }
 		view.Post(refresh)
-		repeatWhileVisible(view, time.Second, func() {
+		repeatWhileVisible(time.Second, func() {
 			if data := state.Peek(); data != nil && (data.Stage == "matching" || data.Stage == "writing" || data.Undoing) {
 				send(nil)
 			}

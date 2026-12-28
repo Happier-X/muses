@@ -455,7 +455,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 
 func (v *screen) lyricSearchRows(page searchPage) []searchResultRow {
 	rows := []searchResultRow{{"lyric-count", func() {
-		ui.Text(fmt.Sprintf("歌词 · %d 首", len(page.Songs))).
+		ui.Textf("歌词 · %d 首", len(page.Songs)).
 			Style(s.Width(s.Fill), s.Padding(8, 12, 4), s.FontSize(17), s.FontWeight(s.Semibold))
 	}}}
 	for _, track := range page.Songs {
@@ -653,7 +653,7 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 				} else if group.Error != "" {
 					ui.Text(group.Error).Style(s.Width(0), s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.Danger), s.SingleLine(true))
 				} else if count := len(group.Results.Songs); count > 0 {
-					ui.Text(fmt.Sprintf("%d 首", count)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					ui.Textf("%d 首", count).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				}
 			})
 		}})

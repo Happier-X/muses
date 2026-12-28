@@ -51,9 +51,8 @@ func TestWebDavSavedBrowseAndScan(t *testing.T) {
 		dir := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, "/dav"), "/")
 		requests = append(requests, dir)
 		if scanning {
-			var progress scanProgress
-			if err := readScanProgress(ctx, musicSource{ID: "w", Type: "WEBDAV"}, &progress); err != nil || progress.File != dir {
-				t.Fatal(progress, err)
+			if progress := readScanProgress(musicSource{ID: "w", Type: "WEBDAV"}); progress.File != dir {
+				t.Fatal(progress)
 			}
 		}
 		switch dir {

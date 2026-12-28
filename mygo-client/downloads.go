@@ -209,7 +209,7 @@ func downloadHeader(header downloadListHeader, busy, preparingFavorites func() b
 		label, action, icon = "全部暂停", "pause", pauseIcon
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.PaddingLeft(12)).Children(func() {
-		ui.Text(fmt.Sprintf("全部任务 · %d", header.total)).
+		ui.Textf("全部任务 · %d", header.total).
 			Style(s.Width(0), s.Grow(1), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		mediaButton(func() string { return label }, func() *ui.SVG { return icon }, 40, 20,
 			func() bool { return busy() || !active && !pending }, func() { act(action, "") })
@@ -239,7 +239,7 @@ func downloadHeader(header downloadListHeader, busy, preparingFavorites func() b
 	pendingUploads := header.pendingUploads
 	if pendingUploads > 0 {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.PaddingLeft(12), s.PaddingTop(8)).Children(func() {
-			ui.Text(fmt.Sprintf("待补传 · %d", pendingUploads)).
+			ui.Textf("待补传 · %d", pendingUploads).
 				Style(s.Width(0), s.Grow(1), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 			mediaButton(func() string { return "全部补传" }, func() *ui.SVG { return uploadIcon }, 40, 20,
 				func() bool { return busy() || active || header.uploading }, func() { act("retryUploads", "") })

@@ -397,33 +397,12 @@ func sourceScanResultText(result sourceScanResult) string {
 }
 
 func sourceScanProgress(source musicSource) {
-	ctx, cancel := context.WithCancel(context.Background())
-	ui.OnCleanup(cancel)
-	view := ui.Current()
-	progress := ui.NewSignal(scanProgress{})
-	go func() {
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			request, stop := context.WithTimeout(ctx, 3*time.Second)
-			var data scanProgress
-			err := readScanProgress(request, source, &data)
-			data = data.normalized()
-			stop()
-			if err == nil && data != (scanProgress{}) {
-				view.Post(func() {
-					if ctx.Err() == nil {
-						progress.Set(data)
-					}
-				})
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
+	progress := ui.NewSignal(readScanProgress(source))
+	repeatWhileVisible(500*time.Millisecond, func() {
+		if data := readScanProgress(source); data != (scanProgress{}) {
+			progress.Set(data)
 		}
-	}()
+	})
 	ui.ProgressBar(func() float64 {
 		data := progress.Get()
 		if data.Total > 0 {
@@ -431,11 +410,10 @@ func sourceScanProgress(source musicSource) {
 		}
 		return -1
 	}).Style(s.Width(s.Fill))
-	ui.Dynamic(func() {
-		data := progress.Get()
-		if data.Total > 0 {
-			ui.Text(fmt.Sprintf("已处理 %d / %d", data.Current, data.Total)).Style(s.Width(s.Fill), s.TextAlign(s.End),
-				s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-		}
+	ui.Show(func() bool { return progress.Get().Total > 0 }, func() {
+		ui.Text(func() string {
+			data := progress.Get()
+			return fmt.Sprintf("已处理 %d / %d", data.Current, data.Total)
+		}).Style(s.Width(s.Fill), s.TextAlign(s.End), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	})
 }

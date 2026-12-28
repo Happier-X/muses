@@ -1,10 +1,79 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 )
+
+func TestDownloadDuplicatePolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var busy *ui.Signal[bool]
+		var requests []context.Context
+		var shown []string
+		responses := make(chan string, 1)
+		read := func(ctx context.Context) (downloadDuplicate, error) {
+			requests = append(requests, ctx)
+			// 模拟底层读取未能立刻响应取消，稍后仍返回旧结果。
+			return downloadDuplicate{ID: <-responses}, nil
+		}
+		tt := ui.NewTester(func() {
+			busy = ui.NewSignal(false)
+			pollDownloadDuplicates(busy, read, func(next downloadDuplicate) {
+				shown = append(shown, next.ID)
+			})
+		}, 320, 200)
+		defer checkAndCloseUI(t, tt)
+		defer close(responses)
+		step := func(d time.Duration, want int) {
+			t.Helper()
+			tt.Advance(d)
+			synctest.Wait()
+			tt.Frame()
+			if len(requests) != want {
+				t.Fatalf("查询次数为 %d，期望 %d", len(requests), want)
+			}
+		}
+		finish := func(id string) {
+			responses <- id
+			synctest.Wait()
+			tt.Frame()
+		}
+		step(2*time.Second, 1)
+		tt.SetWindowHidden(true)
+		tt.Frame()
+		if requests[0].Err() == nil {
+			t.Fatal("窗口隐藏后仍在查询")
+		}
+		tt.SetWindowHidden(false)
+		tt.Frame()
+		step(5*time.Second, 1)
+		finish("隐藏前的旧提示")
+		step(2*time.Second, 2)
+		busy.Set(true)
+		tt.Frame()
+		if requests[1].Err() == nil {
+			t.Fatal("应答时未取消先前的查询")
+		}
+		step(4*time.Second, 2)
+		busy.Set(false)
+		tt.Frame()
+		finish("应答前的旧提示")
+		step(2*time.Second, 3)
+		finish("新提示")
+		if len(shown) != 1 || shown[0] != "新提示" {
+			t.Fatalf("弹窗结果异常 %v", shown)
+		}
+		tt.SetWindowHidden(true)
+		tt.Frame()
+		step(8*time.Second, 3)
+	})
+}
 
 func TestDownloadDuplicatePrompt(t *testing.T) {
 	var prompt downloadDuplicate

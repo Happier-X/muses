@@ -138,6 +138,18 @@ type scanProgress struct {
 	File           string
 }
 
+// 只读取扫描任务发布的不可变快照，不访问磁盘或网络。
+func readScanProgress(source musicSource) scanProgress {
+	if source.Type == "LOCAL" {
+		if p := activeLocalScan.Load(); p != nil && p.id == source.ID {
+			return p.value.normalized()
+		}
+	} else if p := davProgress.Load(); p != nil && p.id == source.ID {
+		return scanProgress{File: p.directory}
+	}
+	return scanProgress{}
+}
+
 func (progress scanProgress) normalized() scanProgress {
 	progress.Current = max(0, progress.Current)
 	progress.Total = max(0, progress.Total)

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -119,7 +118,7 @@ func visibleOnlineSources(router *ui.Router, scroll *ui.ScrollState) {
 							enabledCount++
 						}
 					}
-					ui.Text(fmt.Sprintf("共 %d 个脚本 · %d 个已启用", len(data.items), enabledCount)).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+					ui.Textf("共 %d 个脚本 · %d 个已启用", len(data.items), enabledCount).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 					for _, script := range data.items {
 						lxScriptCard(script, working.Get, func(enabled bool) {
 							update("/sources/lx-enabled", map[string]any{"id": script.ID, "enabled": enabled})

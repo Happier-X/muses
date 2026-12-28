@@ -1,6 +1,40 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestSourceScanProgressFollowsVisibleWindow(t *testing.T) {
+	old := activeLocalScan.Swap(nil)
+	defer activeLocalScan.Store(old)
+	tt := ui.NewTester(func() {
+		sourceScanProgress(musicSource{Type: "LOCAL", ID: "folder"})
+	}, 420, 120)
+	defer checkAndCloseUI(t, tt)
+	publish := func(n int) {
+		activeLocalScan.Store(&localProgress{"folder", scanProgress{Current: n, Total: 10}})
+		tt.Advance(550 * time.Millisecond)
+	}
+	publish(1)
+	if !tt.HasExactText("已处理 1 / 10") {
+		t.Fatal(tt.Texts())
+	}
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	publish(5)
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if !tt.HasExactText("已处理 1 / 10") {
+		t.Fatal("窗口隐藏期间更新了扫描进度", tt.Texts())
+	}
+	tt.Advance(550 * time.Millisecond)
+	if !tt.HasExactText("已处理 5 / 10") {
+		t.Fatal("恢复显示后未同步扫描进度", tt.Texts())
+	}
+}
 
 func TestSourceScanResultNormalized(t *testing.T) {
 	got := (sourceScanResult{Scanned: -2, Added: -1, Missing: -4}).normalized("音乐")

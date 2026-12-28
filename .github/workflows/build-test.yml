@@ -52,6 +52,9 @@ jobs:
           chmod +x gradlew
           ./gradlew :core:common:compileKotlinJvm :core:common:allTests
 
+      - name: 检查普通版与 MIUI 版的宿主请求生命周期
+        run: ./gradlew :app:testMusesDebugUnitTest :app:testMiuiDebugUnitTest
+
       # 与 release.yml 同一签名密钥，可与正式版互相覆盖安装；
       # versionName 标注 test 后缀避免与正式版混淆，versionCode 用提交总数保持单调递增
       - name: Build signed APKs (muses + miui)

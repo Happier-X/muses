@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -111,51 +112,50 @@ func TestDownloadViewConnectionState(t *testing.T) {
 }
 
 func TestDownloadViewPolling(t *testing.T) {
-	v := newDetailTestScreen(t)
-	var count atomic.Int32
-	local.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path != downloadsPath {
-			return nil, errors.New("未预期的请求")
-		}
-		n := count.Add(1)
-		raw := `{"tasks":[],"missingFavorites":0}`
-		if n > 1 {
-			raw = `{"tasks":[{"id":"one","title":"下载中歌曲","active":true,"status":"DOWNLOADING"}],"missingFavorites":0}`
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
-	})
-	var router *ui.Router
-	tt := ui.NewTester(func() { router = ui.NewRouter("/downloads"); v.downloadsScreen(router, ui.NewScrollState()) }, 640, 800)
-	defer checkAndCloseUI(t, tt)
-	wait := func(label string) {
-		t.Helper()
-		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
-			tt.Advance(time.Millisecond)
-			if _, ok := tt.Find(label); ok {
-				return
+	// 模拟引擎不需要进程级回调服务，避免在虚拟时钟中打开真实的监听端口。
+	previous := catalogCallback
+	catalogCallback = func() string { return "" }
+	t.Cleanup(func() { catalogCallback = previous })
+	synctest.Test(t, func(t *testing.T) {
+		v := newDetailTestScreen(t)
+		var count atomic.Int32
+		local.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != downloadsPath {
+				return nil, errors.New("未预期的请求")
 			}
-			time.Sleep(time.Millisecond)
+			n := count.Add(1)
+			raw := `{"tasks":[],"missingFavorites":0}`
+			if n > 1 {
+				raw = `{"tasks":[{"id":"one","title":"下载中歌曲","active":true,"status":"DOWNLOADING"}],"missingFavorites":0}`
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
+		})
+		var router *ui.Router
+		tt := ui.NewTester(func() { router = ui.NewRouter("/downloads"); v.downloadsScreen(router, ui.NewScrollState()) }, 640, 800)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		if _, ok := tt.Find("还没有下载任务"); !ok {
+			t.Fatal(tt.Texts(), count.Load())
 		}
-		t.Fatal(label, tt.Texts(), count.Load())
-	}
-	wait("还没有下载任务")
-	tt.Advance(10 * time.Second)
-	if count.Load() != 1 {
-		t.Fatal("空闲队列刷新过快")
-	}
-	tt.Advance(3 * time.Second)
-	wait("下载中歌曲")
-	tt.Advance(3 * time.Second)
-	for deadline := time.Now().Add(3 * time.Second); count.Load() < 3 && time.Now().Before(deadline); {
-		tt.Advance(time.Millisecond)
-		time.Sleep(time.Millisecond)
-	}
-	if count.Load() != 3 {
-		t.Fatal("下载中没有加快刷新", count.Load())
-	}
-	router.Push("/other")
-	tt.Advance(time.Minute)
-	if count.Load() != 3 {
-		t.Fatal("离开页面后仍在刷新")
-	}
+		tt.Advance(10 * time.Second)
+		if count.Load() != 1 {
+			t.Fatal("空闲队列刷新过快")
+		}
+		tt.Advance(3 * time.Second)
+		flushUI(tt)
+		if _, ok := tt.Find("下载中歌曲"); !ok {
+			t.Fatal(tt.Texts(), count.Load())
+		}
+		tt.Advance(3 * time.Second)
+		flushUI(tt)
+		if count.Load() != 3 {
+			t.Fatal("下载中没有加快刷新", count.Load())
+		}
+		router.Push("/other")
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if count.Load() != 3 {
+			t.Fatal("离开页面后仍在刷新")
+		}
+	})
 }

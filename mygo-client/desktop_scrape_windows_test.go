@@ -238,6 +238,57 @@ func TestReviewSearchDoesNotBlockBatchStop(t *testing.T) {
 	}
 }
 
+func TestReviewDiagnosticsPreserveEdits(t *testing.T) {
+	match := newDesktopMatch(songRow{ID: "a", Title: "原歌曲"})
+	match.view.ResolvedTitle = "手动编辑的歌名"
+	match.view.Checked = []string{"title"}
+	match.view.Text = []singleReviewText{{Title: "已有候选"}}
+	match.lyrics = []string{"原歌词"}
+	svc := &scrapeService{root: appDataDirectory(), review: match}
+	svc.lookup = func(_ context.Context, request providerRequest) (providerPage, error) {
+		if request.Keyword != "新搜索词" {
+			t.Errorf("诊断未使用当前搜索词：%q", request.Keyword)
+		}
+		return providerPage{Songs: []catalogSong{{Name: "诊断候选", Artist: "其他歌手"}}}, nil
+	}
+	var reply singleReviewState
+	if err := svc.handle(t.Context(), singleReviewPath, scrapeRequest{ID: "a", Action: "diagnose", Title: "新搜索词"}, &reply); err != nil {
+		t.Fatal(err)
+	}
+	report := reply.Diagnostics
+	if report.Query != "新搜索词" || report.Completed == 0 || report.Completed != len(report.Rows) || report.Rows[0].CandidateCount != 1 {
+		t.Fatal("诊断进度或结果不正确", report)
+	}
+	if reply.ResolvedTitle != "手动编辑的歌名" || len(reply.Checked) != 1 || reply.Checked[0] != "title" ||
+		len(reply.Text) != 1 || reply.Text[0].Title != "已有候选" || len(svc.review.lyrics) != 1 || svc.review.lyrics[0] != "原歌词" {
+		t.Fatal("诊断不应重置审核状态", reply)
+	}
+}
+
+func TestReviewProgressDoesNotRestartMatch(t *testing.T) {
+	match := newDesktopMatch(songRow{ID: "a", Title: "测试"})
+	match.view.Text = []singleReviewText{{Title: "已有候选"}}
+	svc := &scrapeService{root: appDataDirectory(), review: match}
+	request := func(action string, seq int) singleReviewState {
+		t.Helper()
+		var reply singleReviewState
+		if err := svc.handle(t.Context(), singleReviewPath, scrapeRequest{ID: "a", Action: action, Seq: seq}, &reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	start := request("matchAi", 0)
+	if start.MatchInput == nil || !start.AI.Running {
+		t.Fatal("未生成匹配任务")
+	}
+	if progress := request("", 0); progress.MatchInput != nil || !progress.AI.Running {
+		t.Fatal("进度查询不应重新下发匹配任务")
+	}
+	if done := request("finishAi", start.MatchInput.Seq); !done.AI.Ready || done.AI.Running {
+		t.Fatal("匹配未正确完成")
+	}
+}
+
 func TestStopBatchKeepsInFlightSongPending(t *testing.T) {
 	standaloneLibrary(t)
 	ctx, cancel := context.WithCancel(t.Context())

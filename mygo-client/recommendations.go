@@ -234,7 +234,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 				}).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Icon(shuffleIcon).Style(s.FontSize(18))
-						ui.Text(fmt.Sprintf("%d", len(data.Songs))).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
+						ui.Textf("%d", len(data.Songs)).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
 					})
 				})
 			})

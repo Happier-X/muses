@@ -91,7 +91,7 @@ func scrapeHistorySheet(open *ui.Signal[*struct{}], syncBatch func()) {
 				})
 			}()
 		}
-		repeatWhileVisible(view, time.Second, func() {
+		repeatWhileVisible(time.Second, func() {
 			if data := history.Peek(); data != nil && data.Restoring && status.Peek() == "" {
 				refresh()
 			}

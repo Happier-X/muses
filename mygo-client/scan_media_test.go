@@ -52,9 +52,8 @@ func TestMediaScanBatchesAndRescan(t *testing.T) {
 		!slices.Equal(actions, []string{"list:0", "index:50", "index:3", "list:0", "tags:50", "tags:4"}) {
 		t.Fatal(err, len(rows), actions)
 	}
-	var progress, other scanProgress
-	readLocalProgress(t.Context(), musicSource{ID: "id"}, &progress)
-	readLocalProgress(t.Context(), musicSource{ID: "other"}, &other)
+	progress := readScanProgress(musicSource{ID: "id", Type: "LOCAL"})
+	other := readScanProgress(musicSource{ID: "other", Type: "LOCAL"})
 	if progress.Current != 54 || progress.Total != 54 || other != (scanProgress{}) {
 		t.Fatal(progress, other)
 	}

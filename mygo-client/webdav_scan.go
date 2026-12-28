@@ -17,16 +17,6 @@ type davScanProgress struct{ id, directory string }
 
 var davProgress atomic.Pointer[davScanProgress]
 
-func readScanProgress(ctx context.Context, source musicSource, out *scanProgress) error {
-	if source.Type == "LOCAL" {
-		return readLocalProgress(ctx, source, out)
-	}
-	if p := davProgress.Load(); p != nil && p.id == source.ID {
-		out.File = p.directory
-	}
-	return nil
-}
-
 func discoverWebDav(ctx context.Context, source webDavSettings, list func(context.Context, webDavSettings, string) ([]webDavItem, error)) ([]webDavItem, error) {
 	base, err := validateWebDavURL(source.URL)
 	if err != nil {

@@ -3,7 +3,7 @@ module muses/mygo-client
 go 1.27.3
 
 require (
-	github.com/egoist/mygo v1.0.0-beta.17
+	github.com/egoist/mygo v1.0.0-beta.18
 	github.com/fastschema/qjs v0.0.9
 	github.com/mattn/go-sqlite3 v1.14.55
 	golang.org/x/image v0.46.0

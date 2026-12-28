@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -81,6 +82,38 @@ func (page singleReviewUI) query() map[string]any {
 	return map[string]any{"title": page.keywords[0].Peek(), "artist": page.keywords[1].Peek(), "album": page.keywords[2].Peek()}
 }
 
+// 隐藏时只暂停读取进度。已提交的编辑、关闭诊断和匹配结果仍需送达。
+func (page singleReviewUI) nextAction(data *singleReviewState, save, matching, matched, hidden bool) string {
+	dialog := page.dialog.Get()
+	switch {
+	case data.Diagnostics.Running && (dialog == nil || dialog.kind != "diagnostics"):
+		return "stopDiagnostics"
+	case save && (data.Stage == "review" || data.Stage == "empty"):
+		return "saveKeywords"
+	case data.AI.Running && matched:
+		return "finishAi"
+	case data.AI.Running && !matching:
+		return "cancelAi"
+	case !hidden && (data.Stage == "searching" || data.Stage == "writing" || data.AI.Running || data.Diagnostics.Running || data.RetryingSources):
+		return "poll"
+	}
+	return ""
+}
+
+func watchReviewAction(next func() string, run func(string)) {
+	view := ui.Current()
+	ui.Watch(next, func(action, _ string) {
+		if action == "" {
+			return
+		}
+		ui.OnCleanup(view.After(time.Second, func() {
+			if action == next() {
+				run(action)
+			}
+		}))
+	})
+}
+
 func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scroll *ui.ScrollState) {
 	ui.DynamicOn(func() string {
 		if router.Path() == "/scrape-review" {
@@ -99,7 +132,7 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 		state := ui.NewSignal[*singleReviewState](nil)
 		busy := ui.NewSignal(false)
 		status := ui.NewSignal("")
-		dirtyKeywords := false
+		dirtyKeywords := ui.NewSignal(false)
 		notified := false
 		closing := false
 		page := singleReviewUI{
@@ -133,11 +166,13 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 			for key, value := range extras {
 				body[key] = value
 			}
-			if action == "search" || action == "saveKeywords" || action == "diagnose" {
+			withKeywords := action == "search" || action == "saveKeywords" || action == "diagnose"
+			saving := withKeywords && dirtyKeywords.Peek()
+			if withKeywords {
 				for key, value := range page.query() {
 					body[key] = value
 				}
-				dirtyKeywords = false
+				dirtyKeywords.Set(false)
 			}
 			go func() {
 				request, stop := context.WithTimeout(ctx, 12*time.Second)
@@ -150,8 +185,8 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 					}
 					busy.Set(false)
 					if err != nil {
-						if action == "saveKeywords" {
-							dirtyKeywords = true
+						if saving {
+							dirtyKeywords.Set(true)
 						}
 						status.Set(err.Error())
 						if action != "" && action != "open" && action != "saveKeywords" {
@@ -180,7 +215,7 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 						}()
 					}
 					previous := state.Peek()
-					if !dirtyKeywords && (previous == nil || previous.Stage == "searching") {
+					if !dirtyKeywords.Peek() && (previous == nil || previous.Stage == "searching") {
 						page.keywords[0].Set(data.TitleQuery)
 						page.keywords[1].Set(data.ArtistQuery)
 						page.keywords[2].Set(data.AlbumQuery)
@@ -188,9 +223,7 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 					if previous != nil && previous.SelectedText != data.SelectedText {
 						page.group.Set(-1)
 					}
-					if action != "saveKeywords" || previous == nil || previous.Revision != data.Revision || previous.AI.Running || previous.AI.Ready || previous.AI.Error != "" || previous.DraftWriteFailed != data.DraftWriteFailed {
-						state.Set(&data)
-					}
+					state.Set(&data)
 					if action == "lrcApi" {
 						view.Toast("LrcApi 地址已保存，重新搜索后生效")
 					}
@@ -206,22 +239,21 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 		}
 		open := func() { send("open", map[string]any{"queue": append([]string{}, selection.Queue...)}) }
 		view.Post(open)
-		repeatWhileVisible(view, time.Second, func() {
-			if !busy.Peek() && !closing {
-				if data := state.Peek(); data != nil {
-					dialog := page.dialog.Peek()
-					if data.Diagnostics.Running && (dialog == nil || dialog.kind != "diagnostics") {
-						send("stopDiagnostics", nil)
-					} else if dirtyKeywords && status.Peek() == "" && (data.Stage == "review" || data.Stage == "empty") {
-						send("saveKeywords", nil)
-					} else if data.AI.Running && pendingMatch != nil {
-						send("finishAi", pendingMatch)
-					} else if data.AI.Running && stopMatch == nil {
-						send("cancelAi", nil)
-					} else if data.Stage == "searching" || data.Stage == "writing" || data.AI.Running || data.Diagnostics.Running || data.RetryingSources {
-						send("", nil)
-					}
-				}
+		hidden := view.WindowHidden()
+		watchReviewAction(func() string {
+			data := state.Get()
+			if data == nil || busy.Get() || closing {
+				return ""
+			}
+			return page.nextAction(data, dirtyKeywords.Get() && status.Get() == "", stopMatch != nil, pendingMatch != nil, hidden.Get())
+		}, func(action string) {
+			switch action {
+			case "poll":
+				send("", nil)
+			case "finishAi":
+				send(action, pendingMatch)
+			default:
+				send(action, nil)
 			}
 		})
 		blocked := func() bool {
@@ -236,7 +268,7 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 			busy.Set(true)
 			status.Set("")
 			body := map[string]any{"id": id, "action": "leave"}
-			if dirtyKeywords {
+			if dirtyKeywords.Peek() {
 				for key, value := range page.query() {
 					body[key] = value
 				}
@@ -323,7 +355,7 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 						})
 					})
 				case "empty", "review":
-					singleReviewEditor(id, state, page, stage, scroll, blocked, send, func() { dirtyKeywords = true })
+					singleReviewEditor(id, state, page, stage, scroll, blocked, send, func() { dirtyKeywords.Set(true) })
 				}
 			})
 		})
@@ -331,7 +363,17 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 	})
 }
 
-func singleReviewEditor(id string, state *ui.Signal[*singleReviewState], page singleReviewUI, stage string, scroll *ui.ScrollState, busy func() bool, send func(string, map[string]any), keywordChanged func()) {
+// 编辑器不展示诊断进度和提交版本号，输入框也有独立的信号。
+// 这些字段单独变化时，保留已挂载的候选、封面及滚动位置。
+func sameReviewEditor(a, b *singleReviewState) bool {
+	x, y := *a, *b
+	x.Diagnostics, y.Diagnostics = singleReviewDiagnostics{}, singleReviewDiagnostics{}
+	x.Revision, x.TitleQuery, x.ArtistQuery, x.AlbumQuery = y.Revision, y.TitleQuery, y.ArtistQuery, y.AlbumQuery
+	return reflect.DeepEqual(x, y)
+}
+
+func singleReviewEditor(id string, source *ui.Signal[*singleReviewState], page singleReviewUI, stage string, scroll *ui.ScrollState, busy func() bool, send func(string, map[string]any), keywordChanged func()) {
+	state := ui.NewMemoFunc(source.Get, sameReviewEditor)
 	scrapeScroll(scroll, func() {
 		ui.Dynamic(func() {
 			data := state.Get()
@@ -414,7 +456,7 @@ func singleReviewEditor(id string, state *ui.Signal[*singleReviewState], page si
 	})
 }
 
-func singleReviewSearch(state *ui.Signal[*singleReviewState], page singleReviewUI, busy func() bool, send func(string, map[string]any), changed func()) {
+func singleReviewSearch(state ui.Reader[*singleReviewState], page singleReviewUI, busy func() bool, send func(string, map[string]any), changed func()) {
 	for index, input := range page.keywords {
 		label := scrapeFields[index].label
 		ui.TextInput(input).Placeholder(label).OnChange(changed).Label(label).Style(s.Width(s.Fill))
@@ -441,7 +483,7 @@ func singleReviewSourceFailures(data *singleReviewState, expanded *ui.Signal[boo
 		return
 	}
 	scrapeActions(func() {
-		ui.Text(fmt.Sprintf("%d 个来源失败，已有候选可用", data.FailedSourceCount)).Style(s.Width(0), s.Grow(1), s.FontSize(13))
+		ui.Textf("%d 个来源失败，已有候选可用", data.FailedSourceCount).Style(s.Width(0), s.Grow(1), s.FontSize(13))
 		if data.RetryingSources {
 			ui.Spinner().Style(s.Size(20))
 		} else {
@@ -503,42 +545,77 @@ func singleReviewAIControls(data *singleReviewState, details *ui.Signal[bool], b
 	}
 }
 
-func singleReviewDiagnosticsContent(data *singleReviewState, page singleReviewUI, busy func() bool, send func(string, map[string]any)) {
-	report := data.Diagnostics
+func singleReviewDiagnosticsContent(state ui.Reader[*singleReviewState], page singleReviewUI, busy func() bool, send func(string, map[string]any)) {
+	running := ui.NewMemo(func() bool { return state.Get().Diagnostics.Running })
+	count := ui.NewMemo(func() int { return len(state.Get().Diagnostics.Rows) })
 	chartMessage("按当前搜索词和来源逐项查询，不改审核结果、曲库或音频文件。未找到候选不代表来源故障。")
 	ui.Text(func() string {
 		return "当前：" + page.keywords[0].Get() + " · " + page.keywords[1].Get() + " · " + page.keywords[2].Get()
 	}).Style(s.Width(s.Fill), s.FontSize(13))
-	chartMessage(data.MetadataLabel + " / " + data.LyricsLabel + "；歌词包含 AMLL")
+	ui.DynamicOn(func() string {
+		data := state.Get()
+		return data.MetadataLabel + " / " + data.LyricsLabel + "；歌词包含 AMLL"
+	}, chartMessage)
 	chartMessage("AMLL 可复用已加载的索引；命中时重新请求歌词原文。封面仅检查响应头与图片签名。")
-	if report.Query != "" {
-		chartMessage("本次：" + report.Query)
-		chartMessage(report.Sources)
-		label := "已停止或完成"
-		if report.Running {
-			label = "诊断中"
-		}
-		chartMessage(fmt.Sprintf("%s %d/%d", label, report.Completed, len(report.Rows)))
-	}
-	if report.Error != "" {
-		ui.Text(report.Error).Style(s.Width(s.Fill), s.FontSize(13))
-	}
-	if report.Running {
-		ui.Button("停止诊断").Style(flatControl()).Disabled(busy).OnClick(func() { send("stopDiagnostics", nil) })
-	} else {
-		ui.Button("开始诊断").Style(flatControl()).Disabled(func() bool { return busy() || strings.TrimSpace(page.keywords[0].Get()) == "" }).
-			OnClick(func() { send("diagnose", nil) })
-	}
-	if len(report.Rows) > 0 {
-		ui.Column().Style(s.Width(s.Fill), s.Height(min(300, len(report.Rows)*54)), s.Overflow(s.Scroll), s.Gap(4)).Children(func() {
-			for _, row := range report.Rows {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(2)).Children(func() {
-					ui.Text(row.Source+" · "+row.dimensionLabel()).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-					ui.Text(row.summary(report.Running)).Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-				})
+	ui.Show(func() bool { return state.Get().Diagnostics.Query != "" }, func() {
+		ui.DynamicOn(func() string { return "本次：" + state.Get().Diagnostics.Query }, chartMessage)
+		ui.DynamicOn(func() string { return state.Get().Diagnostics.Sources }, chartMessage)
+		ui.Text(func() string {
+			label := "已停止或完成"
+			if running.Get() {
+				label = "诊断中"
 			}
-		})
-	}
+			return fmt.Sprintf("%s %d/%d", label, state.Get().Diagnostics.Completed, count.Get())
+		}).Style(s.Padding(0, 16), s.TextColor(s.Palette.TextMuted))
+	})
+	ui.DynamicOn(func() string { return state.Get().Diagnostics.Error }, func(message string) {
+		if message != "" {
+			ui.Text(message).Style(s.Width(s.Fill), s.FontSize(13))
+		}
+	})
+	ui.Button(func() string {
+		if running.Get() {
+			return "停止诊断"
+		}
+		return "开始诊断"
+	}).Style(flatControl()).Disabled(func() bool {
+		return busy() || !running.Get() && strings.TrimSpace(page.keywords[0].Get()) == ""
+	}).OnClick(func() {
+		if running.Peek() {
+			send("stopDiagnostics", nil)
+		} else {
+			send("diagnose", nil)
+		}
+	})
+	ui.Show(func() bool { return count.Get() > 0 }, func() {
+		// 诊断目标按固定顺序占位，多个来源可能共用同一个显示名。
+		indices := func() []int {
+			items := make([]int, count.Get())
+			for i := range items {
+				items[i] = i
+			}
+			return items
+		}
+		ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+			row := ui.NewMemo(func() diagnosticRow {
+				rows := state.Get().Diagnostics.Rows
+				if i >= len(rows) {
+					return diagnosticRow{}
+				}
+				return rows[i]
+			})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(6), s.Gap(2)).Children(func() {
+				ui.Text(func() string {
+					item := row.Get()
+					return item.Source + " · " + item.dimensionLabel()
+				}).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+				ui.Text(func() string { return row.Get().summary(running.Get()) }).
+					Style(s.Width(s.Fill), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			})
+		}).EstimatedRowHeight(54).Style(s.Width(s.Fill), s.Shrink(0), s.Height(func() float32 {
+			return float32(min(300, count.Get()*54))
+		}))
+	})
 }
 
 func singleReviewTextFields(data *singleReviewState, busy func() bool, send func(string, map[string]any), open func(*singleReviewDialog)) {
@@ -777,7 +854,7 @@ func singleReviewSheets(id string, state *ui.Signal[*singleReviewState], page si
 			ui.TextInput(address).Label("服务地址").Style(s.Width(s.Fill))
 			ui.Button("保存地址").Disabled(busy).OnClick(func() { submit("lrcApi", map[string]any{"value": address.Peek()}) })
 		case "diagnostics":
-			ui.Dynamic(func() { singleReviewDiagnosticsContent(state.Get(), page, busy, send) })
+			singleReviewDiagnosticsContent(state, page, busy, send)
 		case "edit":
 			values := [3]*ui.Signal[string]{}
 			original := []string{data.Title, data.Artist, data.Album}
