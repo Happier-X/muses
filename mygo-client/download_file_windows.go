@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -69,6 +70,12 @@ type downloadFileRequest struct {
 	Revision       *string
 	Patch          contract.TransferPatch
 	Request        contract.QueueTransition
+	Binding        string
+	Arguments      json.RawMessage
+	Embedded       *string
+	Plan           contract.FavoriteBatch
+	Favorites      []contract.FavoriteSelection
+	Quality        *string
 	Task           json.RawMessage
 	Previous       *string
 }
@@ -80,9 +87,10 @@ func downloadQueueReply(ctx context.Context, data []byte) []byte {
 	}
 	var value any
 	var err error
-	if req.Cmd == "transition" || req.Cmd == "insert" || req.Cmd == "remove" {
+	switch req.Cmd {
+	case "transition", "insert", "remove", "favorites", "execute":
 		value, err = editDownloadQueue(ctx, req)
-	} else {
+	default:
 		value, err = updateDownloadFile(ctx, req)
 	}
 	if err != nil {
@@ -185,16 +193,16 @@ func parseDownloadRows(raw []byte, id string, phase contract.DownloadStatus, sum
 		var key struct {
 			Status         contract.DownloadStatus
 			ID             string
-			Track          *struct{ ID string }
+			Track          *contract.TrackKey
 			LocalAudioPath *string
 			Target         *struct{ Kind string }
 		}
-		if json.Unmarshal(row, &key) != nil || key.ID == "" || seen[key.ID] || key.Track == nil || key.Track.ID == "" {
+		if json.Unmarshal(row, &key) != nil || key.ID == "" || seen[key.ID] || key.Track == nil || key.Track.Id == "" {
 			return nil, -1, invalidDownloadQueue
 		}
 		seen[key.ID] = true
 		if summary != nil {
-			item := contract.QueueRow{Track: contract.TrackKey{Id: key.Track.ID}, Id: key.ID, Status: key.Status, Local: key.LocalAudioPath != nil}
+			item := contract.QueueRow{Track: *key.Track, Id: key.ID, Status: key.Status, Local: key.LocalAudioPath != nil}
 			if item.Status == "" {
 				item.Status = "WAITING"
 			}
@@ -297,6 +305,24 @@ func editDownloadQueue(ctx context.Context, req downloadFileRequest) (any, error
 		return nil, err
 	}
 	switch req.Cmd {
+	case "execute":
+		for i, item := range summary {
+			if item.Id != req.ID {
+				continue
+			}
+			next, ok := workflow.ApplyDownloadExecution(req.Binding, req.Arguments, rows[i], req.Embedded)
+			if !ok {
+				return nil, invalidDownloadQueue
+			}
+			if next == nil || bytes.Equal(rows[i], next) {
+				return false, nil
+			}
+			rows[i] = next
+			return true, writeDownloadRows(ctx, path, rows)
+		}
+		return false, nil
+	case "favorites":
+		return saveFavoriteBatch(ctx, path, rows, summary, req)
 	case "insert":
 		var task contract.DownloadTask
 		if json.Unmarshal(req.Task, &task) != nil || task.Id == "" || task.Track.Id == "" {
@@ -372,5 +398,38 @@ func applyQueueTransition(req contract.QueueTransition, rows []json.RawMessage, 
 			result.Changed = true
 		}
 	}
+	return result, nil
+}
+
+// 收藏快照由宿主在偏好事务内提供，队列版本和待恢复任务在文件锁内再次核对。
+func saveFavoriteBatch(ctx context.Context, path string, rows []json.RawMessage, summary []contract.QueueRow, req downloadFileRequest) (contract.FavoriteQueueResult, error) {
+	var result contract.FavoriteQueueResult
+	edit := workflow.PlanQueueFavorites(req.Plan, summary, req.Favorites, req.Quality)
+	if edit == nil {
+		return result, nil
+	}
+	result.Accepted = &edit.Accepted
+	if len(edit.Keep) == len(rows) && len(edit.Add) == 0 {
+		return result, nil
+	}
+	next := make([]json.RawMessage, 0, len(edit.Keep)+len(edit.Add))
+	for _, i := range edit.Keep {
+		next = append(next, rows[i])
+	}
+	for _, add := range edit.Add {
+		track := req.Favorites[add.Source].Track
+		if track.Id == "" {
+			return result, invalidDownloadQueue
+		}
+		row, err := json.Marshal(map[string]any{"id": add.Id, "track": track, "quality": add.Quality, "status": "WAITING"})
+		if err != nil {
+			return result, err
+		}
+		next = append(next, row)
+	}
+	if err := writeDownloadRows(ctx, path, next); err != nil {
+		return result, err
+	}
+	result.Changed = true
 	return result, nil
 }

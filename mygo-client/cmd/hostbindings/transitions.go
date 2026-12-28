@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// 生成每种任务变更的原子入口。大段歌词保存在 DataStore 事务中，避免随每次进度事件往返。
+// 生成每种任务变更的原子入口。文件队列只传本次操作参数，旧队列按原事务更新。
 func transitions() string {
 	var b strings.Builder
 	b.WriteString(`package com.muses.player.download
@@ -15,13 +15,13 @@ func transitions() string {
 import com.muses.player.core.download.DownloadQueueStore
 import com.muses.player.core.model.download.*
 import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.payload
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 internal fun DownloadTask.summary() = copy(track = track.copy(lyrics = null), localLyrics = null)
 
 internal class DownloadTransitions(private val store: DownloadQueueStore) {
-    private suspend fun change(id: String, apply: (DownloadTask) -> DownloadTask) = store.update { rows ->
-        rows.map { if (it.id == id) apply(it) else it }
-    }
 `)
 	names := map[reflect.Type]string{}
 	for _, v := range contract.Models {
@@ -32,7 +32,7 @@ internal class DownloadTransitions(private val store: DownloadQueueStore) {
 			continue
 		}
 		params := []string{"id: String"}
-		var args []string
+		var args, fields []string
 		for _, a := range m.Params() {
 			if a.Key == "task" {
 				args = append(args, "row.summary()")
@@ -46,19 +46,25 @@ internal class DownloadTransitions(private val store: DownloadQueueStore) {
 			}
 			params = append(params, a.Key+": "+typ)
 			args = append(args, a.Key)
+			encode := "JsonPrimitive"
+			if a.Kind == "j" {
+				encode = "payload"
+			}
+			fields = append(fields, fmt.Sprintf("put(%q, %s(%s))", a.Key, encode, a.Key))
 		}
-		keep := "row.localLyrics"
+		keep, embedded := "row.localLyrics", "null"
 		switch m.Command {
 		case "complete":
 			keep = "null"
 		case "cached":
 			params = append(params, "embedded: String?")
-			keep = "embedded"
+			keep, embedded = "embedded", "embedded"
 		}
-		fmt.Fprintf(&b, `    suspend fun %s(%s) = change(id) { row ->
+		fmt.Fprintf(&b, `    suspend fun %s(%s) = store.execute(id, %q, %s,
+        { buildJsonObject { %s } }) { row ->
         HostApi.Download.%s(%s).copy(track = row.track, localLyrics = %s)
     }
-`, m.Name, strings.Join(params, ", "), m.Name, strings.Join(args, ", "), keep)
+`, m.Name, strings.Join(params, ", "), m.ID(), embedded, strings.Join(fields, "; "), m.Name, strings.Join(args, ", "), keep)
 	}
 	return b.String() + "}\n"
 }

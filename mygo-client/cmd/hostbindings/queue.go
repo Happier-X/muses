@@ -34,6 +34,8 @@ interface DownloadQueueFile {
     fun commit(previous: String?, next: String)
     fun insert(task: DownloadTask, previous: String?): DownloadCommit?
     fun remove(id: String): Boolean?
+    fun favorites(plan: FavoriteBatch, saved: List<FavoriteSelection>, quality: String?): FavoriteQueueResult?
+    fun execute(id: String, binding: String, arguments: kotlinx.serialization.json.JsonObject, embedded: String?): Boolean?
     fun transition(request: QueueTransition): QueueResult
     fun progress(id: String, patch: TransferPatch): Boolean
 }
@@ -111,7 +113,32 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
         }
     }
 
-    suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? = transact { prefs, rows ->
+    suspend fun execute(id: String, binding: String, embedded: String?, arguments: () -> kotlinx.serialization.json.JsonObject,
+        apply: (DownloadTask) -> DownloadTask) {
+        if (file != null) lock.withLock {
+            file.execute(id, binding, arguments(), embedded)?.let { changed ->
+                if (changed) revision.value++
+                return
+            }
+        }
+        update { rows -> rows.map { if (it.id == id) apply(it) else it } }
+    }
+
+    suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? {
+        if (file != null) lock.withLock {
+            val result = queueTransaction(dataStore) { prefs ->
+                val saved = SavedData.favorites.read(prefs).filter { it.liked && it.track.id in plan.selected }
+                file.favorites(plan, saved, prefs[SavedData.quality])
+            }
+            if (result != null) {
+                if (result.changed) revision.value++
+                return result.accepted
+            }
+        }
+        return commitFavoriteSnapshot(plan)
+    }
+
+    private suspend fun commitFavoriteSnapshot(plan: FavoriteBatch): Map<String, String>? = transact { prefs, rows ->
         val saved = SavedData.favorites.read(prefs)
         val edit = HostApi.Library.queueFavorites(rows.summaryRows(), plan, saved.bookmarks(), prefs[SavedData.quality])
         if (edit == null) null to null else {

@@ -2664,6 +2664,12 @@ var hostSources = map[string]map[string]string{
 			"\n" +
 			"    override fun remove(id: String) = com.muses.player.core.scrape.NativeApi.removeQueueTask(id)\n" +
 			"\n" +
+			"    override fun favorites(plan: com.muses.player.core.download.FavoriteBatch, saved: List<com.muses.player.core.data.repository.FavoriteSelection>, quality: String?) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.commitQueueFavorites(plan, saved, quality)\n" +
+			"\n" +
+			"    override fun execute(id: String, binding: String, arguments: kotlinx.serialization.json.JsonObject, embedded: String?) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.queueExecution(id, binding, arguments, embedded)\n" +
+			"\n" +
 			"    override fun transition(request: com.muses.player.core.download.QueueTransition) =\n" +
 			"        com.muses.player.core.scrape.NativeApi.transitionQueue(request)\n" +
 			"\n" +

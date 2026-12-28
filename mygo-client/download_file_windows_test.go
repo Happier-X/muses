@@ -276,3 +276,98 @@ func TestDownloadQueueConcurrentInsert(t *testing.T) {
 		t.Fatal(len(rows), err)
 	}
 }
+
+func TestFileFavoriteBatch(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	initial := `[{"id":"r","track":{"id":"old","title":"同一首歌","artist":"甲"},"status":"PAUSED","downloadedBytes":26,"extra":7},{"id":"done","track":{"id":"b"},"status":"COMPLETED"}]`
+	if _, err := updateDownloadFile(ctx, stageQueue(t, initial, nil)); err != nil {
+		t.Fatal(err)
+	}
+	req := downloadFileRequest{Cmd: "favorites", Quality: new("flac"), Plan: contract.FavoriteBatch{Queue: []string{"r", "done"}, Selected: []string{"a", "b"}, Remove: []string{"done"}, Add: []string{"b"}, Resume: map[string]string{"r": "PAUSED"}}, Favorites: []contract.FavoriteSelection{
+		{Liked: true, Track: contract.DownloadTrack{Id: "a", Title: "同一首歌", Artist: new("甲")}},
+		{Liked: true, Track: contract.DownloadTrack{Id: "b", Title: "另一首", Lyrics: new("歌词")}},
+	}}
+	apply := func() contract.FavoriteQueueResult {
+		t.Helper()
+		v, err := editDownloadQueue(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(contract.FavoriteQueueResult)
+	}
+	req.Favorites[1].Liked = false
+	if r := apply(); r.Accepted != nil || r.Changed {
+		t.Fatal(r)
+	}
+	req.Favorites[1].Liked = true
+	req.Plan.Resume["r"] = "FAILED"
+	if r := apply(); r.Accepted != nil || string(queueBytes(t)) != initial {
+		t.Fatal(r)
+	}
+	req.Plan.Resume["r"] = "PAUSED"
+	r := apply()
+	var rows []contract.DownloadTask
+	raw := queueBytes(t)
+	if !r.Changed || r.Accepted == nil || json.Unmarshal(raw, &rows) != nil || len(rows) != 2 || !bytes.Contains(raw, []byte(`"extra":7`)) {
+		t.Fatal(r, string(raw))
+	}
+	if rows[0].DownloadedBytes != 26 || (*r.Accepted)["r"] != "PAUSED" || rows[1].Quality != "flac" || rows[1].Track.Lyrics == nil || *rows[1].Track.Lyrics != "歌词" || (*r.Accepted)[rows[1].Id] != "WAITING" {
+		t.Fatal(string(raw))
+	}
+	if r := apply(); r.Accepted != nil || !bytes.Equal(raw, queueBytes(t)) {
+		t.Fatal("重复批次修改了队列")
+	}
+}
+
+func TestFileDownloadExecution(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	initial := `[{"id":"t","track":{"id":"a","lyrics":"原歌词"},"extra":9007199254740993,"error":"失败"}]`
+	if _, err := updateDownloadFile(ctx, stageQueue(t, initial, nil)); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(cmd, args string, want bool) {
+		t.Helper()
+		req := downloadFileRequest{Cmd: "execute", ID: "t", Arguments: json.RawMessage(args)}
+		for _, m := range contract.Methods {
+			if m.Stage == "taskFlow" && m.Command == cmd {
+				req.Binding = m.ID()
+			}
+		}
+		if cmd == "cached" {
+			req.Embedded = new("本地歌词")
+		}
+		data, _ := json.Marshal(req)
+		reply := downloadQueueReply(ctx, data)
+		if string(reply) != fmt.Sprintf(`{"value":%t}`, want) {
+			t.Fatal(cmd, string(reply))
+		}
+	}
+	apply("begin", "{}", true)
+	apply("downloading", `{"quality":"flac"}`, true)
+	apply("cancel", "{}", true)
+	apply("metadata", "{}", false)
+	apply("begin", "{}", true)
+	apply("metadata", "{}", true)
+	apply("cached", `{"path":"file","hash":"hash","warnings":[]}`, true)
+	const transfer = `{"target":{"kind":"WEBDAV"},"total":500,"warnings":[]}`
+	apply("transfer", transfer, true)
+	apply("savedBytes", `{"bytes":12,"total":500}`, true)
+	apply("error", `{"message":"失败"}`, true)
+	apply("savedBytes", `{"bytes":99,"total":500}`, false)
+	var rows []contract.DownloadTask
+	if err := json.Unmarshal(queueBytes(t), &rows); err != nil || rows[0].Status != "PENDING_UPLOAD" || rows[0].TransferredBytes != 12 || rows[0].LocalLyrics == nil || *rows[0].LocalLyrics != "本地歌词" {
+		t.Fatal(string(queueBytes(t)))
+	}
+	apply("begin", "{}", true)
+	apply("transfer", transfer, true)
+	apply("complete", `{"location":"out","total":500,"warnings":[],"skipped":false}`, true)
+	apply("cancel", "{}", false)
+	apply("error", `{"message":"迟到"}`, false)
+	raw := queueBytes(t)
+	var done []contract.DownloadTask
+	if json.Unmarshal(raw, &done) != nil || done[0].Status != "COMPLETED" || done[0].LocalLyrics != nil || done[0].LocalAudioPath != nil || !bytes.Contains(raw, []byte("原歌词")) || !bytes.Contains(raw, []byte("9007199254740993")) {
+		t.Fatal(string(raw))
+	}
+}

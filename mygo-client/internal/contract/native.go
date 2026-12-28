@@ -24,6 +24,8 @@ func (m NativeMethod) Async() bool {
 
 var NativeMethods = []NativeMethod{
 	{"commitQueue", "downloadQueue", "commit", result[bool](), []Argument{{"stage", result[string]()}, {"revision", result[*string]()}}},
+	{"commitQueueFavorites", "downloadQueue", "favorites", result[*FavoriteQueueResult](), []Argument{{"plan", result[FavoriteBatch]()}, {"favorites", result[[]FavoriteSelection]()}, {"quality", result[*string]()}}},
+	{"queueExecution", "downloadQueue", "execute", result[*bool](), []Argument{{"id", result[string]()}, {"binding", result[string]()}, {"arguments", nil}, {"embedded", result[*string]()}}},
 	{"insertQueueTask", "downloadQueue", "insert", result[*DownloadCommit](), []Argument{{"task", result[DownloadTask]()}, {"previous", result[*string]()}}},
 	{"removeQueueTask", "downloadQueue", "remove", result[*bool](), []Argument{{"id", result[string]()}}},
 	{"transitionQueue", "downloadQueue", "transition", result[QueueResult](), []Argument{{"request", result[QueueTransition]()}}},

@@ -276,12 +276,49 @@ func TestExploreEngine(t *testing.T) {
 	if err != nil || len(saved) != 1 || saved[0].ID != id || saved[0].DurationMs != 12345 {
 		t.Fatal(saved, err)
 	}
+	// 用无效引用验证收藏恢复、执行和失败回写，全程不访问音源。
+	const resumeID = "favorite-resume"
+	if err := writePlayerFile(downloadQueuePath(), []any{map[string]any{
+		"id": resumeID, "status": "PAUSED", "track": map[string]string{"id": id, "title": "测试", "sourceId": "online", "reference": "invalid"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	batchRequest := func(want int) {
+		t.Helper()
+		raw, _ := json.Marshal(favoriteBatch{Queue: []string{resumeID}, Selected: []string{id}, Add: []string{}, Remove: []string{}, Resume: map[string]string{resumeID: "PAUSED"}})
+		var reply struct{ Started *int }
+		if err := call(ctx, downloadsPath, map[string]string{"action": "favoriteBatch", "value": string(raw)}, &reply); err != nil || reply.Started == nil || *reply.Started != want {
+			t.Fatal("收藏恢复数量异常", reply, err)
+		}
+	}
+	batchRequest(1)
+	for {
+		var rows []map[string]any
+		if err := json.Unmarshal(queueBytes(t), &rows); err != nil || len(rows) != 1 {
+			t.Fatal(rows, err)
+		}
+		if rows[0]["status"] == "FAILED" {
+			if rows[0]["failureStage"] != "PREPARING" {
+				t.Fatal(rows)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(rows, ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 	liked = false
 	if _, err = requestFavorite(ctx, id, &liked); err != nil {
 		t.Fatal(err)
 	}
 	if saved, err = onlineFavorites(ctx); err != nil || len(saved) != 0 {
 		t.Fatal(saved, err)
+	}
+	batchRequest(-1)
+	if _, err := changeDownload(ctx, "remove", resumeID, ""); err != nil {
+		t.Fatal(err)
 	}
 	if err := call(ctx, singleReviewPath, map[string]string{"action": "open"}, &struct{}{}); err == nil || !strings.Contains(err.Error(), "HTTP 400") || !strings.Contains(err.Error(), "缺少曲目编号") {
 		t.Fatalf("无效审核请求未正确拒绝 %v", err)

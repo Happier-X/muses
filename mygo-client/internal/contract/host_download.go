@@ -151,3 +151,8 @@ type QueueResult struct {
 	Changed  bool     `json:"changed"`
 	Accepted []string `json:"accepted"`
 }
+
+type FavoriteQueueResult struct {
+	Changed  bool               `json:"changed"`
+	Accepted *map[string]string `json:"accepted" fallback:"null"`
+}

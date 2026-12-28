@@ -163,6 +163,7 @@ var Models = []Model{
 	{"download", QueueBookmark{}, nil},
 	{"download", QueueAddition{}, nil},
 	{"download", FavoriteEdit{}, nil},
+	{"download", FavoriteQueueResult{}, nil},
 	{"download", TrackKey{}, nil},
 	{"download", QueueRow{}, nil},
 	{"data.repository", FavoriteSelection{}, nil},

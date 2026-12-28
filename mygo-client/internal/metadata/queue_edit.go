@@ -93,3 +93,17 @@ func PlanQueueTransition(request contract.QueueTransition, rows []contract.Queue
 	m["queue"] = as[[]any](rows)
 	return as[contract.QueueChanges](planQueueEdit(m))
 }
+
+// 在完整队列仍被文件锁保护时沿用收藏选择、原任务匹配与音质规则。
+func PlanQueueFavorites(plan contract.FavoriteBatch, rows []contract.QueueRow, saved []contract.FavoriteSelection, quality *string) *contract.FavoriteEdit {
+	bookmarks := make([]contract.QueueBookmark, len(saved))
+	for i, item := range saved {
+		t := item.Track
+		bookmarks[i] = contract.QueueBookmark{Liked: item.Liked, Track: contract.TrackKey{Id: t.Id, Title: t.Title, Artist: t.Artist}}
+	}
+	m := object{"cmd": "favorites", "plan": as[object](plan), "queue": as[[]any](rows), "favorites": as[[]any](bookmarks)}
+	if quality != nil {
+		m["quality"] = *quality
+	}
+	return as[*contract.FavoriteEdit](planQueueEdit(m))
+}

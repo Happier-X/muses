@@ -1,6 +1,8 @@
 package metadata
 
 import (
+	"encoding/json"
+	"muses/mygo-client/internal/contract"
 	"reflect"
 	"strconv"
 	"strings"
@@ -178,4 +180,33 @@ func listeningFlow(m object) any {
 		return out
 	}
 	return nil
+}
+
+// 使用与宿主相同的参数契约，只允许返回下载任务的状态操作。任务来自锁内快照。
+func ApplyDownloadExecution(binding string, arguments, raw json.RawMessage, embedded *string) (json.RawMessage, bool) {
+	var args, task object
+	if !decode(arguments, &args) || args == nil || !decode(raw, &task) || task == nil {
+		return nil, false
+	}
+	if _, exists := args["task"]; exists {
+		return nil, false
+	}
+	args["task"] = task
+	stage, m, ok := contract.Bind(binding, args, nil)
+	if !ok || stage != "taskFlow" || m["cmd"] == "recover" || m["cmd"] == "message" {
+		return nil, false
+	}
+	status := contract.DownloadStatus(val(task, "status"))
+	if status == "COMPLETED" || m["cmd"] != "begin" && !status.Active() {
+		return nil, true
+	}
+	if m["cmd"] == "savedBytes" && status != "SAVING" && status != "UPLOADING" {
+		return nil, true
+	}
+	taskFlow(m)
+	if m["cmd"] == "cached" {
+		task["localLyrics"] = embedded
+	}
+	next, err := json.Marshal(task)
+	return next, err == nil
 }
