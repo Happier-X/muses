@@ -66,21 +66,21 @@ func downloadPreferencesSnapshot(path string, keys ...string) (preferences.Snaps
 }
 
 type downloadFileRequest struct {
-	Cmd, Stage, ID string
-	Session, Event string
-	Requested      []string
-	Uploading      bool
-	Revision       *string
-	Patch          contract.TransferPatch
-	Request        contract.QueueTransition
-	Binding        string
-	Arguments      json.RawMessage
-	Embedded       *string
-	Plan           contract.FavoriteBatch
-	Favorites      []contract.FavoriteSelection
-	Quality        *string
-	Task           json.RawMessage
-	Previous       *string
+	Cmd, Stage, ID, Name string
+	Session, Event       string
+	Requested            []string
+	Uploading            bool
+	Revision             *string
+	Patch                contract.TransferPatch
+	Request              contract.QueueTransition
+	Binding              string
+	Arguments            json.RawMessage
+	Embedded             *string
+	Plan                 contract.FavoriteBatch
+	Favorites            []contract.FavoriteSelection
+	Quality              *string
+	Task                 json.RawMessage
+	Previous             *string
 }
 
 func (scheduler *downloadScheduler) reply(ctx context.Context, data []byte) []byte {
@@ -91,6 +91,10 @@ func (scheduler *downloadScheduler) reply(ctx context.Context, data []byte) []by
 	var value any
 	var err error
 	switch req.Cmd {
+	case "inspect":
+		value, err = inspectDownloadFile(ctx, req.ID, req.Name)
+	case "backup":
+		value = manageDownloadBackup(ctx, req.ID, req.Event)
 	case "schedule":
 		value, err = scheduler.step(ctx, req)
 	case "transition", "insert", "remove", "favorites", "execute":
@@ -100,6 +104,9 @@ func (scheduler *downloadScheduler) reply(ctx context.Context, data []byte) []by
 	}
 	if err != nil {
 		msg := "无法保存下载队列，请刷新后重试"
+		if req.Cmd == "inspect" {
+			msg = "无法读取下载音频，请重试"
+		}
 		if errors.Is(err, invalidDownloadQueue) || errors.Is(err, staleDownloadQueue) {
 			msg = err.Error()
 		}

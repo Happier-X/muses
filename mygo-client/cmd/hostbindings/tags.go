@@ -119,10 +119,14 @@ private inline fun <T> File.probe(read: (AudioHeader) -> T): T? = try {
     if (e is kotlinx.coroutines.CancellationException || e is InterruptedException) throw e
     null
 }
-fun audioDurationMs(file: File) = file.probe { it.trackLength.toLong().takeIf { n -> n > 0 }?.times(1000) }
+private fun AudioHeader.durationMillis() = trackLength.toLong().takeIf { it > 0 }?.times(1000)
+fun audioDurationMs(file: File) = file.probe { it.durationMillis() }
+fun inspectAudioHeader(file: File) = file.probe {
+    DownloadInspection(it.durationMillis(), it.measureQuality())
+} ?: DownloadInspection()
 
 `)
-	for i, fn := range []string{"fun AudioHeader?.qualityLabel() = this?.let", "fun readAudioQuality(file: File) = file.probe"} {
+	for i, fn := range []string{"fun AudioHeader?.qualityLabel() = this?.let", "private fun AudioHeader.measureQuality() = this.let"} {
 		fmt.Fprintf(&w, "%s { header ->\n    HostApi.Media.%s(\n", fn, []string{"audioClassify", "audioMeasure"}[i])
 		for _, p := range contract.AudioHeaderFields {
 			if p.Key == "codec" && i == 0 {

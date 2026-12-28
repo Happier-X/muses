@@ -29,7 +29,12 @@ private suspend fun <R> queueTransaction(store: DataStore<Preferences>, read: (P
     return checkNotNull(result).getOrThrow()
 }
 
-interface DownloadQueueFile {
+interface DownloadAudioFiles {
+    fun inspect(id: String, name: String): com.muses.player.core.media.scanner.DownloadInspection?
+    fun backup(id: String, event: String): Boolean
+}
+
+interface DownloadQueueFile : DownloadAudioFiles {
     fun schedule(session: String, event: String, id: String?, requested: List<String>, uploading: Boolean): QueueScheduleStep
     fun read(): String?
     fun commit(previous: String?, next: String)
@@ -122,6 +127,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 		b.WriteString(")\n\n")
 	}
 	b.WriteString(`class DownloadQueueStore(private val dataStore: DataStore<Preferences>, private val file: DownloadQueueFile? = null) {
+    val audioFiles: DownloadAudioFiles? get() = file
     val scheduler = DownloadScheduler(file)
     private val queue = SavedData.downloads
     private val revision = MutableStateFlow(0L)

@@ -187,7 +187,7 @@ type probeStream struct {
 	}
 }
 
-func (stream probeStream) quality() string {
+func (stream probeStream) measurement() scanMetadata {
 	rate, _ := strconv.Atoi(stream.SampleRate)
 	bits, _ := strconv.Atoi(stream.RawBits)
 	bitrate, _ := strconv.Atoi(stream.BitRate)
@@ -201,8 +201,10 @@ func (stream probeStream) quality() string {
 	default:
 		meta.Lossless = strings.HasPrefix(stream.CodecName, "pcm_")
 	}
-	return meta.quality()
+	return meta
 }
+
+func (stream probeStream) quality() string { return stream.measurement().quality() }
 
 var scanTagKey = strings.NewReplacer("_", "", "-", "", " ", "")
 

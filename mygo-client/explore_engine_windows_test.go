@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"muses/mygo-client/internal/preferences"
 	"net/http"
 	"net/http/httptest"
@@ -157,6 +160,7 @@ func TestExploreEngine(t *testing.T) {
 	if q := changeTask("remove", ""); len(q.Tasks) != 0 {
 		t.Fatal(q.Tasks)
 	}
+	checkCachedDownloadDuration(t, ctx)
 	providers := catalogPlatforms()
 	if len(providers) != 5 {
 		t.Fatal(providers)
@@ -338,4 +342,48 @@ func TestExploreEngine(t *testing.T) {
 	checkEngineSync(t, ctx)
 	checkRecommendations(t, ctx, desktopPlaybackQueue)
 	checkEngineDavSource(t, ctx)
+}
+
+// 即使音频完整性摘要匹配，也要在保存前拒绝只有 30 秒的缓存分片。
+func checkCachedDownloadDuration(t *testing.T, ctx context.Context) {
+	t.Helper()
+	const id = "short-cache"
+	dir := filepath.Join(transferDirectory(), id)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := append(flacHeader(30), 0xff, 0xf8)
+	binary.BigEndian.PutUint64(data[18:], 44100<<44|15<<36|30*44100)
+	part := filepath.Join(dir, "cached.part")
+	if err := os.WriteFile(part, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	row := map[string]any{"id": id, "status": "PAUSED", "localAudioPath": part, "localAudioHash": fmt.Sprintf("%x", sha256.Sum256(data)),
+		"track": map[string]any{"id": "online:wy:short", "sourceId": "online", "title": "分片", "reference": "invalid", "durationMs": 120000}}
+	if err := writePlayerFile(downloadQueuePath(), []any{row}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changeDownload(ctx, "startBatch", "", `{"short-cache":"PAUSED"}`); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var rows []map[string]any
+		if err := json.Unmarshal(queueBytes(t), &rows); err != nil || len(rows) != 1 {
+			t.Fatal(rows, err)
+		}
+		if status := rows[0]["status"]; status == "FAILED" || status == "COMPLETED" {
+			if status != "FAILED" || !strings.Contains(fmt.Sprint(rows[0]["error"]), "试听或截短") {
+				t.Fatal(rows)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err(), rows)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	if _, err := changeDownload(ctx, "remove", id, ""); err != nil {
+		t.Fatal(err)
+	}
 }

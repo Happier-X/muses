@@ -64,3 +64,8 @@ type DownloadAudioQuality struct {
 	Bitrate    int64  `json:"bitrate"`
 	Codec      string `json:"codec"`
 }
+
+type DownloadInspection struct {
+	DurationMs *int64                `json:"durationMs" fallback:"null"`
+	Quality    *DownloadAudioQuality `json:"quality" fallback:"null"`
+}

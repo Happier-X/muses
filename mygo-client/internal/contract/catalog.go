@@ -149,6 +149,7 @@ var Models = []Model{
 	{"client.download", StoragePlan{}, nil},
 	{"client.download", SavedDownload{}, nil},
 	{"media.scanner", DownloadAudioQuality{}, nil},
+	{"media.scanner", DownloadInspection{}, nil},
 	{"scrape.editmeta", ScrapeProfile{}, nil},
 	{"model.download", DownloadTargetKind(""), []Option{{"DEVICE", ""}, {"LOCAL", ""}, {"WEBDAV", ""}}},
 	{"model.download", DownloadStatus(""), []Option{{"WAITING", ""}, {"PREPARING", ""}, {"DOWNLOADING", ""}, {"METADATA", ""}, {"SAVING", ""}, {"UPLOADING", ""}, {"PENDING_UPLOAD", ""}, {"PAUSED", ""}, {"FAILED", ""}, {"COMPLETED", ""}}},
