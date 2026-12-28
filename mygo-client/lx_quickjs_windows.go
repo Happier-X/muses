@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"time"
 
@@ -49,22 +50,27 @@ const lxProbeBridge = `
   });
 })();`
 
-// 只绑定已支持的四个方法。其余工具仍由代理标记为需要完整宿主。
-func bindLxBufferTools(c *qjs.Context) {
+// 参数类型沿用原宿主的转换规则，不将空值和对象隐式转成字符串。
+func bindLxTools(c *qjs.Context) {
 	native := c.NewObject()
-	for _, method := range []string{"bufferFrom", "bufferToString", "inflate", "deflate"} {
+	for _, method := range workflow.LXToolNames() {
 		native.SetPropertyStr(method, c.Function(func(call *qjs.This) (*qjs.Value, error) {
 			args := call.Args()
-			var input, format string
-			if len(args) > 0 && args[0].IsString() {
-				input = args[0].String()
-			} else if method == "inflate" || method == "deflate" {
+			if (method == "inflate" || method == "deflate") && (len(args) == 0 || !args[0].IsString()) {
 				return c.NewNull(), nil
 			}
-			if len(args) > 1 && args[1].IsString() {
-				format = args[1].String()
+			var text [4]string
+			for i, arg := range args[:min(len(args), len(text))] {
+				if arg.IsString() {
+					text[i] = arg.String()
+				}
 			}
-			value, ok := workflow.LXBufferTool(method, input, format)
+			size := 0
+			if method == "randomBytes" && len(args) > 0 && args[0].IsNumber() {
+				// 先限定到宿主整数范围，防止大数转换后绕过随机字节长度检查。
+				size = int(min(max(args[0].Float64(), 0), math.MaxInt32))
+			}
+			value, ok := workflow.LXTool(method, text, size)
 			if !ok {
 				return nil, errors.New("脚本工具调用失败：" + method)
 			}
@@ -106,7 +112,7 @@ func runLxInit(ctx context.Context, source string, client *http.Client) (info *w
 		return nil, ctx.Err()
 	}
 	defer vm.Close()
-	bindLxBufferTools(vm.Context())
+	bindLxTools(vm.Context())
 	for _, part := range []struct{ file, code string }{
 		{"environment.js", lxProbeBridge + workflow.LXBootstrap(source)},
 		{"source.js", source + "\n;void 0;"},

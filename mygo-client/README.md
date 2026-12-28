@@ -179,7 +179,11 @@ pwsh -NoProfile -File ./mygo-client/android.ps1
 
 Windows 端通过 Go 托管的 QuickJS 执行 LX 初始化脚本，支持 Promise、定时器及异步回调。每个脚本使用独立的 WebAssembly 环境，不挂载本地文件系统，执行上限为 8 秒，脚本堆上限为 32 MiB。同时最多运行 8 个异步任务，单次初始化最多处理 64 个任务。初始化结束或页面关闭时会取消剩余任务。
 
-Windows 端预检和读取已启用脚本的平台信息时，脚本可以直接调用 Buffer 编码转换与 zlib 压缩、解压，无需为这些操作启动 JVM。支持 UTF-8、十六进制、Base64、Latin-1 和二进制字符串。单次解压输出最多为 16 MiB。
+Windows 端预检脚本和读取已启用脚本的平台信息时，QuickJS 直接调用 Go 提供的八个 LX 工具，无需为这些操作启动 JVM。工具清单与原引擎共用。
+
+- Buffer 支持 UTF-8、十六进制、Base64、Latin-1 和二进制字符串的双向转换。
+- zlib 支持压缩和解压，单次解压输出最多为 16 MiB。
+- 为兼容现有脚本，提供 `md5`、`randomBytes`、`aesEncrypt` 和 `rsaEncrypt`。随机字节数上限为 8 MiB，结果沿用原引擎的十六进制字符串格式。
 
 导入时的 Go 预检不发送网络请求。查看已启用的自定义脚本时，Go 可处理无正文的 GET 和 HEAD 请求，只允许同源重定向，响应正文上限为 2 MiB。需要其他请求方式或宿主工具的脚本仍交给原引擎处理。播放仍使用原引擎。
 

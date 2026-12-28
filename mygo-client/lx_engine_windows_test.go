@@ -12,6 +12,13 @@ import (
 func checkLxEngine(t *testing.T, ctx context.Context) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/init" {
+			if r.Method != http.MethodPost {
+				t.Error("未按脚本要求使用 POST")
+			}
+			fmt.Fprint(w, `{"key":"kw"}`)
+			return
+		}
 		if r.URL.Path == "/invalid" {
 			fmt.Fprint(w, "throw new Error('测试脚本无效')")
 			return
@@ -28,8 +35,21 @@ func checkLxEngine(t *testing.T, ctx context.Context) {
 		fmt.Fprintf(w, "/**\n * @name 本地测试\n * @version %s\n */\nlx.send('inited', { sources: { kw: { actions: ['musicUrl'], qualitys: ['320k'] } } });", r.URL.Path[1:])
 	}))
 	defer server.Close()
-	// 尚未在原生环境绑定的工具仍可交给完整宿主校验。
-	fallback, err := validateLxScript(ctx, `lx.utils.crypto.randomBytes(1);lx.send("inited",{sources:{kw:{}}})`, "", "")
+	// 同一个脚本分别在原生预检与真实宿主运行，不能由回退路径代替原生结果。
+	source := lxToolsScript(t)
+	info, err := inspectLxScript(ctx, source)
+	if err != nil || info == nil {
+		t.Fatal(info, err)
+	}
+	var host lxValidation
+	if err := call(ctx, "/sources/lx-stage", map[string]string{"script": source}, &host); err != nil || host.Token == "" || !slices.Equal(host.Platforms, info.Platforms) {
+		t.Fatal(host, info, err)
+	}
+	// 带写入语义的请求仍由完整宿主处理。
+	post := fmt.Sprintf(`lx.request(%q,{method:"POST",body:"{}"},(err,res,body)=>{
+ if(!err)lx.send("inited",{sources:{[body.key]:{}}})
+ })`, server.URL+"/init")
+	fallback, err := validateLxScript(ctx, post, "", "")
 	if err != nil || fallback.Token == "" || !slices.Equal(fallback.Platforms, []string{"kw"}) {
 		t.Fatal(fallback, err)
 	}
