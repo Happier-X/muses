@@ -22,12 +22,12 @@ const lxProbeBridge = `
     pending.set(id, {resolve, reject});
     tasks.push({id, ...task});
   });
-  const native = {
+  const native = Object.assign(globalThis.__native, {
     log() {},
     sleep(ms) { return schedule({kind:"sleep", ms:Math.trunc(ms)}); },
     http(url, options) { return schedule({kind:"http", url, options}); },
     send(event, data) { if (event === "inited") payload = data; }
-  };
+  });
   globalThis.__native = new Proxy(native, {
     get(target, name) {
       if (Object.hasOwn(target, name)) return target[name];
@@ -48,6 +48,31 @@ const lxProbeBridge = `
     }
   });
 })();`
+
+// 只绑定已支持的四个方法。其余工具仍由代理标记为需要完整宿主。
+func bindLxBufferTools(c *qjs.Context) {
+	native := c.NewObject()
+	for _, method := range []string{"bufferFrom", "bufferToString", "inflate", "deflate"} {
+		native.SetPropertyStr(method, c.Function(func(call *qjs.This) (*qjs.Value, error) {
+			args := call.Args()
+			var input, format string
+			if len(args) > 0 && args[0].IsString() {
+				input = args[0].String()
+			} else if method == "inflate" || method == "deflate" {
+				return c.NewNull(), nil
+			}
+			if len(args) > 1 && args[1].IsString() {
+				format = args[1].String()
+			}
+			value, ok := workflow.LXBufferTool(method, input, format)
+			if !ok {
+				return nil, errors.New("脚本工具调用失败：" + method)
+			}
+			return c.NewString(value), nil
+		}))
+	}
+	c.Global().SetPropertyStr("__native", native)
+}
 
 func inspectLxScript(ctx context.Context, source string) (*workflow.LXCapabilities, error) {
 	return runLxInit(ctx, source, nil)
@@ -81,6 +106,7 @@ func runLxInit(ctx context.Context, source string, client *http.Client) (info *w
 		return nil, ctx.Err()
 	}
 	defer vm.Close()
+	bindLxBufferTools(vm.Context())
 	for _, part := range []struct{ file, code string }{
 		{"environment.js", lxProbeBridge + workflow.LXBootstrap(source)},
 		{"source.js", source + "\n;void 0;"},

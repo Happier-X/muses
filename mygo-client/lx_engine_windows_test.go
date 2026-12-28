@@ -21,19 +21,18 @@ func checkLxEngine(t *testing.T, ctx context.Context) {
 			return
 		}
 		if r.URL.Path == "/2" {
-			// 替换脚本依赖宿主的二进制工具，验证预检回退后仍能使用相同的保存入口。
-			fmt.Fprint(w, `/**
- * @name 本地测试
- * @version 2
- */
-const buffer = lx.utils.buffer;
-const key = buffer.bufToString(buffer.from("kw","utf8"), "utf8");
-lx.send("inited", {sources:{[key]:{actions:["musicUrl"],qualitys:["320k"]}}});`)
+			// 替换后比较 Go 预检和真实引擎的异步解压结果。
+			fmt.Fprint(w, lxBufferScript)
 			return
 		}
 		fmt.Fprintf(w, "/**\n * @name 本地测试\n * @version %s\n */\nlx.send('inited', { sources: { kw: { actions: ['musicUrl'], qualitys: ['320k'] } } });", r.URL.Path[1:])
 	}))
 	defer server.Close()
+	// 尚未在原生环境绑定的工具仍可交给完整宿主校验。
+	fallback, err := validateLxScript(ctx, `lx.utils.crypto.randomBytes(1);lx.send("inited",{sources:{kw:{}}})`, "", "")
+	if err != nil || fallback.Token == "" || !slices.Equal(fallback.Platforms, []string{"kw"}) {
+		t.Fatal(fallback, err)
+	}
 	original := server.URL + "/original"
 	if _, err := importLxURL(ctx, original, "", ""); err != nil {
 		t.Fatal(err)
@@ -80,6 +79,10 @@ lx.send("inited", {sources:{[key]:{actions:["musicUrl"],qualitys:["320k"]}}});`)
 	scripts, err = loadLxScripts(ctx)
 	if err != nil || len(scripts) != 1 || !scripts[0].Enabled || len(scripts[0].Platforms) != 1 || scripts[0].Platforms[0] != "kw" || len(scripts[0].QualityKeys) != 1 || scripts[0].QualityKeys[0] != "320k" {
 		t.Fatal(scripts, err)
+	}
+	live, err = lxRuntime(ctx, false)
+	if err != nil || len(live) != 1 || live[0].ID != first.ID || live[0].LoadError != "" || !slices.Equal(live[0].Platforms, scripts[0].Platforms) || !slices.Equal(live[0].QualityKeys, scripts[0].QualityKeys) {
+		t.Fatal(live, scripts, err)
 	}
 	if err := changeLxScript(ctx, "/sources/lx-delete", map[string]any{"id": first.ID}, &lxChangeResult{}); err != nil {
 		t.Fatal(err)

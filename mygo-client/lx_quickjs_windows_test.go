@@ -119,7 +119,7 @@ func TestNativeLxCatalogRecovery(t *testing.T) {
 		describe := lxDescriber(t.Context(), fetch)
 		a, b, local := lxScript{ID: "a"}, lxScript{ID: "b"}, lxScript{ID: "local"}
 		for _, r := range []*lxScript{&a, &b} {
-			if err := describe(r, `lx.utils.buffer.from("x")`); err != nil {
+			if err := describe(r, `lx.utils.crypto.randomBytes(1);lx.send("inited",{sources:{kw:{}}})`); err != nil {
 				t.Fatal(err)
 			}
 		}
