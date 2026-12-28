@@ -23,6 +23,7 @@ func (m NativeMethod) Async() bool {
 }
 
 var NativeMethods = []NativeMethod{
+	{"scheduleQueue", "downloadQueue", "schedule", result[QueueScheduleStep](), []Argument{{"session", result[string]()}, {"event", result[string]()}, {"id", result[*string]()}, {"requested", result[[]string]()}, {"uploading", result[bool]()}}},
 	{"commitQueue", "downloadQueue", "commit", result[bool](), []Argument{{"stage", result[string]()}, {"revision", result[*string]()}}},
 	{"commitQueueFavorites", "downloadQueue", "favorites", result[*FavoriteQueueResult](), []Argument{{"plan", result[FavoriteBatch]()}, {"favorites", result[[]FavoriteSelection]()}, {"quality", result[*string]()}}},
 	{"queueExecution", "downloadQueue", "execute", result[*bool](), []Argument{{"id", result[string]()}, {"binding", result[string]()}, {"arguments", nil}, {"embedded", result[*string]()}}},

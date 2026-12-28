@@ -2659,6 +2659,8 @@ var hostSources = map[string]map[string]string{
 			"        } finally { staged.delete() }\n" +
 			"    }\n" +
 			"\n" +
+			"    override fun schedule(session: String, event: String, id: String?, requested: List<String>, uploading: Boolean) =\n" +
+			"        com.muses.player.core.scrape.NativeApi.scheduleQueue(session, event, id, requested, uploading)\n" +
 			"    override fun insert(task: com.muses.player.core.model.download.DownloadTask, previous: String?) =\n" +
 			"        com.muses.player.core.scrape.NativeApi.insertQueueTask(task, previous)\n" +
 			"\n" +
@@ -5711,7 +5713,11 @@ var hostSources = map[string]map[string]string{
 			"        // 文件查询与核验不沿用上传的长等待，避免一次 HEAD / GET 阻塞队列 15 分钟。\n" +
 			"        .readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS)\n" +
 			"        .callTimeout(90, TimeUnit.SECONDS).build()\n" +
-			"    private val ready = scope.async { store.recoverInterrupted() }\n" +
+			"    private val scheduler = store.scheduler\n" +
+			"    private val ready = scope.async {\n" +
+			"        scheduler.open()\n" +
+			"        store.recoverInterrupted()\n" +
+			"    }\n" +
 			"    val tasks = store.tasks\n" +
 			"    internal suspend fun awaitReady() { ready.await() }\n" +
 			"\n" +
@@ -5732,13 +5738,9 @@ var hostSources = map[string]map[string]string{
 			"    }\n" +
 			"\n" +
 			"    private var active: Job? = null\n" +
-			"    private var activeId: String? = null\n" +
-			"    // 仅在选中任务到写入 PREPARING 之间占位。状态提交后由队列事务判定能否重试。\n" +
-			"    private var startingId: String? = null\n" +
-			"    private var pendingStarts = emptyList<String>()\n" +
 			"    private val schedulerLock = Any()\n" +
 			"    fun scheduledTaskIds(): Set<String> = synchronized(schedulerLock) {\n" +
-			"        pendingStarts.toSet() + listOfNotNull(activeId)\n" +
+			"        scheduler.scheduled()\n" +
 			"    }\n" +
 			"    private val duplicatePromptLock = kotlinx.coroutines.sync.Mutex()\n" +
 			"    private val duplicatePromptState = MutableStateFlow<DownloadLibraryDuplicate?>(null)\n" +
@@ -5803,36 +5805,44 @@ var hostSources = map[string]map[string]string{
 			"        val ids = store.transition(\"start\", ids = { requested }, expected = expected, target = defaultTarget)\n" +
 			"        if (ids.isEmpty()) return@launch\n" +
 			"        synchronized(schedulerLock) {\n" +
-			"            val schedule = HostApi.Download.scheduleAdd(pending = pendingStarts, requested = ids, running = batch?.isActive == true, starting = startingId)\n" +
-			"            pendingStarts = schedule.pending\n" +
-			"            if (!schedule.launch) return@synchronized\n" +
+			"            if (!scheduler.add(ids, batch?.isActive == true)) return@synchronized\n" +
 			"            try { runningChanged(true) } catch (_: Exception) {\n" +
-			"                pendingStarts = emptyList()\n" +
+			"                scheduler.reset()\n" +
 			"                notify(HostNotice.DownloadService.text)\n" +
 			"                return@synchronized\n" +
 			"            }\n" +
-			"            batch = scope.launch {\n" +
-			"                while (true) {\n" +
-			"                    val rows = store.load()\n" +
-			"                    val next = synchronized(schedulerLock) {\n" +
-			"                        val step = HostApi.Download.scheduleNext(pending = pendingStarts, ids = rows.map { it.id }, statuses = rows.map { it.status }, uploading = scrapeRunning)\n" +
-			"                        pendingStarts = step.pending\n" +
-			"                        val task = rows.getOrNull(step.index)\n" +
-			"                        if (task == null) {\n" +
+			"            val worker = scope.launch(start = CoroutineStart.LAZY) {\n" +
+			"                val self = coroutineContext[Job]\n" +
+			"                try {\n" +
+			"                    while (true) {\n" +
+			"                        val rows = scheduler.snapshot(store)\n" +
+			"                        val next = synchronized(schedulerLock) {\n" +
+			"                            val step = scheduler.next(rows, scrapeRunning)\n" +
+			"                            val task = step.task\n" +
+			"                            if (task == null) {\n" +
+			"                                batch = null\n" +
+			"                                if (step.stop) runningChanged(false)\n" +
+			"                                null\n" +
+			"                            } else {\n" +
+			"                                launch(start = CoroutineStart.LAZY) { scrapeRetryLock.withLock { execute(task) } }\n" +
+			"                                    .also { active = it }\n" +
+			"                            }\n" +
+			"                        } ?: break\n" +
+			"                        next.join()\n" +
+			"                        synchronized(schedulerLock) { if (active === next) active = null }\n" +
+			"                    }\n" +
+			"                } finally {\n" +
+			"                    synchronized(schedulerLock) {\n" +
+			"                        if (batch === self) {\n" +
 			"                            batch = null\n" +
-			"                            if (step.stop) runningChanged(false)\n" +
-			"                            null\n" +
-			"                        } else {\n" +
-			"                            activeId = task.id\n" +
-			"                            startingId = task.id\n" +
-			"                            launch(start = CoroutineStart.LAZY) { scrapeRetryLock.withLock { execute(task) } }\n" +
-			"                                .also { active = it }\n" +
+			"                            active = null\n" +
+			"                            try { scheduler.reset() } finally { if (!scrapeRunning) runningChanged(false) }\n" +
 			"                        }\n" +
-			"                    } ?: break\n" +
-			"                    next.join()\n" +
-			"                    synchronized(schedulerLock) { if (active === next) { startingId = null; activeId = null; active = null } }\n" +
+			"                    }\n" +
 			"                }\n" +
 			"            }\n" +
+			"            batch = worker\n" +
+			"            worker.start()\n" +
 			"        }\n" +
 			"    }\n" +
 			"\n" +
@@ -5840,9 +5850,7 @@ var hostSources = map[string]map[string]string{
 			"        ready.await()\n" +
 			"        if (id == null) scrapeJobs.toList().forEach { it.cancel() }\n" +
 			"        val stopping = synchronized(schedulerLock) {\n" +
-			"            val step = HostApi.Download.schedulePause(pending = pendingStarts, active = activeId, id = id)\n" +
-			"            pendingStarts = step.pending\n" +
-			"            if (step.cancel) active?.also { it.cancel() } else null\n" +
+			"            if (scheduler.pause(id)) active?.also { it.cancel() } else null\n" +
 			"        }\n" +
 			"        stopping?.join()\n" +
 			"        store.pause(id)\n" +
@@ -5874,7 +5882,7 @@ var hostSources = map[string]map[string]string{
 			"    private suspend fun execute(task: DownloadTask) {\n" +
 			"        try {\n" +
 			"            transitions.taskBegin(task.id)\n" +
-			"            synchronized(schedulerLock) { startingId = null }\n" +
+			"            synchronized(schedulerLock) { scheduler.begun(task.id) }\n" +
 			"            val preparation = HostApi.Download.prepareDownload(task.summary())\n" +
 			"            preparation.error?.let { error(it) }\n" +
 			"            if (!preparation.cached && !confirmLibraryDuplicate(task.track.toSong(), task.quality)) {\n" +

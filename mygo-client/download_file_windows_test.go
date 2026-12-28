@@ -169,7 +169,7 @@ func TestDownloadQueueTransitions(t *testing.T) {
 	ctx := t.Context()
 	apply := func(request string) contract.QueueResult {
 		t.Helper()
-		raw := downloadQueueReply(ctx, []byte(`{"cmd":"transition","request":`+request+`}`))
+		raw := new(downloadScheduler).reply(ctx, []byte(`{"cmd":"transition","request":`+request+`}`))
 		var response struct{ Value *contract.QueueResult }
 		if json.Unmarshal(raw, &response) != nil || response.Value == nil || response.Value.Accepted == nil {
 			t.Fatal(string(raw))
@@ -216,7 +216,7 @@ func TestDownloadQueueInsertAndRemove(t *testing.T) {
 	ctx := t.Context()
 	call := func(body string) string {
 		t.Helper()
-		return string(downloadQueueReply(ctx, []byte(body)))
+		return string(new(downloadScheduler).reply(ctx, []byte(body)))
 	}
 	const insert = `{"cmd":"insert","task":{"id":"new","track":{"id":"song","lyrics":"原歌词"},"quality":"flac"}}`
 	if reply := call(insert); reply != `{"value":null}` {
@@ -339,7 +339,7 @@ func TestFileDownloadExecution(t *testing.T) {
 			req.Embedded = new("本地歌词")
 		}
 		data, _ := json.Marshal(req)
-		reply := downloadQueueReply(ctx, data)
+		reply := new(downloadScheduler).reply(ctx, data)
 		if string(reply) != fmt.Sprintf(`{"value":%t}`, want) {
 			t.Fatal(cmd, string(reply))
 		}

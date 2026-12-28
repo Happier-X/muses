@@ -67,6 +67,9 @@ func downloadPreferencesSnapshot(path string, keys ...string) (preferences.Snaps
 
 type downloadFileRequest struct {
 	Cmd, Stage, ID string
+	Session, Event string
+	Requested      []string
+	Uploading      bool
 	Revision       *string
 	Patch          contract.TransferPatch
 	Request        contract.QueueTransition
@@ -80,7 +83,7 @@ type downloadFileRequest struct {
 	Previous       *string
 }
 
-func downloadQueueReply(ctx context.Context, data []byte) []byte {
+func (scheduler *downloadScheduler) reply(ctx context.Context, data []byte) []byte {
 	var req downloadFileRequest
 	if json.Unmarshal(data, &req) != nil {
 		return []byte(`{"error":"下载队列请求无效"}`)
@@ -88,6 +91,8 @@ func downloadQueueReply(ctx context.Context, data []byte) []byte {
 	var value any
 	var err error
 	switch req.Cmd {
+	case "schedule":
+		value, err = scheduler.step(ctx, req)
 	case "transition", "insert", "remove", "favorites", "execute":
 		value, err = editDownloadQueue(ctx, req)
 	default:

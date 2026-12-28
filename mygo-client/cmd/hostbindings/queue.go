@@ -30,6 +30,7 @@ private suspend fun <R> queueTransaction(store: DataStore<Preferences>, read: (P
 }
 
 interface DownloadQueueFile {
+    fun schedule(session: String, event: String, id: String?, requested: List<String>, uploading: Boolean): QueueScheduleStep
     fun read(): String?
     fun commit(previous: String?, next: String)
     fun insert(task: DownloadTask, previous: String?): DownloadCommit?
@@ -38,6 +39,61 @@ interface DownloadQueueFile {
     fun execute(id: String, binding: String, arguments: kotlinx.serialization.json.JsonObject, embedded: String?): Boolean?
     fun transition(request: QueueTransition): QueueResult
     fun progress(id: String, patch: TransferPatch): Boolean
+}
+
+// 由下载管理器在调度锁内调用。安卓沿用当前进程中的队列，桌面端由 Go 持有调度会话。
+class DownloadScheduler internal constructor(private val file: DownloadQueueFile?) {
+    private val session = java.util.UUID.randomUUID().toString()
+    private var pending = emptyList<String>()
+    private var active: String? = null
+    private var starting: String? = null
+
+    private fun send(event: String, id: String? = null, ids: List<String> = emptyList(), uploading: Boolean = false) =
+        file?.schedule(session, event, id, ids, uploading)
+
+    fun open() { send("open") }
+    fun reset() {
+        send("reset")
+        pending = emptyList()
+        active = null
+        starting = null
+    }
+    fun scheduled(): Set<String> = send("snapshot")?.scheduled?.toSet() ?: (pending.toSet() + listOfNotNull(active))
+
+    fun add(ids: Set<String>, running: Boolean): Boolean {
+        send("add", ids = ids.toList())?.let { return it.launch }
+        val step = HostApi.Download.scheduleAdd(pending, ids, running, starting)
+        pending = step.pending
+        return step.launch
+    }
+
+    fun pause(id: String?): Boolean {
+        send("pause", id)?.let { return it.cancel }
+        val step = HostApi.Download.schedulePause(pending, active, id)
+        pending = step.pending
+        return step.cancel
+    }
+
+    fun begun(id: String) {
+        send("begun", id)
+        starting = null
+    }
+
+    suspend fun snapshot(store: DownloadQueueStore) = if (file == null) store.load() else emptyList()
+
+    fun next(rows: List<DownloadTask>, uploading: Boolean): QueueScheduleStep {
+        send("next", uploading = uploading)?.let { step ->
+            val id = step.fileId ?: return step
+            val all = Json.decodeFromString<List<DownloadTask>>(checkNotNull(file?.read()))
+            return step.copy(task = all.first { it.id == id })
+        }
+        val step = HostApi.Download.scheduleNext(pending, rows.map { it.id }, rows.map { it.status }, uploading)
+        pending = step.pending
+        val task = rows.getOrNull(step.index)
+        active = task?.id
+        starting = active
+        return QueueScheduleStep(task = task, stop = step.stop)
+    }
 }
 
 private fun List<DownloadTask>.summaryRows() = map {
@@ -66,6 +122,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 		b.WriteString(")\n\n")
 	}
 	b.WriteString(`class DownloadQueueStore(private val dataStore: DataStore<Preferences>, private val file: DownloadQueueFile? = null) {
+    val scheduler = DownloadScheduler(file)
     private val queue = SavedData.downloads
     private val revision = MutableStateFlow(0L)
     private val lock = Mutex()

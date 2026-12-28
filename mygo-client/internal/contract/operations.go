@@ -396,6 +396,14 @@ type ScriptDecision struct {
 	Enabled bool    `json:"enabled"`
 	Failure *string `json:"failure" fallback:"null"`
 }
+type QueueScheduleStep struct {
+	Task      *DownloadTask `json:"task" fallback:"null"`
+	FileId    *string       `json:"fileId" fallback:"null"`
+	Scheduled []string      `json:"scheduled,omitempty" fallback:"emptyList()"`
+	Cancel    bool          `json:"cancel" fallback:"false"`
+	Launch    bool          `json:"launch" fallback:"false"`
+	Stop      bool          `json:"stop" fallback:"false"`
+}
 type ScheduleDecision struct {
 	Pending []string `json:"pending"`
 	Index   int32    `json:"index" fallback:"-1"`

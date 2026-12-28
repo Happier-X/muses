@@ -58,6 +58,7 @@ var Models = []Model{
 	{"client.download", DownloadFailure{}, nil},
 	{"client.download", TransferDecision{}, nil},
 	{"feature.scrape", ReviewDraft{}, nil},
+	{"download", QueueScheduleStep{}, nil},
 	{"scrape", ScheduleDecision{}, nil},
 	{"scrape", UploadSummary{}, nil},
 	{"scrape", MetadataPolicy{}, nil},

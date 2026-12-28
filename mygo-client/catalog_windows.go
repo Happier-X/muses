@@ -30,6 +30,7 @@ var catalogCallback = sync.OnceValue(func() string {
 
 func catalogHandler(token string, lookup providerLookup) http.Handler {
 	slots := make(chan struct{}, 8)
+	var scheduler downloadScheduler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != contract.CatalogPath || r.Header.Get("Authorization") != "Bearer "+token {
 			http.NotFound(w, r)
@@ -54,7 +55,7 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			return
 		}
 		if cmd.Op == "downloadQueue" {
-			w.Write(downloadQueueReply(r.Context(), data))
+			w.Write(scheduler.reply(r.Context(), data))
 			return
 		}
 		if cmd.Op == "invalidateDAV" {

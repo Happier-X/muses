@@ -11,28 +11,12 @@ var addressInError = regexp.MustCompile("(?i)https?://[^[:space:]]+")
 func downloadControl(m object) any {
 	switch m["cmd"] {
 	case "scheduleAdd":
-		pending := []string{}
-		seen := map[string]bool{"": true, val(m, "starting"): true}
-		for _, key := range []string{"pending", "requested"} {
-			for _, raw := range list(m, key) {
-				id := val(raw)
-				if !seen[id] {
-					pending = append(pending, id)
-					seen[id] = true
-				}
-			}
-		}
+		pending := MergeDownloadStarts(scheduleIDs(m, "pending"), scheduleIDs(m, "requested"), val(m, "starting"))
 		return object{"pending": pending, "launch": len(pending) > 0 && m["running"] != true}
 	case "schedulePause":
-		keep := []string{}
-		for _, v := range list(m, "pending") {
-			if m["id"] != nil && m["id"] != v {
-				keep = append(keep, val(v))
-			}
-		}
-		return object{"pending": keep, "cancel": m["id"] == nil || m["active"] == m["id"]}
+		pending, cancel := PauseDownloads(scheduleIDs(m, "pending"), val(m, "active"), val(m, "id"))
+		return object{"pending": pending, "cancel": cancel}
 	case "scheduleNext":
-		// 依照提交顺序选择任务，同时跳过已移除、正在运行和已完成的记录。
 		positions := map[string]int{}
 		for i, id := range list(m, "ids") {
 			status := contract.DownloadStatus(val(at(m, i, "statuses")))
@@ -40,13 +24,11 @@ func downloadControl(m object) any {
 				positions[val(id)] = i
 			}
 		}
-		pending := list(m, "pending")
-		for i, id := range pending {
-			if index, ok := positions[val(id)]; ok {
-				return object{"index": index, "pending": pending[i+1:]}
-			}
+		index, _, pending := NextDownload(scheduleIDs(m, "pending"), positions)
+		if index < 0 {
+			return object{"pending": pending, "stop": m["uploading"] != true}
 		}
-		return object{"pending": []string{}, "stop": m["uploading"] != true}
+		return object{"index": index, "pending": pending}
 	case "snapshot":
 		return object{"scheduledTaskIds": m["scheduled"], "scheduledScrapeIds": m["retrying"], "scrapeUploading": m["active"], "scrapeUploads": m["uploads"]}
 	case "missing":
@@ -175,4 +157,49 @@ func PlanDownloadCommit(rows []contract.QueueRow, track string, previous *string
 		return contract.DownloadCommit{Message: "下载队列已变更，请重试"}
 	}
 	return contract.DownloadCommit{Message: "已添加到下载队列", Index: new(int32(-1))}
+}
+
+// 仅在选中至写入准备状态之间阻止重复启动，失败落盘后立即重试仍可入队。
+func MergeDownloadStarts(pending, requested []string, starting string) []string {
+	result := make([]string, 0, len(pending)+len(requested))
+	seen := map[string]bool{"": true, starting: true}
+	for _, group := range [][]string{pending, requested} {
+		for _, id := range group {
+			if !seen[id] {
+				result = append(result, id)
+				seen[id] = true
+			}
+		}
+	}
+	return result
+}
+
+func PauseDownloads(pending []string, active, id string) ([]string, bool) {
+	keep := make([]string, 0, len(pending))
+	if id != "" {
+		for _, v := range pending {
+			if v != id {
+				keep = append(keep, v)
+			}
+		}
+	}
+	return keep, id == "" || active == id
+}
+
+func NextDownload(pending []string, positions map[string]int) (int, string, []string) {
+	for i, id := range pending {
+		if index, ok := positions[id]; ok {
+			return index, id, pending[i+1:]
+		}
+	}
+	return -1, "", []string{}
+}
+
+func scheduleIDs(m object, key string) []string {
+	items := list(m, key)
+	ids := make([]string, len(items))
+	for i, v := range items {
+		ids[i] = val(v)
+	}
+	return ids
 }
