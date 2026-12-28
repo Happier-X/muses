@@ -21,3 +21,7 @@ func nativeLxStage(context.Context, map[string]string, *lxValidation) (bool, err
 
 // 安卓沿用宿主已加载的脚本实例。
 func inspectLxScript(context.Context, string) (*workflow.LXCapabilities, error) { return nil, nil }
+
+func changeLxScript(ctx context.Context, path string, body map[string]any, out *lxChangeResult) error {
+	return call(ctx, path, body, out)
+}

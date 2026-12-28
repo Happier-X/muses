@@ -64,7 +64,7 @@ lx.send("inited", {sources:{[key]:{actions:["musicUrl"],qualitys:["320k"]}}});`)
 	if after, err := readLxEditDetails(ctx, first.ID); err != nil || after != details {
 		t.Fatal(after, err)
 	}
-	if err := call(ctx, "/sources/lx-enabled", map[string]any{"id": first.ID, "enabled": false}, &struct{}{}); err != nil {
+	if err := changeLxScript(ctx, "/sources/lx-enabled", map[string]any{"id": first.ID, "enabled": false}, &lxChangeResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := importLxURL(ctx, server.URL+"/2", first.ID, "修改名称"); err != nil {
@@ -74,14 +74,14 @@ lx.send("inited", {sources:{[key]:{actions:["musicUrl"],qualitys:["320k"]}}});`)
 	if err != nil || len(scripts) != 1 || scripts[0].Enabled || scripts[0].Name != "修改名称" || scripts[0].Version != "2" || scripts[0].ID != first.ID {
 		t.Fatal(scripts, err)
 	}
-	if err := call(ctx, "/sources/lx-enabled", map[string]any{"id": first.ID, "enabled": true}, &struct{}{}); err != nil {
+	if err := changeLxScript(ctx, "/sources/lx-enabled", map[string]any{"id": first.ID, "enabled": true}, &lxChangeResult{}); err != nil {
 		t.Fatal(err)
 	}
 	scripts, err = loadLxScripts(ctx)
 	if err != nil || len(scripts) != 1 || !scripts[0].Enabled || len(scripts[0].Platforms) != 1 || scripts[0].Platforms[0] != "kw" || len(scripts[0].QualityKeys) != 1 || scripts[0].QualityKeys[0] != "320k" {
 		t.Fatal(scripts, err)
 	}
-	if err := call(ctx, "/sources/lx-delete", map[string]string{"id": first.ID}, &struct{}{}); err != nil {
+	if err := changeLxScript(ctx, "/sources/lx-delete", map[string]any{"id": first.ID}, &lxChangeResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if scripts, err = loadLxScripts(ctx); err != nil || len(scripts) != 0 {

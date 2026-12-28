@@ -10,6 +10,11 @@ func removeLibrarySource(ctx context.Context, id, kind string) ([]string, error)
 	if kind != "LOCAL" && kind != "WEBDAV" {
 		return nil, errors.New("不支持的音源类型")
 	}
+	return removeSourceAndSongs(ctx, id, kind)
+}
+
+// 在线音源只能由脚本管理器在备份文件后调用，普通音源入口仍限制为本地与 WebDAV。
+func removeSourceAndSongs(ctx context.Context, id, kind string) ([]string, error) {
 	if !sourceChanges.TryLock() {
 		return nil, errors.New("正在更改其他音源，请稍后重试")
 	}

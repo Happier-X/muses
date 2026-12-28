@@ -256,10 +256,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 	sourceNotice := ""
 	switch cmd.path {
 	case "/player/source-remove":
-		var result struct {
-			SongIDs []string
-			Message string
-		}
+		var result lxChangeResult
 		if args, ok := cmd.body.(map[string]string); ok && (args["type"] == "LOCAL" || args["type"] == "WEBDAV") {
 			ids, message, err := removeDesktopSource(ctx, args["id"], args["type"])
 			if err != nil {
@@ -272,7 +269,7 @@ func (p *windowsPlayback) request(ctx context.Context, cmd command, out *state) 
 				return errors.New("不支持的音源类型")
 			}
 			body := map[string]any{"id": args["id"], "cleanup": true}
-			if err := call(ctx, "/sources/lx-delete", body, &result); err != nil {
+			if err := changeLxScript(ctx, "/sources/lx-delete", body, &result); err != nil {
 				return err
 			}
 			if len(result.SongIDs) > 0 && removeListeningHistory(ctx, result.SongIDs) != nil {

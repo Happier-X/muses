@@ -112,6 +112,11 @@ func validateLxScript(ctx context.Context, source, address, id string) (lxValida
 	return result, err
 }
 
+type lxChangeResult struct {
+	Message string
+	SongIDs []string
+}
+
 func importLxURL(ctx context.Context, address, id, name string) (string, error) {
 	request, stop := context.WithTimeout(ctx, 70*time.Second)
 	validated, err := validateLxScript(request, "", address, id)
@@ -124,7 +129,7 @@ func importLxURL(ctx context.Context, address, id, name string) (string, error) 
 	}
 	request, stop = context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
-	var result struct{ Message string }
-	err = call(request, "/sources/lx-import", map[string]string{"token": validated.Token, "name": name}, &result)
+	var result lxChangeResult
+	err = changeLxScript(request, "/sources/lx-import", map[string]any{"token": validated.Token, "name": name}, &result)
 	return result.Message, err
 }

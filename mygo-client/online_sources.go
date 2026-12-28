@@ -55,8 +55,8 @@ func visibleOnlineSources(router *ui.Router, scroll *ui.ScrollState) {
 		go func() {
 			request, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			var result struct{ Message string }
-			err := call(request, path, body, &result)
+			var result lxChangeResult
+			err := changeLxScript(request, path, body, &result)
 			mygo.RunOnMain(func() {
 				if ctx.Err() != nil {
 					return
@@ -249,8 +249,8 @@ func visibleOnlineSources(router *ui.Router, scroll *ui.ScrollState) {
 				go func() {
 					request, cancel := context.WithTimeout(dialogCtx, 15*time.Second)
 					defer cancel()
-					var result struct{ Message string }
-					err := call(request, "/sources/lx-import", map[string]string{"token": data.Token, "name": name}, &result)
+					var result lxChangeResult
+					err := changeLxScript(request, "/sources/lx-import", map[string]any{"token": data.Token, "name": name}, &result)
 					mygo.RunOnMain(func() {
 						if dialogCtx.Err() != nil {
 							return
@@ -472,10 +472,10 @@ func lxSourceForm(router *ui.Router, id string, details lxEditDetails, scroll *u
 			failure.Set("")
 			go func() {
 				var err error
-				var result struct{ Message string }
+				var result lxChangeResult
 				if scriptURL == "" {
 					request, stop := context.WithTimeout(ctx, 15*time.Second)
-					err = call(request, "/sources/lx-rename", map[string]string{"id": id, "name": displayName}, &result)
+					err = changeLxScript(request, "/sources/lx-rename", map[string]any{"id": id, "name": displayName}, &result)
 					stop()
 				} else {
 					result.Message, err = importLxURL(ctx, scriptURL, id, displayName)
