@@ -96,7 +96,7 @@ func (p recommendationPool) encode() (string, error) {
 	data, err := json.Marshal(poolEnvelope{1, string(snapshot), p.Feedback})
 	return string(data), err
 }
-func poolData(ctx context.Context) (string, error) {
+func legacyPoolData(ctx context.Context) (string, error) {
 	cfg, err := platformUpdateConfig(ctx)
 	if err != nil {
 		return "", err
@@ -132,11 +132,11 @@ func editPool(ctx context.Context, edit func(*recommendationPool) bool) (recomme
 		if err != nil || encoded == raw {
 			return pool, err
 		}
-		var saved struct{ Saved bool }
-		if err := call(ctx, "/explore/recommendations-store", map[string]string{"previous": raw, "snapshot": encoded}, &saved); err != nil {
+		saved, err := storePool(ctx, raw, encoded)
+		if err != nil {
 			return recommendationPool{}, err
 		}
-		if saved.Saved {
+		if saved {
 			return pool, nil
 		}
 	}

@@ -83,7 +83,7 @@ func TestWebDavSavedBrowseAndScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := requestSourceScan(ctx, musicSource{ID: "w", Type: "WEBDAV"})
-	if err != nil || result.Scanned != 2 || result.Added != 1 || result.Missing != 0 || !slices.Equal(requests, []string{"/music", "/music/子目录", "入队"}) {
+	if err != nil || result.Scanned != 2 || result.Added != 1 || result.Missing != 0 || !slices.Equal(requests, []string{"/music", "/music/子目录"}) {
 		t.Fatal(result, requests, err)
 	}
 	if davProgress.Load() != nil {
@@ -101,6 +101,12 @@ func TestWebDavSavedBrowseAndScan(t *testing.T) {
 	if err != nil || again.Added != 0 || len(requests) != 2 {
 		t.Fatal(again, requests, err)
 	}
+	writePersonal(t, map[string]any{"auto_scrape_enabled": true})
+	requests = nil
+	if err := enqueueAfterScan(ctx); err != nil || !slices.Equal(requests, []string{"入队"}) {
+		t.Fatal(requests, err)
+	}
+	saveTestDAVPassword(t)
 	fail = true
 	if _, err := scanWebDavSource(ctx, "w", true); err == nil || davProgress.Load() != nil {
 		t.Fatal("子目录失败后应停止并清理进度")

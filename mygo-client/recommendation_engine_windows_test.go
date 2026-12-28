@@ -14,7 +14,7 @@ import (
 )
 
 // 由 TestExploreEngine 在隔离的应用目录中调用。模型和音乐平台均使用本机测试数据。
-func checkRecommendationEngine(t *testing.T, ctx context.Context) {
+func checkRecommendations(t *testing.T, ctx context.Context, buildQueue func(context.Context, any) (playbackQueue, error)) {
 	t.Helper()
 	if err := withLibrary(ctx, true, func(tx *sql.Tx) error {
 		return upsertSong(ctx, tx, songRow{ID: "rec-local", Title: "已有", Artist: optionalText("本地艺人"), Path: "private-file-never-exported", SourceID: "local", SourceType: "LOCAL"})
@@ -89,8 +89,7 @@ func checkRecommendationEngine(t *testing.T, ctx context.Context) {
 	if err != nil || calls.Load() != 3 || looked.Load() != 3 {
 		t.Fatal(status, err, calls.Load(), looked.Load())
 	}
-	var stale struct{ Saved bool }
-	if err := call(ctx, "/explore/recommendations-store", map[string]string{"previous": "", "snapshot": "stale"}, &stale); err != nil || stale.Saved {
+	if saved, err := storePool(ctx, "", "stale"); err != nil || saved {
 		t.Fatal("过期推荐写入未被拒绝", err)
 	}
 	preview, err := recommendationList(ctx, true)
@@ -101,7 +100,7 @@ func checkRecommendationEngine(t *testing.T, ctx context.Context) {
 	if err != nil || list.PageID == "" || len(list.Songs) != 2 || list.Songs[0].ID != "online:wy:902" || list.Songs[0].QualityLabel != "HQ" || list.Reasons["online:wy:903"] != "相近" {
 		t.Fatal(list, err)
 	}
-	queue, err := desktopPlaybackQueue(ctx, map[string]string{"scope": "search", "songId": list.Songs[1].ID, "pageId": list.PageID})
+	queue, err := buildQueue(ctx, map[string]string{"scope": "search", "songId": list.Songs[1].ID, "pageId": list.PageID})
 	if err != nil || len(queue.Queue) != 2 || queue.Queue[0] != list.Songs[0].ID {
 		t.Fatal(queue, err)
 	}

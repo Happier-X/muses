@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"errors"
 	"muses/mygo-client/internal/contract"
 	"slices"
 	"strconv"
@@ -35,38 +36,44 @@ func settings(m object) any {
 		}
 		return out
 	}
-	key := val(m, "key")
+	value, err := PlaybackSettingValue(val(m, "key"), val(m, "value"), m["android"] == true)
+	if err != nil {
+		return object{"error": err.Error()}
+	}
+	return object{"value": value}
+}
+
+// PlaybackSettingValue 统一校验宿主与桌面客户端写入的播放设置。
+func PlaybackSettingValue(key, value string, android bool) (any, error) {
 	item, ok := playerSettings[key]
 	if !ok {
-		return object{"error": "未知的播放设置"}
+		return nil, errors.New("未知的播放设置")
 	}
-	if item.AndroidOnly != "" && m["android"] != true {
-		return object{"error": "此平台不支持" + item.AndroidOnly + "设置"}
+	if item.AndroidOnly != "" && !android {
+		return nil, errors.New("此平台不支持" + item.AndroidOnly + "设置")
 	}
-	value := val(m, "value")
-	result := object{}
+
 	switch key {
 	case "quality":
 		if !slices.Contains(contract.QualityKeys(), value) {
-			return object{"error": "不支持此在线音质"}
+			return nil, errors.New("不支持此在线音质")
 		}
-		result["value"] = value
+		return value, nil
 	case "desktopFontSize", "desktopColor":
 		n, e := strconv.ParseInt(value, 10, 64)
 		if key == "desktopFontSize" {
 			if e != nil {
-				return object{"error": "无效的歌词字号"}
+				return nil, errors.New("无效的歌词字号")
 			}
 			n = max(int64(item.Min), min(n, int64(item.Max)))
 		} else if e != nil || n < 0 || n > 0xffffffff {
-			return object{"error": "无效的歌词颜色"}
+			return nil, errors.New("无效的歌词颜色")
 		}
-		result["value"] = n
+		return n, nil
 	default:
 		if !strings.EqualFold(value, "true") && !strings.EqualFold(value, "false") {
-			return object{"error": "无效的开关状态"}
+			return nil, errors.New("无效的开关状态")
 		}
-		result["value"] = strings.EqualFold(value, "true")
+		return strings.EqualFold(value, "true"), nil
 	}
-	return result
 }

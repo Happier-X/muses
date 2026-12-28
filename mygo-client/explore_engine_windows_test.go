@@ -256,6 +256,6 @@ func TestExploreEngine(t *testing.T) {
 	}
 	checkLxEngine(t, ctx)
 	checkEngineSync(t, ctx)
-	checkRecommendationEngine(t, ctx)
+	checkRecommendations(t, ctx, desktopPlaybackQueue)
 	checkEngineDavSource(t, ctx)
 }

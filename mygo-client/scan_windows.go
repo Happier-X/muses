@@ -63,7 +63,7 @@ func scanLocalSource(ctx context.Context, body map[string]string) (sourceScanRes
 		return result, err
 	}
 	if single {
-		if err = call(ctx, "/library/enqueue-untagged", map[string]any{}, &struct{}{}); err != nil {
+		if err = enqueueAfterScan(ctx); err != nil {
 			return result, err
 		}
 	}

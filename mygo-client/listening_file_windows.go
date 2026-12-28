@@ -11,7 +11,10 @@ import (
 
 // 锁定独立文件，替换快照时文件锁不会随旧文件失效。与同步服务的 FileChannel 共用首字节。
 func lockListening(ctx context.Context) (func(), error) {
-	path := listeningPath()
+	return lockPlayerFile(ctx, listeningPath())
+}
+
+func lockPlayerFile(ctx context.Context, path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}

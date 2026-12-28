@@ -166,9 +166,9 @@ func saveAI(ctx context.Context, input recommendationConfig, test bool) (recomme
 	if cfg.Model == "" {
 		return recommendationConfig{}, errors.New("请输入模型名称")
 	}
-	var saved recommendationConfig
-	body := map[string]string{"baseUrl": cfg.BaseURL, "model": cfg.Model, "apiKey": cfg.APIKey, "serviceName": strings.TrimSpace(input.ServiceName)}
-	if err := call(ctx, aiSettings, body, &saved); err != nil {
+	cfg.ServiceName = strings.TrimSpace(input.ServiceName)
+	saved, err := storeRecommendationConfig(ctx, cfg)
+	if err != nil {
 		return recommendationConfig{}, err
 	}
 	if test {

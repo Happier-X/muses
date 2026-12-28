@@ -75,12 +75,6 @@ type recommendationConfig struct {
 	HasKey                                  bool
 }
 
-func loadRecommendationConfig(ctx context.Context, path string) (recommendationConfig, error) {
-	var data recommendationConfig
-	err := call(ctx, path, nil, &data)
-	return data, err
-}
-
 func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop)

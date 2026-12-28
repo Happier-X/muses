@@ -8,7 +8,7 @@ import (
 	"muses/mygo-client/internal/preferences"
 )
 
-func readPlaybackSettings(ctx context.Context, out *playbackSettings) error {
+func readLegacyPlaybackSettings(ctx context.Context, out *playbackSettings) error {
 	cfg, err := platformUpdateConfig(ctx)
 	if err != nil {
 		return err
@@ -49,3 +49,7 @@ func decodePlaybackSettings(p preferences.Snapshot, android bool) playbackSettin
 }
 
 var playbackQualityKeys = contract.QualityKeys()
+
+func saveHostPlaybackSetting(ctx context.Context, key string, value any) error {
+	return call(ctx, "/settings/playback", map[string]any{"key": key, "value": value}, &struct{}{})
+}

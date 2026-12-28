@@ -38,7 +38,7 @@ func (v *screen) savePlaybackSetting(key string, value any) {
 			defer cancel()
 		}
 		var result playbackSettings
-		err := call(request, "/settings/playback", map[string]any{"key": key, "value": value}, &struct{}{})
+		err := writePlaybackSetting(request, key, value)
 		if err == nil {
 			err = readPlaybackSettings(request, &result)
 		}
@@ -83,7 +83,7 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 	})
 	saving := v.settingsBusy
 	save := v.savePlaybackSetting
-	aiSummary := ui.NewAsync(func() string { return "/explore/recommendations-settings" },
+	aiSummary := ui.NewAsync(func() string { return aiSettings },
 		func(ctx context.Context, path string) (string, error) {
 			request, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
@@ -159,6 +159,16 @@ type builtinLxPreferences struct {
 	Status  string
 }
 
+func hostBuiltinLxStatus(ctx context.Context, enabled *bool) (builtinLxPreferences, error) {
+	var args any
+	if enabled != nil {
+		args = map[string]bool{"enabled": *enabled}
+	}
+	var data builtinLxPreferences
+	err := call(ctx, lxBuiltinsPath, args, &data)
+	return data, err
+}
+
 func builtinLxSetting() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
@@ -178,12 +188,7 @@ func builtinLxSetting() {
 		go func() {
 			request, stop := context.WithTimeout(ctx, 15*time.Second)
 			defer stop()
-			var args any
-			if enabled != nil {
-				args = map[string]bool{"enabled": *enabled}
-			}
-			var data builtinLxPreferences
-			err := call(request, lxBuiltinsPath, args, &data)
+			data, err := builtinLxStatus(request, enabled)
 			view.Post(func() {
 				if ctx.Err() != nil {
 					return

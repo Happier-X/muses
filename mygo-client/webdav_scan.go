@@ -157,7 +157,7 @@ func scanWebDavSource(ctx context.Context, id string, batch bool) (sourceScanRes
 	}
 	result, err := commitWebDav(ctx, source, files)
 	if err == nil && !batch {
-		err = call(ctx, "/library/enqueue-untagged", map[string]any{}, &struct{}{})
+		err = enqueueAfterScan(ctx)
 	}
 	return result, err
 }
