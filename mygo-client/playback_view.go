@@ -505,37 +505,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 			tracks := ui.NewMemoFunc(func() map[string]*song {
 				return queueLibraryIndex(v.songs.Get())
 			}, nil)
-			fetchedTracks := ui.NewSignalFunc(map[string]song(nil), nil)
-			type queueTracksResult struct {
-				tracks map[string]song
-				ok     bool
-			}
-			missing := ui.NewAsyncFunc(func() []string {
-				var missingIDs []string
-				known := tracks.Get()
-				for _, id := range ids.Get() {
-					if _, ok := known[id]; !ok {
-						missingIDs = append(missingIDs, id)
-					}
-				}
-				return missingIDs
-			}, func(ctx context.Context, missingIDs []string) (queueTracksResult, error) {
-				if len(missingIDs) == 0 {
-					return queueTracksResult{ok: true}, nil
-				}
-				request, cancel := context.WithTimeout(ctx, 12*time.Second)
-				defer cancel()
-				data, err := loadQueueTracks(request, missingIDs)
-				if err != nil {
-					return queueTracksResult{}, nil
-				}
-				return queueTracksResult{tracks: data, ok: true}, nil
-			}, slices.Equal)
-			ui.WatchFunc(missing.Get, func(result, _ queueTracksResult) {
-				if result.ok {
-					fetchedTracks.Set(result.tracks)
-				}
-			}, nil)
+			fetchedTracks := queueTrackCache(ids.Get, tracks.Get, loadQueueTracks)
 			ui.DynamicOn(func() bool { return len(ids.Get()) == 0 }, func(empty bool) {
 				if empty {
 					ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
