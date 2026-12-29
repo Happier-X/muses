@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -29,6 +30,8 @@ func newDownloadFeed(busy func() bool, load func(context.Context) (downloadQueue
 	}
 	// 可见性变化由 MyGo 取消上一次读取并丢弃迟到的结果。
 	hidden := view.WindowHidden()
+	// 后台只读取已由界面确认的不可变快照，不访问界面信号。
+	var applied atomic.Pointer[downloadListModel]
 	result := ui.NewAsync(hidden.Get, func(ctx context.Context, paused bool) (readResult, error) {
 		if paused {
 			return readResult{}, nil
@@ -38,7 +41,7 @@ func newDownloadFeed(busy func() bool, load func(context.Context) (downloadQueue
 		q, err := load(request)
 		r := readResult{delay: q.pollDelay(err != nil)}
 		if err == nil {
-			r.model = makeDownloadList(q)
+			r.model = applied.Load().next(q)
 		} else {
 			r.err = message(err)
 		}
@@ -75,6 +78,7 @@ func newDownloadFeed(busy func() bool, load func(context.Context) (downloadQueue
 		cancelPoll()
 		feed.loadError.Set(r.err)
 		if r.model != nil {
+			applied.Store(r.model)
 			feed.model.Set(r.model)
 		}
 		feed.refreshing.Set(false)

@@ -77,6 +77,30 @@ type downloadListModel struct {
 	tasks, uploads map[string]int
 }
 
+// 轮询只改变进度或文案时，沿用上一份只读行顺序和编号索引。
+func (m *downloadListModel) next(q downloadQueue) *downloadListModel {
+	if m == nil || len(m.queue.Tasks) != len(q.Tasks) ||
+		!slices.Equal(m.queue.ScrapeUploads, q.ScrapeUploads) ||
+		m.queue.ScrapeScheduled != q.ScrapeScheduled || m.queue.ScrapeUploading != q.ScrapeUploading ||
+		m.queue.MissingFavorites != q.MissingFavorites {
+		return makeDownloadList(q)
+	}
+	changed := m.queue.Message != q.Message
+	for i := range q.Tasks {
+		old, task := &m.queue.Tasks[i], &q.Tasks[i]
+		if old.ID != task.ID || old.Status != task.Status || old.Active != task.Active {
+			return makeDownloadList(q)
+		}
+		changed = changed || *old != *task
+	}
+	if !changed {
+		return m
+	}
+	next := *m
+	next.queue = q
+	return &next
+}
+
 func makeDownloadList(q downloadQueue) *downloadListModel {
 	m := &downloadListModel{
 		queue: q,

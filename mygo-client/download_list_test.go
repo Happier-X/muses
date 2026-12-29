@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,64 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func BenchmarkDownloadQueueProgress(b *testing.B) {
+	q := downloadQueue{Tasks: make([]downloadTask, 2000)}
+	for i := range q.Tasks {
+		q.Tasks[i] = downloadTask{ID: fmt.Sprint(i), Status: "COMPLETED"}
+	}
+	q.Tasks[0] = downloadTask{ID: "0", Status: "DOWNLOADING", Active: true}
+	model := makeDownloadList(q)
+	q.Tasks = slices.Clone(q.Tasks)
+	q.Tasks[0].Bytes++
+	b.Run("重建", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			makeDownloadList(q)
+		}
+	})
+	b.Run("复用", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			model.next(q)
+		}
+	})
+}
+
+func TestDownloadFeedReusesStableIndex(t *testing.T) {
+	q := downloadQueue{Tasks: []downloadTask{{ID: "a", Active: true}, {ID: "b", Status: "WAITING"}},
+		ScrapeUploads: []pendingScrapeUpload{{ID: "u"}}}
+	m := makeDownloadList(q)
+	q.Tasks = slices.Clone(q.Tasks)
+	q.ScrapeUploads = slices.Clone(q.ScrapeUploads)
+	if m.next(q) != m {
+		t.Fatal("相同快照不应触发列表刷新")
+	}
+	q.Tasks[0].Bytes = 321
+	q.Tasks[1].Title = "新标题"
+	next := m.next(q)
+	if &next.rows[0] != &m.rows[0] || next.task("a").Bytes != 321 || next.task("b").Title != "新标题" || m.task("a").Bytes != 0 {
+		t.Fatal("进度更新应复用行索引并保留旧快照")
+	}
+	for _, change := range []func(*downloadQueue){
+		func(q *downloadQueue) { slices.Reverse(q.Tasks) },
+		func(q *downloadQueue) { q.Tasks[1].Status = "PENDING_UPLOAD" },
+		func(q *downloadQueue) { q.Tasks[0].Active = false },
+		func(q *downloadQueue) { q.Tasks = q.Tasks[:1] },
+		func(q *downloadQueue) { q.ScrapeUploads[0].ID = "v" },
+		func(q *downloadQueue) { q.ScrapeUploading = "u" },
+		func(q *downloadQueue) { q.MissingFavorites++ },
+		func(q *downloadQueue) { q.Message = "完成" },
+	} {
+		updated := q
+		updated.Tasks = slices.Clone(q.Tasks)
+		updated.ScrapeUploads = slices.Clone(q.ScrapeUploads)
+		change(&updated)
+		if !reflect.DeepEqual(next.next(updated), makeDownloadList(updated)) {
+			t.Fatalf("增量刷新与重建结果不一致 %+v", updated)
+		}
+	}
+}
 
 func TestDownloadListGrouping(t *testing.T) {
 	q := downloadQueue{

@@ -488,8 +488,10 @@ func TestDownloadFeedDropsHiddenRefresh(t *testing.T) {
 					pending = ctx
 					<-release
 					return downloadQueue{}, context.Canceled
-				default:
+				case 1:
 					return downloadQueue{}, nil
+				default:
+					return downloadQueue{Tasks: []downloadTask{{ID: "恢复后新增"}}}, nil
 				}
 			})
 		}, 420, 600)
@@ -515,8 +517,13 @@ func TestDownloadFeedDropsHiddenRefresh(t *testing.T) {
 		current := feed.model.Peek()
 		close(release)
 		flushUI(tt)
-		if current == nil || current == first || feed.model.Peek() != current || feed.loadError.Peek() != "" || calls.Load() != 3 {
+		if current == nil || current == first || current.header.total != 1 || feed.model.Peek() != current || feed.loadError.Peek() != "" || calls.Load() != 3 {
 			t.Fatal("旧请求干扰了恢复后的下载队列", calls.Load(), feed.loadError.Peek())
+		}
+		tt.Advance(13 * time.Second)
+		flushUI(tt)
+		if calls.Load() != 4 || feed.model.Peek() != current {
+			t.Fatal("相同内容应继续轮询并保留已显示的队列")
 		}
 	})
 }
