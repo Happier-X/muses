@@ -90,6 +90,17 @@ func newLyricQuery(keyword string) lyricQuery {
 	return lyricQuery{text, utf8.RuneCountInString(text)}
 }
 
+// 只定位需要展示的字符边界，避免把整行长歌词展开为字符数组。
+func splitLyricRunes(text string, count int) (string, string) {
+	for i := range text {
+		if count == 0 {
+			return text[:i], text[i:]
+		}
+		count--
+	}
+	return text, ""
+}
+
 // 逐行解析，命中后无需再处理余下的时间标记。
 func (q lyricQuery) match(ctx context.Context, raw string) (lyricSnippet, bool) {
 	if q.text == "" || ctx.Err() != nil {
@@ -125,23 +136,22 @@ func (q lyricQuery) match(ctx context.Context, raw string) (lyricSnippet, bool) 
 		}
 		// 大小写转换可能改变字节长度，按字符位置截取原文。
 		index := utf8.RuneCountInString(lower[:pos])
-		runes := []rune(clean)
-		end := index + q.length
-		from := max(index-30, 0)
-		to := min(end+50, len(runes))
-		prefix := ""
-		if from > 0 {
-			prefix = "…"
+		skipped, window := splitLyricRunes(clean, max(index-30, 0))
+		before, rest := splitLyricRunes(window, min(index, 30))
+		matched, rest := splitLyricRunes(rest, q.length)
+		after, tail := splitLyricRunes(rest, 50)
+		// 搜索结果的生命周期长于本次读取，不能通过子串保留整首歌词。
+		if skipped != "" {
+			before = "…" + before
+		} else {
+			before = strings.Clone(before)
 		}
-		suffix := ""
-		if to < len(runes) {
-			suffix = "…"
+		if tail != "" {
+			after += "…"
+		} else {
+			after = strings.Clone(after)
 		}
-		return lyricSnippet{
-			Before:  prefix + string(runes[from:index]),
-			Matched: string(runes[index:end]),
-			After:   string(runes[end:to]) + suffix,
-		}, true
+		return lyricSnippet{Before: before, Matched: strings.Clone(matched), After: after}, true
 	}
 	return lyricSnippet{}, false
 }

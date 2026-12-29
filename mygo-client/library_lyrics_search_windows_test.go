@@ -70,6 +70,33 @@ func TestMatchLibraryLyricsStripsMarkersAndKeepsSnippet(t *testing.T) {
 	}
 }
 
+func BenchmarkLyricQueryLongLine(b *testing.B) {
+	raw := strings.Repeat("前", 8000) + "目标" + strings.Repeat("后", 8000)
+	query := newLyricQuery("目标")
+	b.ReportAllocs()
+	for b.Loop() {
+		got, ok := query.match(b.Context(), raw)
+		if !ok || got.Matched != "目标" {
+			b.Fatal(got)
+		}
+	}
+}
+
+func TestLyricQuerySnippetUnicodeEdges(t *testing.T) {
+	for _, size := range []int{0, 1, 29, 30, 31, 8000} {
+		before := strings.Repeat("🎵", size)
+		after := strings.Repeat("后", size+20)
+		got, ok := matchLibraryLyrics(before+"K星"+after, "k星")
+		if size > 30 {
+			before = "…" + strings.Repeat("🎵", 30)
+			after = strings.Repeat("后", 50) + "…"
+		}
+		if !ok || got != (lyricSnippet{Before: before, Matched: "K星", After: after}) {
+			t.Fatalf("前文长度 %d 时片段不正确 %+v", size, got)
+		}
+	}
+}
+
 func TestMatchLibraryLyricsTruncatesLongLine(t *testing.T) {
 	raw := strings.Repeat("前", 40) + "命中" + strings.Repeat("后", 60)
 	snippet, ok := matchLibraryLyrics(raw, "命中")
