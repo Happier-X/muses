@@ -101,11 +101,12 @@ func (v *screen) downloadsScreen(router *ui.Router, scroll *ui.ScrollState) {
 				})
 			})
 		})
-		downloadTaskSheet(feed.model.Get, selected, expanded, busy, change)
+		downloadTaskSheet(feed.model.Get, selected, expanded, busy, change, readDownloadPreferences)
 	})
 }
 
-func downloadTaskSheet(model func() *downloadListModel, selected *ui.Signal[string], expanded *ui.Set[string], busy func() bool, change func(string, string, string)) {
+func downloadTaskSheet(model func() *downloadListModel, selected *ui.Signal[string], expanded *ui.Set[string],
+	busy func() bool, change func(string, string, string), load func(context.Context, string) (downloadPreferences, error)) {
 	safe := ui.Current().SafeArea()
 	task := ui.NewMemo(func() downloadTask {
 		if id := selected.Get(); id != "" && model() != nil {
@@ -143,6 +144,18 @@ func downloadTaskSheet(model func() *downloadListModel, selected *ui.Signal[stri
 			current := task.Get()
 			return current.ID == id && !current.Active && current.Status != "COMPLETED"
 		}
+		canEdit := func(mode string) bool {
+			return canConfigure() && (mode != "quality" || !task.Get().HasLocalAudio)
+		}
+		// 轮询可能在选择期间改变任务状态。退出失效的子页，同时取消其配置读取。
+		ui.Watch(func() bool {
+			mode := stage.Get()
+			return mode != "" && !canEdit(mode)
+		}, func(unavailable, _ bool) {
+			if unavailable {
+				stage.Set("")
+			}
+		})
 		ui.DialogBase(open, func(backdrop, panel ui.Element) {
 			backdrop.Style(s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(0, 0, 0, .4)))
 			panel.Label("下载任务").Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MaxWidth(560), s.MaxHeight(s.Percent(85)),
@@ -167,8 +180,8 @@ func downloadTaskSheet(model func() *downloadListModel, selected *ui.Signal[stri
 						}
 						ui.Text(title).Style(s.Padding(8, 12), s.FontWeight(s.Semibold))
 						downloadTaskOptions(task.Get, mode, func() bool {
-							return busy() || !canConfigure() || mode == "quality" && task.Get().HasLocalAudio
-						}, apply)
+							return busy() || !canEdit(mode)
+						}, apply, load)
 					default:
 						ui.Column().Style(s.Width(s.Fill), s.Radius(12), s.Background(s.Palette.Background)).Children(func() {
 							ui.Button(func() string {
@@ -410,8 +423,9 @@ func downloadTaskTarget(task downloadTask, expanded bool) {
 	ui.Text(label).Style(s.Width(s.Fill), s.MaxLines(lines), s.FontSize(size), s.TextColor(color))
 }
 
-func downloadTaskOptions(task func() downloadTask, action string, busy func() bool, apply func(string, string)) {
-	loadExplorePart(downloadSettingsPath, readDownloadPreferences, func(prefs downloadPreferences) {
+func downloadTaskOptions(task func() downloadTask, action string, busy func() bool, apply func(string, string),
+	load func(context.Context, string) (downloadPreferences, error)) {
+	loadExplorePart(downloadSettingsPath, load, func(prefs downloadPreferences) {
 		options := prefs.Targets
 		selected := func() string {
 			if key := task().TargetKey; key != "" {

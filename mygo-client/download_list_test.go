@@ -140,7 +140,7 @@ func TestDownloadFeedSheetTracksMetadata(t *testing.T) {
 	selected := ui.NewSignal(task.ID)
 	tt := ui.NewTester(func() {
 		downloadTaskSheet(model.Get, selected, ui.NewSet[string](), func() bool { return false },
-			func(string, string, string) { t.Fatal("刷新不应触发下载操作") })
+			func(string, string, string) { t.Fatal("刷新不应触发下载操作") }, readDownloadPreferences)
 	}, 420, 600)
 	defer checkAndCloseUI(t, tt)
 	tt.Advance(300 * time.Millisecond)
@@ -165,6 +165,48 @@ func TestDownloadFeedSheetTracksMetadata(t *testing.T) {
 	if selected.Peek() != "" || tt.HasExactText(task.Title) {
 		t.Fatal("移除任务后应关闭操作面板")
 	}
+}
+
+func TestDownloadFeedSheetCancelsUnavailableOptions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		task := downloadTask{ID: "a", Title: "测试任务", Status: "WAITING"}
+		queue := func() downloadQueue { return downloadQueue{Tasks: []downloadTask{task}} }
+		model := ui.NewSignal(makeDownloadList(queue()))
+		selected := ui.NewSignal(task.ID)
+		var requests atomic.Int32
+		var canceled atomic.Int32
+		tt := ui.NewTester(func() {
+			downloadTaskSheet(model.Get, selected, ui.NewSet[string](), func() bool { return false },
+				func(string, string, string) { t.Fatal("状态变化不应提交下载操作") },
+				func(ctx context.Context, _ string) (downloadPreferences, error) {
+					requests.Add(1)
+					<-ctx.Done()
+					canceled.Add(1)
+					return downloadPreferences{}, ctx.Err()
+				})
+		}, 420, 600)
+		defer checkAndCloseUI(t, tt)
+		tt.Advance(300 * time.Millisecond)
+		for i, label := range []string{"更改下载品质", "更改保存位置"} {
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			flushUI(tt)
+			if requests.Load() != int32(i+1) {
+				t.Fatal("未加载配置项")
+			}
+			if i == 0 {
+				task.HasLocalAudio = true
+			} else {
+				task.Active = true
+			}
+			model.Set(model.Peek().next(queue()))
+			flushUI(tt)
+			if canceled.Load() != requests.Load() || selected.Peek() != task.ID || !tt.HasExactText("移出队列") {
+				t.Fatalf("%s 不再可用时应取消读取并返回操作面板，实际 %v", label, tt.Texts())
+			}
+		}
+	})
 }
 
 func TestDownloadListProgressAndCoverLifetime(t *testing.T) {
