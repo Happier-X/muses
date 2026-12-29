@@ -11,6 +11,82 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestSearchPagingBeforeSlowProviderFinishes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		providers := catalogPlatforms()[:2]
+		params := onlineSearch{Keyword: "测试", Revision: 1}
+		release := make(chan struct{})
+		var groups *ui.Signal[[]searchPlatform]
+		var paging *searchPaging
+		lookup := func(ctx context.Context, req providerRequest) (providerPage, error) {
+			if req.Platform == providers[0].ID {
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return providerPage{}, ctx.Err()
+				}
+			}
+			more := req.Page == 1
+			id := req.Platform + "-1"
+			if !more {
+				id = req.Platform + "-2"
+			}
+			return providerPage{PageID: id, HasMore: &more, Songs: []catalogSong{{Platform: req.Platform, SongID: id}}}, nil
+		}
+		tt := ui.NewTester(func() {
+			submitted := ui.NewSignal(params)
+			groups = ui.NewSignalFunc(providers, nil)
+			paging = newSearchPaging(groups, lookup)
+			publish := searchProgressPublisher(submitted, groups)
+			result := ui.NewAsync(submitted.Get, func(ctx context.Context, q onlineSearch) ([]searchPlatform, error) {
+				return searchProviders(ctx, q.Keyword, providers, lookup, func(i int, item searchPlatform) {
+					publish(ctx, q, i, item)
+				})
+			})
+			ui.WatchFunc(result.Get, func(done, _ []searchPlatform) {
+				groups.Set(mergeSearchPages(done, groups.Peek()))
+			}, nil)
+		}, 420, 640)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		first := groups.Peek()
+		if first[0].LoadedPage != 0 || first[1].LoadedPage != 1 || providers[1].LoadedPage != 0 {
+			t.Fatal("快音源未提前展示或改动了原始目录")
+		}
+		paging.load(first[1])
+		flushUI(tt)
+		close(release)
+		flushUI(tt)
+		final := groups.Peek()
+		if final[0].LoadedPage != 1 || final[1].LoadedPage != 2 || len(final[1].Results.Songs) != 2 {
+			t.Fatal("慢音源完成后丢失已加载的分页", final)
+		}
+	})
+}
+
+func TestSearchPagingRejectsLateProgress(t *testing.T) {
+	current := onlineSearch{Keyword: "同一个关键词", Revision: 2}
+	providers := catalogPlatforms()
+	var groups *ui.Signal[[]searchPlatform]
+	tt := ui.NewTester(func() {
+		groups = ui.NewSignalFunc(providers, nil)
+		publish := searchProgressPublisher(ui.NewSignal(current), groups)
+		old := current
+		old.Revision--
+		item := providers[0]
+		item.Error = "旧请求"
+		publish(t.Context(), old, 0, item)
+		ctx, cancel := context.WithCancel(t.Context())
+		publish(ctx, current, 0, item)
+		cancel()
+	}, 420, 640)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	if groups.Peek()[0].Error != "" {
+		t.Fatal("已取消或上一轮搜索的进度覆盖了新请求")
+	}
+}
+
 func TestSearchPagingIndependentRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		items := catalogPlatforms()[:2]

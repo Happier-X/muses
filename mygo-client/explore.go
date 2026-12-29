@@ -115,9 +115,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			refreshing.Set(false)
 		}
 
-		platformCatalog := loadExploreSection(func() int { return 0 }, "", func(ctx context.Context, _ bool) ([]searchPlatform, string, error) {
-			return catalogPlatforms(), "", nil
-		})
+		providers := catalogPlatforms()
 		qualityOptions := ui.NewSignalFunc(searchQualityOptions{}, nil)
 		qualityRevision := ui.NewSignal(0)
 		type qualityRequest struct {
@@ -152,7 +150,11 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			paging.reset()
 			scroll.ScrollTo(0, 0)
 			page.Set(searchPage{})
-			groups.Set(nil)
+			if keyword != "" && !lyrics.Peek() {
+				groups.Set(providers)
+			} else {
+				groups.Set(nil)
+			}
 			status.Set("")
 			emptyKeyword.Set(false)
 			loading.Set(keyword != "")
@@ -286,6 +288,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 				libraryResults.Set(data)
 			}
 		}, nil)
+		publish := searchProgressPublisher(submitted, groups)
 		result := ui.NewAsync(submitted.Get, func(ctx context.Context, params onlineSearch) (searchResult, error) {
 			if params.Keyword == "" {
 				return searchResult{request: params}, nil
@@ -305,7 +308,9 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 				}
 			} else {
 				var err error
-				data.groups, err = searchProviders(request, params.Keyword, catalogPlatforms(), fetchProviderPage)
+				data.groups, err = searchProviders(request, params.Keyword, providers, fetchProviderPage, func(index int, group searchPlatform) {
+					publish(ctx, params, index, group)
+				})
 				data.err = message(err)
 			}
 			return data, nil
@@ -318,7 +323,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			if data.err == "" {
 				lastSuccess.Set(data.request)
 				page.Set(data.page)
-				groups.Set(data.groups)
+				groups.Set(mergeSearchPages(data.groups, groups.Peek()))
 			}
 			loading.Set(false)
 			if data.request.Lyrics {
@@ -373,9 +378,6 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 				library := libraryResults.Get()
 				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(),
 					paging: paging, liked: likedOnline}
-				if online.loading {
-					online.platforms = platformCatalog.Get().items
-				}
 				quality := searchQualityControls{
 					options: qualityOptions.Get(),
 					scroll:  qualityScroll,
@@ -570,7 +572,7 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 		rows = append(rows, searchResultRow{"platform-" + group.ID, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 12, 2), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(group.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Shrink(0))
-				if online.loading {
+				if online.loading && group.LoadedPage == 0 && group.Error == "" {
 					ui.Spinner().Label("正在搜索" + group.Name).Style(s.Size(13))
 				} else if group.Error != "" {
 					ui.Text(group.Error).Style(s.Width(0), s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.Danger), s.SingleLine(true))

@@ -14,6 +14,43 @@ type searchPageStatus struct {
 	failure string
 }
 
+// 进度只更新对应音源。请求已结束时由 NewAsync 的最终结果统一刷新。
+func searchProgressPublisher(submitted *ui.Signal[onlineSearch], groups *ui.Signal[[]searchPlatform]) func(context.Context, onlineSearch, int, searchPlatform) {
+	post := ui.Current().Post
+	return func(ctx context.Context, request onlineSearch, index int, group searchPlatform) {
+		post(func() {
+			if ctx.Err() != nil || submitted.Peek() != request {
+				return
+			}
+			current := groups.Peek()
+			if index < 0 || index >= len(current) || current[index].ID != group.ID || current[index].LoadedPage > 1 {
+				return
+			}
+			next := slices.Clone(current)
+			next[index] = group
+			groups.Set(next)
+		})
+	}
+}
+
+// 慢音源完成前，用户可能已在其他音源加载了第二页。
+func mergeSearchPages(completed, current []searchPlatform) []searchPlatform {
+	var merged []searchPlatform
+	for i, group := range completed {
+		if i >= len(current) || current[i].LoadedPage <= 1 || current[i].ID != group.ID || current[i].term != group.term {
+			continue
+		}
+		if merged == nil {
+			merged = slices.Clone(completed)
+		}
+		merged[i] = current[i]
+	}
+	if merged != nil {
+		return merged
+	}
+	return completed
+}
+
 // 分页状态归搜索页所有，滚出可视范围或切换音源筛选时保留进度。
 type searchPaging struct {
 	groups *ui.Signal[[]searchPlatform]

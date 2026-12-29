@@ -41,7 +41,7 @@ func TestSearchProviderOrderAndBound(t *testing.T) {
 		err    error
 	}
 	done := make(chan response, 1)
-	go func() { g, err := searchProviders(ctx, " 测试 ", providers, lookup); done <- response{g, err} }()
+	go func() { g, err := searchProviders(ctx, " 测试 ", providers, lookup, nil); done <- response{g, err} }()
 	var first []string
 	for range 3 {
 		select {
@@ -94,7 +94,7 @@ func TestSearchAppendAndStalePage(t *testing.T) {
 		more := false
 		return providerPage{"p2", []catalogSong{{Platform: "kw", SongID: "0", Name: "重复"}, {Platform: "kw", SongID: "30", Name: "新歌"}}, &more}, nil
 	}
-	groups, err := searchProviders(t.Context(), "测试", []searchPlatform{{ID: "kw"}}, lookup)
+	groups, err := searchProviders(t.Context(), "测试", []searchPlatform{{ID: "kw"}}, lookup, nil)
 	if err != nil || len(groups) != 1 || !groups[0].Results.HasMore {
 		t.Fatal(groups, err)
 	}
@@ -118,7 +118,7 @@ func TestSearchCancellation(t *testing.T) {
 		cancel()
 		return providerPage{PageID: "expired"}, nil
 	}
-	groups, err := searchProviders(ctx, "搜索", []searchPlatform{{ID: "a"}, {ID: "b"}}, lookup)
+	groups, err := searchProviders(ctx, "搜索", []searchPlatform{{ID: "a"}, {ID: "b"}}, lookup, nil)
 	if !errors.Is(err, context.Canceled) || groups != nil {
 		t.Fatal(groups, err)
 	}
@@ -151,7 +151,7 @@ func TestSearchPreservesCompletedGroupsOnTimeout(t *testing.T) {
 		}
 		return providerPage{PageID: "completed"}, nil
 	}
-	groups, err := searchProviders(ctx, "测试", []searchPlatform{{ID: "slow"}, {ID: "fast"}}, lookup)
+	groups, err := searchProviders(ctx, "测试", []searchPlatform{{ID: "slow"}, {ID: "fast"}}, lookup, nil)
 	if err != nil || len(groups) != 2 || groups[0].Error == "" || groups[1].Results.PageID != "completed" {
 		t.Fatal(groups, err)
 	}

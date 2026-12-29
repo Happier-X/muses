@@ -119,8 +119,9 @@ func searchNextPage(ctx context.Context, lookup providerLookup, keyword string, 
 	return searchPage{PageID: raw.PageID, HasMore: more, Songs: appendCatalog(current.Results.Songs, raw.Songs)}, nil
 }
 
-// 每个工作协程只写自己的结果槽位。慢平台或失败的平台都不会改变列表顺序。
-func searchProviders(ctx context.Context, keyword string, providers []searchPlatform, lookup providerLookup) ([]searchPlatform, error) {
+// 每个工作协程只写自己的结果槽位。进度回调可能并发执行，只交付已完成的平台。
+func searchProviders(ctx context.Context, keyword string, providers []searchPlatform, lookup providerLookup,
+	progress func(int, searchPlatform)) ([]searchPlatform, error) {
 	term := strings.TrimSpace(keyword)
 	if term == "" {
 		return nil, errors.New("请输入歌曲或歌手")
@@ -151,6 +152,9 @@ func searchProviders(ctx context.Context, keyword string, providers []searchPlat
 					group.Results = page
 				}
 				groups[i] = group
+				if progress != nil && ctx.Err() == nil {
+					progress(i, group)
+				}
 			}
 		})
 	}
