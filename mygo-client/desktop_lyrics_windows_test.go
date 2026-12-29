@@ -1,13 +1,59 @@
 package main
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestDesktopLyricSelectionScrollsAfterSyllables(t *testing.T) {
+	const text = "一二三四五六七八九十"
+	line := lyricLine{Text: text, Syllables: []lyricWord{{Text: text, StartTimeMS: 100, EndTimeMS: 500}}}
+	tt := ui.NewTester(func() {
+		desktopLyricMarquee(line, func() float32 { return 24 }, s.Attr{},
+			func() s.Color { return s.RGB(255, 255, 255) }, func() int64 { return 800 })
+	}, 100, 64)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	start := bytes.Clone(tt.Image().Pix)
+	tt.Advance(1700 * time.Millisecond)
+	if bytes.Equal(start, tt.Image().Pix) {
+		t.Fatal("逐字高亮结束后超宽歌词仍应横向滚动")
+	}
+}
+
+func TestDesktopLyricSelectionRepaintsDuringSyllables(t *testing.T) {
+	position := ui.NewSignal[int64](0)
+	line := lyricLine{Text: "星", Syllables: []lyricWord{{Text: "星", StartTimeMS: 500, EndTimeMS: 1500}}}
+	tt := ui.NewTester(func() {
+		desktopLyricMarquee(line, func() float32 { return 24 }, s.Attr{},
+			func() s.Color { return s.RGB(255, 255, 255) }, position.Get)
+	}, 320, 64)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	check := func(ms int64, expectPaint bool) {
+		t.Helper()
+		before := tt.Stats().Painted
+		position.Set(ms)
+		tt.Frame()
+		if painted := tt.Stats().Painted - before; (painted > 0) != expectPaint {
+			t.Fatalf("播放位置 %d 毫秒，绘制节点数 %d，期望重绘 %v", ms, painted, expectPaint)
+		}
+	}
+	check(300, false)
+	check(750, true)
+	check(1200, true)
+	check(1500, true)
+	check(1800, false)
+	check(900, true)
+	check(200, true)
+	check(100, false)
+}
 
 func TestDesktopLyricSelectionTracksLineChanges(t *testing.T) {
 	lines := []lyricLine{{MS: 100, Text: "首行", Translation: "译文"}, {MS: 2000, Text: " "}}

@@ -47,12 +47,8 @@ func desktopLyricMarquee(line lyricLine, font func() float32, weight s.Attr, tin
 	ctx := ui.Current()
 	fontSize := ui.NewMemo(font)
 	color := ui.NewMemo(tint)
-	now := ui.NewMemo(func() int64 {
-		if len(line.Syllables) > 0 {
-			return position()
-		}
-		return 0
-	})
+	// 当前行由外层选择，逐字高亮结束后长行仍由跑马灯独立推进。
+	now := lyricPaintClock(line.Syllables, position, func() bool { return true })
 	type desktopLyricLayout struct {
 		width, height float32
 		paint         lyricFillPainter
