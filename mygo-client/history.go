@@ -58,66 +58,12 @@ func historyRows(entries []historyEntry, now time.Time) []historyRow {
 }
 
 func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
-	ui.DynamicOn(func() bool { return router.Path() == "/history" }, func(visible bool) {
-		if !visible {
-			return
-		}
-		type historyRequest struct {
-			after    string
-			sequence int
-		}
-		type historyResult struct {
-			request  historyRequest
-			revision string
-			rows     []historyRow
-			err      string
-		}
-		request := ui.NewSignal(historyRequest{})
-		refreshing := ui.NewSignal(true)
-		status := ui.NewSignal("")
+	ui.Show(func() bool { return router.Path() == "/history" }, func() {
 		rows := ui.NewSignalFunc([]historyRow(nil), nil)
-		next := func(after string) {
-			request.Set(historyRequest{after: after, sequence: request.Peek().sequence + 1})
-		}
-		requestRefresh := func() {
-			refreshing.Set(true)
-			status.Set("")
-			next("")
-		}
-		result := ui.NewAsync(request.Get, func(ctx context.Context, key historyRequest) (historyResult, error) {
-			timeout := 12 * time.Second
-			if key.after != "" {
-				timeout = 30 * time.Second
-			}
-			ctx, stop := context.WithTimeout(ctx, timeout)
-			defer stop()
-			revision, entries, err := loadRecent(ctx, key.after)
-			return historyResult{key, revision, historyRows(entries, time.Now()), message(err)}, nil
-		})
-		view := ui.Current()
-		ui.WatchFunc(result.Get, func(value, _ historyResult) {
-			if value.request != request.Peek() {
-				return
-			}
-			refreshing.Set(false)
-			status.Set(value.err)
-			if value.err != "" {
-				if value.request.after != "" {
-					ui.OnCleanup(view.After(3*time.Second, func() {
-						if request.Peek() == value.request {
-							next(value.request.after)
-						}
-					}))
-				}
-				return
-			}
-			if value.request.after == "" || value.revision != value.request.after {
-				rows.Set(value.rows)
-			}
-			if value.revision != "" {
-				next(value.revision)
-			}
-		}, nil)
+		refreshing, status, requestRefresh := listeningFeed(12*time.Second, func(ctx context.Context, after string) (string, []historyRow, error) {
+			revision, entries, err := loadRecent(ctx, after)
+			return revision, historyRows(entries, time.Now()), err
+		}, rows.Set)
 		toolTopBar(router, "历史记录", nil, nil)
 		ui.DynamicOn(func() bool { return len(rows.Get()) > 0 }, func(hasHistory bool) {
 			if !hasHistory {
