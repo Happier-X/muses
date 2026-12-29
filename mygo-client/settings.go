@@ -12,6 +12,7 @@ import (
 type playbackQuality struct{ Key, Label string }
 
 type playbackSettingsFailure struct {
+	key     string
 	message string
 	reload  bool
 }
@@ -72,7 +73,7 @@ func (v *screen) acceptPlaybackSettings(prefs playbackSettings) {
 
 func (v *screen) savePlaybackSetting(key string, value any) {
 	permission := key == "desktopLyrics" && value == true && v.preferences.Peek().Android
-	v.runPlaybackSettings(func(ctx context.Context) error {
+	v.runPlaybackSettings(key, func(ctx context.Context) error {
 		if !permission {
 			request, cancel := context.WithTimeout(ctx, 12*time.Second)
 			defer cancel()
@@ -83,11 +84,11 @@ func (v *screen) savePlaybackSetting(key string, value any) {
 }
 
 func (v *screen) reloadPlaybackSettings() {
-	v.runPlaybackSettings(nil, readPlaybackSettings)
+	v.runPlaybackSettings(v.settingsError.Peek().key, nil, readPlaybackSettings)
 }
 
 // 只重读时不重复提交写入，也不重新申请安卓悬浮窗权限。
-func (v *screen) runPlaybackSettings(write func(context.Context) error, read func(context.Context, *playbackSettings) error) {
+func (v *screen) runPlaybackSettings(key string, write func(context.Context) error, read func(context.Context, *playbackSettings) error) {
 	if v.settingsBusy.Peek() || v.viewContext.Err() != nil {
 		return
 	}
@@ -111,9 +112,9 @@ func (v *screen) runPlaybackSettings(write func(context.Context) error, read fun
 				return
 			}
 			if err != nil && refresh {
-				v.settingsError.Set(playbackSettingsFailure{message: "播放设置已提交，读取最新设置失败", reload: true})
+				v.settingsError.Set(playbackSettingsFailure{key: key, message: "播放设置已提交，读取最新设置失败", reload: true})
 			} else if err != nil {
-				v.settingsError.Set(playbackSettingsFailure{message: err.Error()})
+				v.settingsError.Set(playbackSettingsFailure{key: key, message: err.Error()})
 			} else {
 				v.acceptPlaybackSettings(result)
 			}

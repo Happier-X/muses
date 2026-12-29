@@ -39,11 +39,10 @@ type searchQualityOptions struct {
 }
 
 type searchQualityControls struct {
-	options   searchQualityOptions
-	scroll    *ui.ScrollState
-	retry     func()
-	save      func(string)
-	saveError playbackSettingsFailure
+	options searchQualityOptions
+	scroll  *ui.ScrollState
+	retry   func()
+	save    func(string)
 }
 
 type searchResultRow struct {
@@ -125,7 +124,6 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 		})
 		qualityOptions := ui.NewSignalFunc(searchQualityOptions{}, nil)
 		qualityRevision := ui.NewSignal(0)
-		savedQualityHere := ui.NewSignal(false)
 		type qualityRequest struct {
 			active   bool
 			revision int
@@ -434,12 +432,8 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 						qualityRevision.Set(qualityRevision.Get() + 1)
 					},
 					save: func(key string) {
-						savedQualityHere.Set(true)
 						v.savePlaybackSetting("quality", key)
 					},
-				}
-				if savedQualityHere.Get() {
-					quality.saveError = v.settingsError.Get()
 				}
 				return v.combinedSearchRows(router, library, library.request != libraryRequest.Get(),
 					online, quality, filterScroll, platform, loadMore)
@@ -610,36 +604,7 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 		}})
 	}
 	if len(quality.options.Qualities) > 0 {
-		activeQuality := v.preferences.Get().Quality
-		if activeQuality == "" {
-			activeQuality = quality.options.Quality
-		}
-		rows = append(rows, searchResultRow{"online-qualities", func() {
-			ui.Row().Scrollbars(false).Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
-				ui.Text("音质").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				for _, option := range quality.options.Qualities {
-					searchPill(option.Label, func() bool { return option.Key == activeQuality }, v.settingsBusy.Get, func() {
-						if option.Key != activeQuality {
-							quality.save(option.Key)
-						}
-					})
-				}
-			}).TrackScroll(quality.scroll)
-		}})
-		for _, option := range quality.options.Qualities {
-			if option.Key == activeQuality && option.HighTier {
-				addMessage("online-quality-hint", "高音质档取决于音源脚本能力，部分加密格式或编码可能无法播放。")
-				break
-			}
-		}
-	}
-	if quality.saveError.message != "" {
-		addMessage("online-quality-save-error", quality.saveError.message)
-		if quality.saveError.reload {
-			rows = append(rows, searchResultRow{"online-quality-reload", func() {
-				ui.Button("重新读取播放设置").Style(flatControl()).OnClick(v.reloadPlaybackSettings)
-			}})
-		}
+		rows = append(rows, searchResultRow{"online-qualities", func() { v.searchQualityRow(quality) }})
 	}
 	if !online.loading && online.err == "" && !slices.ContainsFunc(online.platforms, func(group searchPlatform) bool {
 		return len(group.Results.Songs) > 0
@@ -680,6 +645,45 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 		}
 	}
 	return rows
+}
+
+// 音质和错误只影响这一行，不让整份搜索结果订阅播放偏好。
+func (v *screen) searchQualityRow(quality searchQualityControls) {
+	active := ui.NewMemo(func() string {
+		if key := v.preferences.Get().Quality; key != "" {
+			return key
+		}
+		return quality.options.Quality
+	})
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Scrollbars(false).Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
+			ui.Text("音质").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			for _, option := range quality.options.Qualities {
+				searchPill(option.Label, func() bool { return option.Key == active.Get() }, v.settingsBusy.Get, func() {
+					if option.Key != active.Get() {
+						quality.save(option.Key)
+					}
+				})
+			}
+		}).TrackScroll(quality.scroll)
+		ui.Show(func() bool {
+			key := active.Get()
+			return slices.ContainsFunc(quality.options.Qualities, func(option searchQualityOption) bool {
+				return option.Key == key && option.HighTier
+			})
+		}, func() {
+			chartMessage("高音质档取决于音源脚本能力，部分加密格式或编码可能无法播放。")
+		})
+		ui.DynamicOn(v.settingsError.Get, func(failure playbackSettingsFailure) {
+			if failure.key != "quality" {
+				return
+			}
+			chartMessage(failure.message)
+			if failure.reload {
+				ui.Button("重新读取播放设置").Style(flatControl()).OnClick(v.reloadPlaybackSettings)
+			}
+		})
+	})
 }
 
 func searchCollectionRow(item collection, artist bool, open func()) {
