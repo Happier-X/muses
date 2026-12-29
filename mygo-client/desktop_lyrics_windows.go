@@ -418,9 +418,10 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 				return tint(len(primary.Syllables) > 0)
 			}, position)
 		})
-		ui.DynamicOn(func() string { return line().secondary }, func(secondary string) {
-			if secondary != "" {
-				desktopLyricMarquee(lyricLine{Text: secondary}, func() float32 { return font() * .64 }, s.Attr{},
+		// 副歌可能连续重复同一句译文，换行或回拖时仍要从头显示。
+		ui.DynamicOn(line, func(current desktopLyricLine) {
+			if current.secondary != "" {
+				desktopLyricMarquee(lyricLine{Text: current.secondary}, func() float32 { return font() * .64 }, s.Attr{},
 					func() s.Color { return tint(false) }, position)
 			}
 		})

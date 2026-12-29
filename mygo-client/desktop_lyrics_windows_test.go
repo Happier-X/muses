@@ -130,6 +130,34 @@ func TestDesktopLyricSelectionTranslationKeepsScroll(t *testing.T) {
 	}
 }
 
+func TestDesktopLyricSelectionRepeatedTranslation(t *testing.T) {
+	player := ui.NewSignalFunc(state{SongID: "a"}, nil)
+	v := &screen{player: player, preferences: ui.NewSignalFunc(playbackSettings{Translation: true}, nil)}
+	const translation = "这是一句需要滚动才能看完的重复译文"
+	lines := []lyricLine{
+		{MS: 0, Text: "副歌", Translation: translation},
+		{MS: 3000, Text: "副歌", Translation: translation},
+	}
+	tt := ui.NewTester(func() {
+		v.desktopLyricLines("a", lines, func(string) trackArtwork { return trackArtwork{} },
+			func() ui.Preferences { return ui.Preferences{HighContrast: true} })
+	}, 120, 88)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	start := bytes.Clone(tt.Image().Pix)
+	for _, ms := range []int64{3000, 0} {
+		tt.Advance(1800 * time.Millisecond)
+		if bytes.Equal(start, tt.Image().Pix) {
+			t.Fatal("长译文未开始滚动")
+		}
+		player.Set(state{SongID: "a", PositionMs: ms})
+		tt.Frame()
+		if !bytes.Equal(start, tt.Image().Pix) {
+			t.Fatalf("跳转到 %d 毫秒时，重复译文应从头显示", ms)
+		}
+	}
+}
+
 func TestDesktopLyricSelectionTracksLineChanges(t *testing.T) {
 	lines := []lyricLine{{MS: 100, Text: "首行", Translation: "译文"}, {MS: 2000, Text: " "}}
 	position := ui.NewSignal[int64](0)
