@@ -46,6 +46,45 @@ func TestHistoryOrderAndRetention(t *testing.T) {
 	}
 }
 
+func TestHistoryListStableLatest(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	at := now.UnixMilli()
+	records := []recentRecord{
+		{SongID: "a", PlayedAt: at - 1},
+		{SongID: "b", PlayedAt: at},
+		{SongID: "a", PlayedAt: at, Title: "首次", Subtitle: "甲", HasCover: true},
+		{SongID: "a", PlayedAt: at, Title: "重复"},
+		{SongID: "c", PlayedAt: at - 2},
+	}
+	got := recentEntries(records, now)
+	if len(got) != 3 || got[0].Song.ID != "b" || got[1].Song.ID != "a" || got[2].Song.ID != "c" ||
+		got[1].Song.Title != "首次" || got[1].Subtitle != "甲" || !got[1].Song.HasCover {
+		t.Fatal(got)
+	}
+}
+
+func BenchmarkRecentEntries(b *testing.B) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	for _, mixed := range []bool{false, true} {
+		b.Run(fmt.Sprintf("mixed=%t", mixed), func(b *testing.B) {
+			src := make([]recentRecord, 2000)
+			for i := range src {
+				id, hours := i, i
+				if mixed {
+					id, hours = i%500, (i*137)%8000
+				}
+				src[i] = recentRecord{SongID: fmt.Sprint(id), PlayedAt: now.Add(-time.Duration(hours) * time.Hour).UnixMilli()}
+			}
+			work := make([]recentRecord, len(src))
+			b.ReportAllocs()
+			for b.Loop() {
+				copy(work, src)
+				recentEntries(work, now)
+			}
+		})
+	}
+}
+
 func TestStatisticsContributions(t *testing.T) {
 	a := deviceStatistics{TotalListenMS: math.MaxInt64 - 1, TotalPlayCount: math.MaxInt32, Days: map[string]dailyStatistics{"2026-01-01": {ListenMS: 30, PlayCount: 1}}, Songs: []rankedSong{{SongID: "1", Title: "旧", PlayCount: 1}, {SongID: "2", Title: "A", PlayCount: 3}}}
 	b := deviceStatistics{TotalListenMS: 12, TotalPlayCount: 2, Days: map[string]dailyStatistics{"2026-01-01": {ListenMS: 12, PlayCount: 2}}, Songs: []rankedSong{{SongID: "1", Title: "B", HasCover: true, PlayCount: 2}}}

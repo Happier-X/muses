@@ -17,14 +17,22 @@ type recentRecord struct {
 
 func recentEntries(records []recentRecord, now time.Time) []historyEntry {
 	cutoff := now.Add(-183 * 24 * time.Hour).UnixMilli()
-	slices.SortStableFunc(records, func(a, b recentRecord) int { return cmp.Compare(b.PlayedAt, a.PlayedAt) })
-	entries := make([]historyEntry, 0, len(records))
-	seen := make(map[string]bool, len(records))
-	for _, r := range records {
-		if r.PlayedAt < cutoff || seen[r.SongID] {
-			continue
+	// 复用读取时的临时切片，先排除过期记录，已按时间倒序时跳过排序。
+	recent := slices.DeleteFunc(records, func(r recentRecord) bool { return r.PlayedAt < cutoff })
+	newestFirst := func(a, b recentRecord) int { return cmp.Compare(b.PlayedAt, a.PlayedAt) }
+	if !slices.IsSortedFunc(recent, newestFirst) {
+		slices.SortStableFunc(recent, newestFirst)
+	}
+	seen := make(map[string]bool, len(recent))
+	unique := slices.DeleteFunc(recent, func(r recentRecord) bool {
+		if seen[r.SongID] {
+			return true
 		}
 		seen[r.SongID] = true
+		return false
+	})
+	entries := make([]historyEntry, 0, len(unique))
+	for _, r := range unique {
 		entries = append(entries, historyEntry{Song: song{ID: r.SongID, Title: r.Title, HasCover: r.HasCover}, Subtitle: r.Subtitle, PlayedAt: r.PlayedAt})
 	}
 	return entries
