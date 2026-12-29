@@ -135,6 +135,16 @@ func settingSwitch(title string, enabled, blocked func() bool, change func(bool)
 }
 
 func settingSwitchSummary(title, summary string, enabled, blocked func() bool, change func(bool)) {
+	settingSwitchRow(title, func() {
+		if summary != "" {
+			ui.Text(summary).Style(settingSummaryStyle)
+		}
+	}, enabled, blocked, change)
+}
+
+var settingSummaryStyle = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+
+func settingSwitchRow(title string, summary func(), enabled, blocked func() bool, change func(bool)) {
 	on := ui.NewSignal(ui.Untrack(enabled))
 	type switchState struct{ enabled, blocked bool }
 	ui.Watch(func() switchState { return switchState{enabled(), blocked()} }, func(value, _ switchState) {
@@ -147,9 +157,7 @@ func settingSwitchSummary(title, summary string, enabled, blocked func() bool, c
 		OnChange(func() { change(on.Peek()) }).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Width(0), s.Gap(3)).Children(func() {
 			ui.Text(title).Style(s.FontSize(16))
-			if summary != "" {
-				ui.Text(summary).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
-			}
+			summary()
 		})
 	})
 }
@@ -170,66 +178,84 @@ func hostBuiltinLxStatus(ctx context.Context, enabled *bool) (builtinLxPreferenc
 }
 
 func builtinLxSetting() {
+	builtinLxControl(builtinLxStatus)
+}
+
+func builtinLxControl(request func(context.Context, *bool) (builtinLxPreferences, error)) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	view := ui.Current()
-	preferences := ui.NewSignal[builtinLxPreferences](builtinLxPreferences{})
+	preferences := ui.NewSignal(builtinLxPreferences{})
 	loaded := ui.NewSignal(false)
-	busy := ui.NewSignal(false)
+	saving := ui.NewSignal(false)
 	failure := ui.NewSignal("")
-	load := func(enabled *bool) {
-		if busy.Peek() || ctx.Err() != nil {
+
+	// 读取状态不锁定开关。保存期间暂停查询，避免旧结果覆盖用户选择。
+	watchVisibleProgress(ctx, 5*time.Second, 15*time.Second, func() bool {
+		if saving.Get() {
+			return false
+		}
+		if !loaded.Get() {
+			return failure.Get() == ""
+		}
+		return preferences.Get().Enabled
+	}, func(ctx context.Context) (builtinLxPreferences, error) {
+		return request(ctx, nil)
+	}, func(data builtinLxPreferences, err error) {
+		if err == nil {
+			preferences.Set(data)
+			loaded.Set(true)
+		} else if !loaded.Peek() {
+			failure.Set(err.Error())
+		}
+	})
+	save := func(enabled bool) {
+		if saving.Peek() || ctx.Err() != nil {
 			return
 		}
-		busy.Set(true)
-		if enabled != nil || !loaded.Peek() {
-			failure.Set("")
-		}
+		saving.Set(true)
+		failure.Set("")
 		go func() {
-			request, stop := context.WithTimeout(ctx, 15*time.Second)
+			write, stop := context.WithTimeout(ctx, 15*time.Second)
 			defer stop()
-			data, err := builtinLxStatus(request, enabled)
+			data, err := request(write, &enabled)
 			view.Post(func() {
 				if ctx.Err() != nil {
 					return
 				}
 				if err == nil {
 					preferences.Set(data)
-					loaded.Set(true)
-				} else if enabled != nil || !loaded.Peek() {
+				} else {
 					failure.Set(err.Error())
 				}
-				busy.Set(false)
+				saving.Set(false)
 			})
 		}()
 	}
-	view.Post(func() { load(nil) })
-	repeatWhileVisible(5*time.Second, func() {
-		if loaded.Peek() && preferences.Peek().Enabled {
-			load(nil)
-		}
-	})
 	ui.DynamicOn(loaded.Get, func(ready bool) {
 		if !ready {
 			ui.Dynamic(func() {
 				if message := failure.Get(); message != "" {
 					chartMessage(message)
-					ui.Button("重试").Style(flatControl()).Disabled(busy.Get).OnClick(func() { load(nil) })
+					ui.Button("重试").Style(flatControl()).OnClick(func() { failure.Set("") })
 				} else {
 					chartMessage("正在读取音源设置…")
 				}
 			})
 			return
 		}
-		ui.Dynamic(func() {
+		summary := ui.NewMemo(func() string {
 			data := preferences.Get()
-			summary := data.Status
 			if !data.Enabled {
-				summary = "关闭后仅使用自行导入的 LX 音源"
+				return "关闭后仅使用自行导入的 LX 音源"
 			}
-			settingSwitchSummary("使用内置 LX 音源", summary, func() bool { return data.Enabled }, busy.Get,
-				func(enabled bool) { load(&enabled) })
+			return data.Status
 		})
+		settingSwitchRow("使用内置 LX 音源", func() {
+			ui.Show(func() bool { return summary.Get() != "" }, func() {
+				ui.Text(summary.Get).Style(settingSummaryStyle)
+			})
+		}, func() bool { return preferences.Get().Enabled }, saving.Get, save)
 		ui.Dynamic(func() { chartMessage(failure.Get()) })
 	})
 }

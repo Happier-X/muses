@@ -230,6 +230,57 @@ func TestScrapeHistoryPolling(t *testing.T) {
 	})
 }
 
+func TestBuiltinLxSettingPolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reads, writes atomic.Int32
+		var pending context.Context
+		release := make(chan struct{})
+		tt := ui.NewTester(func() {
+			builtinLxControl(func(ctx context.Context, enabled *bool) (builtinLxPreferences, error) {
+				if enabled != nil {
+					writes.Add(1)
+					return builtinLxPreferences{Enabled: *enabled}, nil
+				}
+				switch reads.Add(1) {
+				case 1:
+					return builtinLxPreferences{}, context.DeadlineExceeded
+				case 3:
+					pending = ctx
+					<-release
+				}
+				return builtinLxPreferences{Enabled: true, Status: "可用"}, nil
+			})
+		}, 420, 300)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		tt.Advance(10 * time.Second)
+		flushUI(tt)
+		if reads.Load() != 1 {
+			t.Fatal("初始读取失败后应等待重试", reads.Load())
+		}
+		if err := tt.Click("重试"); err != nil {
+			t.Fatal(err)
+		}
+		flushUI(tt)
+		tt.Advance(5 * time.Second)
+		flushUI(tt)
+		if err := tt.Click("使用内置 LX 音源"); err != nil {
+			t.Error(err)
+		}
+		flushUI(tt)
+		if pending == nil || pending.Err() != context.Canceled || writes.Load() != 1 {
+			t.Error("慢查询不应阻塞关闭音源", reads.Load(), writes.Load())
+		}
+		close(release)
+		flushUI(tt)
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if _, ok := tt.Find("关闭后仅使用自行导入的 LX 音源"); !ok || reads.Load() != 3 {
+			t.Fatal("关闭后仍有轮询或旧结果覆盖了选择", reads.Load())
+		}
+	})
+}
+
 func TestWebDAVSyncPolling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var busy *ui.Signal[bool]
