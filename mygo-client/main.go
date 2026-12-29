@@ -172,6 +172,38 @@ func (v *screen) run(ctx context.Context, post func(func())) {
 	v.runPlayback(ctx, post, playback.request)
 }
 
+// 只在播放端确认成功后保留补充信息。队列中同一首歌可能出现多次。
+func (v *screen) syncQueueAdded(queue []string, added *song) {
+	if added == nil && (len(v.queueAdded) == 0 || slices.Equal(v.player.Peek().Queue, queue)) {
+		return
+	}
+	if len(queue) == 0 {
+		v.queueAdded = nil
+		return
+	}
+	keep := make(map[string]bool, len(v.queueAdded))
+	for _, id := range queue {
+		if added != nil && id == added.ID {
+			if v.queueAdded == nil {
+				v.queueAdded = make(map[string]song)
+			}
+			v.queueAdded[id] = *added
+			added = nil
+		}
+		if _, ok := v.queueAdded[id]; ok {
+			keep[id] = true
+		}
+		if added == nil && len(keep) == len(v.queueAdded) {
+			return
+		}
+	}
+	for id := range v.queueAdded {
+		if !keep[id] {
+			delete(v.queueAdded, id)
+		}
+	}
+}
+
 func (v *screen) runPlayback(ctx context.Context, post func(func()), request func(context.Context, command, *state) error) {
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
@@ -197,13 +229,7 @@ func (v *screen) runPlayback(ctx context.Context, post func(func()), request fun
 				v.playerError.Set(message(err))
 			}
 			if err == nil {
-				if len(v.queueAdded) > 0 && (current.path == "/player/queue-add" || !slices.Equal(v.player.Peek().Queue, data.Queue)) {
-					for id := range v.queueAdded {
-						if !slices.Contains(data.Queue, id) {
-							delete(v.queueAdded, id)
-						}
-					}
-				}
+				v.syncQueueAdded(data.Queue, current.queueTrack)
 				previousTagsRevision := v.player.Peek().TagsRevision
 				v.player.Set(data)
 				if data.TagsRevision != previousTagsRevision {
@@ -263,7 +289,6 @@ func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen
 	v.nativeOpening = ui.NewSignal(false)
 	v.lyricsVisible = ui.NewSignal(false)
 	v.sourceRemoval = ui.NewSignal("")
-	v.queueAdded = make(map[string]song)
 	v.reload = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	v.viewContext = ctx
@@ -602,15 +627,8 @@ func (v *screen) playPauseIcon() *ui.SVG {
 	return playIcon
 }
 
-func (v *screen) executeSongAction(action command) {
-	if v.busy.Peek() || (action.before != nil && !action.before()) {
-		return
-	}
-	v.send(action)
-}
-
 func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult bool, liked func() bool, trailingText string) {
-	v.songRowButton(track, subtitle, func() { v.executeSongAction(action) }, current, onlineResult, liked, trailingText)
+	v.songRowButton(track, subtitle, func() { v.send(action) }, current, onlineResult, liked, trailingText)
 }
 
 func (v *screen) songRowButton(track song, subtitle string, onPlay func(), current func() bool, onlineResult bool, liked func() bool, trailingText string) {

@@ -27,7 +27,7 @@ func (v *screen) songRowWithActions(track song, subtitle string, playAction comm
 	if runtime.GOOS == "windows" {
 		view := ui.Current()
 		row.ContextMenu(func(menu *ui.Menu) {
-			menu.Item("播放").Disabled(v.busy.Peek()).OnClick(func() { v.executeSongAction(playAction) })
+			menu.Item("播放").Disabled(v.busy.Peek()).OnClick(func() { v.send(playAction) })
 			menu.Item("复制歌曲名").OnClick(func() { view.WriteClipboard(track.Title) })
 			menu.Separator()
 			menu.Item("更多操作").OnClick(func() { v.songMenu.Set(&songActions{track: track}) })
@@ -77,7 +77,7 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 		}
 		track := actions.track
 		open := ui.NewSignal(true)
-		queued := func() bool { return slices.Contains(v.player.Get().Queue, track.ID) }
+		queued := func() bool { return slices.Contains(v.player.Peek().Queue, track.ID) }
 		closeSheet := func() {
 			if v.songMenu.Peek() == actions {
 				v.songMenu.Set(nil)
@@ -140,8 +140,7 @@ func (v *screen) songActionsSheet(router *ui.Router) {
 							v.commandError.Set("")
 							queueError.Set("")
 							requested.Set(true)
-							v.queueAdded[track.ID] = track
-							v.send(command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}})
+							v.send(addToQueue(track))
 						})
 					}
 					if actions.dismissRecommendation != nil {

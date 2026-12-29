@@ -204,11 +204,14 @@ func TestSongActionsCloseAfterConfirmedQueueAddition(t *testing.T) {
 	}
 	select {
 	case request := <-v.requests:
-		if request.path != "/player/queue-add" {
+		if request.path != "/player/queue-add" || request.queueTrack == nil || *request.queueTrack != track {
 			t.Fatalf("收到意外的播放操作：%s", request.path)
 		}
 	default:
 		t.Fatal("应发送加入播放队列的请求")
+	}
+	if len(v.queueAdded) != 0 {
+		t.Fatal("入队确认前不应写入曲目缓存")
 	}
 	if v.songMenu.Peek() == nil {
 		t.Fatal("收到播放队列确认前应保留菜单")

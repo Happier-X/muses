@@ -83,9 +83,13 @@ func (s song) subtitle() string {
 }
 
 type command struct {
-	path   string
-	body   any
-	before func() bool
+	path       string
+	body       any
+	queueTrack *song
+}
+
+func addToQueue(track song) command {
+	return command{path: "/player/queue-add", body: map[string]string{"songId": track.ID}, queueTrack: &track}
 }
 
 func play(id string) command {
