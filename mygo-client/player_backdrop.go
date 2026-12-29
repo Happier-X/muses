@@ -61,6 +61,36 @@ func watchBackdropFrames(viewport ui.Reader[ui.Size], cover func() *flowCover, d
 	})
 }
 
+// 只在交叉淡化期间保留上一张位图，动画结束后同时卸载对应的图片节点。
+type outgoingBackdrop struct {
+	bitmap *ui.Signal[*ui.Bitmap]
+	fade   *ui.Animated
+}
+
+func newOutgoingBackdrop(animation ui.Animation) outgoingBackdrop {
+	out := outgoingBackdrop{ui.NewSignal[*ui.Bitmap](nil), ui.NewAnimated(0, animation)}
+	ui.Watch(out.fade.Settled, func(done, _ bool) {
+		if done && out.fade.Peek() == 0 {
+			out.bitmap.Set(nil)
+		}
+	})
+	return out
+}
+
+func (out outgoingBackdrop) replace(bitmap *ui.Bitmap) {
+	if bitmap == nil {
+		out.fade.Jump(0)
+	} else {
+		out.fade.Jump(1)
+		out.fade.Set(0)
+		// 禁用动画时不会经历从运行到结束的状态变化。
+		if out.fade.Peek() == 0 {
+			bitmap = nil
+		}
+	}
+	out.bitmap.Set(bitmap)
+}
+
 // playerBackdrop 对齐原版播放页的动态流光背景：从封面取样四乘四色场，
 // 每 50 毫秒生成一帧低分辨率色场，切换封面时用 500 毫秒交叉淡化。
 func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
@@ -69,20 +99,18 @@ func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
 		s.Background(s.Hex("#05070d")), s.Overflow(s.Clip), ui.LiveOpacity(opacity),
 	)
 	current := ui.NewSignal[*ui.Bitmap](nil)
-	previous := ui.NewSignal[*ui.Bitmap](nil)
 	fadeAnimation := ui.Animation{
 		Duration: 500 * time.Millisecond, Ease: ui.CubicBezier(0, 0, .58, 1), NonMotion: true,
 	}
 	fade := ui.NewAnimated(1, fadeAnimation)
-	previousFade := ui.NewAnimated(0, fadeAnimation)
+	previous := newOutgoingBackdrop(fadeAnimation)
 
 	var displayedCover *flowCover
 	watchBackdropFrames(layer.Size(), func() *flowCover { return artwork().flow }, func(next *flowCover, frame *image.NRGBA) {
 		if next == nil {
 			current.Set(nil)
-			previous.Set(nil)
+			previous.replace(nil)
 			fade.Jump(1)
-			previousFade.Jump(0)
 			displayedCover = nil
 			return
 		}
@@ -92,21 +120,18 @@ func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
 			return
 		}
 		displayedCover = next
-		previous.Set(outgoing)
+		previous.replace(outgoing)
 		current.Set(ui.NewBitmap(frame))
 		if outgoing == nil {
 			fade.Jump(1)
-			previousFade.Jump(0)
 		} else {
-			previousFade.Jump(1)
 			fade.Jump(0)
-			previousFade.Set(0)
 			fade.Set(1)
 		}
 	})
 
 	layer.Children(func() {
-		ui.DynamicOn(func() bool { return current.Get() == nil && previous.Get() == nil }, func(empty bool) {
+		ui.DynamicOn(func() bool { return current.Get() == nil }, func(empty bool) {
 			if empty {
 				ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).
 					Draw(func(p *ui.Painter, bounds ui.Rect) {
@@ -126,10 +151,10 @@ func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
 			}
 		})
 		ui.Dynamic(func() {
-			if bitmap := previous.Get(); bitmap != nil {
+			if bitmap := previous.bitmap.Get(); bitmap != nil {
 				ui.Image(bitmap).Fit(ui.FillBox).IgnoreInput(true).Style(
 					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill),
-					ui.LiveOpacity(previousFade),
+					ui.LiveOpacity(previous.fade),
 				)
 			}
 		})

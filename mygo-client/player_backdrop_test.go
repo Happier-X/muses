@@ -9,6 +9,42 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestBackdropFrameReleasesOutgoingBitmap(t *testing.T) {
+	var out outgoingBackdrop
+	var view *ui.Context
+	tt := ui.NewTester(func() {
+		view = ui.Current()
+		out = newOutgoingBackdrop(ui.Animation{Duration: 500 * time.Millisecond, NonMotion: true})
+	}, 320, 160)
+	defer checkAndCloseUI(t, tt)
+	first := ui.NewBitmap(image.NewNRGBA(image.Rect(0, 0, 4, 4)))
+	second := ui.NewBitmap(image.NewNRGBA(image.Rect(0, 0, 4, 4)))
+	out.replace(first)
+	tt.Advance(300 * time.Millisecond)
+	if out.bitmap.Peek() != first || out.fade.Peek() <= 0 || out.fade.Peek() >= 1 {
+		t.Fatal("淡化过程中应保留旧背景")
+	}
+	out.replace(second)
+	tt.Advance(250 * time.Millisecond)
+	if out.bitmap.Peek() != second {
+		t.Fatal("连续切歌时上一轮淡化提前清除了新背景")
+	}
+	tt.Advance(300 * time.Millisecond)
+	if out.bitmap.Peek() != nil {
+		t.Fatal("淡化完成后仍持有旧位图")
+	}
+	out.replace(first)
+	out.replace(nil)
+	if out.bitmap.Peek() != nil || out.fade.Peek() != 0 {
+		t.Fatal("清空封面应立即停止淡化")
+	}
+	view.DisableAnimations()
+	out.replace(second)
+	if out.bitmap.Peek() != nil {
+		t.Fatal("禁用动画后不应保留旧背景")
+	}
+}
+
 func TestBackdropFrameLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		size := ui.Size{Width: 320, Height: 160}
