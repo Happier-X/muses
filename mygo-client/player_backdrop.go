@@ -10,11 +10,12 @@ import (
 
 // 由界面线程调度帧，后台只计算当前帧。隐藏、尺寸归零或换图时，
 // Watch 先取消原计时器，并丢弃尚未交回的旧帧。
-func watchBackdropFrames(viewport ui.Reader[ui.Size], cover func() *flowCover, display func(*flowCover, *image.NRGBA)) {
+func watchBackdropFrames(viewport ui.Reader[ui.Size], cover func() *flowCover, display func(*flowCover, *image.RGBA)) {
 	view := ui.Current()
 	hidden := view.WindowHidden()
 	started := view.Now()
 	rendering := false
+	var renderer flowRenderer
 	type source struct {
 		cover  *flowCover
 		active bool
@@ -44,7 +45,7 @@ func watchBackdropFrames(viewport ui.Reader[ui.Size], cover func() *flowCover, d
 			size := viewport.Peek()
 			phase := view.Now().Sub(started).Seconds() * 2
 			go func() {
-				frame := renderFlowFrame(next.cover, int(size.Width), int(size.Height), phase)
+				frame := renderer.render(next.cover, int(size.Width), int(size.Height), phase)
 				view.Post(func() {
 					rendering = false
 					if !stopped && frame != nil {
@@ -106,7 +107,7 @@ func playerBackdrop(artwork func() trackArtwork, opacity func() float32) {
 	previous := newOutgoingBackdrop(fadeAnimation)
 
 	var displayedCover *flowCover
-	watchBackdropFrames(layer.Size(), func() *flowCover { return artwork().flow }, func(next *flowCover, frame *image.NRGBA) {
+	watchBackdropFrames(layer.Size(), func() *flowCover { return artwork().flow }, func(next *flowCover, frame *image.RGBA) {
 		if next == nil {
 			current.Set(nil)
 			previous.replace(nil)

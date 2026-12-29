@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"hash/crc32"
 	"image"
 	"testing"
 	"testing/synctest"
@@ -8,6 +10,46 @@ import (
 
 	"github.com/egoist/mygo/ui"
 )
+
+func backdropTestCover() *flowCover {
+	cover := &flowCover{width: 32, height: 24, pixels: make([]uint32, 32*24)}
+	for i := range cover.pixels {
+		cover.pixels[i] = flowPack(255, uint32(i*11), uint32(i*7), uint32(i*3))
+	}
+	return cover
+}
+
+func BenchmarkBackdropFrame(b *testing.B) {
+	cover := backdropTestCover()
+	var renderer flowRenderer
+	b.ReportAllocs()
+	for b.Loop() {
+		renderer.render(cover, 1920, 1080, 1.5)
+	}
+}
+
+func TestBackdropFramePixels(t *testing.T) {
+	cover := backdropTestCover()
+	var renderer flowRenderer
+	first := renderer.render(cover, 1920, 1080, 1.5)
+	saved := bytes.Clone(first.Pix)
+	// 原渲染器在固定相位下的像素校验值，覆盖缩小、扩容和恢复尺寸。
+	for _, tc := range []struct {
+		width, height int
+		want          uint32
+	}{
+		{1920, 1080, 1886942610}, {320, 640, 2460348095}, {1, 1, 2099048879},
+		{2560, 3840, 1367037907}, {1920, 1080, 1886942610},
+	} {
+		frame := renderer.render(cover, tc.width, tc.height, 2.5)
+		if got := crc32.ChecksumIEEE(frame.Pix); got != tc.want {
+			t.Fatalf("%d×%d 背景像素发生变化，校验值 %d", tc.width, tc.height, got)
+		}
+		if !bytes.Equal(first.Pix, saved) {
+			t.Fatal("后续渲染覆盖了已提交的帧")
+		}
+	}
+}
 
 func TestBackdropFrameReleasesOutgoingBitmap(t *testing.T) {
 	var out outgoingBackdrop
@@ -55,7 +97,7 @@ func TestBackdropFrameLifecycle(t *testing.T) {
 		var frames int
 		tt := ui.NewTester(func() {
 			ui.Show(open, func() {
-				watchBackdropFrames(viewport, cover.Get, func(source *flowCover, frame *image.NRGBA) {
+				watchBackdropFrames(viewport, cover.Get, func(source *flowCover, frame *image.RGBA) {
 					displayed = source
 					if frame != nil {
 						frames++

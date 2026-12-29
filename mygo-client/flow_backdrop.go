@@ -71,19 +71,19 @@ func preprocessFlowCover(src image.Image) *flowCover {
 			)
 		}
 	}
+	tmp := make([]uint32, len(pixels))
 	for range 3 {
-		pixels = flowBoxBlur(pixels, width, height, 2)
+		flowBoxBlur(pixels, tmp, width, height, 2)
 	}
 	return &flowCover{width: width, height: height, pixels: pixels}
 }
 
-func flowBoxBlur(src []uint32, width, height, radius int) []uint32 {
+// 横向结果全部写入临时区后，纵向结果可直接写回原像素。
+func flowBoxBlur(src, tmp []uint32, width, height, radius int) {
 	if width <= 1 || height <= 1 || len(src) < width*height {
-		return src
+		return
 	}
 	window := radius*2 + 1
-	tmp := make([]uint32, width*height)
-	dst := make([]uint32, width*height)
 	for y := range height {
 		var alpha, red, green, blue int
 		for k := -radius; k <= radius; k++ {
@@ -113,7 +113,7 @@ func flowBoxBlur(src []uint32, width, height, radius int) []uint32 {
 			blue += int(value & 255)
 		}
 		for y := range height {
-			dst[y*width+x] = flowPack(uint32(alpha/window), uint32(red/window), uint32(green/window), uint32(blue/window))
+			src[y*width+x] = flowPack(uint32(alpha/window), uint32(red/window), uint32(green/window), uint32(blue/window))
 			sub := tmp[flowClampInt(y-radius, 0, height-1)*width+x]
 			add := tmp[flowClampInt(y+radius+1, 0, height-1)*width+x]
 			alpha += int(add>>24&255) - int(sub>>24&255)
@@ -122,7 +122,6 @@ func flowBoxBlur(src []uint32, width, height, radius int) []uint32 {
 			blue += int(add&255) - int(sub&255)
 		}
 	}
-	return dst
 }
 
 func sampleFlowRegion(cover *flowCover, horizontal, vertical float64) uint32 {
@@ -144,7 +143,12 @@ func sampleFlowRegion(cover *flowCover, horizontal, vertical float64) uint32 {
 	return flowPack(255, red/25, green/25, blue/25)
 }
 
-func renderFlowFrame(cover *flowCover, viewportWidth, viewportHeight int, timeSeconds float64) *image.NRGBA {
+// 每个播放页串行渲染，复用计算区，交给 MyGo 的帧独立持有像素。
+type flowRenderer struct {
+	work []uint32
+}
+
+func (r *flowRenderer) render(cover *flowCover, viewportWidth, viewportHeight int, timeSeconds float64) *image.RGBA {
 	if cover == nil || cover.width <= 0 || cover.height <= 0 {
 		return nil
 	}
@@ -159,7 +163,11 @@ func renderFlowFrame(cover *flowCover, viewportWidth, viewportHeight int, timeSe
 			grid[row*4+column] = sampleFlowRegion(cover, positionX, positionY)
 		}
 	}
-	pixels := make([]uint32, width*height)
+	n := width * height
+	if cap(r.work) < 2*n {
+		r.work = make([]uint32, 2*n)
+	}
+	pixels := r.work[:n]
 	for row := range height {
 		vertical := (float64(row) + .5) / float64(height) * 3
 		top := flowClampInt(int(vertical), 0, 2)
@@ -188,8 +196,9 @@ func renderFlowFrame(cover *flowCover, viewportWidth, viewportHeight int, timeSe
 		}
 	}
 	radius := flowClampInt(max(width, height)/18, 1, 12)
-	pixels = flowBoxBlur(pixels, width, height, radius)
-	result := image.NewNRGBA(image.Rect(0, 0, width, height))
+	flowBoxBlur(pixels, r.work[n:2*n], width, height, radius)
+	// 色场始终不透明，可直接输出 MyGo 能接管的预乘 RGBA。
+	result := image.NewRGBA(image.Rect(0, 0, width, height))
 	for index, pixel := range pixels {
 		result.Pix[index*4] = byte(pixel >> 16)
 		result.Pix[index*4+1] = byte(pixel >> 8)
