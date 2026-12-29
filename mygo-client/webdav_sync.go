@@ -39,6 +39,42 @@ func (v *screen) webdavSyncScreen(router *ui.Router, scroll *ui.ScrollState) {
 	})
 }
 
+// 状态查询独立于同步任务。每次恢复可见时立即读取，上一轮返回后再计时。
+func watchWebDAVSync(ctx context.Context, busy func() bool, read func(context.Context) (webdavSyncState, error), apply func(webdavSyncState, error)) {
+	view := ui.Current()
+	hidden := view.WindowHidden()
+	ui.Watch(func() bool { return !hidden.Get() && busy() }, func(active, _ bool) {
+		if !active {
+			return
+		}
+		session, cancel := context.WithCancel(ctx)
+		cancelTimer := func() {}
+		ui.OnCleanup(func() {
+			cancel()
+			cancelTimer()
+		})
+		var poll func()
+		poll = func() {
+			if session.Err() != nil {
+				return
+			}
+			go func() {
+				request, stop := context.WithTimeout(session, 10*time.Second)
+				defer stop()
+				data, err := read(request)
+				view.Post(func() {
+					if session.Err() != nil {
+						return
+					}
+					cancelTimer = view.After(2*time.Second, poll)
+					apply(data, err)
+				})
+			}()
+		}
+		poll()
+	})
+}
+
 func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState) {
 	ctx, cancel := context.WithCancel(v.viewContext)
 	ui.OnCleanup(cancel)
@@ -51,8 +87,22 @@ func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState)
 	directory := ui.NewSignal(initial.Config.Directory)
 	password := ui.NewSignal("")
 	blocked := func() bool { return working.Get() || result.Get().Busy }
+	update := func(data webdavSyncState, err error) {
+		if err != nil {
+			detail := err.Error()
+			const invalidConfig = "配置保存失败，请检查地址、账号、密码和目录"
+			if strings.HasSuffix(detail, invalidConfig) {
+				detail = invalidConfig
+			}
+			fault.Set(detail)
+			return
+		}
+		fault.Set("")
+		result.Set(data)
+		v.refreshAfterWebDavSync(data.LastSync)
+	}
 	send := func(body map[string]any) {
-		if working.Get() {
+		if blocked() {
 			return
 		}
 		working.Set(true)
@@ -65,24 +115,13 @@ func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState)
 					return
 				}
 				working.Set(false)
-				if err != nil {
-					detail := err.Error()
-					const invalidConfig = "配置保存失败，请检查地址、账号、密码和目录"
-					if strings.HasSuffix(detail, invalidConfig) {
-						detail = invalidConfig
-					}
-					fault.Set(detail)
-					return
-				}
-				fault.Set("")
-				if body["action"] == "test" || body["action"] == "sync" {
+				if err == nil && (body["action"] == "test" || body["action"] == "sync") {
 					server.Set(data.Config.URL)
 					username.Set(data.Config.Username)
 					directory.Set(data.Config.Directory)
 					password.Set("")
 				}
-				result.Set(data)
-				v.refreshAfterWebDavSync(data.LastSync)
+				update(data, err)
 			})
 		}()
 	}
@@ -91,15 +130,10 @@ func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState)
 			v.refreshAfterWebDavSync(initial.LastSync)
 		}
 	})
-	repeatWhileVisible(2*time.Second, func() {
-		if result.Peek().Busy {
-			send(nil)
-		}
-	})
+	watchWebDAVSync(ctx, func() bool { return result.Get().Busy }, func(request context.Context) (webdavSyncState, error) {
+		return requestDataSync(request, nil)
+	}, update)
 	run := func(action string) {
-		if blocked() {
-			return
-		}
 		send(map[string]any{
 			"action": action, "url": strings.TrimSpace(server.Get()), "username": strings.TrimSpace(username.Get()),
 			"directory": strings.TrimSpace(directory.Get()), "password": password.Get(),

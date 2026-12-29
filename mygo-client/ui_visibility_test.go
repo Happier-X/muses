@@ -40,6 +40,67 @@ func TestRepeatWhileVisiblePausesWhenHidden(t *testing.T) {
 	}
 }
 
+func TestWebDAVSyncPolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var busy *ui.Signal[bool]
+		var calls atomic.Int32
+		var pending context.Context
+		var updates int
+		release := make(chan struct{})
+		tt := ui.NewTester(func() {
+			busy = ui.NewSignal(false)
+			watchWebDAVSync(t.Context(), busy.Get, func(ctx context.Context) (webdavSyncState, error) {
+				switch calls.Add(1) {
+				case 1:
+					pending = ctx
+					<-release
+					return webdavSyncState{}, nil
+				case 2:
+					return webdavSyncState{}, context.DeadlineExceeded
+				}
+				return webdavSyncState{}, nil
+			}, func(data webdavSyncState, err error) {
+				updates++
+				if err == nil {
+					busy.Set(data.Busy)
+				}
+			})
+		}, 420, 600)
+		defer checkAndCloseUI(t, tt)
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if calls.Load() != 0 {
+			t.Fatal("空闲时不应查询同步状态")
+		}
+		busy.Set(true)
+		tt.Frame()
+		tt.Advance(5 * time.Second)
+		flushUI(tt)
+		tt.SetWindowHidden(true)
+		tt.Frame()
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if calls.Load() != 1 || pending == nil || pending.Err() != context.Canceled {
+			t.Error("慢查询不应重叠，隐藏后应取消查询")
+		}
+		tt.SetWindowHidden(false)
+		tt.Frame()
+		flushUI(tt)
+		close(release)
+		flushUI(tt)
+		if calls.Load() != 2 || updates != 1 || !busy.Peek() {
+			t.Fatal("恢复后应立即查询并忽略旧结果")
+		}
+		tt.Advance(2 * time.Second)
+		flushUI(tt)
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if calls.Load() != 3 || updates != 2 || busy.Peek() {
+			t.Fatal("查询失败应重试，完成后应停止轮询")
+		}
+	})
+}
+
 func TestDownloadFeedPausesWhileHidden(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
