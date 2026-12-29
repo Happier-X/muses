@@ -78,13 +78,14 @@ func drawMarqueeText(text string, size, height float32, color func() s.Color, si
 	offsetFor func(*ui.Painter, float32, float32) (float32, float32), trackProgress func(),
 ) {
 	ctx := ui.Current()
+	hidden := ctx.WindowHidden()
 	line := marqueeLineBreaks.Replace(text)
 	layout := ctx.ShapeText(line, s.Of(s.Font(ui.Untrack(ctx.Theme).Font), s.FontSize(size), typography), 0)
 	tint := ui.NewMemo(color)
 	row := ui.Box().Label(text).Role(ui.RoleText).
 		Style(s.Width(layout.Width), sizing, s.MaxWidth(s.Fill), s.MinWidth(0), s.Height(height)).
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			if r.Empty() {
+			if r.Empty() || hidden.Peek() {
 				return
 			}
 			offset, repeat := offsetFor(p, r.W, layout.Width)
@@ -98,6 +99,9 @@ func drawMarqueeText(text string, size, height float32, color func() s.Color, si
 		})
 	viewport := row.Size()
 	ui.Effect(func() {
+		if hidden.Get() {
+			return
+		}
 		tint.Get()
 		if trackProgress != nil && viewport.Get().Width < layout.Width {
 			trackProgress()

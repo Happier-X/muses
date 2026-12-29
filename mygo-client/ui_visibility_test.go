@@ -7,8 +7,76 @@ import (
 	"testing/synctest"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestMarqueePausesWhenHidden(t *testing.T) {
+	frames := 0
+	tt := ui.NewTester(func() {
+		var motion marqueeMotion
+		drawMarqueeText("滚动标题应该在恢复窗口后继续显示", 18, 24,
+			func() s.Color { return s.Palette.Text }, s.Width(s.Fill), s.Attr{},
+			func(p *ui.Painter, width, textWidth float32) (float32, float32) {
+				frames++
+				return motion.offset(p, width, textWidth)
+			}, nil)
+	}, 100, 60)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	tt.Advance(1500 * time.Millisecond)
+	before := frames
+	tt.Advance(100 * time.Millisecond)
+	if frames == before {
+		t.Fatal("长标题未开始滚动")
+	}
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	before = frames
+	tt.Advance(500 * time.Millisecond)
+	if frames != before {
+		t.Errorf("隐藏后仍绘制了 %d 帧", frames-before)
+	}
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	before = frames
+	tt.Advance(100 * time.Millisecond)
+	if frames == before {
+		t.Fatal("窗口恢复后滚动未继续")
+	}
+}
+
+func TestMarqueeResumesWithLatestProgress(t *testing.T) {
+	progress := ui.NewSignal(float32(0))
+	reads := 0
+	var drawn float32
+	tt := ui.NewTester(func() {
+		drawMarqueeText("这行歌词需要横向滚动才能完整显示", 18, 24,
+			func() s.Color { return s.Palette.Text }, s.Width(s.Fill), s.Attr{},
+			func(_ *ui.Painter, width, textWidth float32) (float32, float32) {
+				drawn = progress.Peek()
+				return drawn * (textWidth - width), 0
+			}, func() {
+				reads++
+				progress.Get()
+			})
+	}, 100, 60)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	before := reads
+	progress.Set(.75)
+	tt.Frame()
+	if reads != before || drawn != 0 {
+		t.Fatal("隐藏时仍跟踪或绘制歌词进度", reads, drawn)
+	}
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if reads <= before || drawn != .75 {
+		t.Fatal("恢复后未同步最新歌词进度", reads, drawn)
+	}
+}
 
 func TestRepeatWhileVisiblePausesWhenHidden(t *testing.T) {
 	runs := 0
