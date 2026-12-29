@@ -21,6 +21,7 @@ func (v *screen) desktopLyrics(_ func(string) trackArtwork) {
 			return
 		}
 		prefs.DesktopLyrics, prefs.DesktopLocked = changed.DesktopLyrics, changed.DesktopLocked
+		v.settingsRevision++
 		v.preferences.Set(prefs)
 	})
 	ui.OnCleanup(off)

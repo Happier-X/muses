@@ -71,7 +71,9 @@ type screen struct {
 	statusView                              func() playerStatus
 	preferences                             *ui.Signal[playbackSettings]
 	settingsBusy                            *ui.Signal[bool]
-	settingsError                           *ui.Signal[string]
+	settingsError                           *ui.Signal[playbackSettingsFailure]
+	settingsRevision                        uint64
+	settingsPost                            func(func())
 	startupUpdate                           *ui.Signal[*appUpdateInfo]
 	songMenu                                *ui.Signal[*songActions]
 	favoritesRevision                       *ui.Signal[int]
@@ -253,7 +255,7 @@ func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen
 	}
 	v.preferences = ui.NewSignalFunc(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true}, nil)
 	v.settingsBusy = ui.NewSignal(false)
-	v.settingsError = ui.NewSignal("")
+	v.settingsError = ui.NewSignal(playbackSettingsFailure{})
 	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
 	v.songMenu = ui.NewSignal[*songActions](nil)
 	v.favoritesRevision = ui.NewSignal(0)
@@ -268,6 +270,7 @@ func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen
 	ui.OnCleanup(cancel)
 	v.watchSyncedPlaybackSettings(readPlaybackSettings)
 	post := ui.Current().Post
+	v.settingsPost = post
 	go v.runLibrary(ctx, post, loadLibrary)
 	go v.checkStartupUpdate(ctx)
 	done := make(chan struct{})

@@ -5,12 +5,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type playbackQuality struct{ Key, Label string }
+
+type playbackSettingsFailure struct {
+	message string
+	reload  bool
+}
 
 type playbackSettings struct {
 	Quality                                 string
@@ -50,7 +54,7 @@ func (v *screen) watchSyncedPlaybackSettings(read func(context.Context, *playbac
 					return
 				}
 				if err == nil {
-					v.preferences.Set(prefs)
+					v.acceptPlaybackSettings(prefs)
 				}
 				pending.Set(0)
 			})
@@ -58,37 +62,70 @@ func (v *screen) watchSyncedPlaybackSettings(read func(context.Context, *playbac
 	})
 }
 
+func (v *screen) acceptPlaybackSettings(prefs playbackSettings) {
+	v.settingsRevision++
+	v.preferences.Set(prefs)
+	if v.settingsError.Peek().reload {
+		v.settingsError.Set(playbackSettingsFailure{})
+	}
+}
+
 func (v *screen) savePlaybackSetting(key string, value any) {
-	if v.settingsBusy.Get() || v.viewContext.Err() != nil {
+	permission := key == "desktopLyrics" && value == true && v.preferences.Peek().Android
+	v.runPlaybackSettings(func(ctx context.Context) error {
+		if !permission {
+			request, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			ctx = request
+		}
+		return writePlaybackSetting(ctx, key, value)
+	}, readPlaybackSettings)
+}
+
+func (v *screen) reloadPlaybackSettings() {
+	v.runPlaybackSettings(nil, readPlaybackSettings)
+}
+
+// 只重读时不重复提交写入，也不重新申请安卓悬浮窗权限。
+func (v *screen) runPlaybackSettings(write func(context.Context) error, read func(context.Context, *playbackSettings) error) {
+	if v.settingsBusy.Peek() || v.viewContext.Err() != nil {
 		return
 	}
+	v.settingsRevision++
 	v.settingsBusy.Set(true)
-	v.settingsError.Set("")
-	selectingOverlayPermission := key == "desktopLyrics" && value == true && v.preferences.Get().Android
+	v.settingsError.Set(playbackSettingsFailure{})
 	go func() {
-		request := v.viewContext
-		if !selectingOverlayPermission {
-			var cancel context.CancelFunc
-			request, cancel = context.WithTimeout(request, 12*time.Second)
-			defer cancel()
+		var err error
+		if write != nil {
+			err = write(v.viewContext)
 		}
 		var result playbackSettings
-		err := writePlaybackSetting(request, key, value)
-		if err == nil {
-			err = readPlaybackSettings(request, &result)
+		refresh := err == nil
+		if refresh && v.viewContext.Err() == nil {
+			request, cancel := context.WithTimeout(v.viewContext, 8*time.Second)
+			err = read(request, &result)
+			cancel()
 		}
-		mygo.RunOnMain(func() {
+		v.settingsPost(func() {
 			if v.viewContext.Err() != nil {
 				return
 			}
-			if err != nil {
-				v.settingsError.Set(err.Error())
+			if err != nil && refresh {
+				v.settingsError.Set(playbackSettingsFailure{message: "播放设置已提交，读取最新设置失败", reload: true})
+			} else if err != nil {
+				v.settingsError.Set(playbackSettingsFailure{message: err.Error()})
 			} else {
-				v.preferences.Set(result)
+				v.acceptPlaybackSettings(result)
 			}
 			v.settingsBusy.Set(false)
 		})
 	}()
+}
+
+func (v *screen) applyInitialPlaybackSettings(revision uint64, initial playbackSettings) {
+	if v.viewContext.Err() == nil && revision == v.settingsRevision && !v.settingsBusy.Peek() {
+		v.acceptPlaybackSettings(initial)
+	}
 }
 
 func (v *screen) settingsScreen(router *ui.Router, scroll *ui.ScrollState) {
@@ -100,22 +137,19 @@ func (v *screen) settingsScreen(router *ui.Router, scroll *ui.ScrollState) {
 		if !visible {
 			return
 		}
+		revision := v.settingsRevision
 		loadExplorePart("/settings/playback", func(ctx context.Context, path string) (playbackSettings, error) {
 			var data playbackSettings
 			err := readPlaybackSettings(ctx, &data)
 			return data, err
 		}, func(initial playbackSettings) {
+			ui.Current().Post(func() { v.applyInitialPlaybackSettings(revision, initial) })
 			v.playbackSettingsForm(router, initial, scroll)
 		})
 	})
 }
 
 func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSettings, scroll *ui.ScrollState) {
-	ui.Current().Post(func() {
-		if v.viewContext.Err() == nil && v.preferences.Peek().Quality == "" {
-			v.preferences.Set(initial)
-		}
-	})
 	saving := v.settingsBusy
 	save := v.savePlaybackSetting
 	aiSummary := ui.NewAsync(func() string { return aiSettings },
@@ -149,7 +183,13 @@ func (v *screen) playbackSettingsForm(router *ui.Router, initial playbackSetting
 			switchRow("显示歌词翻译", "", "translation", func(p playbackSettings) bool { return p.Translation })
 			switchRow("显示歌词注音", "显示行音译与逐字注音", "romanization", func(p playbackSettings) bool { return p.Romanization })
 		})
-		ui.Dynamic(func() { chartMessage(v.settingsError.Get()) })
+		ui.Dynamic(func() {
+			failure := v.settingsError.Get()
+			chartMessage(failure.message)
+			if failure.reload {
+				ui.Button("重新读取播放设置").Style(flatControl()).OnClick(v.reloadPlaybackSettings)
+			}
+		})
 		settingsGroup("音源", builtinLxSetting)
 		settingsGroup("下载", downloadPreferencesRows)
 		settingsGroup("数据同步", func() {

@@ -43,7 +43,7 @@ type searchQualityControls struct {
 	scroll    *ui.ScrollState
 	retry     func()
 	save      func(string)
-	saveError string
+	saveError playbackSettingsFailure
 }
 
 type searchResultRow struct {
@@ -633,8 +633,13 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 			}
 		}
 	}
-	if quality.saveError != "" {
-		addMessage("online-quality-save-error", quality.saveError)
+	if quality.saveError.message != "" {
+		addMessage("online-quality-save-error", quality.saveError.message)
+		if quality.saveError.reload {
+			rows = append(rows, searchResultRow{"online-quality-reload", func() {
+				ui.Button("重新读取播放设置").Style(flatControl()).OnClick(v.reloadPlaybackSettings)
+			}})
+		}
 	}
 	if !online.loading && online.err == "" && !slices.ContainsFunc(online.platforms, func(group searchPlatform) bool {
 		return len(group.Results.Songs) > 0

@@ -285,8 +285,9 @@ func TestWebDAVSyncPlaybackSettings(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		v := &screen{
 			viewContext: t.Context(), reload: make(chan struct{}, 1),
-			preferences:  ui.NewSignalFunc(playbackSettings{Quality: "320k"}, nil),
-			settingsBusy: ui.NewSignal(false),
+			preferences:   ui.NewSignalFunc(playbackSettings{Quality: "320k"}, nil),
+			settingsError: ui.NewSignal(playbackSettingsFailure{}),
+			settingsBusy:  ui.NewSignal(false),
 		}
 		var calls atomic.Int32
 		var first context.Context

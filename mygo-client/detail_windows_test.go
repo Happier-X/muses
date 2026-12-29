@@ -92,7 +92,7 @@ func newDetailTestScreen(t *testing.T) *screen {
 	v := screen{player: ui.NewSignalFunc(state{SongID: id, Song: &songA, PositionMs: 1000, DurationMs: 80000}, nil), songs: ui.NewSignal(&library{Songs: []song{songA, {ID: "b", Title: "冬雪"}}}), busy: ui.NewSignal(false), libraryError: ui.NewSignal(""), playerError: ui.NewSignal(""), commandError: ui.NewSignal("")}
 	v.preferences = ui.NewSignalFunc(playbackSettings{Translation: true, Romanization: true, CoverContentColor: true}, nil)
 	v.settingsBusy = ui.NewSignal(false)
-	v.settingsError = ui.NewSignal("")
+	v.settingsError = ui.NewSignal(playbackSettingsFailure{})
 	v.startupUpdate = ui.NewSignal[*appUpdateInfo](nil)
 	v.songMenu = ui.NewSignal[*songActions](nil)
 	v.favoritesRevision = ui.NewSignal(0)
