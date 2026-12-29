@@ -31,7 +31,7 @@ func TestSearchQualityRowUpdatesInPlace(t *testing.T) {
 		}
 		ui.List(func() []searchResultRow {
 			builds++
-			return v.combinedSearchRows(nil, librarySearchResult{}, false, groupedSearchResults{}, quality, nil, platform, nil)
+			return v.combinedSearchRows(nil, librarySearchResult{}, false, groupedSearchResults{}, quality, nil, platform)
 		}, func(row searchResultRow) string { return row.key }, func(row searchResultRow, _ ui.ListRow) {
 			row.show()
 		}).Style(s.Width(s.Fill), s.Height(s.Fill))

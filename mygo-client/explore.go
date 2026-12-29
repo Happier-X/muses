@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ type groupedSearchResults struct {
 	platforms []searchPlatform
 	err       string
 	loading   bool
-	paging    map[string]bool
+	paging    *searchPaging
 	liked     func(string) bool
 }
 
@@ -107,10 +106,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 		if !visible {
 			return
 		}
-		view := ui.Current()
-		routeContext, stopRoute := context.WithCancel(context.Background())
-		pagesContext, stopPages := context.WithCancel(routeContext)
-		ui.OnCleanup(stopRoute)
+		paging := newSearchPaging(groups, fetchProviderPage)
 		emptyKeyword := ui.NewSignal(false)
 		refreshing := ui.NewSignal(lyrics.Peek() && loading.Peek())
 		refreshRevision := ui.NewSignal(0)
@@ -152,20 +148,8 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			}
 			return strings.Join(ids, ",")
 		})
-		paging := ui.NewSignalFunc(map[string]bool{}, nil)
-		setPaging := func(id string, loading bool) {
-			next := maps.Clone(paging.Peek())
-			if loading {
-				next[id] = true
-			} else {
-				delete(next, id)
-			}
-			paging.Set(next)
-		}
 		start := func(keyword string) {
-			stopPages()
-			pagesContext, stopPages = context.WithCancel(routeContext)
-			paging.Set(map[string]bool{})
+			paging.reset()
 			scroll.ScrollTo(0, 0)
 			page.Set(searchPage{})
 			groups.Set(nil)
@@ -341,38 +325,6 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 				endRefresh()
 			}
 		}, nil)
-		loadMore := func(group searchPlatform) {
-			if paging.Peek()[group.ID] || !group.Results.HasMore {
-				return
-			}
-			setPaging(group.ID, true)
-			parent := pagesContext
-			keyword := submitted.Peek().Keyword
-			go func() {
-				request, cancel := context.WithTimeout(parent, 25*time.Second)
-				defer cancel()
-				data, err := searchNextPage(request, fetchProviderPage, keyword, group)
-				view.Post(func() {
-					if parent.Err() != nil {
-						return
-					}
-					current := slices.Clone(groups.Peek())
-					for index := range current {
-						item := &current[index]
-						if item.ID == group.ID && item.Results.PageID == group.Results.PageID {
-							item.Error = message(err)
-							if err == nil {
-								item.Results = data
-								item.LoadedPage++
-							}
-							groups.Set(current)
-							break
-						}
-					}
-					setPaging(group.ID, false)
-				})
-			}()
-		}
 		type searchView uint8
 		const (
 			searchPrompt searchView = iota
@@ -420,7 +372,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 				}
 				library := libraryResults.Get()
 				online := groupedSearchResults{platforms: groups.Get(), err: errText, loading: loading.Get(),
-					paging: paging.Get(), liked: likedOnline}
+					paging: paging, liked: likedOnline}
 				if online.loading {
 					online.platforms = platformCatalog.Get().items
 				}
@@ -436,7 +388,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 					},
 				}
 				return v.combinedSearchRows(router, library, library.request != libraryRequest.Get(),
-					online, quality, filterScroll, platform, loadMore)
+					online, quality, filterScroll, platform)
 			}
 			list := ui.List(rows, func(row searchResultRow) string { return row.key }, func(row searchResultRow, _ ui.ListRow) {
 				row.show()
@@ -521,7 +473,7 @@ func (v *screen) searchSongRow(page searchPage, track song, scope, platform stri
 
 func (v *screen) combinedSearchRows(router *ui.Router,
 	library librarySearchResult, localLoading bool, online groupedSearchResults, quality searchQualityControls,
-	filterScroll *ui.ScrollState, platform *ui.Signal[string], loadMore func(searchPlatform),
+	filterScroll *ui.ScrollState, platform *ui.Signal[string],
 ) []searchResultRow {
 	rows := make([]searchResultRow, 0)
 	addTitle := func(title string) {
@@ -634,13 +586,7 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 		}
 		if group.Results.HasMore {
 			rows = append(rows, searchResultRow{"online-more-" + group.ID, func() {
-				ui.Row().Style(s.Width(s.Fill), s.MinHeight(36), s.Align(s.Center), s.Justify(s.Center), s.Padding(4, 12)).Children(func() {
-					if online.paging[group.ID] {
-						ui.Spinner().Label("正在加载更多歌曲").Style(s.Size(18))
-						return
-					}
-					ui.Button("加载更多").Style(flatControl(), s.FontSize(13), s.TextColor(s.Palette.Accent)).OnClick(func() { loadMore(group) })
-				})
+				online.paging.footer(group)
 			}})
 		}
 	}
