@@ -90,7 +90,7 @@ func (v *screen) statisticsScreen(router *ui.Router, scroll *ui.ScrollState) {
 						ui.Button("重试").Style(flatControl()).Disabled(refreshing.Get).OnClick(refresh)
 					}
 				})
-				ui.Dynamic(func() { statisticsContent(snapshot.Get(), latest, month, playingID.Get) })
+				statisticsContent(snapshot.Get, latest, month, playingID.Get)
 			})
 		})
 	})
@@ -108,11 +108,11 @@ func statisticsEarliest(value string, latest time.Time) time.Time {
 	return earliest
 }
 
-func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time], playingID func() string) {
+func statisticsContent(stats func() playStatistics, latest, month *ui.Signal[time.Time], playingID func() string) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Align(s.Center), s.Padding(0, 4),
 		s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
 		ui.Button("‹").Label("上个月").Style(flatControl(), s.Size(44)).
-			Disabled(func() bool { return !month.Get().After(statisticsEarliest(stats.EarliestMonth, latest.Get())) }).
+			Disabled(func() bool { return !month.Get().After(statisticsEarliest(stats().EarliestMonth, latest.Get())) }).
 			OnClick(func() { month.Set(month.Get().AddDate(0, -1, 0)) })
 		ui.Text(func() string {
 			date := month.Get()
@@ -124,47 +124,60 @@ func statisticsContent(stats playStatistics, latest, month *ui.Signal[time.Time]
 	})
 
 	ui.DynamicOn(month.Get, func(selected time.Time) {
-		days := selected.AddDate(0, 1, -1).Day()
-		daily := make([]dailyStatistics, days)
-		var listenMS int64
-		var listenDays, playCount int
-		for i := range daily {
-			stat := stats.Days[selected.AddDate(0, 0, i).Format(time.DateOnly)]
-			daily[i] = stat
-			listenMS += stat.ListenMS
-			playCount += stat.PlayCount
-			if stat.ListenMS > 0 || stat.PlayCount > 0 {
-				listenDays++
-			}
+		// 日期键只在切换月份时生成。单日变化不重建日历或其他日期的内容。
+		days := make([]func() dailyStatistics, selected.AddDate(0, 1, -1).Day())
+		for i := range days {
+			key := selected.AddDate(0, 0, i).Format(time.DateOnly)
+			days[i] = ui.NewMemo(func() dailyStatistics { return stats().Days[key] }).Get
 		}
-		statisticsCalendar(selected, daily)
+		type monthSummary struct {
+			dailyStatistics
+			listenDays int
+		}
+		total := ui.NewMemo(func() monthSummary {
+			var sum monthSummary
+			for _, read := range days {
+				stat := read()
+				sum.ListenMS += stat.ListenMS
+				sum.PlayCount += stat.PlayCount
+				if stat.ListenMS > 0 || stat.PlayCount > 0 {
+					sum.listenDays++
+				}
+			}
+			return sum
+		})
+		statisticsCalendar(selected, days)
 		statisticsCard("本月概览", func() {
-			statisticsRow("听歌天数", fmt.Sprintf("%d 天", listenDays))
+			statisticsRow("听歌天数", func() string { return fmt.Sprintf("%d 天", total.Get().listenDays) })
 			ui.Divider()
-			statisticsRow("听歌时长", listenDuration(listenMS))
+			statisticsRow("听歌时长", func() string { return listenDuration(total.Get().ListenMS) })
 			ui.Divider()
-			statisticsRow("播放次数", fmt.Sprintf("%d 次", playCount))
+			statisticsRow("播放次数", func() string { return fmt.Sprintf("%d 次", total.Get().PlayCount) })
 		})
 	})
 	statisticsCard("累计数据", func() {
-		statisticsRow("听歌时长", listenDuration(stats.TotalListenMS))
+		statisticsRow("听歌时长", func() string { return listenDuration(stats().TotalListenMS) })
 		ui.Divider()
-		statisticsRow("播放次数", fmt.Sprintf("%d 次", stats.TotalPlayCount))
+		statisticsRow("播放次数", func() string { return fmt.Sprintf("%d 次", stats().TotalPlayCount) })
 	})
+	top := ui.NewMemoFunc(func() []rankedSong { return stats().TopSongs }, slices.Equal[[]rankedSong])
 	statisticsCard("高频歌曲", func() {
-		if len(stats.TopSongs) == 0 {
-			chartMessage("空空如也~")
-		}
-		for i, song := range stats.TopSongs {
-			if i > 0 {
-				ui.Divider()
+		ui.Dynamic(func() {
+			songs := top.Get()
+			if len(songs) == 0 {
+				chartMessage("空空如也~")
 			}
-			statisticsSong(i+1, song, func() bool { return song.SongID != "" && song.SongID == playingID() })
-		}
+			for i, song := range songs {
+				if i > 0 {
+					ui.Divider()
+				}
+				statisticsSong(i+1, song, func() bool { return song.SongID != "" && song.SongID == playingID() })
+			}
+		})
 	})
 }
 
-func statisticsCalendar(month time.Time, days []dailyStatistics) {
+func statisticsCalendar(month time.Time, days []func() dailyStatistics) {
 	cell := s.Of(s.Grow(1), s.Width(0))
 	offset := (int(month.Weekday()) + 6) % 7
 	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12), s.Padding(12, 16), s.Gap(4)).Children(func() {
@@ -179,9 +192,11 @@ func statisticsCalendar(month time.Time, days []dailyStatistics) {
 					day := start + col - offset
 					square := ui.Box().Style(cell, s.AspectRatio(1), s.Radius(6))
 					if day >= 0 && day < len(days) {
-						stat := days[day]
-						square.Role(ui.RoleText).Label(fmt.Sprintf("%d 日，听歌 %s，播放 %d 次", day+1, listenDuration(stat.ListenMS), stat.PlayCount)).
-							Style(s.Background(statisticsHeatColor(stat.ListenMS)))
+						read := days[day]
+						square.Role(ui.RoleText).Label(func() string {
+							stat := read()
+							return fmt.Sprintf("%d 日，听歌 %s，播放 %d 次", day+1, listenDuration(stat.ListenMS), stat.PlayCount)
+						}).Style(s.Background(func() s.Color { return statisticsHeatColor(read().ListenMS) }))
 					}
 				}
 			})
@@ -211,7 +226,7 @@ func statisticsCard(title string, rows func()) {
 	})
 }
 
-func statisticsRow(label, value string) {
+func statisticsRow(label string, value func() string) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Padding(0, 20), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(label).Style(s.Grow(1))
 		ui.Text(value).Style(s.TextColor(s.Palette.TextMuted), s.FontWeight(s.Semibold))
