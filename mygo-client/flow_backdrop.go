@@ -143,16 +143,36 @@ func sampleFlowRegion(cover *flowCover, horizontal, vertical float64) uint32 {
 	return flowPack(255, red/25, green/25, blue/25)
 }
 
+type flowRGB struct{ red, green, blue float64 }
+
 // 每个播放页串行渲染，复用计算区，交给 MyGo 的帧独立持有像素。
 type flowRenderer struct {
 	work []uint32
+	rows [4][160]flowRGB
+}
+
+// 同一列的横向插值只依赖四行采样点。保留浮点精度，纵向混合后再取整。
+func (r *flowRenderer) interpolateRows(grid [16]uint32, width int) {
+	for x := range width {
+		pos := (float64(x) + .5) / float64(width) * 3
+		left := flowClampInt(int(pos), 0, 2)
+		blend := flowSmooth(pos - float64(left))
+		for y := range r.rows {
+			a, b := grid[y*4+left], grid[y*4+left+1]
+			r.rows[y][x] = flowRGB{
+				flowMix(float64(a>>16&255), float64(b>>16&255), blend),
+				flowMix(float64(a>>8&255), float64(b>>8&255), blend),
+				flowMix(float64(a&255), float64(b&255), blend),
+			}
+		}
+	}
 }
 
 func (r *flowRenderer) render(cover *flowCover, viewportWidth, viewportHeight int, timeSeconds float64) *image.RGBA {
 	if cover == nil || cover.width <= 0 || cover.height <= 0 {
 		return nil
 	}
-	width := flowClampInt(viewportWidth/16, 1, 160)
+	width := flowClampInt(viewportWidth/16, 1, len(r.rows[0]))
 	height := flowClampInt(viewportHeight/16, 1, 240)
 	var grid [16]uint32
 	for row := range 4 {
@@ -163,6 +183,7 @@ func (r *flowRenderer) render(cover *flowCover, viewportWidth, viewportHeight in
 			grid[row*4+column] = sampleFlowRegion(cover, positionX, positionY)
 		}
 	}
+	r.interpolateRows(grid, width)
 	n := width * height
 	if cap(r.work) < 2*n {
 		r.work = make([]uint32, 2*n)
@@ -173,19 +194,10 @@ func (r *flowRenderer) render(cover *flowCover, viewportWidth, viewportHeight in
 		top := flowClampInt(int(vertical), 0, 2)
 		verticalBlend := flowSmooth(min(1, max(0, vertical-float64(top))))
 		for column := range width {
-			horizontal := (float64(column) + .5) / float64(width) * 3
-			left := flowClampInt(int(horizontal), 0, 2)
-			horizontalBlend := flowSmooth(min(1, max(0, horizontal-float64(left))))
-			first := grid[top*4+left]
-			second := grid[top*4+left+1]
-			third := grid[(top+1)*4+left]
-			fourth := grid[(top+1)*4+left+1]
-			channel := func(shift uint) float64 {
-				upper := flowMix(float64(first>>shift&255), float64(second>>shift&255), horizontalBlend)
-				lower := flowMix(float64(third>>shift&255), float64(fourth>>shift&255), horizontalBlend)
-				return flowMix(upper, lower, verticalBlend)
-			}
-			red, green, blue := channel(16), channel(8), channel(0)
+			upper, lower := r.rows[top][column], r.rows[top+1][column]
+			red := flowMix(upper.red, lower.red, verticalBlend)
+			green := flowMix(upper.green, lower.green, verticalBlend)
+			blue := flowMix(upper.blue, lower.blue, verticalBlend)
 			peak := max(red, green, blue)
 			brightness := 1.0
 			if peak > 158 {

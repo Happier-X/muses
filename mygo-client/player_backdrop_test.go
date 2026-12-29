@@ -28,6 +28,23 @@ func BenchmarkBackdropFrame(b *testing.B) {
 	}
 }
 
+func TestBackdropFrameRefreshesSamples(t *testing.T) {
+	cover := backdropTestCover()
+	var renderer flowRenderer
+	first := renderer.render(cover, 1080, 1920, 0)
+	next := renderer.render(cover, 1080, 1920, 3)
+	if bytes.Equal(first.Pix, next.Pix) {
+		t.Fatal("尺寸不变时流光应随时间变化")
+	}
+	for i := range cover.pixels {
+		cover.pixels[i] = 0xff503020
+	}
+	solid := renderer.render(cover, 1080, 1920, 3)
+	if !bytes.Equal(solid.Pix, bytes.Repeat([]byte{0x50, 0x30, 0x20, 0xff}, len(solid.Pix)/4)) {
+		t.Fatal("换图后仍残留上一帧的采样颜色")
+	}
+}
+
 func TestBackdropFramePixels(t *testing.T) {
 	cover := backdropTestCover()
 	var renderer flowRenderer
