@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"muses/mygo-client/internal/contract"
+	meta "muses/mygo-client/internal/metadata"
 )
 
 var downloadTaskFolder = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
@@ -31,6 +32,18 @@ func openDownloadFolder(id string) (*os.Root, error) {
 		return nil, os.ErrInvalid
 	}
 	return base.OpenRoot(id)
+}
+
+// 新下载和缓存重试共用同一检查，拒绝截短音频后不写标签、不导出也不上传。
+func inspectTaskAudio(ctx context.Context, task *contract.DownloadTask, name string) (*contract.DownloadInspection, error) {
+	inspection, err := inspectDownloadFile(ctx, task.Id, name)
+	if err != nil || inspection == nil || inspection.DurationMs == nil {
+		return inspection, err
+	}
+	if reason := meta.DownloadDurationFailure(*inspection.DurationMs, task.Track.DurationMs, task.Track.Reference); reason != "" {
+		return nil, errors.New(reason)
+	}
+	return inspection, nil
 }
 
 func inspectDownloadFile(ctx context.Context, id, name string) (*contract.DownloadInspection, error) {
@@ -88,18 +101,23 @@ func inspectDownloadFile(ctx context.Context, id, name string) (*contract.Downlo
 	if stream.BitRate == "" {
 		stream.BitRate = result.Format.BitRate
 	}
+	return downloadInspection(stream, result.Format.Duration), nil
+}
+
+func downloadInspection(stream probeStream, formatDuration string) *contract.DownloadInspection {
 	m := stream.measurement()
-	if m.Lossless && (m.Bits <= 0 || m.SampleRate <= 0) || !m.Lossless && m.BitrateKbps <= 0 {
-		return nil, nil
-	}
-	for _, value := range []string{stream.Duration, result.Format.Duration} {
+	for _, value := range []string{stream.Duration, formatDuration} {
 		if sec, err := strconv.ParseFloat(value, 64); err == nil && sec > 0 && sec < 9e15 {
 			ms := int64(sec*1000 + 0.5)
+			// 缺失码率或采样参数只影响音质判断，仍可用时长识别试听片段。
+			if m.Lossless && (m.Bits <= 0 || m.SampleRate <= 0) || !m.Lossless && m.BitrateKbps <= 0 {
+				return &contract.DownloadInspection{DurationMs: &ms}
+			}
 			q := contract.DownloadAudioQuality{Codec: stream.CodecName, Lossless: m.Lossless, BitDepth: int32(m.Bits), SampleRate: int32(m.SampleRate), Bitrate: int64(m.BitrateKbps)}
-			return &contract.DownloadInspection{DurationMs: &ms, Quality: &q}, nil
+			return &contract.DownloadInspection{DurationMs: &ms, Quality: &q}
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 // 只操作当前任务的两个固定文件。候选保存失败时保留原备用文件和下载分片。

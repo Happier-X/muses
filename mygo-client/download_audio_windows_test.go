@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"muses/mygo-client/internal/contract"
@@ -21,6 +22,28 @@ func downloadAudioFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return filepath.Join(folder, "audio.part")
+}
+
+func TestDownloadRejectsPreviewBeforeSaving(t *testing.T) {
+	part := downloadAudioFixture(t)
+	task := &contract.DownloadTask{Id: "test-audio", Track: contract.DownloadTrack{DurationMs: 180000}}
+	data := append(flacHeader(30), 0xff, 0xf8)
+	binary.BigEndian.PutUint64(data[18:], 44100<<44|15<<36|30*44100)
+	for _, name := range []string{"audio.part", "缓存.flac"} {
+		path := filepath.Join(filepath.Dir(part), name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inspectTaskAudio(t.Context(), task, name); err == nil || !strings.Contains(err.Error(), "试听或截短") {
+			t.Fatal(name, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(data, got) {
+			t.Fatal("校验不应改动文件", err)
+		}
+	}
+	if result := downloadInspection(probeStream{}, "30.5"); result == nil || result.Quality != nil || result.DurationMs == nil || *result.DurationMs != 30500 {
+		t.Fatal("时长判断不应依赖码率", result)
+	}
 }
 
 func TestDownloadInspection(t *testing.T) {

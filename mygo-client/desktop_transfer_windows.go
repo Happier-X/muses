@@ -218,7 +218,11 @@ func (q *desktopQueue) execute(ctx context.Context, t *contract.DownloadTask) er
 		return err
 	}
 	resume := t.LocalAudioPath != nil
-	if !resume {
+	if resume {
+		if _, err := inspectTaskAudio(ctx, t, filepath.Base(*t.LocalAudioPath)); err != nil {
+			return err
+		}
+	} else {
 		if err = q.confirm(ctx, t); err != nil {
 			return err
 		}
@@ -247,7 +251,7 @@ func (q *desktopQueue) execute(ctx context.Context, t *contract.DownloadTask) er
 		if p.Extension == "" {
 			return errors.New("未识别的音频格式")
 		}
-		inspection, err := inspectDownloadFile(ctx, t.Id, "audio.part")
+		inspection, err := inspectTaskAudio(ctx, t, "audio.part")
 		if err != nil {
 			return err
 		}

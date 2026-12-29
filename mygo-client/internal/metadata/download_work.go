@@ -1,7 +1,6 @@
 package metadata
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -75,8 +74,8 @@ func downloadWork(m object) any {
 		}
 		return object{"song": song, "warnings": saved["warnings"], "failure": "文件已保存，曲库同步失败，请重新扫描音源"}
 	case "duration":
-		if sessionPlan(object{"cmd": "duration", "actual": m["actual"], "expected": m["expected"]}) == true {
-			return fmt.Sprintf("音源返回试听或截短片段（%d 秒，原曲 %d 秒），未保存，请更换音源后重试", longValue(m["actual"])/1000, longValue(m["expected"])/1000)
+		if message := DownloadDurationFailure(longValue(m["actual"]), longValue(m["expected"]), val(m, "reference")); message != "" {
+			return message
 		}
 	case "failure":
 		kind := val(m, "kind")

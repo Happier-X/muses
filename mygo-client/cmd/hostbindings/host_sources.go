@@ -6146,10 +6146,7 @@ var hostSources = map[string]map[string]string{
 			"    }\n" +
 			"\n" +
 			"    private fun validateAudioDuration(actual: Long?, track: DownloadTrack) {\n" +
-			"        val expected = track.durationMs.takeIf { it > 0 }\n" +
-			"            ?: parseOnlineTrack(track.reference)?.expectedDurationMs()\n" +
-			"        if (expected == null || expected < 90_000) return\n" +
-			"        HostApi.Download.durationFailure(actual = actual, expected = expected)?.let {\n" +
+			"        HostApi.Download.durationFailure(actual, track.durationMs, track.reference.takeIf { track.durationMs <= 0 })?.let {\n" +
 			"            throw DownloadQualityUnavailable(it, truncated = true)\n" +
 			"        }\n" +
 			"    }\n" +

@@ -36,6 +36,32 @@ func TestHistoryWithoutVerifiedCover(t *testing.T) {
 		t.Fatal("缺少文件版本")
 	}
 }
+func TestDownloadPreviewPolicy(t *testing.T) {
+	for _, c := range []struct {
+		actual, expected int64
+		reject           bool
+	}{
+		{0, 180000, false}, {30000, 0, false}, {30000, 89999, false},
+		{30000, 90000, true}, {89999, 120000, true}, {90000, 120000, false},
+		{90000, 120001, true}, {120000, 120000, false},
+	} {
+		if IsTruncatedAudio(c.actual, c.expected) != c.reject ||
+			(DownloadDurationFailure(c.actual, c.expected, "") != "") != c.reject {
+			t.Errorf("试听判断不一致 %+v", c)
+		}
+	}
+	ref := TrackURI("kw", `{"interval":"03:00"}`, "", "")
+	if msg := DownloadDurationFailure(30000, 0, ref); !strings.Contains(msg, "30 秒，原曲 180 秒") {
+		t.Fatal(msg)
+	}
+	if DownloadDurationFailure(30000, 45000, ref) != "" || DownloadDurationFailure(30000, 0, "无效引用") != "" {
+		t.Fatal("已知短曲或时长未知的歌曲被误判")
+	}
+	if got := downloadWork(object{"cmd": "duration", "actual": json.Number("30000"), "reference": ref}); got != DownloadDurationFailure(30000, 180000, "") {
+		t.Fatal("宿主与桌面端的时长判断不同", got)
+	}
+}
+
 func TestTrackRoundTripAndDuration(t *testing.T) {
 	info := `{"interval":"01:02:03"}`
 	r := parseURI(TrackURI("kw", info, "源 +&%", "24 bit"))

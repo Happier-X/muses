@@ -80,7 +80,7 @@ func catalogMedia(ctx context.Context, rawURL string, image bool, expected int64
 	if err != nil || req.URL.Host == "" || req.URL.User != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
 		return nil
 	}
-	inspect := expected >= 90000
+	inspect := expected >= metasearch.MinPreviewCheckMS
 	if image {
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
 	} else {
@@ -123,11 +123,8 @@ func catalogMedia(ctx context.Context, rawURL string, image bool, expected int64
 	if err != nil || len(prefix) == 0 {
 		return nil
 	}
-	if inspect {
-		actual := audioHeaderDuration(prefix)
-		if actual > 0 && actual+20000 < expected && float64(actual) < float64(expected)*0.75 {
-			return nil
-		}
+	if inspect && metasearch.IsTruncatedAudio(audioHeaderDuration(prefix), expected) {
+		return nil
 	}
 	return []byte{1}
 }

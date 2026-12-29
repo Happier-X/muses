@@ -84,9 +84,7 @@ func sessionPlan(m object) any {
 	case "skip":
 		return skipIndex(list(m, "order"), integer(m["index"]), integer(m["delta"]))
 	case "duration":
-		actual, _ := strconv.ParseInt(val(m, "actual"), 10, 64)
-		expected, _ := strconv.ParseInt(val(m, "expected"), 10, 64)
-		return actual > 0 && expected >= 90000 && actual < expected-20000 && float64(actual) < float64(expected)*0.75
+		return IsTruncatedAudio(longValue(m["actual"]), longValue(m["expected"]))
 	case "headers":
 		out := obj(m, "headers")
 		for key := range out {

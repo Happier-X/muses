@@ -9,6 +9,29 @@ import (
 	"strings"
 )
 
+// 短曲及缺少可信时长的音频不按试听片段处理。
+const MinPreviewCheckMS = 90_000
+
+func IsTruncatedAudio(actual, expected int64) bool {
+	// 小于原曲的 75%，按整数毫秒比较，避免乘法溢出。
+	return actual > 0 && expected >= MinPreviewCheckMS &&
+		actual < expected-20_000 && actual < expected-expected/4
+}
+
+func DownloadDurationFailure(actual, expected int64, reference string) string {
+	if actual <= 0 {
+		return ""
+	}
+	if expected <= 0 {
+		ref := parseURI(reference)
+		expected, _ = audioFlow(object{"cmd": "duration", "info": ref["musicInfoJson"]}).(int64)
+	}
+	if !IsTruncatedAudio(actual, expected) {
+		return ""
+	}
+	return fmt.Sprintf("音源返回试听或截短片段（%d 秒，原曲 %d 秒），未保存，请更换音源后重试", actual/1000, expected/1000)
+}
+
 func audioFlow(m object) any {
 	switch m["cmd"] {
 	case "classify", "measure":

@@ -58,7 +58,7 @@ var Methods = []Method{
 	{"confirmCache", "downloadWork", "cache", "file:s! written:b!", result[CacheResult]()},
 	{"transferDestination", "downloadWork", "destination", "task:j target:j total:n!", result[TransferDestination]()},
 	{"savedResult", "downloadWork", "saved", "track:j target:j saved:j lyrics:s", result[SavedResult]()},
-	{"durationFailure", "downloadWork", "duration", "actual:n expected:n", result[*string]()},
+	{"durationFailure", "downloadWork", "duration", "actual:n expected:n reference:s", result[*string]()},
 	{"failureReport", "downloadWork", "failure", "phase:s! commit:b! type:s causes:j", result[DownloadFailure]()},
 	{"readDraft", "draft", "read", "doc:j", result[ReviewDraft]()},
 	{"scheduleAdd", "downloadControl", "scheduleAdd", "pending:j requested:j running:b starting:s", result[ScheduleDecision]()},
