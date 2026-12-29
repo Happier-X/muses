@@ -1,11 +1,38 @@
 package main
 
 import (
+	"math"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestStatisticsViewMonthlyLimits(t *testing.T) {
+	month := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	data := ui.NewSignalFunc(playStatistics{Days: map[string]dailyStatistics{
+		"2026-12-01": {ListenMS: math.MaxInt64 - 1, PlayCount: math.MaxInt32 - 1},
+		"2026-12-02": {ListenMS: 60000, PlayCount: 2},
+	}}, nil)
+	tt := ui.NewTester(func() {
+		statisticsContent(data.Get, ui.NewSignal(month), ui.NewSignal(month), func() string { return "" })
+	}, 600, 1400)
+	defer checkAndCloseUI(t, tt)
+	check := func(labels ...string) {
+		t.Helper()
+		tt.Frame()
+		for _, label := range labels {
+			if _, ok := tt.Find(label); !ok {
+				t.Errorf("月度汇总未显示 %s", label)
+			}
+		}
+	}
+	check("2 天", listenDuration(math.MaxInt64), "2147483647 次")
+	data.Set(playStatistics{Days: map[string]dailyStatistics{
+		"2026-12-02": {ListenMS: 60000, PlayCount: 2},
+	}})
+	check("1 天", "1 分钟", "2 次")
+}
 
 func TestStatisticsViewUpdatesWithoutLosingFocus(t *testing.T) {
 	march := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)

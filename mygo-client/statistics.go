@@ -142,8 +142,8 @@ func statisticsContent(stats func() playStatistics, latest, month *ui.Signal[tim
 			var sum monthSummary
 			for _, read := range days {
 				stat := read()
-				sum.ListenMS += stat.ListenMS
-				sum.PlayCount += stat.PlayCount
+				sum.ListenMS = addDuration(sum.ListenMS, stat.ListenMS)
+				sum.PlayCount = addPlays(sum.PlayCount, stat.PlayCount)
 				if stat.ListenMS > 0 || stat.PlayCount > 0 {
 					sum.listenDays++
 				}
