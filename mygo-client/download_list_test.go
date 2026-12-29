@@ -35,6 +35,39 @@ func BenchmarkDownloadQueueProgress(b *testing.B) {
 			model.next(q)
 		}
 	})
+	next := model.next(q)
+	b.Run("界面逐行比较", func(b *testing.B) {
+		for b.Loop() {
+			if !slices.Equal(model.rows, next.rows) {
+				b.Fatal("进度刷新改变了行顺序")
+			}
+		}
+	})
+	b.Run("界面识别共享行", func(b *testing.B) {
+		for b.Loop() {
+			if !sameDownloadRows(model.rows, next.rows) {
+				b.Fatal("未识别相同行")
+			}
+		}
+	})
+}
+
+func TestDownloadFeedRowEquality(t *testing.T) {
+	rows := []downloadListRow{
+		{key: downloadRowKey{"group", "待处理"}, count: 2},
+		{key: downloadRowKey{"task", "a"}},
+		{key: downloadRowKey{"task", "b"}},
+	}
+	if !sameDownloadRows(nil, rows[:0]) || !sameDownloadRows(rows, rows) || !sameDownloadRows(rows, slices.Clone(rows)) {
+		t.Fatal("相同列表不应触发重新布局")
+	}
+	reordered := slices.Clone(rows)
+	slices.Reverse(reordered[1:])
+	changed := slices.Clone(rows)
+	changed[0].count++
+	if sameDownloadRows(rows, rows[:2]) || sameDownloadRows(rows, reordered) || sameDownloadRows(rows, changed) {
+		t.Fatal("任务增删、排序或分组数量变化必须更新列表")
+	}
 }
 
 func TestDownloadFeedReusesStableIndex(t *testing.T) {
@@ -152,7 +185,7 @@ func TestDownloadListProgressAndCoverLifetime(t *testing.T) {
 	next := q
 	next.Tasks = slices.Clone(q.Tasks)
 	next.Tasks[0].Bytes = 768
-	model.Set(makeDownloadList(next))
+	model.Set(model.Peek().next(next))
 	tt.Frame()
 	if !tt.HasExactText("768 B / 1.0 KB · 75%") || !tt.HasExactText("所选：无损") {
 		t.Fatal(tt.Texts())
@@ -164,7 +197,7 @@ func TestDownloadListProgressAndCoverLifetime(t *testing.T) {
 		t.Fatal(action, taskID, err)
 	}
 	next.Tasks = next.Tasks[1:]
-	model.Set(makeDownloadList(next))
+	model.Set(model.Peek().next(next))
 	tt.Frame()
 	select {
 	case <-firstRequest.Done():

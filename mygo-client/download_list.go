@@ -14,8 +14,16 @@ func downloadCover(ctx context.Context, id string) (*ui.Bitmap, error) {
 	return artwork.bitmap, ctx.Err()
 }
 
+// 进度刷新复用不可变的行切片，界面线程无需逐项比较。重新分组后仍按内容判断。
+func sameDownloadRows(a, b []downloadListRow) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return len(a) == 0 || &a[0] == &b[0] || slices.Equal(a, b)
+}
+
 func downloadQueueContent(model func() *downloadListModel, playingID func() string, expanded *ui.Set[string], busy, preparingFavorites func() bool, act func(string, string), more func(string), loadCover func(context.Context, string) (*ui.Bitmap, error)) ui.Element {
-	rows := ui.NewMemoFunc(func() []downloadListRow { return model().rows }, slices.Equal[[]downloadListRow])
+	rows := ui.NewMemoFunc(func() []downloadListRow { return model().rows }, sameDownloadRows)
 	list := ui.List(rows, func(row downloadListRow) downloadRowKey { return row.key }, func(row downloadListRow, _ ui.ListRow) {
 		id := row.key.id
 		ui.Column().Style(s.Width(s.Fill), s.PaddingBottom(8), s.Gap(8)).Children(func() {
