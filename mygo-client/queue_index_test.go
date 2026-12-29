@@ -3,7 +3,76 @@ package main
 import (
 	"strconv"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
+
+func TestQueueListMovedRows(t *testing.T) {
+	keys := queueRowKeys([]string{"甲", "乙", "甲"})
+	if keys[0] == keys[2] || queueRowKeys([]string{"丙", "甲", "乙", "甲"})[3] != keys[2] {
+		t.Fatal("重复歌曲的行键不唯一或不稳定")
+	}
+	ids := ui.NewSignalFunc([]string{"甲", "乙", "甲"}, nil)
+	current := ui.NewSignal(0)
+	v := &screen{busy: ui.NewSignal(false), player: ui.NewSignalFunc(state{}, nil), trackCommandPending: ui.NewSignal(false), requests: make(chan command, 1)}
+	tracks := ui.NewSignalFunc(map[string]song{"甲": {ID: "甲", Title: "歌曲甲"}, "乙": {ID: "乙", Title: "歌曲乙"}, "丙": {ID: "丙", Title: "歌曲丙"}}, nil)
+	tt := ui.NewTester(func() {
+		v.queueList(ids.Get, current.Get, func(id string) song {
+			return tracks.Get()[id]
+		})
+	}, 420, 640)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	first, ok := tt.Find("歌曲甲")
+	if !ok {
+		t.Fatal("缺少第一首歌曲")
+	}
+	second := first.Center()
+	second.Y += 2 * songRowHeight
+	tt.ClickAt(second)
+	select {
+	case cmd := <-v.requests:
+		body := cmd.body.(map[string]any)
+		if body["index"] != 2 || body["songId"] != "甲" {
+			t.Fatal("未定位到第二次入队的歌曲", cmd)
+		}
+	default:
+		t.Fatal("点击重复歌曲未发送播放请求")
+	}
+	v.busy.Set(false)
+	tt.Frame()
+	if err := tt.Focus("歌曲乙"); err != nil {
+		t.Fatal(err)
+	}
+	ids.Set([]string{"丙", "甲", "乙", "甲"})
+	current.Set(1)
+	tt.Frame()
+	if !tt.Focused("歌曲乙") {
+		t.Fatal("队首插入后丢失焦点")
+	}
+	check := func(label, path string, index int) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case cmd := <-v.requests:
+			body := cmd.body.(map[string]any)
+			if cmd.path != path || body["index"] != index || body["songId"] != "乙" {
+				t.Fatal("队列操作位置错误", cmd)
+			}
+		default:
+			t.Fatal("未发送队列操作")
+		}
+		v.busy.Set(false)
+		tt.Frame()
+	}
+	check("歌曲乙", "/player/queue-play", 2)
+	ids.Set([]string{"乙", "甲", "甲"})
+	current.Set(0)
+	tt.Frame()
+	check("从队列移除 歌曲乙", "/player/queue-remove", 0)
+}
 
 func TestQueueLibraryIndex(t *testing.T) {
 	data := &library{Songs: []song{{ID: "a"}, {ID: "b"}, {ID: "a", Title: "更新"}}}

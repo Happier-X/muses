@@ -602,10 +602,6 @@ func (v *screen) playPauseIcon() *ui.SVG {
 	return playIcon
 }
 
-func (v *screen) songRowWithSubtitle(track song, subtitle string, action command, current func() bool) {
-	v.songRowWithDetails(track, subtitle, action, current, false, func() bool { return false }, "")
-}
-
 func (v *screen) executeSongAction(action command) {
 	if v.busy.Peek() || (action.before != nil && !action.before()) {
 		return

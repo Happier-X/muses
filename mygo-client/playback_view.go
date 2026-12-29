@@ -543,64 +543,87 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 					})
 					return
 				}
-				indices := ui.NewMemoFunc(func() []int {
-					items := make([]int, len(ids.Get()))
-					for i := range items {
-						items[i] = i
+				v.queueList(ids.Get, currentIndex.Get, func(id string) song {
+					state := v.playerStatus()
+					if state.SongID == id && state.HasSong {
+						return state.Song
 					}
-					return items
-				}, slices.Equal)
-				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0)).Children(func() {
-					list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
-						ui.DynamicOn(func() song {
-							queue := ids.Get()
-							if i >= len(queue) {
-								return song{}
-							}
-							id := queue[i]
-							state := v.playerStatus()
-							if state.SongID == id && state.HasSong {
-								return state.Song
-							}
-							if track, ok := tracks.Get()[id]; ok {
-								return *track
-							}
-							if track, ok := fetchedTracks.Get()[id]; ok {
-								return track
-							}
-							if track, ok := v.queueAdded[id]; ok {
-								return track
-							}
-							return song{ID: id, Title: "未知曲目"}
-						}, func(track song) {
-							if track.ID != "" {
-								target := map[string]any{"songId": track.ID, "index": i}
-								ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Align(s.Center), s.Gap(4)).Children(func() {
-									ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
-										action := command{path: "/player/queue-play", body: target}
-										artist, album := track.Artist, track.Album
-										if strings.TrimSpace(artist) == "" {
-											artist = "未知艺术家"
-										}
-										if strings.TrimSpace(album) == "" {
-											album = "未知专辑"
-										}
-										v.songRowWithSubtitle(track, artist+" - "+album, action, func() bool { return currentIndex.Get() == i })
-									})
-									mediaButton(func() string { return "从队列移除 " + track.label() }, func() *ui.SVG { return titleCloseIcon }, 36, 18,
-										v.busy.Get, func() {
-											v.send(command{path: "/player/queue-remove", body: target})
-										})
-								})
-							}
-						})
-					}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 0, 16))
-					scroll := ui.NewScrollState()
-					list.TrackScroll(scroll)
-					currentSongJump(list, scroll, currentIndex.Get, nil)
+					if track, ok := tracks.Get()[id]; ok {
+						return *track
+					}
+					if track, ok := fetchedTracks.Get()[id]; ok {
+						return track
+					}
+					if track, ok := v.queueAdded[id]; ok {
+						return track
+					}
+					return song{ID: id, Title: "未知曲目"}
 				})
 			})
 		})
+	})
+}
+
+// 同一首歌可多次入队。其他歌曲插入或移除时，已有行仍能沿用原来的键。
+type queueRowKey struct {
+	id         string
+	occurrence int
+}
+
+func queueRowKeys(ids []string) []queueRowKey {
+	keys := make([]queueRowKey, len(ids))
+	seen := make(map[string]int, len(ids))
+	for i, id := range ids {
+		keys[i] = queueRowKey{id, seen[id]}
+		seen[id]++
+	}
+	return keys
+}
+
+func (v *screen) queueList(ids func() []string, currentIndex func() int, lookup func(string) song) {
+	ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0)).Children(func() {
+		keys := ui.NewMemoFunc(func() []queueRowKey { return queueRowKeys(ids()) }, nil)
+		current := ui.NewMemo(func() queueRowKey {
+			rows, index := keys.Get(), currentIndex()
+			if index < 0 || index >= len(rows) {
+				return queueRowKey{occurrence: -1}
+			}
+			return rows[index]
+		})
+		list := ui.List(keys, func(key queueRowKey) queueRowKey { return key }, func(key queueRowKey, _ ui.ListRow) {
+			ui.DynamicOn(func() song { return lookup(key.id) }, func(track song) {
+				if track.ID == "" {
+					return
+				}
+				send := func(path string) {
+					// 行移动后，点击可能早于布局更新，按最新队列定位同一次入队。
+					index := slices.Index(keys.Get(), key)
+					if index < 0 {
+						return
+					}
+					v.send(command{path: path, body: map[string]any{"songId": key.id, "index": index}})
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Align(s.Center), s.Gap(4)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
+						artist, album := track.Artist, track.Album
+						if strings.TrimSpace(artist) == "" {
+							artist = "未知艺术家"
+						}
+						if strings.TrimSpace(album) == "" {
+							album = "未知专辑"
+						}
+						v.songRowButton(track, artist+" - "+album, func() { send("/player/queue-play") }, func() bool {
+							return current.Get() == key
+						}, false, func() bool { return false }, "")
+					})
+					mediaButton(func() string { return "从队列移除 " + track.label() }, func() *ui.SVG { return titleCloseIcon }, 36, 18,
+						v.busy.Get, func() { send("/player/queue-remove") })
+				})
+			})
+		}).RowHeight(songRowHeight).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 0, 16))
+		scroll := ui.NewScrollState()
+		list.TrackScroll(scroll)
+		currentSongJump(list, scroll, currentIndex, nil)
 	})
 }
 
