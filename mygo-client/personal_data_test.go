@@ -39,9 +39,9 @@ func TestHistoryOrderAndRetention(t *testing.T) {
 	if len(entries) != 2 || entries[0].Song.Title != "新" || !entries[0].Song.HasCover || entries[1].Song.ID != "c" {
 		t.Fatal(entries)
 	}
-	rows := historyRows(entries, now)
-	if len(rows) != 4 || !slices.Equal(rows[1].queue, []string{"a", "c"}) || !slices.Equal(rows[3].queue, rows[1].queue) {
-		t.Fatal(rows)
+	data := historyRows(entries, now)
+	if len(data.rows) != 4 || !slices.Equal(data.queue, []string{"a", "c"}) || data.rows[1].entry.Song.ID != "a" || data.rows[3].entry.Song.ID != "c" {
+		t.Fatal(data)
 	}
 }
 

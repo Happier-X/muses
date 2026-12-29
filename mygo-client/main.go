@@ -614,6 +614,10 @@ func (v *screen) executeSongAction(action command) {
 }
 
 func (v *screen) songRowWithDetails(track song, subtitle string, action command, current func() bool, onlineResult bool, liked func() bool, trailingText string) {
+	v.songRowButton(track, subtitle, func() { v.executeSongAction(action) }, current, onlineResult, liked, trailingText)
+}
+
+func (v *screen) songRowButton(track song, subtitle string, onPlay func(), current func() bool, onlineResult bool, liked func() bool, trailingText string) {
 	playing := ui.NewMemo(func() bool {
 		player := v.playerStatus()
 		return player.SongID == track.ID && player.IsPlaying && current()
@@ -624,9 +628,7 @@ func (v *screen) songRowWithDetails(track song, subtitle string, action command,
 		}
 		return track.label()
 	}
-	ui.Button("").Label(label).Disabled(v.busy.Get).OnClick(func() {
-		v.executeSongAction(action)
-	}).
+	ui.Button("").Label(label).Disabled(v.busy.Get).OnClick(onPlay).
 		Style(flatControl(), s.Width(s.Fill), s.Height(64), s.Padding(10, 12), s.Radius(8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			coverID := ""

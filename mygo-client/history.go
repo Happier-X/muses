@@ -19,10 +19,14 @@ type historyEntry struct {
 type historyRow struct {
 	key, heading string
 	entry        historyEntry
-	queue        []string
 }
 
-func historyRows(entries []historyEntry, now time.Time) []historyRow {
+type historySnapshot struct {
+	rows  []historyRow
+	queue []string
+}
+
+func historyRows(entries []historyEntry, now time.Time) *historySnapshot {
 	weekdays := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 	today := now.Format("2006-01-02")
 	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
@@ -50,22 +54,22 @@ func historyRows(entries []historyEntry, now time.Time) []historyRow {
 		}
 		rows = append(rows, historyRow{key: "day:" + day, heading: fmt.Sprintf("%s · %d 首", label, end-start)})
 		for _, entry := range entries[start:end] {
-			rows = append(rows, historyRow{key: "song:" + entry.Song.ID, entry: entry, queue: queue})
+			rows = append(rows, historyRow{key: "song:" + entry.Song.ID, entry: entry})
 		}
 		start = end
 	}
-	return rows
+	return &historySnapshot{rows: rows, queue: queue}
 }
 
 func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ui.Show(func() bool { return router.Path() == "/history" }, func() {
-		rows := ui.NewSignalFunc([]historyRow(nil), nil)
-		refreshing, status, requestRefresh := listeningFeed(12*time.Second, func(ctx context.Context, after string) (string, []historyRow, error) {
+		data := ui.NewSignal(&historySnapshot{})
+		refreshing, status, requestRefresh := listeningFeed(12*time.Second, func(ctx context.Context, after string) (string, *historySnapshot, error) {
 			revision, entries, err := loadRecent(ctx, after)
 			return revision, historyRows(entries, time.Now()), err
-		}, rows.Set)
+		}, data.Set)
 		toolTopBar(router, "历史记录", nil, nil)
-		ui.DynamicOn(func() bool { return len(rows.Get()) > 0 }, func(hasHistory bool) {
+		ui.DynamicOn(func() bool { return len(data.Get().rows) > 0 }, func(hasHistory bool) {
 			if !hasHistory {
 				refreshablePlaceholder(refreshing, requestRefresh, func() string {
 					if refreshing.Get() {
@@ -76,26 +80,33 @@ func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 				return
 			}
 			ui.Dynamic(func() { chartMessage(status.Get()) })
-			list := ui.List(rows, func(row historyRow) string { return row.key }, func(row historyRow, _ ui.ListRow) {
-				if row.heading != "" {
-					ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Padding(0, 12), s.Background(s.Palette.Background)).Children(func() {
-						ui.Text(row.heading).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-					})
-					return
-				}
-				track := row.entry.Song
-				subtitle := row.entry.Subtitle
-				if strings.TrimSpace(subtitle) == "" {
-					subtitle = "未知艺术家"
-				}
-				subtitle += " · " + time.UnixMilli(row.entry.PlayedAt).Local().Format("15:04")
-				action := command{path: "/player/play", body: map[string]any{"songId": track.ID, "scope": "history", "songIds": row.queue}}
-				v.songRowWithSubtitle(track, subtitle, action, func() bool { return v.playerStatus().SongID == track.ID })
-			}).EstimatedRowHeight(songRowHeight).
-				KeepOffset(func() bool { return scroll.Y() <= 0 }).
-				Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12, 16, 12))
-			list.TrackScroll(scroll)
+			list := v.historyList(data, scroll)
 			list.PullToRefresh(refreshing, requestRefresh)
 		})
 	})
+}
+
+func (v *screen) historyList(data *ui.Signal[*historySnapshot], scroll *ui.ScrollState) *ui.ListElement[historyRow, string] {
+	list := ui.List(func() []historyRow { return data.Get().rows }, func(row historyRow) string { return row.key }, func(row historyRow, _ ui.ListRow) {
+		if row.heading != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Padding(0, 12), s.Background(s.Palette.Background)).Children(func() {
+				ui.Text(row.heading).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			})
+			return
+		}
+		track := row.entry.Song
+		subtitle := row.entry.Subtitle
+		if strings.TrimSpace(subtitle) == "" {
+			subtitle = "未知艺术家"
+		}
+		subtitle += " · " + time.UnixMilli(row.entry.PlayedAt).Local().Format("15:04")
+		// 保留未变化的行，点击时读取本次展示的队列，避免沿用建行时的顺序。
+		v.songRowButton(track, subtitle, func() {
+			v.send(command{path: "/player/play", body: map[string]any{"songId": track.ID, "scope": "history", "songIds": data.Peek().queue}})
+		}, func() bool { return v.playerStatus().SongID == track.ID }, false, func() bool { return false }, "")
+	}).EstimatedRowHeight(songRowHeight).
+		KeepOffset(func() bool { return scroll.Y() <= 0 }).
+		Style(s.Grow(1), s.Height(0), s.Width(s.Fill), s.Padding(0, 12, 16, 12))
+	list.TrackScroll(scroll)
+	return list
 }
