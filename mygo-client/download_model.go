@@ -31,6 +31,12 @@ type downloadTask struct {
 	Bytes, TotalBytes                                 int64
 }
 
+// 列表操作和任务面板只依赖任务信息，字节数由进度控件单独订阅。
+func (t downloadTask) withoutProgress() downloadTask {
+	t.Bytes, t.TotalBytes = 0, 0
+	return t
+}
+
 type pendingScrapeUpload struct {
 	ID, Title, SourceID, Source, Error string
 	Queued, Uploading                  bool

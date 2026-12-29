@@ -133,6 +133,40 @@ func TestDownloadListGrouping(t *testing.T) {
 	}
 }
 
+func TestDownloadFeedSheetTracksMetadata(t *testing.T) {
+	task := downloadTask{ID: "a", Title: "原始标题", Active: true, Status: "DOWNLOADING"}
+	queue := func() downloadQueue { return downloadQueue{Tasks: []downloadTask{task}} }
+	model := ui.NewSignal(makeDownloadList(queue()))
+	selected := ui.NewSignal(task.ID)
+	tt := ui.NewTester(func() {
+		downloadTaskSheet(model.Get, selected, ui.NewSet[string](), func() bool { return false },
+			func(string, string, string) { t.Fatal("刷新不应触发下载操作") })
+	}, 420, 600)
+	defer checkAndCloseUI(t, tt)
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasExactText(task.Title) {
+		t.Fatal("下载操作面板未显示标题", tt.Texts())
+	}
+	before := tt.Stats().Made
+	task.Bytes = 512
+	model.Set(model.Peek().next(queue()))
+	tt.Frame()
+	if tt.Stats().Made != before {
+		t.Fatal("进度变化不应重建下载操作面板")
+	}
+	task.Title, task.Artist, task.Album = "更新标题", "歌手", "专辑"
+	model.Set(model.Peek().next(queue()))
+	tt.Frame()
+	if !tt.HasExactText(task.Title) || !tt.HasExactText("歌手 - 专辑") || tt.HasExactText("原始标题") {
+		t.Fatal("下载操作面板未同步最新曲目信息", tt.Texts())
+	}
+	model.Set(model.Peek().next(downloadQueue{}))
+	tt.Advance(300 * time.Millisecond)
+	if selected.Peek() != "" || tt.HasExactText(task.Title) {
+		t.Fatal("移除任务后应关闭操作面板")
+	}
+}
+
 func TestDownloadListProgressAndCoverLifetime(t *testing.T) {
 	q := downloadQueue{}
 	for i := range 2000 {

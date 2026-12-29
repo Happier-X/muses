@@ -59,11 +59,7 @@ func downloadQueueContent(model func() *downloadListModel, playingID func() stri
 					return loadCover(ctx, key)
 				})
 				progress := ui.NewMemo(func() downloadProgressText { return task.Get().progress() })
-				ui.DynamicOn(func() downloadTask {
-					t := task.Get()
-					t.Bytes, t.TotalBytes = 0, 0
-					return t
-				}, func(t downloadTask) {
+				ui.DynamicOn(func() downloadTask { return task.Get().withoutProgress() }, func(t downloadTask) {
 					if t.ID == "" {
 						return
 					}

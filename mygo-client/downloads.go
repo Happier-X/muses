@@ -109,7 +109,7 @@ func downloadTaskSheet(model func() *downloadListModel, selected *ui.Signal[stri
 	safe := ui.Current().SafeArea()
 	task := ui.NewMemo(func() downloadTask {
 		if id := selected.Get(); id != "" && model() != nil {
-			return model().task(id)
+			return model().task(id).withoutProgress()
 		}
 		return downloadTask{}
 	})
@@ -149,9 +149,14 @@ func downloadTaskSheet(model func() *downloadListModel, selected *ui.Signal[stri
 				s.Overflow(s.Scroll), s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12, 12, 16), s.Gap(8),
 				s.PaddingBottom(func() float32 { return 16 + safe.Get().Bottom }),
 				songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
-				current := task.Peek()
-				songActionHeader(song{ID: id, Title: current.Title, Artist: current.Artist, Album: current.Album}, closeSheet, func() {
-					coverTile(current.CoverID, 44, 8, "♪")
+				type header struct{ title, artist, album, coverID string }
+				ui.DynamicOn(func() header {
+					t := task.Get()
+					return header{t.Title, t.Artist, t.Album, t.CoverID}
+				}, func(h header) {
+					songActionHeader(song{ID: id, Title: h.title, Artist: h.artist, Album: h.album}, closeSheet, func() {
+						coverTile(h.coverID, 44, 8, "♪")
+					})
 				})
 				ui.DynamicOn(stage.Get, func(mode string) {
 					switch mode {
