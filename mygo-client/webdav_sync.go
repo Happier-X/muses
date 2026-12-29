@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -173,20 +172,9 @@ func (v *screen) refreshAfterWebDavSync(last int64) {
 		return
 	}
 	v.lastSyncSeen = last
+	v.pendingSettingsSync.Set(last)
 	select {
 	case v.reload <- struct{}{}:
 	default:
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(v.viewContext, 8*time.Second)
-		defer cancel()
-		var prefs playbackSettings
-		if readPlaybackSettings(ctx, &prefs) == nil {
-			mygo.RunOnMain(func() {
-				if v.viewContext.Err() == nil && !v.settingsBusy.Get() && last == v.lastSyncSeen {
-					v.preferences.Set(prefs)
-				}
-			})
-		}
-	}()
 }

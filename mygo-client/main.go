@@ -79,6 +79,7 @@ type screen struct {
 	queueAdded                              map[string]song
 	viewContext                             context.Context
 	lastSyncSeen                            int64
+	pendingSettingsSync                     *ui.Signal[int64]
 	libraryError, playerError, commandError *ui.Signal[string]
 	busy                                    *ui.Signal[bool]
 	trackCommandPending                     *ui.Signal[bool]
@@ -265,6 +266,7 @@ func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen
 	ctx, cancel := context.WithCancel(context.Background())
 	v.viewContext = ctx
 	ui.OnCleanup(cancel)
+	v.watchSyncedPlaybackSettings(readPlaybackSettings)
 	post := ui.Current().Post
 	go v.runLibrary(ctx, post, loadLibrary)
 	go v.checkStartupUpdate(ctx)

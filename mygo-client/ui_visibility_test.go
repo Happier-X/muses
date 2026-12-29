@@ -281,6 +281,67 @@ func TestBuiltinLxSettingPolling(t *testing.T) {
 	})
 }
 
+func TestWebDAVSyncPlaybackSettings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		v := &screen{
+			viewContext: t.Context(), reload: make(chan struct{}, 1),
+			preferences:  ui.NewSignalFunc(playbackSettings{Quality: "320k"}, nil),
+			settingsBusy: ui.NewSignal(false),
+		}
+		var calls atomic.Int32
+		var first context.Context
+		release := make(chan struct{})
+		tt := ui.NewTester(func() {
+			v.watchSyncedPlaybackSettings(func(ctx context.Context, prefs *playbackSettings) error {
+				if calls.Add(1) == 1 {
+					first = ctx
+					<-release
+					prefs.Quality = "旧音质"
+				} else {
+					prefs.Quality = "flac"
+					prefs.Translation = true
+				}
+				return nil
+			})
+		}, 420, 300)
+		defer checkAndCloseUI(t, tt)
+		v.refreshAfterWebDavSync(1)
+		tt.Frame()
+		flushUI(tt)
+		v.settingsBusy.Set(true)
+		tt.Frame()
+		if first == nil || first.Err() != context.Canceled {
+			t.Error("开始保存时应取消旧同步读取")
+		}
+		v.refreshAfterWebDavSync(2)
+		v.refreshAfterWebDavSync(3)
+		tt.Frame()
+		flushUI(tt)
+		if calls.Load() != 1 || v.pendingSettingsSync.Peek() != 3 {
+			t.Error("保存期间只应保留最近一次同步")
+		}
+		v.preferences.Set(playbackSettings{Quality: "flac"})
+		v.settingsBusy.Set(false)
+		tt.Frame()
+		flushUI(tt)
+		close(release)
+		flushUI(tt)
+		if prefs := v.preferences.Peek(); prefs.Quality != "flac" || !prefs.Translation {
+			t.Fatal("最新偏好丢失或被旧请求覆盖", prefs)
+		}
+		v.refreshAfterWebDavSync(3)
+		v.refreshAfterWebDavSync(2)
+		v.settingsBusy.Set(true)
+		tt.Frame()
+		v.settingsBusy.Set(false)
+		tt.Frame()
+		flushUI(tt)
+		if calls.Load() != 2 || v.pendingSettingsSync.Peek() != 0 {
+			t.Fatal("已应用的同步不应重复读取", calls.Load())
+		}
+	})
+}
+
 func TestWebDAVSyncPolling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var busy *ui.Signal[bool]

@@ -23,6 +23,41 @@ type playbackSettings struct {
 	DesktopColor                            uint32
 }
 
+// 同步结果属于整个窗口。保存本地设置时暂停读取，保存结束后只重读最近一次同步。
+func (v *screen) watchSyncedPlaybackSettings(read func(context.Context, *playbackSettings) error) {
+	view := ui.Current()
+	pending := ui.NewSignal[int64](0)
+	v.pendingSettingsSync = pending
+	ui.Watch(func() int64 {
+		last := pending.Get()
+		if last == 0 || v.settingsBusy.Get() {
+			return 0
+		}
+		return last
+	}, func(last, _ int64) {
+		if last == 0 {
+			return
+		}
+		ctx, cancel := context.WithCancel(v.viewContext)
+		ui.OnCleanup(cancel)
+		go func() {
+			request, stop := context.WithTimeout(ctx, 8*time.Second)
+			defer stop()
+			var prefs playbackSettings
+			err := read(request, &prefs)
+			view.Post(func() {
+				if ctx.Err() != nil || pending.Peek() != last || v.settingsBusy.Peek() {
+					return
+				}
+				if err == nil {
+					v.preferences.Set(prefs)
+				}
+				pending.Set(0)
+			})
+		}()
+	})
+}
+
 func (v *screen) savePlaybackSetting(key string, value any) {
 	if v.settingsBusy.Get() || v.viewContext.Err() != nil {
 		return
@@ -46,12 +81,12 @@ func (v *screen) savePlaybackSetting(key string, value any) {
 			if v.viewContext.Err() != nil {
 				return
 			}
-			v.settingsBusy.Set(false)
 			if err != nil {
 				v.settingsError.Set(err.Error())
-				return
+			} else {
+				v.preferences.Set(result)
 			}
-			v.preferences.Set(result)
+			v.settingsBusy.Set(false)
 		})
 	}()
 }
