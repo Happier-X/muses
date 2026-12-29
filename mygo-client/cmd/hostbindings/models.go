@@ -98,25 +98,22 @@ func renderModels() map[string]*bytes.Buffer {
 			fmt.Fprintln(w, "@kotlinx.serialization.Serializable")
 			fmt.Fprintf(w, "enum class %s", t.Name())
 			withWire := spec.Options[0].Wire != ""
-			if withWire {
+			_, download := spec.Value.(contract.DownloadStatus)
+			if download {
+				fmt.Fprint(w, "(val label: String, val active: Boolean)")
+			} else if withWire {
 				fmt.Fprint(w, "(val wire: String)")
 			}
 			fmt.Fprintln(w, " {")
 			for _, item := range spec.Options {
 				fmt.Fprintf(w, "    %s", item.Name)
-				if withWire {
+				if download {
+					status := contract.DownloadStatus(item.Name)
+					fmt.Fprintf(w, "(%q, %t)", status.Label(), status.Active())
+				} else if withWire {
 					fmt.Fprintf(w, "(%q)", item.Wire)
 				}
 				fmt.Fprintln(w, ",")
-			}
-			if _, ok := spec.Value.(contract.DownloadStatus); ok {
-				fmt.Fprintln(w, "    ;\n    val active: Boolean get() = when (this) {")
-				for _, opt := range spec.Options {
-					if contract.DownloadStatus(opt.Name).Active() {
-						fmt.Fprintf(w, "        %s -> true\n", opt.Name)
-					}
-				}
-				fmt.Fprintln(w, "        else -> false\n    }")
 			}
 			fmt.Fprint(w, "}\n\n")
 			continue

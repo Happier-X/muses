@@ -3,13 +3,25 @@ package contract
 type DownloadTargetKind string
 type DownloadStatus string
 
-func (s DownloadStatus) Active() bool {
-	switch s {
-	case "PREPARING", "DOWNLOADING", "METADATA", "SAVING", "UPLOADING":
-		return true
-	}
-	return false
+// 下载页直接读取，安卓通知使用构建时由同一份定义生成的枚举属性。
+var downloadStates = map[DownloadStatus]struct {
+	label  string
+	active bool
+}{
+	"WAITING":        {"待下载", false},
+	"PREPARING":      {"准备下载", true},
+	"DOWNLOADING":    {"下载中", true},
+	"METADATA":       {"保存歌曲信息", true},
+	"SAVING":         {"保存中", true},
+	"UPLOADING":      {"上传中", true},
+	"PENDING_UPLOAD": {"本地已保存，待上传", false},
+	"PAUSED":         {"已暂停", false},
+	"FAILED":         {"下载失败", false},
+	"COMPLETED":      {"已完成", false},
 }
+
+func (s DownloadStatus) Active() bool  { return downloadStates[s].active }
+func (s DownloadStatus) Label() string { return downloadStates[s].label }
 
 type DownloadTrack struct {
 	Id         string  `json:"id"`

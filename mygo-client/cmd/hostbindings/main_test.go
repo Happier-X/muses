@@ -1,11 +1,36 @@
 package main
 
 import (
+	"fmt"
 	"muses/mygo-client/internal/contract"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestDownloadStatusBindings(t *testing.T) {
+	model := renderModels()["model.download"].String()
+	count := 0
+	for _, spec := range contract.Models {
+		if _, ok := spec.Value.(contract.DownloadStatus); !ok {
+			continue
+		}
+		for _, option := range spec.Options {
+			count++
+			s := contract.DownloadStatus(option.Name)
+			if s.Label() == "" {
+				t.Errorf("下载状态 %s 缺少文案", s)
+			}
+			want := fmt.Sprintf("    %s(%q, %t),", s, s.Label(), s.Active())
+			if !strings.Contains(model, want) {
+				t.Errorf("安卓宿主状态与 Go 不一致，缺少 %s", want)
+			}
+		}
+	}
+	if count == 0 {
+		t.Fatal("未生成下载状态")
+	}
+}
 
 func TestPlaybackModePersistence(t *testing.T) {
 	_, config, ok := strings.Cut(renderMedia(), "val config = events.contains(")

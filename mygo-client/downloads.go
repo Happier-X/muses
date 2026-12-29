@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"muses/mygo-client/internal/contract"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -269,12 +271,6 @@ func scrapeUploadRow(task pendingScrapeUpload, uploading bool, busy func() bool,
 	})
 }
 
-var downloadStatusLabels = map[string]string{
-	"WAITING": "待下载", "PREPARING": "准备下载", "DOWNLOADING": "下载中", "METADATA": "保存歌曲信息",
-	"SAVING": "保存中", "UPLOADING": "上传中", "PENDING_UPLOAD": "本地已保存，待上传",
-	"PAUSED": "已暂停", "FAILED": "下载失败", "COMPLETED": "已完成",
-}
-
 func downloadTaskRow(task downloadTask, progress func() downloadProgressText, playing func() bool, cover func() *ui.Bitmap, expanded *ui.Set[string], busy func() bool, act func(string, string), more func(string)) {
 	const coverSize, coverGap = 44, 10
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
@@ -321,7 +317,7 @@ func downloadTaskRow(task downloadTask, progress func() downloadProgressText, pl
 				36, 18, func() bool { return false }, func() { more(task.ID) })
 		})
 		ui.Column().Style(s.Width(s.Fill), s.PaddingLeft(coverSize+coverGap), s.Gap(4)).Children(func() {
-			status := downloadStatusLabels[task.Status]
+			status := contract.DownloadStatus(task.Status).Label()
 			if task.StatusDetail != "" {
 				status = task.StatusDetail
 			}

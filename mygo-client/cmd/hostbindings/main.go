@@ -85,17 +85,6 @@ fun installNotice(status: Int): String = when (status) {
 	out.WriteString(`    else -> "安装失败（$status）"
 }
 
-fun downloadNotice(state: String?, title: String?, upload: String?): String {
-    if (title == null) return upload?.let { "刮削补传中 · $it" } ?: HostNotice.DownloadPreparing.text
-    val label = when (state) {
-`)
-	for _, item := range contract.DownloadLabels {
-		fmt.Fprintf(&out, "        %q -> %q\n", item.State, item.Label)
-	}
-	out.WriteString(`        else -> "下载中"
-    }
-    return "$label · $title"
-}
 `)
 	return out.Bytes()
 }

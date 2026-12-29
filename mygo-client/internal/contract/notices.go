@@ -107,7 +107,7 @@ var Notices = []struct{ Key, Text string }{
 	{"RetryFailed", "重试失败，已保留候选和编辑，请稍后重试"},
 	{"WriteRetry", "写回失败，请重试"},
 	{"DownloadChannel", "歌曲下载"},
-	{"DownloadPreparing", "准备下载"},
+	{"ScrapeUploading", "刮削补传中"},
 	{"DownloadQueue", "Muses 下载队列"},
 	{"PauseAll", "全部暂停"},
 	{"FolderCheck", "无法检查本地目录"},
@@ -165,10 +165,6 @@ var Notices = []struct{ Key, Text string }{
 	{"Request", "请求失败"},
 	{"StorageSelection", "请选择设备存储或存储卡中的目录"},
 	{"MusicFolder", "请选择目标音乐文件夹或其上级目录"},
-}
-
-var DownloadLabels = []struct{ State, Label string }{
-	{"UPLOADING", "上传中"}, {"SAVING", "保存中"}, {"METADATA", "保存歌曲信息"},
 }
 
 // PackageInstaller 的公开状态值。待确认操作由 Android 宿主启动。

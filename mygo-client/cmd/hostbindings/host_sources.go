@@ -6582,12 +6582,14 @@ var hostSources = map[string]map[string]string{
 	"shellAndroid": {
 		"DownloadService": "package com.muses.player.download\n" +
 			"\n" +
+			"import com.muses.player.core.model.download.DownloadStatus\n" +
 			"import com.muses.player.core.scrape.HostNotice\n" +
 			"\n" +
 			"import android.app.*\n" +
 			"import android.content.Intent\n" +
 			"import android.os.IBinder\n" +
 			"import kotlinx.coroutines.flow.distinctUntilChanged\n" +
+			"import kotlinx.coroutines.flow.flowOn\n" +
 			"import kotlinx.coroutines.*\n" +
 			"import kotlinx.coroutines.flow.collect\n" +
 			"import kotlinx.coroutines.flow.combine\n" +
@@ -6607,16 +6609,22 @@ var hostSources = map[string]map[string]string{
 			"    override fun onCreate() {\n" +
 			"        super.onCreate()\n" +
 			"        notifications.createNotificationChannel(NotificationChannel(CHANNEL, HostNotice.DownloadChannel.text, NotificationManager.IMPORTANCE_LOW))\n" +
-			"        startForeground(ID, notification(HostNotice.DownloadPreparing.text))\n" +
+			"        val preparing = DownloadStatus.PREPARING.label\n" +
+			"        startForeground(ID, notification(preparing))\n" +
 			"        scope.launch {\n" +
+			"            var last = preparing\n" +
 			"            combine(manager.tasks, manager.pendingScrapeUploads, manager.uploadingScrapeId) { tasks, uploads, uploadId ->\n" +
 			"                val task = tasks.firstOrNull { it.status.active }\n" +
-			"                com.muses.player.core.scrape.downloadNotice(\n" +
-			"                    task?.status?.name, task?.track?.title,\n" +
-			"                    if (task == null) uploads.firstOrNull { it.id == uploadId }?.title else null,\n" +
-			"                )\n" +
-			"            }.distinctUntilChanged().collect { text ->\n" +
+			"                when {\n" +
+			"                    task != null -> task.status.label to task.track.title\n" +
+			"                    uploadId != null -> uploads.firstOrNull { it.id == uploadId }?.let { HostNotice.ScrapeUploading.text to it.title }\n" +
+			"                    else -> null\n" +
+			"                }\n" +
+			"            }.distinctUntilChanged().flowOn(Dispatchers.Default).collect { item ->\n" +
+			"                val text = item?.let { (label, title) -> \"$label · $title\" } ?: preparing\n" +
+			"                if (text == last) return@collect\n" +
 			"                notifications.notify(ID, notification(text))\n" +
+			"                last = text\n" +
 			"            }\n" +
 			"        }\n" +
 			"    }\n" +
