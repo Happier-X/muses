@@ -669,15 +669,17 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 		ui.Text("暂无歌词").Style(s.TextColor(s.Palette.TextMuted))
 		return
 	}
-	lineEnds, maxEnds := lyricLineEnds(lines)
 	timed := lines[0].MS >= 0
+	// 纯文本歌词只供浏览，无需建立时间索引或订阅逐帧播放位置。
+	lineTime := func() int64 { return math.MinInt64 }
+	var lineEnds, maxEnds []int64
 	var gaps []lyricInterlude
 	if timed {
+		lineEnds, maxEnds = lyricLineEnds(lines)
 		gaps = sourceLyricInterludes(lines)
+		lineTime = lyricLineClock(lyricBoundaries(lines, lineEnds, gaps), position)
 	}
 
-	points := lyricBoundaries(lines, lineEnds, gaps)
-	lineTime := lyricLineClock(points, position)
 	current := ui.NewMemo(func() int { return activeLine(lines, lineTime()) })
 	firstActive := ui.NewMemo(func() int { return firstActiveLyricLine(lines, maxEnds, lineTime()) })
 	activeGap := ui.NewMemo(func() int {
@@ -775,7 +777,7 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 			}
 			line := lines[i]
 			active := ui.NewMemo(func() bool {
-				if activeGap.Get() >= 0 {
+				if !timed || activeGap.Get() >= 0 {
 					return false
 				}
 				if firstActive.Get() < 0 {
@@ -810,9 +812,12 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 					if strings.TrimSpace(voice.Text) == "" {
 						return
 					}
-					end := lyricVoiceEnd(voice, lineEnds[i])
+					var end int64
+					if timed {
+						end = lyricVoiceEnd(voice, lineEnds[i])
+					}
 					voiceActive := ui.NewMemo(func() bool {
-						if activeGap.Get() >= 0 {
+						if !timed || activeGap.Get() >= 0 {
 							return false
 						}
 						ms := lineTime()

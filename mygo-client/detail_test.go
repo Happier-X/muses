@@ -399,6 +399,30 @@ func TestSingleLineLyricFillNormalizesTimedLineBreaks(t *testing.T) {
 	}
 }
 
+func TestPlaybackClockPlainLyricsIgnorePosition(t *testing.T) {
+	position := ui.NewSignal[int64](0)
+	reads := 0
+	tt := ui.NewTester(func() {
+		lyricsView(parseLyrics("无时间戳的第一行\n第二行"), func() int64 {
+			reads++
+			return position.Get()
+		}, func() bool { return true }, func() playbackSettings { return playbackSettings{} },
+			func() s.Color { return s.RGB(255, 255, 255) }, nil, nil)
+	}, 360, 480)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	for _, ms := range []int64{500, 1000, 3100, 200} {
+		position.Set(ms)
+		tt.Frame()
+	}
+	if !tt.HasExactText("无时间戳的第一行") || !tt.HasExactText("第二行") {
+		t.Fatal("纯文本歌词未正常显示")
+	}
+	if reads != 0 {
+		t.Fatalf("纯文本歌词读取了 %d 次播放位置", reads)
+	}
+}
+
 func TestTimedLyricMarqueeProgress(t *testing.T) {
 	const duration = 4000
 	for _, sample := range []struct {
