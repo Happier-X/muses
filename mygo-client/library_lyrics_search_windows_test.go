@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -26,12 +27,26 @@ func BenchmarkSearchLibraryLyrics(b *testing.B) {
 }
 
 func matchLibraryLyrics(raw, keyword string) (lyricSnippet, bool) {
-	return newLyricQuery(keyword).match(raw)
+	return newLyricQuery(keyword).match(context.Background(), raw)
+}
+
+func TestLyricQueryCancellationAndLineBreaks(t *testing.T) {
+	query := newLyricQuery("目标")
+	raw := "\r\n[ti:目标]\r\n\r上一行\n\n[00:01]第一处目标\r第二处目标"
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, ok := query.match(ctx, raw); ok {
+		t.Fatal("已取消的查询仍返回了歌词")
+	}
+	got, ok := query.match(t.Context(), raw)
+	if !ok || got != (lyricSnippet{Before: "第一处", Matched: "目标"}) {
+		t.Fatal("混合换行符应保留首个正文匹配", got)
+	}
 }
 
 func TestLyricQueryUnicodeOffsets(t *testing.T) {
 	query := newLyricQuery(" k\tX ")
-	got, ok := query.match("[ti:K X]\r\n首行\r[00:03]K前K  X后\nK X")
+	got, ok := query.match(t.Context(), "[ti:K X]\r\n首行\r[00:03]K前K  X后\nK X")
 	if !ok || got != (lyricSnippet{Before: "K前", Matched: "K X", After: "后"}) {
 		t.Fatalf("大小写转换后应保留原文和首个命中位置，得到 %+v", got)
 	}

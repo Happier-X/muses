@@ -91,8 +91,8 @@ func newLyricQuery(keyword string) lyricQuery {
 }
 
 // 逐行解析，命中后无需再处理余下的时间标记。
-func (q lyricQuery) match(raw string) (lyricSnippet, bool) {
-	if q.text == "" {
+func (q lyricQuery) match(ctx context.Context, raw string) (lyricSnippet, bool) {
+	if q.text == "" || ctx.Err() != nil {
 		return lyricSnippet{}, false
 	}
 	xml := false
@@ -103,8 +103,17 @@ func (q lyricQuery) match(raw string) (lyricSnippet, bool) {
 			raw = lyricXMLText(raw)
 		}
 	}
-	// 空行不会命中，连续的回车和换行可分别处理。
-	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r", "\n"), "\n") {
+	// 直接切分原文，换关键词时不必扫描完当前歌曲的剩余歌词。
+	for raw != "" {
+		if ctx.Err() != nil {
+			return lyricSnippet{}, false
+		}
+		line := raw
+		if i := strings.IndexAny(raw, "\r\n"); i >= 0 {
+			line, raw = raw[:i], strings.TrimLeft(raw[i+1:], "\r\n")
+		} else {
+			raw = ""
+		}
 		if !xml {
 			line = stripLyricMarkers(line)
 		}
@@ -161,7 +170,10 @@ func searchLibraryLyrics(ctx context.Context, keyword string) (searchPage, error
 				return err
 			}
 			page.SongsWithLyrics++
-			snippet, ok := query.match(lyrics)
+			snippet, ok := query.match(ctx, lyrics)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if !ok {
 				continue
 			}
@@ -178,6 +190,9 @@ func searchLibraryLyrics(ctx context.Context, keyword string) (searchPage, error
 		return rows.Err()
 	})
 	if err != nil {
+		return searchPage{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return searchPage{}, err
 	}
 	page.PageID = registerLibrarySearchPage(ids)
