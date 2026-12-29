@@ -11,6 +11,42 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestDesktopLyricSelectionPausesWhenHidden(t *testing.T) {
+	const text = "一二三四五六七八九十"
+	line := lyricLine{Text: text, Syllables: []lyricWord{{Text: text, EndTimeMS: 5000}}}
+	position := ui.NewSignal[int64](100)
+	var last int64
+	tt := ui.NewTester(func() {
+		desktopLyricMarquee(line, func() float32 { return 24 }, s.Attr{},
+			func() s.Color { return s.RGB(255, 255, 255) }, func() int64 {
+				last = position.Get()
+				return last
+			})
+	}, 100, 64)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	tt.Advance(1500 * time.Millisecond)
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	before := tt.Stats().Painted
+	position.Set(4000)
+	tt.Advance(100 * time.Millisecond)
+	if last == 4000 || tt.Stats().Painted != before {
+		t.Errorf("桌面歌词隐藏后仍读取进度或重绘，进度 %d，绘制节点 %d", last, tt.Stats().Painted-before)
+	}
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if last != 4000 {
+		t.Fatal("恢复后没有同步逐字高亮进度", last)
+	}
+	start := bytes.Clone(tt.Image().Pix)
+	tt.Advance(200 * time.Millisecond)
+	if bytes.Equal(start, tt.Image().Pix) {
+		t.Fatal("恢复后长行没有继续滚动")
+	}
+}
+
 func TestDesktopLyricSelectionScrollsAfterSyllables(t *testing.T) {
 	const text = "一二三四五六七八九十"
 	line := lyricLine{Text: text, Syllables: []lyricWord{{Text: text, StartTimeMS: 100, EndTimeMS: 500}}}

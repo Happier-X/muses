@@ -45,10 +45,11 @@ func desktopTimedLyric(line lyricLine) lyricLine {
 
 func desktopLyricMarquee(line lyricLine, font func() float32, weight s.Attr, tint func() s.Color, position func() int64) {
 	ctx := ui.Current()
+	hidden := ctx.WindowHidden()
 	fontSize := ui.NewMemo(font)
 	color := ui.NewMemo(tint)
 	// 当前行由外层选择，逐字高亮结束后长行仍由跑马灯独立推进。
-	now := lyricPaintClock(line.Syllables, position, func() bool { return true })
+	now := lyricPaintClock(line.Syllables, position, func() bool { return !hidden.Get() })
 	type desktopLyricLayout struct {
 		width, height float32
 		paint         lyricFillPainter
@@ -69,7 +70,7 @@ func desktopLyricMarquee(line lyricLine, font func() float32, weight s.Attr, tin
 	row := ui.Box().Role(ui.RoleText).Label(line.Text).
 		Style(s.Width(s.Fill), s.Height(func() float32 { return fontSize.Get() + 6 })).
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			if r.Empty() {
+			if r.Empty() || hidden.Peek() {
 				return
 			}
 			shaped := layout.Peek()
@@ -88,6 +89,9 @@ func desktopLyricMarquee(line lyricLine, font func() float32, weight s.Attr, tin
 			})
 		})
 	ui.Effect(func() {
+		if hidden.Get() {
+			return
+		}
 		layout.Get()
 		color.Get()
 		now.Get()
