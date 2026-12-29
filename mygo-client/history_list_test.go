@@ -10,6 +10,49 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// 在指定的检查点取消，避免依赖机器速度或真实定时器。
+type historyCancelContext struct {
+	context.Context
+	cancel    context.CancelFunc
+	remaining int
+}
+
+func (c *historyCancelContext) Err() error {
+	c.remaining--
+	if c.remaining == 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestHistoryListCancelDecode(t *testing.T) {
+	const input = `{"entries":[{"songId":"a","title":"甲","playedAt":"1"},{"songId":"b","title":"乙","playedAt":2},{"songId":"c","title":"丙","playedAt":3}]}`
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx := &historyCancelContext{Context: parent, cancel: cancel, remaining: 3}
+	if rows, err := decodeRecent(ctx, input); err != context.Canceled || rows != nil {
+		t.Fatalf("解析中取消应丢弃部分记录，得到 %v %v", rows, err)
+	}
+	if rows, err := decodeRecent(parent, "{"); err != context.Canceled || rows != nil {
+		t.Fatal("已取消仍尝试解析损坏的数据", rows, err)
+	}
+	if rows, err := decodeRecent(t.Context(), input); err != nil || len(rows) != 3 || rows[0].PlayedAt != 1 || rows[1].PlayedAt != 2 {
+		t.Fatal("新请求应独立读取全部记录", rows, err)
+	}
+}
+
+func TestHistoryListCancelBeforeGrouping(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rev, snapshot, err := readHistory(ctx, "", time.Now, func(context.Context, string) (string, []historyEntry, error) {
+		cancel()
+		return "旧版本", []historyEntry{{Song: song{ID: "a"}}}, nil
+	})
+	if err != context.Canceled || snapshot != nil || rev != "" {
+		t.Fatal("已取消的读取仍构建了历史列表", rev, snapshot, err)
+	}
+}
+
 func BenchmarkHistoryRows(b *testing.B) {
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.FixedZone("北京时间", 8*3600))
 	entries := make([]historyEntry, 2000)

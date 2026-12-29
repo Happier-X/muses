@@ -65,14 +65,29 @@ func loadRecent(ctx context.Context, after string) (string, []historyEntry, erro
 	if err != nil || rev == after {
 		return rev, nil, err
 	}
+	records, err := decodeRecent(ctx, data.String("recent_plays"))
+	if err != nil {
+		return "", nil, err
+	}
+	return rev, recentEntries(records, time.Now()), nil
+}
+
+func decodeRecent(ctx context.Context, value string) ([]recentRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var raw struct{ Entries []json.RawMessage }
-	if value := data.String("recent_plays"); value != "" {
+	if value != "" {
 		if err := json.Unmarshal([]byte(value), &raw); err != nil {
-			return "", nil, errors.New("历史记录格式无效")
+			return nil, errors.New("历史记录格式无效")
 		}
 	}
 	records := make([]recentRecord, 0, len(raw.Entries))
 	for _, entry := range raw.Entries {
+		// 隐藏页面或重新刷新后，停止旧快照的逐条解析，不提交部分结果。
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var row struct {
 			SongID             string
 			Title              *string
@@ -88,7 +103,10 @@ func loadRecent(ctx context.Context, after string) (string, []historyEntry, erro
 		}
 		records = append(records, recentRecord{SongID: row.SongID, Title: *row.Title, Subtitle: row.Subtitle, PlayedAt: played, HasCover: strings.TrimSpace(row.CoverURI) != ""})
 	}
-	return rev, recentEntries(records, time.Now()), nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return records, nil
 }
 
 // 设备和歌曲顺序影响同一首歌的元数据覆盖规则及并列排名，不能用无序映射迭代。

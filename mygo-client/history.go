@@ -76,6 +76,9 @@ func readHistory(ctx context.Context, after string, now func() time.Time,
 	if err != nil {
 		return "", nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
 	if revision != "" && next == revision {
 		// 等待期间可能跨日，保留原日期让下轮立即重读。
 		return after, nil, nil
