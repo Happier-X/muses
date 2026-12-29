@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -90,7 +89,10 @@ func (v *screen) favoritesScreen(router *ui.Router, scroll *ui.ScrollState) {
 
 type favoriteState struct{ Liked, Fixed bool }
 
+type favoriteRequest func(context.Context, string, *bool) (favoriteState, error)
+
 type favoriteEditor struct {
+	savedRevision  int
 	value          *ui.Signal[favoriteState]
 	saving, failed *ui.Signal[bool]
 	toggle         func()
@@ -110,11 +112,11 @@ func (editor favoriteEditor) label() string {
 	}
 }
 
-func (v *screen) editFavorite(id string, initial favoriteState, onSaved func()) favoriteEditor {
+func (v *screen) editFavorite(id string, initial favoriteState, onSaved func(), requestFavorite favoriteRequest) *favoriteEditor {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop)
 	view := ui.Current()
-	editor := favoriteEditor{value: ui.NewSignal(initial), saving: ui.NewSignal(false), failed: ui.NewSignal(false)}
+	editor := &favoriteEditor{value: ui.NewSignal(initial), saving: ui.NewSignal(false), failed: ui.NewSignal(false)}
 	editor.toggle = func() {
 		if editor.saving.Peek() || editor.value.Peek().Fixed || v.busy.Peek() {
 			return
@@ -122,12 +124,13 @@ func (v *screen) editFavorite(id string, initial favoriteState, onSaved func()) 
 		editor.saving.Set(true)
 		editor.failed.Set(false)
 		before := editor.value.Peek().Liked
-		liked := !editor.value.Peek().Liked
+		startRevision := v.favoritesRevision.Peek()
+		liked := !before
 		go func() {
 			request, cancel := context.WithTimeout(ctx, 12*time.Second)
 			defer cancel()
 			result, err := requestFavorite(request, id, &liked)
-			mygo.RunOnMain(func() {
+			view.Post(func() {
 				if ctx.Err() != nil {
 					return
 				}
@@ -137,7 +140,12 @@ func (v *screen) editFavorite(id string, initial favoriteState, onSaved func()) 
 					return
 				}
 				editor.value.Set(result)
-				v.favoritesRevision.Set(v.favoritesRevision.Get() + 1)
+				revision := v.favoritesRevision.Peek()
+				// 期间其他入口也有提交时，完成后仍需重新确认最终状态。
+				if revision == startRevision {
+					editor.savedRevision = revision + 1
+				}
+				v.favoritesRevision.Set(revision + 1)
 				if result.Liked != before {
 					if result.Liked {
 						view.Toast("已标记我喜欢")
@@ -161,7 +169,7 @@ func (v *screen) favoriteSongAction(id string, onSaved func()) {
 		if initial.Fixed {
 			return
 		}
-		editor := v.editFavorite(id, initial, onSaved)
+		editor := v.editFavorite(id, initial, onSaved, requestFavorite)
 		ui.Button(func() string {
 			if editor.failed.Get() {
 				return "重试"
@@ -174,6 +182,10 @@ func (v *screen) favoriteSongAction(id string, onSaved func()) {
 }
 
 func (v *screen) playerFavoriteButton(id string, contentColor func() s.Color) {
+	v.playerFavoriteControl(id, contentColor, requestFavorite)
+}
+
+func (v *screen) playerFavoriteControl(id string, contentColor func() s.Color, requestFavorite favoriteRequest) {
 	view := ui.Current()
 	style := s.Of(flatControl(), s.Size(40), s.Shrink(0), s.Radius(20), s.Padding(0), s.FontSize(23))
 	ui.Errored(func(_ error, retry func()) {
@@ -184,35 +196,50 @@ func (v *screen) playerFavoriteButton(id string, contentColor func() s.Color) {
 		ui.Loading(func() {
 			ui.Button("♡").Label("正在读取喜欢状态").Style(style).Disabled(true)
 		}, func() {
-			result := ui.NewAsync(v.favoritesRevision.Get, func(ctx context.Context, _ int) (favoriteState, error) {
+			editor := v.editFavorite(id, favoriteState{}, nil, requestFavorite)
+			// 本按钮的提交已返回最终状态。保存期间暂缓外部刷新，避免覆盖正在提交的操作。
+			reload := ui.NewSignal(v.favoritesRevision.Peek())
+			ui.Watch(func() int {
+				if editor.saving.Get() {
+					return editor.savedRevision
+				}
+				return v.favoritesRevision.Get()
+			}, func(revision, _ int) {
+				if revision != editor.savedRevision {
+					reload.Set(revision)
+				}
+			})
+			result := ui.NewAsync(reload.Get, func(ctx context.Context, _ int) (*favoriteState, error) {
 				request, cancel := context.WithTimeout(ctx, 12*time.Second)
 				defer cancel()
-				return requestFavorite(request, id, nil)
+				value, err := requestFavorite(request, id, nil)
+				return &value, err
 			})
-			ui.Dynamic(func() {
-				editor := v.editFavorite(id, result.Get(), nil)
-				ui.Watch(editor.failed.Get, func(failed, _ bool) {
-					if failed {
-						view.Toast("保存喜欢标记失败，请重试")
-					}
-				})
-				liked := func() bool { return editor.value.Get().Liked }
-				ui.Button(func() string {
-					if liked() {
-						return "♥"
-					}
-					return "♡"
-				}).Label(editor.label).Tooltip(editor.label).Checked(liked).Style(style, s.TextColor(func() s.Color {
-					color := contentColor()
-					if !liked() {
-						return color.Alpha(.6)
-					}
-					return color
-				})).Disabled(func() bool {
-					return editor.saving.Get() || editor.value.Get().Fixed || v.busy.Get() ||
-						ui.IsPending(func() { result.Get() })
-				}).OnClick(editor.toggle)
+			ui.Watch(result.Get, func(value, _ *favoriteState) {
+				editor.value.Set(*value)
+				editor.failed.Set(false)
 			})
+			ui.Watch(editor.failed.Get, func(failed, _ bool) {
+				if failed {
+					view.Toast("保存喜欢标记失败，请重试")
+				}
+			})
+			liked := func() bool { return editor.value.Get().Liked }
+			ui.Button(func() string {
+				if liked() {
+					return "♥"
+				}
+				return "♡"
+			}).Label(editor.label).Tooltip(editor.label).Checked(liked).Style(style, s.TextColor(func() s.Color {
+				color := contentColor()
+				if !liked() {
+					return color.Alpha(.6)
+				}
+				return color
+			})).Disabled(func() bool {
+				return editor.saving.Get() || editor.value.Get().Fixed || v.busy.Get() ||
+					ui.IsPending(func() { result.Get() })
+			}).OnClick(editor.toggle)
 		})
 	})
 }
