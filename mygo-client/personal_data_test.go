@@ -147,6 +147,40 @@ func TestStatisticsTopTenTies(t *testing.T) {
 	}
 }
 
+func BenchmarkStatisticsCalendar(b *testing.B) {
+	first := time.Date(2020, 1, 31, 0, 0, 0, 0, time.UTC)
+	for _, count := range []int{365, 1100, 1101} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			d := deviceStatistics{Days: make(map[string]dailyStatistics)}
+			for i := range count {
+				d.Days[first.AddDate(0, 0, i).Format(time.DateOnly)] = dailyStatistics{PlayCount: 1}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				mergeStatistics("r", []deviceStatistics{d})
+			}
+		})
+	}
+}
+
+func TestStatisticsCalendarRetention(t *testing.T) {
+	first := time.Date(2020, 1, 31, 0, 0, 0, 0, time.UTC)
+	a := deviceStatistics{Days: make(map[string]dailyStatistics)}
+	for i := range 1100 {
+		a.Days[first.AddDate(0, 0, i).Format(time.DateOnly)] = dailyStatistics{PlayCount: 1}
+	}
+	b := deviceStatistics{Days: map[string]dailyStatistics{"2020-02-01": {PlayCount: 2}}}
+	got := mergeStatistics("r", []deviceStatistics{b, a})
+	if len(got.Days) != 1100 || got.EarliestMonth != "2020-01" || got.Days["2020-02-01"].PlayCount != 3 {
+		t.Fatal("合并重叠日期后不应提前裁剪", got.EarliestMonth, len(got.Days))
+	}
+	b.Days["2025-01-01"] = dailyStatistics{PlayCount: 1}
+	got = mergeStatistics("r", []deviceStatistics{a, b})
+	if _, ok := got.Days["2020-01-31"]; ok || len(got.Days) != 1100 || got.EarliestMonth != "2020-02" || got.Days["2020-02-01"].PlayCount != 3 {
+		t.Fatal("跨设备超限后应仅移除最早一天", got.EarliestMonth, len(got.Days))
+	}
+}
+
 func TestStatisticsLimits(t *testing.T) {
 	d := deviceStatistics{Days: map[string]dailyStatistics{}, TotalPlayCount: 4000}
 	first := time.Date(2020, 1, 31, 0, 0, 0, 0, time.UTC)

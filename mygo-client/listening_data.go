@@ -77,13 +77,23 @@ func compareStatisticsTitles(a, b string) int {
 
 // 本机在前，其他设备按同步快照顺序覆盖元数据。累计值独立于明细裁剪。
 func mergeStatistics(revision string, devices []deviceStatistics) playStatistics {
-	result := playStatistics{Revision: revision, Days: make(map[string]dailyStatistics)}
+	const dayLimit = 1100
+	// 多个设备的日期可能重叠，按单个设备的最大天数预分配。
+	capacity := 0
+	for _, d := range devices {
+		capacity = max(capacity, len(d.Days))
+	}
+	result := playStatistics{Revision: revision, Days: make(map[string]dailyStatistics, min(capacity, dayLimit))}
+	var earliest string
 	positions := map[string]int{}
 	var songs []rankedSong
 	for _, d := range devices {
 		result.TotalListenMS = addDuration(result.TotalListenMS, d.TotalListenMS)
 		result.TotalPlayCount = addPlays(result.TotalPlayCount, d.TotalPlayCount)
 		for date, value := range d.Days {
+			if len(result.Days) == 0 || date < earliest {
+				earliest = date
+			}
 			old := result.Days[date]
 			result.Days[date] = dailyStatistics{ListenMS: addDuration(old.ListenMS, value.ListenMS), PlayCount: addPlays(old.PlayCount, value.PlayCount)}
 		}
@@ -97,19 +107,19 @@ func mergeStatistics(revision string, devices []deviceStatistics) playStatistics
 			}
 		}
 	}
-	dates := make([]string, 0, len(result.Days))
-	for date := range result.Days {
-		dates = append(dates, date)
-	}
-	slices.Sort(dates)
-	if len(dates) > 1100 {
-		for _, date := range dates[:len(dates)-1100] {
+	if excess := len(result.Days) - dayLimit; excess > 0 {
+		dates := make([]string, 0, len(result.Days))
+		for date := range result.Days {
+			dates = append(dates, date)
+		}
+		slices.Sort(dates)
+		for _, date := range dates[:excess] {
 			delete(result.Days, date)
 		}
-		dates = dates[len(dates)-1100:]
+		earliest = dates[excess]
 	}
-	if len(dates) > 0 && len(dates[0]) >= 7 {
-		result.EarliestMonth = dates[0][:7]
+	if len(earliest) >= 7 {
+		result.EarliestMonth = earliest[:7]
 	}
 	slices.SortStableFunc(songs, func(a, b rankedSong) int { return cmp.Compare(b.PlayCount, a.PlayCount) })
 	songs = songs[:min(300, len(songs))]
