@@ -125,6 +125,28 @@ func TestStatisticsTiedTitleOrder(t *testing.T) {
 	}
 }
 
+func TestStatisticsTopTenTies(t *testing.T) {
+	for _, n := range []int{0, 1, 9, 10, 11, 42, 300, 301, 600} {
+		var songs []rankedSong
+		for i := range n {
+			songs = append(songs, rankedSong{SongID: fmt.Sprint(i), Title: fmt.Sprint((i * 7) % 5), PlayCount: (i*17)%3 + 1})
+		}
+		got := mergeStatistics("r", []deviceStatistics{{Songs: songs}}).TopSongs
+		// 用原有的两次稳定排序核对并列边界和 300 首候选上限。
+		slices.SortStableFunc(songs, func(a, b rankedSong) int { return b.PlayCount - a.PlayCount })
+		want := songs[:min(300, n)]
+		slices.SortStableFunc(want, func(a, b rankedSong) int {
+			if a.PlayCount != b.PlayCount {
+				return b.PlayCount - a.PlayCount
+			}
+			return compareStatisticsTitles(a.Title, b.Title)
+		})
+		if !slices.Equal(got, want[:min(10, n)]) {
+			t.Fatalf("%d 首歌曲的前十名不一致，得到 %v，预期 %v", n, got, want[:min(10, n)])
+		}
+	}
+}
+
 func TestStatisticsLimits(t *testing.T) {
 	d := deviceStatistics{Days: map[string]dailyStatistics{}, TotalPlayCount: 4000}
 	first := time.Date(2020, 1, 31, 0, 0, 0, 0, time.UTC)

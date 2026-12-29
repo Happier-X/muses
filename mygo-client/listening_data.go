@@ -113,13 +113,28 @@ func mergeStatistics(revision string, devices []deviceStatistics) playStatistics
 	}
 	slices.SortStableFunc(songs, func(a, b rankedSong) int { return cmp.Compare(b.PlayCount, a.PlayCount) })
 	songs = songs[:min(300, len(songs))]
-	// 同次数沿用 JVM 的 UTF-16 标题顺序，完全相同时保留首次出现顺序。
-	slices.SortStableFunc(songs, func(a, b rankedSong) int {
-		if a.PlayCount != b.PlayCount {
-			return cmp.Compare(b.PlayCount, a.PlayCount)
-		}
-		return compareStatisticsTitles(a.Title, b.Title)
-	})
-	result.TopSongs = slices.Clone(songs[:min(10, len(songs))])
+	result.TopSongs = topStatisticsSongs(songs)
 	return result
+}
+
+// 输入已按播放次数降序排列。只维护前十名，同次数按 UTF-16 标题排序，同名保留原顺序。
+func topStatisticsSongs(songs []rankedSong) []rankedSong {
+	if len(songs) == 0 {
+		return nil
+	}
+	const limit = 10
+	top := make([]rankedSong, 0, min(limit, len(songs)))
+	for _, track := range songs {
+		if len(top) == limit && track.PlayCount < top[limit-1].PlayCount {
+			break
+		}
+		i := len(top)
+		for i > 0 && top[i-1].PlayCount == track.PlayCount && compareStatisticsTitles(track.Title, top[i-1].Title) < 0 {
+			i--
+		}
+		if i < limit {
+			top = slices.Insert(top[:min(len(top), limit-1)], i, track)
+		}
+	}
+	return top
 }
