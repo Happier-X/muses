@@ -1,12 +1,44 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestHistoryListRollsOverWithoutNewPlays(t *testing.T) {
+	at := time.Date(2026, 12, 31, 23, 59, 59, 0, time.FixedZone("北京时间", 8*3600))
+	entry := historyEntry{Song: song{ID: "甲"}, PlayedAt: at.UnixMilli()}
+	now := func() time.Time { return at }
+	load := func(_ context.Context, after string) (string, []historyEntry, error) {
+		switch after {
+		case "":
+			return "版本", []historyEntry{entry}, nil
+		case "版本":
+			at = at.Add(2 * time.Second)
+			return after, nil, nil
+		default:
+			t.Fatalf("日期标记不应传给存储层 %q", after)
+			return "", nil, nil
+		}
+	}
+	first, data, err := readHistory(t.Context(), "", now, load)
+	if err != nil || data == nil || len(data.rows) != 2 || data.rows[0].heading != "今天 · 1 首" {
+		t.Fatal("首次读取未显示今天的记录", data, err)
+	}
+	same, unchanged, err := readHistory(t.Context(), first, now, load)
+	if err != nil || same != first || unchanged != nil {
+		t.Fatal("等待期间没有新记录，不应清空原列表")
+	}
+	next, updated, err := readHistory(t.Context(), same, now, load)
+	if err != nil || next == first || updated == nil || len(updated.rows) != 2 ||
+		updated.rows[0].heading != "昨天 · 1 首" || !slices.Equal(updated.queue, data.queue) {
+		t.Fatal("跨年后应更新日期标题并保留原队列", updated, err)
+	}
+}
 
 func TestHistoryListKeepsFocusAndPlaysLatestQueue(t *testing.T) {
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.Local)

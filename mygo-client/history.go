@@ -61,12 +61,33 @@ func historyRows(entries []historyEntry, now time.Time) *historySnapshot {
 	return &historySnapshot{rows: rows, queue: queue}
 }
 
+// 日期也是历史分组的一部分。跨日后沿用现有轮询重新读取，更新日期标题和保留期限。
+func readHistory(ctx context.Context, after string, now func() time.Time,
+	load func(context.Context, string) (string, []historyEntry, error)) (string, *historySnapshot, error) {
+	day, revision, ok := strings.Cut(after, ":")
+	if !ok || day != now().Format("2006-01-02") {
+		revision = ""
+	}
+	next, entries, err := load(ctx, revision)
+	if err != nil {
+		return "", nil, err
+	}
+	if revision != "" && next == revision {
+		// 等待期间可能跨日，保留原日期让下轮立即重读。
+		return after, nil, nil
+	}
+	at := now()
+	if next != "" {
+		next = at.Format("2006-01-02") + ":" + next
+	}
+	return next, historyRows(entries, at), nil
+}
+
 func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 	ui.Show(func() bool { return router.Path() == "/history" }, func() {
 		data := ui.NewSignal(&historySnapshot{})
 		refreshing, status, requestRefresh := listeningFeed(12*time.Second, func(ctx context.Context, after string) (string, *historySnapshot, error) {
-			revision, entries, err := loadRecent(ctx, after)
-			return revision, historyRows(entries, time.Now()), err
+			return readHistory(ctx, after, time.Now, loadRecent)
 		}, data.Set)
 		toolTopBar(router, "历史记录", nil, nil)
 		ui.DynamicOn(func() bool { return len(data.Get().rows) > 0 }, func(hasHistory bool) {
