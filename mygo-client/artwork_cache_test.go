@@ -21,6 +21,30 @@ func testArtworkBitmap(t *testing.T, red uint8) trackArtwork {
 	return trackArtwork{bitmap: bitmap}
 }
 
+func TestArtworkCacheCollectionFirstFrame(t *testing.T) {
+	id := t.Name()
+	artworkMemoryCache.remember(id, testArtworkBitmap(t, 230), false)
+	defer artworkMemoryCache.invalidate(id)
+	current := ui.NewSignal("")
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(current.Get, func(key string) { coverTile(key, 48, 8, "占位") })
+	}, 48, 48)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	if _, ok := tt.Find("占位"); !ok {
+		t.Fatal("空封面应显示占位文字")
+	}
+	current.Set(id)
+	tt.Frame()
+	if pixel := tt.Image().RGBAAt(24, 24); pixel.R < 225 || pixel.G > 100 || pixel.B > 5 {
+		t.Fatalf("列表行首次绘制应直接显示缓存封面，中心像素为 %+v", pixel)
+	}
+	tt.Advance(250 * time.Millisecond)
+	if pixel := tt.Image().RGBAAt(24, 24); pixel.R < 225 || pixel.G > 100 || pixel.B > 5 {
+		t.Fatal("缓存封面不应被占位图替换")
+	}
+}
+
 func TestArtworkCachePlayingSwitch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cache := &artworkCache{}

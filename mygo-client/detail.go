@@ -612,18 +612,26 @@ func coverTile(id string, size, radius float32, placeholder string) {
 
 func collectionArtwork[R s.CornersValue](id string, placeholder string, radius R, size s.Attr) {
 	if id == "" {
-		artworkTile(func() *ui.Bitmap { return nil }, placeholder, radius, ui.Cover, size)
+		artworkFrame(radius, size).Children(func() { ui.Text(placeholder).Style(s.TextColor(s.Palette.TextMuted)) })
 		return
 	}
-	cover := ui.NewAsync(func() string { return id }, func(ctx context.Context, id string) (*ui.Bitmap, error) {
-		artwork, err := fetchArtwork(ctx, id, false)
-		return artwork.bitmap, err
-	})
+	// 列表行重回视口时，已解码的封面无需再启动异步任务和入场动画。
+	if cover, ok := artworkMemoryCache.lookup(id, false); ok {
+		artworkFrame(radius, size).Children(func() {
+			ui.Image(cover.bitmap).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(radius))
+		})
+		return
+	}
+	cover := exploreArtwork(func() string { return id })
 	artworkTile(cover.Get, placeholder, radius, ui.Cover, size)
 }
 
+func artworkFrame[R s.CornersValue](radius R, size ...s.Attr) ui.Element {
+	return ui.Box().Style(s.Of(size...), s.Radius(radius), s.Background(s.Palette.Background), s.Align(s.Center), s.Justify(s.Center))
+}
+
 func artworkTile[R s.CornersValue](bitmap func() *ui.Bitmap, placeholder string, radius R, fit ui.Fit, size ...s.Attr) ui.Element {
-	return ui.Box().Style(s.Of(size...), s.Radius(radius), s.Background(s.Palette.Background), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+	return artworkFrame(radius, size...).Children(func() {
 		fallback := func() { ui.Text(placeholder).Style(s.TextColor(s.Palette.TextMuted)) }
 		ui.Loading(fallback, func() {
 			ui.Dynamic(func() {
