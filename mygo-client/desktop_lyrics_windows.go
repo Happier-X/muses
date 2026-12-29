@@ -404,7 +404,12 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 		return desktopLyricTint(prefs.DesktopColor, artwork(id).tint, prefs.CoverContentColor, hasWords)
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10), s.Gap(2)).Children(func() {
-		ui.DynamicOn(line, func(current desktopLyricLine) {
+		// 译文开关或歌手信息变化时保留主行的滚动位置和逐字排版。
+		ui.DynamicOn(func() desktopLyricLine {
+			current := line()
+			current.secondary = ""
+			return current
+		}, func(current desktopLyricLine) {
 			primary := lyricLine{Text: current.primary}
 			if current.line != nil {
 				primary = desktopTimedLyric(*current.line)
@@ -412,8 +417,10 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 			desktopLyricMarquee(primary, font, s.FontWeight(s.Semibold), func() s.Color {
 				return tint(len(primary.Syllables) > 0)
 			}, position)
-			if current.secondary != "" {
-				desktopLyricMarquee(lyricLine{Text: current.secondary}, func() float32 { return font() * .64 }, s.Attr{},
+		})
+		ui.DynamicOn(func() string { return line().secondary }, func(secondary string) {
+			if secondary != "" {
+				desktopLyricMarquee(lyricLine{Text: secondary}, func() float32 { return font() * .64 }, s.Attr{},
 					func() s.Color { return tint(false) }, position)
 			}
 		})

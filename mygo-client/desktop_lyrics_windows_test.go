@@ -92,6 +92,44 @@ func TestDesktopLyricSelectionRepaintsDuringSyllables(t *testing.T) {
 	check(100, false)
 }
 
+func TestDesktopLyricSelectionTranslationKeepsScroll(t *testing.T) {
+	prefs := ui.NewSignalFunc(playbackSettings{}, nil)
+	v := &screen{preferences: prefs, player: ui.NewSignalFunc(state{SongID: "a"}, nil)}
+	lines := []lyricLine{{Text: "一二三四五六七八九十", Translation: "译文"}}
+	tt := ui.NewTester(func() {
+		v.desktopLyricLines("a", lines, func(string) trackArtwork { return trackArtwork{} },
+			func() ui.Preferences { return ui.Preferences{HighContrast: true} })
+	}, 120, 88)
+	defer checkAndCloseUI(t, tt)
+	primary := func() []byte {
+		img := tt.Image()
+		return bytes.Clone(img.Pix[:img.Stride*30])
+	}
+	tt.Frame()
+	start := primary()
+	tt.Advance(1800 * time.Millisecond)
+	scrolled := primary()
+	if bytes.Equal(start, scrolled) {
+		t.Fatal("主歌词未开始滚动")
+	}
+	for _, enabled := range []bool{true, false} {
+		prefs.Set(playbackSettings{Translation: enabled})
+		tt.Frame()
+		if _, ok := tt.Find("译文"); ok != enabled {
+			t.Fatal("译文显示状态不正确", enabled)
+		}
+		after := primary()
+		if bytes.Equal(start, after) {
+			t.Fatal("切换译文不应重置主歌词滚动位置", enabled)
+		}
+		// 新建的滚动行会先静止 1.2 秒，保留的行应继续移动。
+		tt.Advance(150 * time.Millisecond)
+		if bytes.Equal(after, primary()) {
+			t.Fatal("切换译文后主歌词停止滚动", enabled)
+		}
+	}
+}
+
 func TestDesktopLyricSelectionTracksLineChanges(t *testing.T) {
 	lines := []lyricLine{{MS: 100, Text: "首行", Translation: "译文"}, {MS: 2000, Text: " "}}
 	position := ui.NewSignal[int64](0)
