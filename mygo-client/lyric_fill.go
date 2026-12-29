@@ -205,16 +205,26 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 		glow       float32
 		glyphs     []lyricStaggeredGlyph
 	}
-	var words []wordRange
+	expected := min(len(line.Syllables), len(line.Text))
+	words := make([]wordRange, 0, expected)
 	var display strings.Builder
+	if options.singleLine {
+		display.Grow(len(line.Text))
+	}
 	var baseSpans []ui.Span
 	var baseStarts []int
 	hasShadow := options.shadow != (s.Attr{})
+	if hasShadow {
+		baseSpans = make([]ui.Span, 0, expected)
+		baseStarts = make([]int, 0, expected)
+	}
 	offset := 0
 	visit := func(text string, word *lyricWord) {
 		if options.singleLine {
 			// 先匹配原文，再按实际显示的文本记录字形位置。
-			text = marqueeLineBreaks.Replace(text)
+			if strings.ContainsAny(text, "\r\n") {
+				text = marqueeLineBreaks.Replace(text)
+			}
 			display.WriteString(text)
 		}
 		end := offset + utf8.RuneCountInString(text)
@@ -260,8 +270,11 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 		}
 	}
 
+	// 通常一个音节只有一个选区。整行共用底层数组，跨行音节可占多个连续选区。
+	pieces := make([]lyricFillPiece, 0, len(words))
 	for i := range words {
 		word := &words[i]
+		first := len(pieces)
 		for _, rect := range layout.Selection(word.start, word.end) {
 			for index, visualLine := range layout.Lines {
 				if visualLine.Y != rect.Y {
@@ -274,7 +287,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 						break
 					}
 				}
-				word.pieces = append(word.pieces, lyricFillPiece{
+				pieces = append(pieces, lyricFillPiece{
 					bounds: ui.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: rect.H},
 					rtl:    rtl, line: index, offset: word.width,
 				})
@@ -282,6 +295,7 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 				break
 			}
 		}
+		word.pieces = pieces[first:len(pieces):len(pieces)]
 	}
 	em := layout.Params.Style.FontSize()
 	if options.motion {

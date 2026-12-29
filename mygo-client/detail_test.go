@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -388,6 +389,29 @@ func TestLyricStaggerProgressStartsClustersInOrder(t *testing.T) {
 	}
 }
 
+func BenchmarkLyricFillLayout(b *testing.B) {
+	const count = 80
+	line := lyricLine{Text: strings.Repeat("星", count), Syllables: make([]lyricWord, count)}
+	for i := range line.Syllables {
+		line.Syllables[i] = lyricWord{Text: "星", StartTimeMS: int64(i * 100), EndTimeMS: int64((i + 1) * 100)}
+	}
+	for _, single := range []bool{false, true} {
+		b.Run(fmt.Sprintf("single=%t", single), func(b *testing.B) {
+			shape := ui.TextShape{Width: 360}
+			options := lyricFillOptions{motion: true}
+			if single {
+				shape = ui.TextShape{}
+				options = lyricFillOptions{singleLine: true, orderedWords: true, shadow: ui.TextShadow(0, 1, 3, s.RGB(0, 0, 0))}
+			}
+			style := s.FontSize(22)
+			b.ReportAllocs()
+			for b.Loop() {
+				shapeLyricFill(line, style, shape, options)
+			}
+		})
+	}
+}
+
 func TestSingleLineLyricFillNormalizesTimedLineBreaks(t *testing.T) {
 	const text = "星\r\n空"
 	line := lyricLine{Text: text, Syllables: []lyricWord{{Text: text, StartTimeMS: 1000, EndTimeMS: 2000}}}
@@ -396,6 +420,13 @@ func TestSingleLineLyricFillNormalizesTimedLineBreaks(t *testing.T) {
 	want := ui.ShapeRichText([]ui.Span{{Text: "星 空"}}, style, 0)
 	if width != want.Width || height != want.Height {
 		t.Fatalf("悬浮歌词应排成单行：得到 %f × %f，预期 %f × %f", width, height, want.Width, want.Height)
+	}
+	line.Syllables = []lyricWord{{Text: "星"}, {Text: "\r\n"}, {Text: "空"}}
+	width, height, _ = shapeLyricFill(line, style, ui.TextShape{}, lyricFillOptions{
+		singleLine: true, orderedWords: true, shadow: ui.TextShadow(0, 1, 3, s.RGB(0, 0, 0)),
+	})
+	if width != want.Width || height != want.Height {
+		t.Fatal("分音节排版应只替换包含换行符的片段", width, height)
 	}
 }
 
