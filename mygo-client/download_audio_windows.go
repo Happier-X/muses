@@ -34,6 +34,10 @@ func openDownloadFolder(id string) (*os.Root, error) {
 	return base.OpenRoot(id)
 }
 
+type truncatedDownloadError struct{ reason string }
+
+func (e *truncatedDownloadError) Error() string { return e.reason }
+
 // 新下载和缓存重试共用同一检查，拒绝截短音频后不写标签、不导出也不上传。
 func inspectTaskAudio(ctx context.Context, task *contract.DownloadTask, name string) (*contract.DownloadInspection, error) {
 	inspection, err := inspectDownloadFile(ctx, task.Id, name)
@@ -41,7 +45,7 @@ func inspectTaskAudio(ctx context.Context, task *contract.DownloadTask, name str
 		return inspection, err
 	}
 	if reason := meta.DownloadDurationFailure(*inspection.DurationMs, task.Track.DurationMs, task.Track.Reference); reason != "" {
-		return nil, errors.New(reason)
+		return nil, &truncatedDownloadError{reason}
 	}
 	return inspection, nil
 }

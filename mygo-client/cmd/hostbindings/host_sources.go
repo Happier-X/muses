@@ -5959,7 +5959,9 @@ var hostSources = map[string]map[string]string{
 			"            }.toList()\n" +
 			"            val failure = HostApi.Download.failureReport(phase.toString(), e is UploadCommitTimeoutException, e::class.simpleName, causes)\n" +
 			"            errorLog?.log(ErrorLogStore.Level.ERROR, \"Download\", failure.detail, e)\n" +
-			"            transitions.taskError(task.id, message = failure.message)\n" +
+			"            if (e is DownloadQualityUnavailable && e.truncated) {\n" +
+			"                transitions.taskRejectAudio(task.id, message = failure.message)\n" +
+			"            } else transitions.taskError(task.id, message = failure.message)\n" +
 			"        }\n" +
 			"    }\n" +
 			"\n" +

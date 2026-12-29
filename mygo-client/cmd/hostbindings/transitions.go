@@ -54,7 +54,7 @@ internal class DownloadTransitions(private val store: DownloadQueueStore) {
 		}
 		keep, embedded := "row.localLyrics", "null"
 		switch m.Command {
-		case "complete":
+		case "complete", "rejectAudio":
 			keep = "null"
 		case "cached":
 			params = append(params, "embedded: String?")

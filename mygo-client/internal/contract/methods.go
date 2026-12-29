@@ -322,6 +322,7 @@ var Methods = []Method{
 	{"taskCancel", "taskFlow", "cancel", "task:j", result[DownloadTask]()},
 	{"taskComplete", "taskFlow", "complete", "task:j location:s warnings:j total:n skipped:b!", result[DownloadTask]()},
 	{"taskError", "taskFlow", "error", "task:j message:s", result[DownloadTask]()},
+	{"taskRejectAudio", "taskFlow", "rejectAudio", "task:j message:s!", result[DownloadTask]()},
 	{"taskFlowRecover", "taskFlow", "recover", "task:j target:j total:n", result[bool]()},
 	{"taskMessage", "taskFlow", "message", "stageName:s kind:s", result[string]()},
 	{"taskTransfer", "taskFlow", "transfer", "task:j target:j total:n warnings:j", result[DownloadTask]()},

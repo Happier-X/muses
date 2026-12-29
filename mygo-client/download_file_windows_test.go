@@ -47,6 +47,77 @@ func queueBytes(t *testing.T) []byte {
 	return raw
 }
 
+func TestDownloadRejectedAudioRetry(t *testing.T) {
+	const initial = `[{"id":"a","track":{"id":"song","lyrics":"原歌词"},"quality":"flac","target":{"kind":"WEBDAV","directory":"music"},
+		"status":"PREPARING","localAudioPath":"试听.flac","localAudioHash":"旧摘要","localLyrics":"缓存歌词","resumeValidator":"old",
+		"downloadedBytes":42,"totalBytes":42,"transferredBytes":12,"transferTotalBytes":42,"actualQualityLabel":"无损","extra":7}]`
+	for _, tc := range []struct {
+		name                string
+		host, reject, pause bool
+		want                contract.DownloadStatus
+	}{
+		{"桌面缓存过短", false, true, false, "FAILED"},
+		{"宿主缓存过短", true, true, false, "FAILED"},
+		{"桌面网络异常", false, false, false, "PENDING_UPLOAD"},
+		{"宿主网络异常", true, false, false, "PENDING_UPLOAD"},
+		{"拦截时暂停", false, true, true, "PAUSED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testRoomLibrary(t)
+			ctx := t.Context()
+			if _, err := updateDownloadFile(ctx, stageQueue(t, initial, nil)); err != nil {
+				t.Fatal(err)
+			}
+			var rows []contract.DownloadTask
+			if err := json.Unmarshal([]byte(initial), &rows); err != nil {
+				t.Fatal(err)
+			}
+			if tc.host {
+				method := "taskError"
+				if tc.reject {
+					method = "taskRejectAudio"
+				}
+				req := downloadFileRequest{Cmd: "execute", ID: "a", Arguments: json.RawMessage(`{"message":"失败"}`)}
+				for _, m := range contract.Methods {
+					if m.Name == method {
+						req.Binding = m.ID()
+					}
+				}
+				if changed, err := editDownloadQueue(ctx, req); err != nil || changed != true {
+					t.Fatal(changed, err)
+				}
+			} else {
+				failure := errors.New("失败")
+				if tc.reject {
+					failure = &truncatedDownloadError{"失败"}
+				}
+				status, patch := desktopDownloadFailure(&rows[0], failure, tc.pause)
+				if err := saveDesktopTask(ctx, &rows[0], status, patch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw := queueBytes(t)
+			var saved []contract.DownloadTask
+			if err := json.Unmarshal(raw, &saved); err != nil || len(saved) != 1 {
+				t.Fatal(string(raw), err)
+			}
+			task := saved[0]
+			if task.Status != tc.want || task.Quality != "flac" || task.Target == nil || task.Target.Directory != "music" ||
+				task.Track.Lyrics == nil || *task.Track.Lyrics != "原歌词" || !bytes.Contains(raw, []byte(`"extra":7`)) {
+				t.Fatal(string(raw))
+			}
+			if tc.reject {
+				if task.LocalAudioPath != nil || task.LocalAudioHash != nil || task.LocalLyrics != nil || task.ResumeValidator != nil ||
+					task.DownloadedBytes != 0 || task.TotalBytes != nil || task.TransferredBytes != 0 || task.TransferTotalBytes != nil || task.ActualQualityLabel != nil {
+					t.Fatal("重试仍会复用已拒绝的缓存", string(raw))
+				}
+			} else if task.LocalAudioPath == nil || task.LocalAudioHash == nil || task.DownloadedBytes != 42 {
+				t.Fatal("普通失败丢失有效缓存", string(raw))
+			}
+		})
+	}
+}
+
 func TestDownloadQueueMigration(t *testing.T) {
 	testRoomLibrary(t)
 	withoutEngine(t)

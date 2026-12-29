@@ -54,20 +54,29 @@ func (q *desktopQueue) run() {
 		q.scheduler.starting = ""
 		q.Unlock()
 		if err = q.execute(ctx, &t); err != nil {
-			status := contract.DownloadStatus("FAILED")
-			if ctx.Err() != nil {
-				status = "PAUSED"
-			} else if t.LocalAudioPath != nil && t.Target != nil && t.Target.Kind == "WEBDAV" {
-				status = "PENDING_UPLOAD"
-			}
-			if ctx.Err() != nil {
-				err = errors.New("下载已暂停")
-			}
-			saveDesktopTask(context.Background(), &t, status, map[string]any{"error": err.Error(), "failureStage": t.Status})
+			status, changes := desktopDownloadFailure(&t, err, ctx.Err() != nil)
+			saveDesktopTask(context.Background(), &t, status, changes)
 		}
 		cancel()
 		close(done)
 	}
+}
+
+func desktopDownloadFailure(t *contract.DownloadTask, err error, paused bool) (contract.DownloadStatus, map[string]any) {
+	status := contract.DownloadStatus("FAILED")
+	changes := map[string]any{}
+	var truncated *truncatedDownloadError
+	if errors.As(err, &truncated) {
+		changes = meta.RejectedAudioChanges()
+	} else if t.LocalAudioPath != nil && t.Target != nil && t.Target.Kind == "WEBDAV" {
+		status = "PENDING_UPLOAD"
+	}
+	message := err.Error()
+	if paused {
+		status, message = "PAUSED", "下载已暂停"
+	}
+	changes["error"], changes["failureStage"] = message, t.Status
+	return status, changes
 }
 
 func saveDesktopTask(ctx context.Context, t *contract.DownloadTask, status contract.DownloadStatus, changes map[string]any) error {

@@ -184,6 +184,7 @@ var Inputs = map[string]reflect.Type{
 	"taskCancel.task":                 result[DownloadTask](),
 	"taskComplete.task":               result[DownloadTask](),
 	"taskError.task":                  result[DownloadTask](),
+	"taskRejectAudio.task":            result[DownloadTask](),
 	"taskTransfer.task":               result[DownloadTask](),
 	"attemptAlternatives.state":       result[DownloadAttempt](),
 	"attemptAudio.state":              result[DownloadAttempt](),

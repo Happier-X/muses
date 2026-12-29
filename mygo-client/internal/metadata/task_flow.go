@@ -8,6 +8,18 @@ import (
 	"strings"
 )
 
+// 拒绝试听片段后只撤销队列对缓存和分片的引用，不删除磁盘上的文件。
+// 下一次重试保留曲目、用户选择的音质和保存位置，从头请求音频。
+func RejectedAudioChanges() map[string]any {
+	return map[string]any{
+		"localAudioPath": nil, "localAudioHash": nil, "localLyrics": nil,
+		"resumeValidator": nil, "downloadedBytes": 0, "totalBytes": nil,
+		"transferredBytes": 0, "transferTotalBytes": nil, "transferMessage": nil,
+		"actualQualityLabel": nil, "qualityWarning": nil, "requestedQuality": nil,
+		"warnings": []string{}, "skippedExisting": false,
+	}
+}
+
 func taskFlow(m object) any {
 	t := obj(m, "task")
 	local := t["localAudioPath"] != nil
@@ -67,9 +79,15 @@ func taskFlow(m object) any {
 		for _, key := range []string{"resumeValidator", "transferMessage", "localAudioPath", "localAudioHash", "localLyrics"} {
 			t[key] = nil
 		}
-	case "cancel", "error":
+	case "cancel", "error", "rejectAudio":
 		if t["status"] == "COMPLETED" {
 			return t
+		}
+		if m["cmd"] == "rejectAudio" {
+			for key, value := range RejectedAudioChanges() {
+				t[key] = value
+			}
+			local = false
 		}
 		t["error"] = nil
 		if m["cmd"] == "cancel" {
