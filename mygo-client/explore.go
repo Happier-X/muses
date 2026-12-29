@@ -18,6 +18,15 @@ type searchPlatform struct {
 	Results         searchPage
 }
 
+func hasSearchSongs(groups []searchPlatform) bool {
+	for _, group := range groups {
+		if len(group.Results.Songs) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 type groupedSearchResults struct {
 	platforms []searchPlatform
 	err       string
@@ -137,7 +146,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			return options, nil
 		})
 		ui.WatchFunc(availableQualities.Get, func(options, _ searchQualityOptions) { qualityOptions.Set(options) }, nil)
-		likedOnline := v.searchLikedSongs(groups, readSearchFavorites)
+		likedOnline := v.onlineLikedSongs(func() bool { return hasSearchSongs(groups.Get()) }, readOnlineFavorites)
 		start := func(keyword string) {
 			paging.reset()
 			scroll.ScrollTo(0, 0)

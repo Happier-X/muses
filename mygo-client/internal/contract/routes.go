@@ -1,7 +1,7 @@
 package contract
 
 // 密码、脚本和密钥仅在宿主读取。只生成当前命令所需的参数，禁止把请求正文送去路由判定。
-// 未标记的文本必填，? 可空，0 缺省为空，n 忽略空白，f 必填布尔，b 可选布尔，l 字符串列表，p 原始值。
+// 未标记的文本必填，? 可空，0 缺省为空，n 忽略空白，f 必填布尔，b 可选布尔，p 原始值。
 var Routes = []string{
 	"untagged",
 	"playbackSource songId",
@@ -22,7 +22,6 @@ var Routes = []string{
 	"editor",
 	"recommendations baseUrl:0 model:0 apiKey:0 serviceName:?",
 	"readRecommendations",
-	"candidates pageIds:l",
 	"sync",
 	"scrape",
 	"scrapeSnapshot",

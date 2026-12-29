@@ -3,12 +3,60 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestSearchFavoritesPageReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, next := song{ID: "online:1"}, song{ID: "online:2"}
+		var page *ui.Signal[searchPage]
+		var reads atomic.Int32
+		var liked func(song) bool
+		cancelled, release := make(chan struct{}), make(chan struct{})
+		tt := ui.NewTester(func() {
+			v := &screen{songs: ui.NewSignal(&library{}), favoritesRevision: ui.NewSignal(0)}
+			page = ui.NewSignalFunc(searchPage{PageID: "a", Songs: []song{first}}, nil)
+			liked = v.onlineLikedSongs(func() bool { return len(page.Get().Songs) > 0 }, func(ctx context.Context) (*onlineFavoriteIndex, error) {
+				id := next.ID
+				if reads.Add(1) == 1 {
+					<-ctx.Done()
+					close(cancelled)
+					<-release
+					id = first.ID
+				}
+				return &onlineFavoriteIndex{saved: indexSelections([]savedFavorite{{ID: id, Liked: true}})}, nil
+			})
+		}, 420, 640)
+		defer checkAndCloseUI(t, tt)
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		flushUI(tt)
+		page.Set(searchPage{})
+		tt.Frame()
+		flushUI(tt)
+		select {
+		case <-cancelled:
+		default:
+			t.Fatal("页面清空后未取消旧读取")
+		}
+		page.Set(searchPage{PageID: "b", Songs: []song{next}})
+		tt.Frame()
+		flushUI(tt)
+		unblock()
+		flushUI(tt)
+		page.Set(searchPage{PageID: "c", Songs: []song{next, first}})
+		tt.Frame()
+		flushUI(tt)
+		if reads.Load() != 2 || liked(first) || !liked(next) {
+			t.Fatal("迟到的索引覆盖了新页面，或更换页面重复读取")
+		}
+	})
+}
 
 func TestSearchFavoritesReuseAndRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -23,7 +71,7 @@ func TestSearchFavoritesReuseAndRefresh(t *testing.T) {
 			v.songs = ui.NewSignal(&library{})
 			v.favoritesRevision = ui.NewSignal(0)
 			groups = ui.NewSignalFunc([]searchPlatform(nil), nil)
-			liked = v.searchLikedSongs(groups, func(context.Context) (*searchFavoriteIndex, error) {
+			liked = v.onlineLikedSongs(func() bool { return hasSearchSongs(groups.Get()) }, func(context.Context) (*onlineFavoriteIndex, error) {
 				n := reads.Add(1)
 				if n == 2 {
 					return nil, errors.New("读取失败")
@@ -33,7 +81,7 @@ func TestSearchFavoritesReuseAndRefresh(t *testing.T) {
 					fixed.add(song{ID: "local", Title: local.Title, Artist: local.Artist})
 				}
 				saved := indexSelections([]savedFavorite{{ID: first.ID, Title: first.Title, Artist: first.Artist, Liked: n == 1}})
-				return &searchFavoriteIndex{fixed, saved}, nil
+				return &onlineFavoriteIndex{fixed, saved}, nil
 			})
 		}, 420, 640)
 		defer checkAndCloseUI(t, tt)

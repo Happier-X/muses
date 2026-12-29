@@ -41,8 +41,6 @@ func renderRoutes(w *bytes.Buffer) {
 				value = raw + "?.jsonPrimitive?.booleanOrNull == true"
 			case "f":
 				value = "requireNotNull(" + raw + "?.jsonPrimitive?.booleanOrNull) { \"无效的开关状态\" }"
-			case "l":
-				value = raw + "?.jsonArray.orEmpty().map { it.jsonPrimitive.content }"
 			default:
 				panic("未知命令参数 " + field)
 			}

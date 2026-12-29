@@ -151,7 +151,7 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, scroll *ui.ScrollSta
 		refreshing := ui.NewSignal(true)
 		status := ui.NewSignal("")
 		page := ui.NewSignalFunc(searchPage{}, nil)
-		liked := v.onlineLikedSongs(func() string { return page.Get().PageID })
+		liked := v.onlineLikedSongs(func() bool { return len(page.Get().Songs) > 0 }, readOnlineFavorites)
 		type collectionResult struct {
 			page searchPage
 			err  string
@@ -203,7 +203,7 @@ func (v *screen) exploreCollectionScreen(router *ui.Router, scroll *ui.ScrollSta
 	})
 }
 
-func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
+func (v *screen) exploreCollectionSongs(page searchPage, liked func(song) bool, scroll *ui.ScrollState, refreshing *ui.Signal[bool], refresh func()) {
 	play := func(track song, shuffle bool) command {
 		args := map[string]string{"songId": track.ID, "scope": "search", "pageId": page.PageID}
 		if shuffle {
@@ -226,7 +226,7 @@ func (v *screen) exploreCollectionSongs(page searchPage, liked func(string) bool
 		ui.Row().Style(s.Width(s.Fill), s.Height(songRowHeight), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
 				v.songRowWithDetails(track, track.subtitle(), play(track, false),
-					func() bool { return v.playerStatus().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
+					func() bool { return v.playerStatus().SongID == track.ID }, false, ui.NewMemo(func() bool { return liked(track) }).Get, "")
 			})
 			v.songActionButton(songActions{track: track, onlineSearch: true})
 		})

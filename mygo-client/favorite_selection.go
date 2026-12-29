@@ -94,35 +94,6 @@ func (index selectionIndex) decision(fixed favoriteIndex, target song) (favorite
 	return favoriteState{Liked: index.saved[replace[len(replace)-1]].Liked}, replace
 }
 
-func pageFavorites(ctx context.Context, pages []string) (map[string]bool, error) {
-	snapshot, err := pageFavoriteSnapshot(ctx, pages)
-	if err != nil {
-		return nil, err
-	}
-	if snapshot.Targets == nil || snapshot.Saved == nil {
-		return nil, errors.New("收藏快照不完整")
-	}
-	liked := make(map[string]bool)
-	if len(snapshot.Targets) == 0 {
-		return liked, nil
-	}
-	fixed, err := fixedFavorites(ctx)
-	if err != nil {
-		return nil, err
-	}
-	saved := indexSelections(snapshot.Saved)
-	for _, target := range snapshot.Targets {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		state, _ := saved.decision(fixed, target)
-		if state.Liked {
-			liked[target.ID] = true
-		}
-	}
-	return liked, nil
-}
-
 func requestFavorite(ctx context.Context, id string, liked *bool) (favoriteState, error) {
 	// 曲库中的本地与 WebDAV 歌曲固定喜欢，无需向在线会话查询。
 	var fixedLocal bool

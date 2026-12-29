@@ -22,7 +22,6 @@ var hostEndpoints = map[string]hostEndpoint{
 	"/explore/recommendations-store":    {"storeRecommendations", "请提交推荐配置"},
 	"/explore/recommendations-editor":   {"editor", ""},
 	"/explore/recommendations-settings": {"recommendations", ""},
-	"/explore/favorite-candidates":      {"candidates", ""},
 	"/settings/sync-storage":            {"sync", "请提交同步操作"},
 	"/library/scrape":                   {"scrape", ""},
 	"/library/scrape-review":            {"review", "缺少审核曲目"},

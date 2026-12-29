@@ -32,8 +32,6 @@ func renderDispatch() string {
 				param += "?"
 			case "b", "f":
 				param = "Boolean"
-			case "l":
-				param = "List<String>"
 			case "p":
 				param = "JsonPrimitive?"
 			}
@@ -48,8 +46,6 @@ func renderDispatch() string {
 		if name == "onlineTracks" || name == "sync" {
 			owner := map[string]string{"onlineTracks": "catalog().onlineTracks", "sync": "sync().request"}[name]
 			call = "onHost { " + owner + "(body) }"
-		} else if name == "candidates" {
-			call = "onHost { catalog().favoriteCandidates(op.pageIds, favorites()) }"
 		} else if name == "favorite" || name == "enqueue" {
 			purpose, missing, operation := "selection", "TrackExpired", "if (\"liked\" in body) saved.commitSelection(song, body) else saved.selectionData(listOf(song))"
 			if name == "enqueue" {

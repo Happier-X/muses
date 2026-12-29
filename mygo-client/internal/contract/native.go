@@ -43,7 +43,6 @@ var NativeMethods = []NativeMethod{
 	{"invalidateDAV", "invalidateDAV", "", result[bool](), []Argument{{"url", result[string]()}}},
 	{"probe", "probe", "", result[bool](), []Argument{{"url", result[string]()}, {"expectedMs", result[int64]()}}},
 	{"trackIds", "tracks", "", result[JsonArray](), []Argument{{"ids", result[[]string]()}}},
-	{"trackPages", "tracks", "", result[JsonArray](), []Argument{{"pages", result[[]string]()}}},
 	{"candidates", "candidates", "", result[[]CandidateRef](), []Argument{{"platform", result[string]()}, {"musicInfoJson", result[string]()}, {"platforms", result[[]string]()}}},
 	{"listeningHistory", "listeningHistory", "", result[[]RecentPlayEntry](), []Argument{{"ids", result[[]string]()}}},
 	{"libraryVisible", "libraryRepository", "visible", result[unique[string]](), []Argument{}},

@@ -5,23 +5,6 @@ import (
 	"strings"
 )
 
-func pageFavoriteSnapshot(ctx context.Context, pages []string) (favoriteSnapshot, error) {
-	tracks := currentCatalog.selectTracks(pages, nil)
-	snapshot := favoriteSnapshot{Targets: make([]song, 0, len(tracks)), Saved: []savedFavorite{}}
-	for _, track := range tracks {
-		snapshot.Targets = append(snapshot.Targets, track.track())
-	}
-	if len(tracks) == 0 {
-		return snapshot, ctx.Err()
-	}
-	records, err := readFavoriteRecords(ctx)
-	if err != nil {
-		return favoriteSnapshot{}, err
-	}
-	snapshot.Saved = savedSelections(records)
-	return snapshot, nil
-}
-
 func localFavoriteState(ctx context.Context, id string) (favoriteState, bool, error) {
 	if !strings.HasPrefix(id, "online:") {
 		return favoriteState{}, false, nil

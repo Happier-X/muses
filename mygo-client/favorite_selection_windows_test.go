@@ -165,9 +165,9 @@ func TestFavoriteDisplayWithoutEngine(t *testing.T) {
 		writePersonal(t, map[string]any{"favorite_songs_v1": string(raw)})
 	}
 	save()
-	ids, err := pageFavorites(ctx, []string{"page", "page", "expired"})
-	if err != nil || len(ids) != 2 || !ids["online:fixed"] || !ids["online:x2"] {
-		t.Fatal(ids, err)
+	index, err := readOnlineFavorites(ctx)
+	if err != nil || !index.liked(tracks[0].track()) || !index.liked(tracks[1].track()) || index.liked(tracks[2].track()) {
+		t.Fatal("本地曲目和跨音源收藏匹配异常", err)
 	}
 	state, err := requestFavorite(ctx, "online:x2", nil)
 	if err != nil || state.Fixed || !state.Liked {
@@ -179,9 +179,9 @@ func TestFavoriteDisplayWithoutEngine(t *testing.T) {
 	}
 	records = append(records, map[string]any{"liked": false, "track": map[string]string{"id": "online:x2", "title": "回声", "artist": "Artist", "reference": "muslx://wy/Yg"}})
 	save()
-	ids, err = pageFavorites(ctx, []string{"page"})
-	if err != nil || len(ids) != 1 || !ids["online:fixed"] {
-		t.Fatal(ids, err)
+	index, err = readOnlineFavorites(ctx)
+	if err != nil || !index.liked(tracks[0].track()) || index.liked(tracks[1].track()) {
+		t.Fatal("取消收藏后匹配异常", err)
 	}
 	if _, uri := resolveCover(ctx, "online:x2"); uri != tracks[1].CoverURI {
 		t.Fatal(uri)
@@ -205,7 +205,7 @@ func TestFavoriteDisplayWithoutEngine(t *testing.T) {
 		t.Fatal("展示时丢失了待登记的曲目")
 	}
 	writePersonal(t, map[string]any{"favorite_songs_v1": "{"})
-	if _, err := pageFavorites(ctx, []string{"page"}); err == nil {
+	if _, err := readOnlineFavorites(ctx); err == nil {
 		t.Fatal("损坏的收藏不应被当作空列表")
 	}
 }

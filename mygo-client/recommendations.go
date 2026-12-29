@@ -143,7 +143,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 			err  string
 		}
 		page := ui.NewSignalFunc(recommendedSongs{}, nil)
-		liked := v.onlineLikedSongs(func() string { return page.Get().PageID })
+		liked := v.onlineLikedSongs(func() bool { return len(page.Get().Songs) > 0 }, readOnlineFavorites)
 		loaded := ui.NewSignal(false)
 		loadError := ui.NewSignal("")
 		result := ui.NewAsync(reload.Get, func(ctx context.Context, _ int) (loadResult, error) {
@@ -246,7 +246,7 @@ func (v *screen) recommendationScreen(router *ui.Router, scroll *ui.ScrollState)
 					}
 					ui.Box().Style(s.Grow(1), s.Width(0)).Children(func() {
 						v.songRowWithDetails(track, subtitle, command{path: "/player/play", body: recommendationPlayArgs(data.PageID, track.ID, "false")},
-							func() bool { return v.playerStatus().SongID == track.ID }, false, func() bool { return liked(track.ID) }, "")
+							func() bool { return v.playerStatus().SongID == track.ID }, false, ui.NewMemo(func() bool { return liked(track) }).Get, "")
 					})
 					v.songActionButton(songActions{
 						track: track, feedbackBusy: working.Get,

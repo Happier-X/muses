@@ -6507,9 +6507,6 @@ var hostSources = map[string]map[string]string{
 			"    suspend fun find(id: String): Song? = if (!id.startsWith(\"online:\")) null else\n" +
 			"        OnlineTrackSession.decodeSaved(NativeApi.trackIds(send = request, ids = listOf(id))).firstOrNull()\n" +
 			"\n" +
-			"    suspend fun favoriteCandidates(pageIds: List<String>, favorites: FavoriteSongsStore) =\n" +
-			"        favorites.selectionData(if (pageIds.isEmpty()) emptyList() else OnlineTrackSession.decodeSaved(NativeApi.trackPages(send = request, pages = pageIds)))\n" +
-			"\n" +
 			"    suspend fun onlineTracks(body: JsonObject) = OnlineTrackSession.exchange(body)\n" +
 			"}\n",
 		"SyncStorage": "package com.muses.player.sync\n" +
