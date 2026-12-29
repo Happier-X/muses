@@ -3,10 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"muses/mygo-client/internal/contract"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -79,53 +80,83 @@ func downloadPreferencesRows() {
 	loadExplorePart(downloadSettingsPath, readDownloadPreferences, downloadPreferencesForm)
 }
 
+var errDownloadPreferencesRefresh = errors.New("下载设置已提交，读取最新设置失败")
+
+func saveDownloadPreference(ctx context.Context, current downloadPreferences, action, value string) (downloadPreferences, error) {
+	if action == "pickDirectory" {
+		return pickDownloadDirectory(ctx, current)
+	}
+	// 安卓切换目标时可能需要等待系统选择器授予目录写权限。
+	if action != "target" {
+		request, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		ctx = request
+	}
+	var result downloadPreferences
+	err := updateDownloadPreferences(ctx, action, value, &result)
+	return result, err
+}
+
 func downloadPreferencesForm(initial downloadPreferences) {
+	downloadPreferencesEditor(initial, saveDownloadPreference, readDownloadPreferences)
+}
+
+func downloadPreferencesEditor(initial downloadPreferences,
+	write func(context.Context, downloadPreferences, string, string) (downloadPreferences, error),
+	read func(context.Context, string) (downloadPreferences, error)) {
+	view := ui.Current()
 	prefs := ui.NewSignalFunc(initial, nil)
 	busy := ui.NewSignal(false)
 	status := ui.NewSignal("")
+	stale := ui.NewSignal(false)
+	blocked := func() bool { return busy.Get() || stale.Get() }
 	targetDialog := ui.NewSignal[*struct{}](nil)
 	qualityDialog := ui.NewSignal[*struct{}](nil)
 	directoryDialog := ui.NewSignal[*struct{}](nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
-	save := func(action, value string) {
-		if busy.Get() {
+	run := func(fetch func(context.Context) (downloadPreferences, error)) {
+		if busy.Peek() || ctx.Err() != nil {
 			return
 		}
 		busy.Set(true)
 		status.Set("")
-		current := prefs.Peek()
 		go func() {
-			var result downloadPreferences
-			var err error
-			switch action {
-			case "pickDirectory":
-				result, err = pickDownloadDirectory(ctx, current)
-			case "target":
-				// 安卓可能需要等待系统选择器授予目录写权限。
-				err = updateDownloadPreferences(ctx, action, value, &result)
-			default:
-				request, stop := context.WithTimeout(ctx, 12*time.Second)
-				defer stop()
-				err = updateDownloadPreferences(request, action, value, &result)
-			}
-			mygo.RunOnMain(func() {
+			result, err := fetch(ctx)
+			view.Post(func() {
 				if ctx.Err() != nil {
 					return
 				}
-				busy.Set(false)
-				if err != nil {
-					status.Set(err.Error())
-				} else {
+				if err == nil {
 					prefs.Set(result)
+					stale.Set(false)
+				} else if stale.Peek() || errors.Is(err, errDownloadPreferencesRefresh) {
+					stale.Set(true)
+					status.Set(errDownloadPreferencesRefresh.Error())
+				} else {
+					status.Set(err.Error())
 				}
+				busy.Set(false)
 			})
 		}()
+	}
+	save := func(action, value string) {
+		current := prefs.Peek()
+		run(func(ctx context.Context) (downloadPreferences, error) {
+			return write(ctx, current, action, value)
+		})
+	}
+	reload := func() {
+		run(func(ctx context.Context) (downloadPreferences, error) {
+			request, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			return read(request, downloadSettingsPath)
+		})
 	}
 	row := func(title string, value func() string, action func()) {
 		ui.Button("").Label(title).Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(16), s.Radius(0),
 			s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(s.Palette.SurfaceHover)),
-			s.Pressed(s.Background(s.Palette.SurfacePressed)), pressMotion).Disabled(busy.Get).OnClick(action).Children(func() {
+			s.Pressed(s.Background(s.Palette.SurfacePressed)), pressMotion).Disabled(blocked).OnClick(action).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(3)).Children(func() {
 					ui.Text(title).Style(s.FontSize(16))
@@ -154,6 +185,9 @@ func downloadPreferencesForm(initial downloadPreferences) {
 		}, func() { directoryDialog.Set(&struct{}{}) })
 	})
 	ui.Dynamic(func() { chartMessage(status.Get()) })
+	ui.Show(stale.Get, func() {
+		ui.Button("重新读取下载设置").Style(flatControl()).Disabled(busy.Get).OnClick(reload)
+	})
 	toolActionSheet(targetDialog, "保存位置", func(_ *struct{}, closeSheet func()) {
 		for _, option := range prefs.Peek().Targets {
 			option := option
@@ -195,8 +229,9 @@ func updateDownloadPreferences(ctx context.Context, action, value string, result
 		return err
 	}
 	prefs, err := readDownloadPreferences(ctx, downloadSettingsPath)
-	if err == nil {
-		*result = prefs
+	if err != nil {
+		return fmt.Errorf("%w：%w", errDownloadPreferencesRefresh, err)
 	}
-	return err
+	*result = prefs
+	return nil
 }

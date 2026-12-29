@@ -32,4 +32,4 @@ jobs:
         env:
           CGO_ENABLED: '1'
           CC: gcc
-        run: go -C mygo-client test -race -count=1 -run 'ArtworkCache|BackdropFrame|RepeatWhileVisible|AutoUpdateSetting|BuiltinLxSettingPolling|WebDAVSyncPolling|ScrapeHistory|ScrapeProgress|DownloadFeed|DownloadDuplicate|DownloadViewPolling|SourceScanProgress|Diagnostics|HiddenReview|TrackChange' .
+        run: go -C mygo-client test -race -count=1 -run 'ArtworkCache|BackdropFrame|RepeatWhileVisible|AutoUpdateSetting|BuiltinLxSettingPolling|WebDAVSyncPolling|ScrapeHistory|ScrapeProgress|DownloadPreferences|DownloadFeed|DownloadDuplicate|DownloadViewPolling|SourceScanProgress|Diagnostics|HiddenReview|TrackChange' .
