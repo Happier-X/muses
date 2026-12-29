@@ -131,6 +131,67 @@ func TestPlaybackClockWindowVisibility(t *testing.T) {
 	}
 }
 
+func TestPlaybackClockLyricPaintBounds(t *testing.T) {
+	position := ui.NewSignal[int64](0)
+	active := ui.NewSignal(true)
+	base := []lyricWord{{StartTimeMS: 100, EndTimeMS: 400}}
+	ruby := []lyricWord{{StartTimeMS: 250, EndTimeMS: 300}, {StartTimeMS: 200, EndTimeMS: 200}}
+	var baseUpdates, rubyUpdates int
+	var baseMS, rubyMS int64
+	tt := ui.NewTester(func() {
+		ui.Watch(lyricPaintClock(base, position.Get, active.Get).Get, func(ms, _ int64) { baseUpdates++; baseMS = ms })
+		ui.Watch(lyricPaintClock(ruby, position.Get, active.Get).Get, func(ms, _ int64) { rubyUpdates++; rubyMS = ms })
+	}, 320, 200)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	check := func(ms int64) {
+		t.Helper()
+		position.Set(ms)
+		tt.Frame()
+		if base[0].Progress(baseMS) != base[0].Progress(ms) {
+			t.Fatalf("主字进度不匹配 %d", ms)
+		}
+		for _, word := range ruby {
+			if word.Progress(rubyMS) != word.Progress(ms) {
+				t.Fatalf("注音进度不匹配 %d", ms)
+			}
+		}
+	}
+	before := rubyUpdates
+	check(110)
+	check(170)
+	if rubyUpdates != before {
+		t.Fatal("注音起唱前不应跟随主字刷新")
+	}
+	check(200)
+	check(249)
+	check(250)
+	check(275)
+	check(300)
+	before = rubyUpdates
+	check(390)
+	check(400)
+	if rubyUpdates != before {
+		t.Fatal("注音结束后仍随主字刷新")
+	}
+	before = baseUpdates
+	check(900)
+	if baseUpdates != before {
+		t.Fatal("主字结束后仍刷新")
+	}
+	check(220)
+	active.Set(false)
+	tt.Frame()
+	before = baseUpdates + rubyUpdates
+	position.Set(270)
+	tt.Frame()
+	if baseUpdates+rubyUpdates != before {
+		t.Fatal("非当前行仍随播放进度刷新")
+	}
+	active.Set(true)
+	check(270)
+}
+
 func TestPlaybackClockIsolation(t *testing.T) {
 	p := state{SongID: "1", Song: &song{ID: "1", Title: "第一首"}, IsPlaying: true}
 	v := &screen{player: ui.NewSignalFunc(p, nil)}

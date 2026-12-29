@@ -57,18 +57,33 @@ func lyricFillBands(width, fade, progress float32) [1 + lyricFadeSteps]lyricFill
 	return bands
 }
 
+// 逐字绘制只依赖本段音节的进度。起唱前和结束后保持固定值，拖动时仍可重新进入。
+func lyricPaintClock(words []lyricWord, position func() int64, active func() bool) *ui.Memo[int64] {
+	start, end := int64(math.MaxInt64), int64(math.MinInt64)
+	for _, word := range words {
+		start = min(start, word.StartTimeMS)
+		end = max(end, word.StartTimeMS, word.EndTimeMS)
+	}
+	return ui.NewMemo(func() int64 {
+		if !active() || len(words) == 0 {
+			return 0
+		}
+		ms := position()
+		if ms < start {
+			// 零时长音节在起点立即完成，不能把起唱前的时间钳制到起点。
+			return math.MinInt64
+		}
+		return min(ms, end)
+	})
+}
+
 func timedLyricLine(line lyricLine, size float32, align s.Alignment, style s.Attr, motion bool, position func() int64,
 	contentColor func() s.Color, active func() bool,
 ) {
 	ctx := ui.Current()
 	tint := ui.NewMemo(contentColor)
 	playing := ui.NewMemo(active)
-	now := ui.NewMemo(func() int64 {
-		if playing.Get() {
-			return position()
-		}
-		return 0
-	})
+	now := lyricPaintClock(line.Syllables, position, playing.Get)
 	height := ui.NewSignal(size * 1.2)
 	var paint lyricFillPainter
 	row := ui.Box().Label(line.Text).Role(ui.RoleText).Style(style, s.MinWidth(0), s.Height(height.Get)).

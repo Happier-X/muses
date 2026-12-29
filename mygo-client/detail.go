@@ -924,23 +924,10 @@ func rubyLyricText(line lyricLine, size float32, family string, style s.Attr, po
 	rubyText := s.Of(s.FontSize(size/2), s.FontWeight(s.Semibold), s.LineHeight(1), s.SingleLine(true))
 	tint := ui.NewMemo(contentColor)
 	playing := ui.NewMemo(active)
-	now := ui.NewMemo(func() int64 {
-		if playing.Get() {
-			return position()
-		}
-		return 0
-	})
-	wordColor := func(word *lyricWord) s.Color {
-		bright := ctx.Theme().Resolve(tint.Get())
-		dim := bright.Alpha(.60)
-		if word != nil && playing.Get() {
-			return dim.Mix(bright, word.Progress(now.Get()))
-		}
-		return dim
-	}
-	paintText := func(text string, style s.Attr, width, height float32, paint lyricFillPainter) {
+	paintText := func(part lyricLine, style s.Attr, width, height float32, paint lyricFillPainter) {
+		now := lyricPaintClock(part.Syllables, position, playing.Get)
 		// 保留文字元素的原生基线和无障碍文本，以遮罩绘制字形。
-		element := ui.Text(text).Style(style, s.Width(s.Fill), s.TextAlign(s.Center), s.TextColor(s.Transparent)).
+		element := ui.Text(part.Text).Style(style, s.Width(s.Fill), s.TextAlign(s.Center), s.TextColor(s.Transparent)).
 			Draw(func(p *ui.Painter, bounds ui.Rect) {
 				bounds.X += (bounds.W - width) / 2
 				bounds.Y += (bounds.H - height) / 2
@@ -963,7 +950,16 @@ func rubyLyricText(line lyricLine, size float32, family string, style s.Attr, po
 				}
 			}
 			if strings.TrimSpace(annotation.String()) == "" {
-				ui.Text(text).Style(s.TextColor(func() s.Color { return wordColor(word) }))
+				progress := ui.NewMemo(func() float32 {
+					if word == nil || !playing.Get() {
+						return 0
+					}
+					return word.Progress(position())
+				})
+				ui.Text(text).Style(s.TextColor(func() s.Color {
+					bright := ctx.Theme().Resolve(tint.Get())
+					return bright.Alpha(.60).Mix(bright, progress.Get())
+				}))
 				return
 			}
 			font := s.Font(family)
@@ -973,8 +969,8 @@ func rubyLyricText(line lyricLine, size float32, family string, style s.Attr, po
 			rubyWidth, rubyHeight, paintRuby := shapeLyricFill(ruby, s.Of(font, rubyText), ui.TextShape{}, lyricFillOptions{})
 			// 主字保留在正常布局中，整组以主字的基线与旁边文字对齐。
 			ui.Column().Style(s.Width(max(baseWidth, rubyWidth)), s.Padding(rubyHeight, 0, 0)).Children(func() {
-				paintText(text, baseText, baseWidth, baseHeight, paintBase)
-				paintText(ruby.Text, s.Of(rubyText, s.Height(rubyHeight), s.Position(s.Absolute), s.Top(0), s.Left(0)),
+				paintText(base, baseText, baseWidth, baseHeight, paintBase)
+				paintText(ruby, s.Of(rubyText, s.Height(rubyHeight), s.Position(s.Absolute), s.Top(0), s.Left(0)),
 					rubyWidth, rubyHeight, paintRuby)
 			})
 		})
