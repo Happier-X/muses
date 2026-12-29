@@ -40,6 +40,59 @@ func TestRepeatWhileVisiblePausesWhenHidden(t *testing.T) {
 	}
 }
 
+func TestHiddenReviewProgressUsesCurrentRevision(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var busy *ui.Signal[bool]
+		var revision *ui.Signal[int64]
+		var pending context.Context
+		release := make(chan struct{})
+		var calls atomic.Int32
+		tt := ui.NewTester(func() {
+			busy = ui.NewSignal(false)
+			revision = ui.NewSignal[int64](7)
+			watchVisibleProgressFor(t.Context(), time.Second, 12*time.Second,
+				func() bool { return !busy.Get() }, revision.Peek,
+				func(ctx context.Context, rev int64) (int64, error) {
+					if calls.Add(1) == 2 {
+						pending = ctx
+						<-release
+					}
+					return rev + 1, nil
+				}, func(rev int64, _ error) { revision.Set(rev) })
+		}, 360, 660)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		tt.Advance(900 * time.Millisecond)
+		flushUI(tt)
+		if calls.Load() != 1 || revision.Peek() != 8 {
+			t.Error("新版本不应触发连续查询")
+		}
+		tt.Advance(200 * time.Millisecond)
+		flushUI(tt)
+		busy.Set(true)
+		tt.Frame()
+		if pending == nil || pending.Err() != context.Canceled {
+			t.Error("开始操作时应取消旧进度查询")
+		}
+		tt.SetWindowHidden(true)
+		tt.Frame()
+		revision.Set(20)
+		busy.Set(false)
+		close(release)
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if revision.Peek() != 20 || calls.Load() != 2 {
+			t.Fatal("隐藏时仍在查询或迟到结果覆盖了新状态")
+		}
+		tt.SetWindowHidden(false)
+		tt.Frame()
+		flushUI(tt)
+		if revision.Peek() != 21 || calls.Load() != 3 {
+			t.Fatal("恢复后未使用最新版本读取进度")
+		}
+	})
+}
+
 func TestScrapeProgressYieldsToActions(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var state *ui.Signal[*scrapeSnapshot]

@@ -133,7 +133,7 @@ func TestHiddenReviewFinishesPendingActions(t *testing.T) {
 	busy.Set(false)
 	tt.SetWindowHidden(false)
 	advance()
-	if len(actions) != 4 || actions[3] != "poll" {
-		t.Fatal("窗口恢复后应继续读取进度", actions)
+	if len(actions) != 3 {
+		t.Fatal("只读进度不应占用操作通道", actions)
 	}
 }

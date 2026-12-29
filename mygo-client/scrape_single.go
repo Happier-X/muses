@@ -103,7 +103,7 @@ func (page singleReviewUI) nextAction(data *singleReviewState, save, matching, m
 func watchReviewAction(next func() string, run func(string)) {
 	view := ui.Current()
 	ui.Watch(next, func(action, _ string) {
-		if action == "" {
+		if action == "" || action == "poll" {
 			return
 		}
 		ui.OnCleanup(view.After(time.Second, func() {
@@ -151,6 +151,48 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 		}
 		ui.OnCleanup(clearMatch)
 		var send func(string, map[string]any)
+		apply := func(action string, data singleReviewState) {
+			if !data.AI.Running {
+				clearMatch()
+			} else if input := data.MatchInput; input != nil {
+				data.MatchInput = nil
+				clearMatch()
+				matchCtx, stop := context.WithCancel(ctx)
+				stopMatch = stop
+				go func() {
+					result := input.result(matchCtx)
+					view.Post(func() {
+						if matchCtx.Err() != nil {
+							return
+						}
+						pendingMatch = result
+						if !closing && !busy.Peek() {
+							send("finishAi", result)
+						}
+					})
+				}()
+			}
+			previous := state.Peek()
+			if !dirtyKeywords.Peek() && (previous == nil || previous.Stage == "searching") {
+				page.keywords[0].Set(data.TitleQuery)
+				page.keywords[1].Set(data.ArtistQuery)
+				page.keywords[2].Set(data.AlbumQuery)
+			}
+			if previous != nil && previous.SelectedText != data.SelectedText {
+				page.group.Set(-1)
+			}
+			state.Set(&data)
+			if action == "lrcApi" {
+				view.Toast("LrcApi 地址已保存，重新搜索后生效")
+			}
+			if data.Stage == "success" && !notified {
+				notified = true
+				select {
+				case v.reload <- struct{}{}:
+				default:
+				}
+			}
+		}
 		send = func(action string, extras map[string]any) {
 			if busy.Peek() || ctx.Err() != nil {
 				return
@@ -183,8 +225,8 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 					if ctx.Err() != nil {
 						return
 					}
-					busy.Set(false)
 					if err != nil {
+						busy.Set(false)
 						if saving {
 							dirtyKeywords.Set(true)
 						}
@@ -194,65 +236,37 @@ func (v *screen) singleScrapeReview(container ui.Element, router *ui.Router, scr
 						}
 						return
 					}
-					if !data.AI.Running {
-						clearMatch()
-					} else if input := data.MatchInput; input != nil {
-						data.MatchInput = nil
-						clearMatch()
-						matchCtx, stop := context.WithCancel(ctx)
-						stopMatch = stop
-						go func() {
-							result := input.result(matchCtx)
-							view.Post(func() {
-								if matchCtx.Err() != nil {
-									return
-								}
-								pendingMatch = result
-								if !closing && !busy.Peek() {
-									send("finishAi", result)
-								}
-							})
-						}()
-					}
-					previous := state.Peek()
-					if !dirtyKeywords.Peek() && (previous == nil || previous.Stage == "searching") {
-						page.keywords[0].Set(data.TitleQuery)
-						page.keywords[1].Set(data.ArtistQuery)
-						page.keywords[2].Set(data.AlbumQuery)
-					}
-					if previous != nil && previous.SelectedText != data.SelectedText {
-						page.group.Set(-1)
-					}
-					state.Set(&data)
-					if action == "lrcApi" {
-						view.Toast("LrcApi 地址已保存，重新搜索后生效")
-					}
-					if data.Stage == "success" && !notified {
-						notified = true
-						select {
-						case v.reload <- struct{}{}:
-						default:
-						}
-					}
+					apply(action, data)
+					busy.Set(false)
 				})
 			}()
 		}
 		open := func() { send("open", map[string]any{"queue": append([]string{}, selection.Queue...)}) }
 		view.Post(open)
 		hidden := view.WindowHidden()
-		watchReviewAction(func() string {
+		next := ui.NewMemo(func() string {
 			data := state.Get()
 			if data == nil || busy.Get() || closing {
 				return ""
 			}
 			return page.nextAction(data, dirtyKeywords.Get() && status.Get() == "", stopMatch != nil, pendingMatch != nil, hidden.Get())
-		}, func(action string) {
-			switch action {
-			case "poll":
-				send("", nil)
-			case "finishAi":
+		})
+		watchVisibleProgressFor(ctx, time.Second, 12*time.Second, func() bool { return next.Get() == "poll" },
+			func() int64 { return state.Peek().Revision }, func(request context.Context, revision int64) (singleReviewState, error) {
+				var data singleReviewState
+				err := call(request, singleReviewPath, map[string]any{"id": id, "action": "", "revision": revision}, &data)
+				return data, err
+			}, func(data singleReviewState, err error) {
+				if err != nil {
+					status.Set(err.Error())
+					return
+				}
+				apply("", data)
+			})
+		watchReviewAction(next.Get, func(action string) {
+			if action == "finishAi" {
 				send(action, pendingMatch)
-			default:
+			} else {
 				send(action, nil)
 			}
 		})
