@@ -32,28 +32,32 @@ func historyRows(entries []historyEntry, now time.Time) *historySnapshot {
 	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
 	dayAt := func(i int) time.Time { return time.UnixMilli(entries[i].PlayedAt).In(now.Location()) }
 	queue := make([]string, len(entries))
-	for i, entry := range entries {
-		queue[i] = entry.Song.ID
-	}
-	rows := make([]historyRow, 0, len(entries))
+	// 近 183 天的记录还需要额外的日期标题，预留空间避免整表扩容。
+	rows := make([]historyRow, 0, len(entries)+min(len(entries), 184))
 	for start := 0; start < len(entries); {
 		played := dayAt(start)
 		day := played.Format("2006-01-02")
+		year, month, date := played.Date()
 		end := start + 1
-		for end < len(entries) && dayAt(end).Format("2006-01-02") == day {
+		for end < len(entries) {
+			y, m, d := dayAt(end).Date()
+			if y != year || m != month || d != date {
+				break
+			}
 			end++
 		}
-		label := played.Format("1月2日")
+		var label string
 		switch day {
 		case today:
 			label = "今天"
 		case yesterday:
 			label = "昨天"
 		default:
-			label += " " + weekdays[played.Weekday()]
+			label = played.Format("1月2日") + " " + weekdays[played.Weekday()]
 		}
 		rows = append(rows, historyRow{key: "day:" + day, heading: fmt.Sprintf("%s · %d 首", label, end-start)})
-		for _, entry := range entries[start:end] {
+		for i, entry := range entries[start:end] {
+			queue[start+i] = entry.Song.ID
 			rows = append(rows, historyRow{key: "song:" + entry.Song.ID, entry: entry})
 		}
 		start = end

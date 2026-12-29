@@ -3,11 +3,41 @@ package main
 import (
 	"context"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func BenchmarkHistoryRows(b *testing.B) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.FixedZone("北京时间", 8*3600))
+	entries := make([]historyEntry, 2000)
+	for i := range entries {
+		entries[i] = historyEntry{Song: song{ID: strconv.Itoa(i)}, PlayedAt: now.Add(-time.Duration(i) * time.Hour).UnixMilli()}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		historyRows(entries, now)
+	}
+}
+
+func TestHistoryListLocalDayBoundaries(t *testing.T) {
+	now := time.Date(2027, 1, 1, 23, 59, 0, 0, time.FixedZone("北京时间", 8*3600))
+	entries := []historyEntry{}
+	for i, delta := range []time.Duration{0, -23*time.Hour - 59*time.Minute, -24 * time.Hour, -48 * time.Hour} {
+		entries = append(entries, historyEntry{Song: song{ID: strconv.Itoa(i)}, PlayedAt: now.Add(delta).UnixMilli()})
+	}
+	data := historyRows(entries, now)
+	var keys []string
+	for _, row := range data.rows {
+		keys = append(keys, row.key)
+	}
+	if !slices.Equal(keys, []string{"day:2027-01-01", "song:0", "song:1", "day:2026-12-31", "song:2", "day:2026-12-30", "song:3"}) ||
+		!slices.Equal(data.queue, []string{"0", "1", "2", "3"}) || data.rows[0].heading != "今天 · 2 首" || data.rows[3].heading != "昨天 · 1 首" {
+		t.Fatal(keys, data.queue, data.rows)
+	}
+}
 
 func TestHistoryListRollsOverWithoutNewPlays(t *testing.T) {
 	at := time.Date(2026, 12, 31, 23, 59, 59, 0, time.FixedZone("北京时间", 8*3600))
