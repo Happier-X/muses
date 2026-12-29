@@ -447,6 +447,67 @@ func waitText(t *testing.T, tt *ui.Tester, text string) {
 	t.Fatalf("未显示 %q: %q", text, tt.Texts())
 }
 
+func TestTrackChangeLyricPageReuse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		id := ui.NewSignal("甲")
+		visible := ui.NewSignal(false)
+		revision := ui.NewSignal[int64](0)
+		requests := make(chan string, 10)
+		canceled := make(chan struct{})
+		tt := ui.NewTester(func() {
+			ui.DynamicOn(id.Get, func(key string) {
+				page := playerLyricPage(key, func(ctx context.Context, song string) ([]lyricLine, error) {
+					requests <- song
+					switch len(requests) {
+					case 1:
+						<-ctx.Done()
+						close(canceled)
+						return []lyricLine{{Text: "过期结果"}}, nil
+					case 3:
+						return nil, nil
+					}
+					return []lyricLine{{Text: fmt.Sprint(song, len(requests))}}, nil
+				})
+				ui.Show(visible, func() {
+					ui.DynamicOn(revision.Get, func(epoch int64) {
+						page(epoch, func(lines []lyricLine) {
+							if len(lines) > 0 {
+								ui.Text(lines[0].Text)
+							}
+						})
+					})
+				})
+			})
+		}, 320, 420)
+		defer checkAndCloseUI(t, tt)
+		check := func(open bool, count int, text string) {
+			t.Helper()
+			visible.Set(open)
+			flushUI(tt)
+			if len(requests) != count || (text != "" && !tt.HasExactText(text)) || tt.HasExactText("过期结果") {
+				t.Fatalf("预期 %d 次请求并显示 %q，实际 %d 次，界面 %v", count, text, len(requests), tt.Texts())
+			}
+		}
+		check(false, 0, "")
+		check(true, 1, "")
+		check(false, 1, "")
+		select {
+		case <-canceled:
+		default:
+			t.Fatal("退出歌词页未取消请求")
+		}
+		check(true, 2, "甲2")
+		check(false, 2, "")
+		check(true, 2, "甲2")
+		revision.Set(1)
+		check(true, 3, "")
+		check(false, 3, "")
+		check(true, 4, "甲4")
+		id.Set("乙")
+		check(true, 5, "乙5")
+	})
+}
+
 func TestTrackChangeDropsLateReply(t *testing.T) {
 	id := ui.NewSignal("first")
 	started := make(chan context.Context, 1)

@@ -37,6 +37,28 @@ func loadPart[T any](id string, fetch func(context.Context, string) (T, error), 
 	})
 }
 
+// 每首歌的播放页只保留最近一次成功加载的歌词。翻回封面仍会取消未完成的请求。
+func playerLyricPage(id string, fetch func(context.Context, string) ([]lyricLine, error)) func(int64, func([]lyricLine)) {
+	var cached []lyricLine
+	var revision int64
+	return func(epoch int64, show func([]lyricLine)) {
+		if revision != epoch {
+			cached = nil
+			revision = epoch
+		}
+		if len(cached) > 0 {
+			show(cached)
+			return
+		}
+		loadPart(id, fetch, func(lines []lyricLine) {
+			if len(lines) > 0 {
+				cached = lines
+			}
+			show(lines)
+		})
+	}
+}
+
 func (v *screen) detail(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {
 	ctx := ui.Current()
 	playerTheme := ui.DarkTheme()
@@ -147,11 +169,11 @@ func (v *screen) detailContent(artwork func(string) trackArtwork,
 					}
 				})
 			}
+			lyricPage := playerLyricPage(id, loadLyrics)
 			showLyrics := func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Y(player.collapseOffsetY), ui.LiveOpacity(player.contentAlpha)).Children(func() {
-					epoch := ui.NewMemo(func() int64 { return v.playerStatus().TagsRevision })
-					ui.DynamicOn(epoch.Get, func(_ int64) {
-						loadPart(id, loadLyrics, func(lines []lyricLine) {
+					ui.DynamicOn(func() int64 { return v.playerStatus().TagsRevision }, func(epoch int64) {
+						lyricPage(epoch, func(lines []lyricLine) {
 							lyricsView(lines, position, func() bool { return v.playerStatus().IsPlaying }, v.preferences.Get, contentColor, &dismissRegion, func(ms int64) {
 								player := v.player.Peek()
 								if player.SongID != id || v.busy.Peek() {
