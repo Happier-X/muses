@@ -40,6 +40,83 @@ func TestRepeatWhileVisiblePausesWhenHidden(t *testing.T) {
 	}
 }
 
+func TestScrapeHistoryRestore(t *testing.T) {
+	busy := ui.NewSignal(true)
+	entry := ui.NewSignal(scrapeHistoryEntry{id: "song"})
+	synced := 0
+	finish := func(restoring bool) {
+		finishHistoryRestore(scrapeHistory{Version: 1, Restoring: restoring}, busy, entry, func() { synced++ })
+	}
+	finish(false)
+	finish(false)
+	if busy.Peek() || entry.Peek().id != "" || synced != 1 {
+		t.Fatal("同步恢复完成后即使版本号不变也应退出预览，仅刷新一次")
+	}
+	busy.Set(true)
+	entry.Set(scrapeHistoryEntry{id: "next"})
+	finish(true)
+	if !busy.Peek() || entry.Peek().id != "next" || synced != 1 {
+		t.Fatal("异步恢复中应保留预览并禁止重复提交")
+	}
+	finish(false)
+	if busy.Peek() || synced != 2 {
+		t.Fatal("异步恢复完成后未刷新队列")
+	}
+}
+
+func TestScrapeHistoryPolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		var pending context.Context
+		release := make(chan struct{})
+		var submitting, fetching *ui.Signal[bool]
+		var version int
+		tt := ui.NewTester(func() {
+			submitting, fetching = ui.NewSignal(false), ui.NewSignal(false)
+			watchScrapeHistory(submitting, fetching, func(ctx context.Context) (scrapeHistory, error) {
+				n := int(calls.Add(1))
+				if n == 1 {
+					pending = ctx
+					<-release
+				}
+				return scrapeHistory{Version: n, Restoring: n == 2}, nil
+			}, func(data scrapeHistory, err error) {
+				version = data.Version
+			})
+		}, 420, 600)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		tt.SetWindowHidden(true)
+		tt.Frame()
+		flushUI(tt)
+		if pending == nil || pending.Err() != context.Canceled || fetching.Peek() {
+			t.Error("隐藏窗口未取消历史读取")
+		}
+		submitting.Set(true)
+		tt.SetWindowHidden(false)
+		tt.Frame()
+		flushUI(tt)
+		if calls.Load() != 1 {
+			t.Error("提交恢复时不应读取旧历史")
+		}
+		submitting.Set(false)
+		tt.Frame()
+		flushUI(tt)
+		close(release)
+		flushUI(tt)
+		if version != 2 {
+			t.Fatal("提交后未刷新或被迟到的结果覆盖", version)
+		}
+		tt.Advance(time.Second)
+		flushUI(tt)
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if version != 3 || calls.Load() != 3 || fetching.Peek() {
+			t.Fatal("恢复完成后应停止查询", version, calls.Load())
+		}
+	})
+}
+
 func TestWebDAVSyncPolling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var busy *ui.Signal[bool]

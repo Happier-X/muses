@@ -24,6 +24,62 @@ type scrapeHistoryPreview struct {
 	Changes                                           []historyChange
 }
 
+func readScrapeHistory(ctx context.Context) (scrapeHistory, error) {
+	var data scrapeHistory
+	err := call(ctx, scrapePath, map[string]any{"action": "history"}, &data)
+	if err == nil && data.Batches == nil {
+		data.Batches, err = readScrapeBatches(ctx)
+	}
+	return data, err
+}
+
+// 只取消历史读取，切到后台不打断已提交的标签恢复。
+func watchScrapeHistory(submitting, fetching *ui.Signal[bool], read func(context.Context) (scrapeHistory, error), apply func(scrapeHistory, error)) func() {
+	view := ui.Current()
+	hidden := view.WindowHidden()
+	paused := func() bool { return hidden.Get() || submitting.Get() }
+	type snapshot struct {
+		data scrapeHistory
+		err  error
+	}
+	result := ui.NewAsync(paused, func(ctx context.Context, skip bool) (*snapshot, error) {
+		if skip {
+			return nil, nil
+		}
+		request, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		data, err := read(request)
+		return &snapshot{data, err}, nil
+	})
+	refresh := func() {
+		if !hidden.Peek() && !submitting.Peek() {
+			fetching.Set(true)
+			ui.Refresh(result)
+		}
+	}
+	ui.Watch(paused, func(skip, _ bool) { fetching.Set(!skip) })
+	ui.Watch(result.Get, func(r, _ *snapshot) {
+		if r == nil || hidden.Peek() || submitting.Peek() {
+			return
+		}
+		fetching.Set(false)
+		if r.err == nil && r.data.Restoring {
+			ui.OnCleanup(view.After(time.Second, refresh))
+		}
+		apply(r.data, r.err)
+	})
+	return refresh
+}
+
+// Windows 同步完成恢复，历史版本号可能不变。安卓会先返回恢复中。
+func finishHistoryRestore(data scrapeHistory, busy *ui.Signal[bool], entry *ui.Signal[scrapeHistoryEntry], syncBatch func()) {
+	if busy.Peek() && !data.Restoring {
+		entry.Set(scrapeHistoryEntry{})
+		busy.Set(false)
+		syncBatch()
+	}
+}
+
 func scrapeHistorySheet(open *ui.Signal[*struct{}], syncBatch func()) {
 	busy := ui.NewSignal(false)
 	toolActionSheet(open, "标签历史", func(_ *struct{}, close func()) {
@@ -34,44 +90,23 @@ func scrapeHistorySheet(open *ui.Signal[*struct{}], syncBatch func()) {
 		status := ui.NewSignal("")
 		history := ui.NewSignal[*scrapeHistory](nil)
 		fetching := ui.NewSignal(false)
-		refresh := func() {
-			if fetching.Peek() || ctx.Err() != nil {
+		submitting := ui.NewSignal(false)
+		loadError := ui.NewSignal("")
+		refresh := watchScrapeHistory(submitting, fetching, readScrapeHistory, func(data scrapeHistory, err error) {
+			if err != nil {
+				loadError.Set(err.Error())
 				return
 			}
-			fetching.Set(true)
-			go func() {
-				request, stop := context.WithTimeout(ctx, 8*time.Second)
-				defer stop()
-				var data scrapeHistory
-				err := call(request, scrapePath, map[string]any{"action": "history"}, &data)
-				if err == nil && data.Batches == nil {
-					data.Batches, err = readScrapeBatches(request)
-				}
-				view.Post(func() {
-					if ctx.Err() != nil {
-						return
-					}
-					fetching.Set(false)
-					if err != nil {
-						status.Set(err.Error())
-						return
-					}
-					previous := history.Peek()
-					history.Set(&data)
-					if busy.Peek() && previous != nil && data.Version != previous.Version {
-						entry.Set(scrapeHistoryEntry{})
-						busy.Set(false)
-						syncBatch()
-					}
-				})
-			}()
-		}
-		view.Post(refresh)
+			loadError.Set("")
+			history.Set(&data)
+			finishHistoryRestore(data, busy, entry, syncBatch)
+		})
 		restore := func(token int64) {
 			if busy.Peek() {
 				return
 			}
 			busy.Set(true)
+			submitting.Set(true)
 			status.Set("")
 			go func() {
 				request, stop := context.WithTimeout(ctx, 15*time.Second)
@@ -82,22 +117,21 @@ func scrapeHistorySheet(open *ui.Signal[*struct{}], syncBatch func()) {
 					if ctx.Err() != nil {
 						return
 					}
+					submitting.Set(false)
 					if err != nil {
 						busy.Set(false)
 						status.Set(err.Error())
 						return
 					}
-					refresh()
+					finishHistoryRestore(data, busy, entry, syncBatch)
 				})
 			}()
 		}
-		repeatWhileVisible(time.Second, func() {
-			if data := history.Peek(); data != nil && data.Restoring && status.Peek() == "" {
-				refresh()
-			}
-		})
 		ui.Dynamic(func() {
-			if message := status.Get(); message != "" {
+			if message := loadError.Get(); message != "" {
+				chartMessage(message)
+				ui.Button("重试").Style(flatControl()).Disabled(fetching.Get).OnClick(refresh)
+			} else if message := status.Get(); message != "" {
 				chartMessage(message)
 				ui.Button("重试").Style(flatControl()).Disabled(fetching.Get).OnClick(func() { status.Set(""); refresh() })
 			}
