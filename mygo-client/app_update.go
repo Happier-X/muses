@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"muses/mygo-client/internal/updater"
@@ -130,62 +131,71 @@ func appUpdateReadyBytes(st appUpdateState) int64 {
 	return st.Total
 }
 
-func appUpdateSettings() {
-	ctx, cancel := context.WithCancel(context.Background())
-	ui.OnCleanup(cancel)
-	session := newAppUpdateSession(ctx, appUpdateState{Stage: "idle"})
-	auto := ui.NewSignal(true)
-	loaded := ui.NewSignal(false)
-	saving := ui.NewSignal(false)
-	go func() {
-		request, stop := context.WithTimeout(ctx, 10*time.Second)
-		defer stop()
-		info, err := updateInfo(request)
+func autoUpdateSetting(session *appUpdateSession, read func(context.Context) (appUpdateInfo, error),
+	save func(context.Context, bool) (appUpdateInfo, error)) {
+	view := ui.Current()
+	loadExplorePart(struct{}{}, func(ctx context.Context, _ struct{}) (appUpdateInfo, error) {
+		request, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		info, err := read(request)
 		if err != nil {
-			return
+			return appUpdateInfo{}, errors.New("读取自动更新设置失败")
 		}
-		mygo.RunOnMain(func() {
-			if ctx.Err() != nil {
+		return info, nil
+	}, func(info appUpdateInfo) {
+		view.Post(func() {
+			if session.ctx.Err() != nil {
 				return
 			}
-			auto.Set(info.AutoUpdate)
-			loaded.Set(true)
 			session.set(func(st *appUpdateState) {
 				if st.Info.Version == "" {
 					st.Info.Version = info.Version
 				}
 			})
-			if info.Tag != "" && session.state.Peek().Stage == "idle" {
+			// 迟到的初始状态不能覆盖手动检查的结果。
+			if st := session.state.Peek(); info.Tag != "" && st.Stage == "idle" && st.Status == "" {
 				session.set(func(st *appUpdateState) { st.Info = info; st.Stage = "available" })
 				session.startDownload(info.Tag, "status")
 			}
 		})
-	}()
-	ui.Text("应用更新").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+		auto := ui.NewSignal(info.AutoUpdate)
+		saving := ui.NewSignal(false)
+		failure := ui.NewSignal("")
 		summary := "后台下载，完成后可在这里安装"
 		if runtime.GOOS == "windows" {
 			summary = "后台下载，正常退出时安装并重启"
 		}
-		settingSwitchSummary("自动更新", summary, auto.Get, func() bool { return !loaded.Get() || saving.Get() }, func(value bool) {
+		settingSwitchSummary("自动更新", summary, auto.Get, saving.Get, func(value bool) {
 			saving.Set(true)
+			failure.Set("")
 			go func() {
-				request, cancel := context.WithTimeout(ctx, 5*time.Second)
+				request, cancel := context.WithTimeout(session.ctx, 5*time.Second)
 				defer cancel()
-				info, err := updateSetAuto(request, value)
-				mygo.RunOnMain(func() {
-					if ctx.Err() != nil {
+				saved, err := save(request, value)
+				view.Post(func() {
+					if session.ctx.Err() != nil {
 						return
 					}
 					if err == nil {
-						auto.Set(info.AutoUpdate)
+						auto.Set(saved.AutoUpdate)
 					} else {
-						session.set(func(st *appUpdateState) { st.Status = "保存自动更新设置失败" })
+						failure.Set("保存自动更新设置失败")
 					}
 					saving.Set(false)
 				})
 			}()
 		})
+		ui.Dynamic(func() { chartMessage(failure.Get()) })
+	})
+}
+
+func appUpdateSettings() {
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	session := newAppUpdateSession(ctx, appUpdateState{Stage: "idle"})
+	ui.Text("应用更新").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(12)).Children(func() {
+		autoUpdateSetting(session, updateInfo, updateSetAuto)
 		appUpdatePanel(session)
 	})
 	ui.Text("关于").Style(s.FontSize(15), s.FontWeight(s.Semibold))
