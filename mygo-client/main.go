@@ -419,12 +419,12 @@ func (v *screen) libraryShell() {
 						}
 						if route.Match("/albums") {
 							libraryHeader(router, "/albums", nil)
-							browseCollections(router, "/albums", "专辑", "albumId", localMusic, scroll)
+							v.browseCollections(router, "/albums", "albumId", localMusic, scroll)
 							return
 						}
 						if route.Match("/artists") {
 							libraryHeader(router, "/artists", nil)
-							browseCollections(router, "/artists", "艺术家", "artistId", localMusic, scroll)
+							v.browseCollections(router, "/artists", "artistId", localMusic, scroll)
 							return
 						}
 						if route.Match("/collection") {

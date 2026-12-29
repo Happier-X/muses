@@ -217,47 +217,72 @@ func libraryHeader(router *ui.Router, path string, search func()) {
 	})
 }
 
-func browseCollections(router *ui.Router, path, title, field string, scan localMusicScan, scroll *ui.ScrollState) {
+type collectionFeed[T any] struct {
+	items               *ui.Signal[[]T]
+	status              *ui.Signal[string]
+	loading, refreshing *ui.Signal[bool]
+	refresh             func()
+}
+
+// 网格和详情都跟随已加载的曲库。只有成功的读取才替换页面内容。
+func collectionData[T any](songs *ui.Signal[*library], load func(context.Context) ([]T, error)) collectionFeed[T] {
+	type snapshot struct {
+		items []T
+		err   string
+	}
+	items := ui.NewSignalFunc([]T(nil), nil)
+	status := ui.NewSignal("")
+	loading := ui.NewSignal(true)
+	refreshing := ui.NewSignal(false)
+	result := ui.NewAsync(songs.Get, func(ctx context.Context, _ *library) (*snapshot, error) {
+		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		data, err := load(ctx)
+		return &snapshot{items: data, err: message(err)}, nil
+	})
+	ui.Watch(result.Get, func(data, _ *snapshot) {
+		status.Set(data.err)
+		if data.err == "" {
+			items.Set(data.items)
+		}
+		loading.Set(false)
+		refreshing.Set(false)
+	})
+	refresh := func() {
+		if !loading.Peek() {
+			loading.Set(true)
+			refreshing.Set(true)
+			ui.Refresh(result)
+		}
+	}
+	return collectionFeed[T]{items, status, loading, refreshing, refresh}
+}
+
+func (feed collectionFeed[T]) showError() {
+	status := feed.status
+	ui.Show(func() bool { return status.Get() != "" }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
+			ui.Text(status.Get).Style(s.Width(0), s.Grow(1), s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
+			ui.Button("重试").Style(flatControl()).Disabled(feed.loading.Get).OnClick(feed.refresh)
+		})
+	})
+}
+
+func (v *screen) browseCollections(router *ui.Router, path, field string, scan localMusicScan, scroll *ui.ScrollState) {
 	scan.showStatus()
-	ui.DynamicOn(func() bool { return router.Path() == path }, func(visible bool) {
-		if !visible {
-			return
-		}
-		items := ui.NewSignalFunc([]collection(nil), nil)
-		status := ui.NewSignal("")
-		loaded := ui.NewSignal(false)
-		type collectionGridResult struct {
-			items []collection
-			err   string
-		}
-		result := ui.NewAsync(scan.revision.Get, func(ctx context.Context, _ int) (collectionGridResult, error) {
-			request, cancel := context.WithTimeout(ctx, 12*time.Second)
-			defer cancel()
-			data, err := loadCollections(request, path)
-			return collectionGridResult{items: data, err: message(err)}, nil
+	ui.Show(func() bool { return router.Path() == path }, func() {
+		feed := collectionData(v.songs, func(ctx context.Context) ([]collection, error) {
+			return loadCollections(ctx, path)
 		})
-		ui.WatchFunc(result.Get, func(data, _ collectionGridResult) {
-			status.Set(data.err)
-			loaded.Set(true)
-			if data.err == "" {
-				items.Set(data.items)
-			}
-		}, nil)
-		ui.DynamicOn(func() bool { return status.Get() != "" }, func(failed bool) {
-			if failed {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 16), s.Gap(8)).Children(func() {
-					ui.Text(status.Get).Style(s.Width(0), s.Grow(1), s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
-					ui.Button("重试").Style(flatControl()).OnClick(func() { ui.Refresh(result) })
-				})
-			}
-		})
+		feed.showError()
+		items := feed.items
 		ui.DynamicOn(func() bool { return len(items.Get()) > 0 }, func(hasCards bool) {
 			if !hasCards {
 				libraryRefreshPlaceholder(func() string {
-					if !loaded.Get() {
+					if feed.loading.Get() {
 						return "正在加载…"
 					}
-					if status.Get() != "" {
+					if feed.status.Get() != "" {
 						return ""
 					}
 					return "空空如也~"
@@ -335,39 +360,13 @@ func (v *screen) collectionDetail(router *ui.Router, scroll *ui.ScrollState) {
 		if scope.id == "" {
 			return
 		}
-		revision := ui.NewSignal(0)
-		loading := ui.NewSignal(true)
-		refreshing := ui.NewSignal(false)
-		status := ui.NewSignal("")
-		songs := ui.NewSignalFunc([]song(nil), nil)
-		refresh := func() {
-			if loading.Peek() {
-				return
-			}
-			loading.Set(true)
-			refreshing.Set(true)
-			revision.Set(revision.Peek() + 1)
-		}
-		bindRefresh := func(el ui.Element) { el.PullToRefresh(refreshing, refresh) }
-		type collectionResult struct {
-			library
-			err string
-		}
-		result := ui.NewAsync(revision.Get, func(ctx context.Context, _ int) (collectionResult, error) {
-			request, cancel := context.WithTimeout(ctx, 12*time.Second)
-			defer cancel()
-			var result collectionResult
-			result.err = message(collectionSongs(request, scope.field, scope.id, &result.library))
-			return result, nil
+		feed := collectionData(v.songs, func(ctx context.Context) ([]song, error) {
+			var data library
+			err := collectionSongs(ctx, scope.field, scope.id, &data)
+			return data.Songs, err
 		})
-		ui.WatchFunc(result.Get, func(data, _ collectionResult) {
-			status.Set(data.err)
-			if data.err == "" {
-				songs.Set(data.Songs)
-			}
-			loading.Set(false)
-			refreshing.Set(false)
-		}, nil)
+		songs := feed.items
+		bindRefresh := func(el ui.Element) { el.PullToRefresh(feed.refreshing, feed.refresh) }
 		title := scope.title
 		if title == "" {
 			title = "专辑"
@@ -378,15 +377,15 @@ func (v *screen) collectionDetail(router *ui.Router, scroll *ui.ScrollState) {
 		toolTopBar(router, title, nil, nil)
 		ui.DynamicOn(func() bool { return len(songs.Get()) > 0 }, func(hasSongs bool) {
 			if !hasSongs {
-				refreshablePlaceholder(refreshing, refresh, func() string {
-					if loading.Get() {
+				refreshablePlaceholder(feed.refreshing, feed.refresh, func() string {
+					if feed.loading.Get() {
 						return "正在加载…"
 					}
 					return "空空如也~"
-				}, status.Get)
+				}, feed.status.Get)
 				return
 			}
-			ui.Dynamic(func() { chartMessage(status.Get()) })
+			feed.showError()
 			ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
 				v.shuffleSongsButton(songs.Get, func() string { return fmt.Sprint(len(songs.Get())) }, scope)
 			})
