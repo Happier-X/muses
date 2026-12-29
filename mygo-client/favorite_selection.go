@@ -76,6 +76,25 @@ func indexSelections(saved []savedFavorite) selectionIndex {
 	return index
 }
 
+// 展示只需要最后一次操作。两个位置列表都按写入顺序排列，无需合并排序。
+func (index selectionIndex) liked(target song) bool {
+	last := -1
+	if ids := index.ids[target.ID]; len(ids) > 0 {
+		last = ids[len(ids)-1]
+	}
+	if last == len(index.saved)-1 {
+		return last >= 0 && index.saved[last].Liked
+	}
+	positions := index.titles[songIdentity(target.Title)]
+	for i := len(positions) - 1; i >= 0 && positions[i] > last; i-- {
+		entry := index.saved[positions[i]]
+		if sameArtists(entry.Artist, target.Artist) {
+			return entry.Liked
+		}
+	}
+	return last >= 0 && index.saved[last].Liked
+}
+
 func (index selectionIndex) decision(fixed favoriteIndex, target song) (favoriteState, []int) {
 	if fixed.contains(target) {
 		return favoriteState{Fixed: true, Liked: true}, nil
