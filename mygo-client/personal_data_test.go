@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func TestFavoriteAliases(t *testing.T) {
@@ -54,6 +55,34 @@ func TestStatisticsContributions(t *testing.T) {
 	}
 	if len(got.TopSongs) != 2 || got.TopSongs[0].Title != "A" || got.TopSongs[1].Title != "B" || got.TopSongs[1].PlayCount != 3 || !got.TopSongs[1].HasCover {
 		t.Fatal(got.TopSongs)
+	}
+}
+
+func BenchmarkStatisticsTiedTitles(b *testing.B) {
+	devices := []deviceStatistics{{Songs: make([]rankedSong, 300)}}
+	for i := range devices[0].Songs {
+		devices[0].Songs[i] = rankedSong{SongID: fmt.Sprint(i), Title: fmt.Sprintf("同名专辑 🎵 曲目 %03d", i*137%300), PlayCount: 1}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if len(mergeStatistics("r", devices).TopSongs) != 10 {
+			b.Fatal("排行数量错误")
+		}
+	}
+}
+
+func TestStatisticsTiedTitleOrder(t *testing.T) {
+	titles := []string{"曲\ue000", "曲🎶", "曲🎵", "曲", "曲\uffff", "曲🎵", "曲\ud7ff", "曲𠀀", "曲\xff", ""}
+	var songs []rankedSong
+	for i, title := range titles {
+		songs = append(songs, rankedSong{SongID: fmt.Sprint(i), Title: title, PlayCount: 3})
+	}
+	got := mergeStatistics("r", []deviceStatistics{{Songs: songs}}).TopSongs
+	slices.SortStableFunc(songs, func(a, b rankedSong) int {
+		return slices.Compare(utf16.Encode([]rune(a.Title)), utf16.Encode([]rune(b.Title)))
+	})
+	if !slices.Equal(got, songs) {
+		t.Fatalf("同次数排行应保留 UTF-16 顺序和相同标题的原始顺序，得到 %v，预期 %v", got, songs)
 	}
 }
 

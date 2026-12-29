@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type recentRecord struct {
@@ -46,6 +47,25 @@ func addDuration(a, b int64) int64 {
 	return a + b
 }
 func addPlays(a, b int) int { return int(min(int64(math.MaxInt32), int64(a)+int64(max(0, b)))) }
+
+// UTF-16 中，两个补充平面字符的顺序与码点顺序相同。
+// 只有一个字符需要代理对时，比较其高代理与另一个字符即可。
+func compareStatisticsTitles(a, b string) int {
+	for a != "" && b != "" {
+		x, nx := utf8.DecodeRuneInString(a)
+		y, ny := utf8.DecodeRuneInString(b)
+		if x != y {
+			if x > 0xffff && y <= 0xffff {
+				x, _ = utf16.EncodeRune(x)
+			} else if y > 0xffff && x <= 0xffff {
+				y, _ = utf16.EncodeRune(y)
+			}
+			return cmp.Compare(x, y)
+		}
+		a, b = a[nx:], b[ny:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
 
 // 本机在前，其他设备按同步快照顺序覆盖元数据。累计值独立于明细裁剪。
 func mergeStatistics(revision string, devices []deviceStatistics) playStatistics {
@@ -90,7 +110,7 @@ func mergeStatistics(revision string, devices []deviceStatistics) playStatistics
 		if a.PlayCount != b.PlayCount {
 			return cmp.Compare(b.PlayCount, a.PlayCount)
 		}
-		return slices.Compare(utf16.Encode([]rune(a.Title)), utf16.Encode([]rune(b.Title)))
+		return compareStatisticsTitles(a.Title, b.Title)
 	})
 	result.TopSongs = slices.Clone(songs[:min(10, len(songs))])
 	return result
