@@ -8,7 +8,8 @@ import (
 )
 
 // 页面保留上次成功的快照。隐藏窗口或手动刷新时，释放旧订阅和重试定时器。
-func listeningFeed[T any](timeout time.Duration, read func(context.Context, string) (string, T, error), apply func(T)) (*ui.Signal[bool], *ui.Signal[string], func()) {
+func listeningFeed[T any](timeout time.Duration, read func(context.Context, string) (string, T, error),
+	onSuccess func(), apply func(T)) (*ui.Signal[bool], *ui.Signal[string], func()) {
 	view := ui.Current()
 	hidden := view.WindowHidden()
 	refreshing := ui.NewSignal(true)
@@ -54,6 +55,10 @@ func listeningFeed[T any](timeout time.Duration, read func(context.Context, stri
 					}))
 				}
 				return
+			}
+			// 日历等依赖本地时间的内容在版本不变时也可能需要更新。
+			if onSuccess != nil {
+				onSuccess()
 			}
 			if r.key.after == "" || r.revision != r.key.after {
 				apply(r.data)

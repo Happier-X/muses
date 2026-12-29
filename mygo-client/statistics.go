@@ -49,17 +49,12 @@ func (v *screen) statisticsScreen(router *ui.Router, scroll *ui.ScrollState) {
 		})
 		loaded := ui.NewSignal(false)
 		updateMonth := func() {
-			current := statisticsMonth(time.Now())
-			if month.Get().Equal(latest.Get()) || month.Get().After(current) {
-				month.Set(current)
-			}
-			latest.Set(current)
+			updateStatisticsMonth(latest, month, time.Now())
 		}
 		refreshing, status, refresh := listeningFeed(10*time.Second, func(ctx context.Context, after string) (string, playStatistics, error) {
 			data, err := loadStatistics(ctx, after)
 			return data.Revision, data, err
-		}, func(data playStatistics) {
-			updateMonth()
+		}, updateMonth, func(data playStatistics) {
 			earliest := statisticsEarliest(data.EarliestMonth, latest.Peek())
 			if month.Peek().Before(earliest) {
 				month.Set(earliest)
@@ -94,6 +89,15 @@ func (v *screen) statisticsScreen(router *ui.Router, scroll *ui.ScrollState) {
 			})
 		})
 	})
+}
+
+func updateStatisticsMonth(latest, month *ui.Signal[time.Time], now time.Time) {
+	current := statisticsMonth(now)
+	selected := month.Peek()
+	if selected.Equal(latest.Peek()) || selected.After(current) {
+		month.Set(current)
+	}
+	latest.Set(current)
 }
 
 func statisticsMonth(date time.Time) time.Time {

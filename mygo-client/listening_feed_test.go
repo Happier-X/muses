@@ -29,7 +29,7 @@ func TestListeningFeedVisibilityAndRefresh(t *testing.T) {
 			return "late", 99, nil
 		}
 		tt := ui.NewTester(func() {
-			_, _, refresh = listeningFeed(time.Second, read, func(value int) { applied = append(applied, value) })
+			_, _, refresh = listeningFeed(time.Second, read, nil, func(value int) { applied = append(applied, value) })
 		}, 420, 640)
 		defer checkAndCloseUI(t, tt)
 		flushUI(tt)
@@ -62,6 +62,45 @@ func TestListeningFeedVisibilityAndRefresh(t *testing.T) {
 	})
 }
 
+func TestListeningFeedStatisticsMonthWithoutNewPlays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dec := time.Date(2026, 12, 1, 0, 0, 0, 0, time.FixedZone("北京时间", 8*3600))
+		latest, month := ui.NewSignal(dec), ui.NewSignal(dec)
+		now := dec
+		applied := 0
+		poll := make(chan struct{}, 1)
+		tt := ui.NewTester(func() {
+			listeningFeed(time.Second, func(ctx context.Context, after string) (string, int, error) {
+				if after == "" {
+					return "版本", 1, nil
+				}
+				select {
+				case <-poll:
+					return after, 0, nil
+				case <-ctx.Done():
+					return "", 0, ctx.Err()
+				}
+			}, func() { updateStatisticsMonth(latest, month, now) }, func(int) { applied++ })
+		}, 420, 640)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		flushUI(tt)
+		advance := func(want time.Time) {
+			t.Helper()
+			now = now.AddDate(0, 1, 0)
+			poll <- struct{}{}
+			flushUI(tt)
+			flushUI(tt)
+			if latest.Peek() != now || month.Peek() != want || applied != 1 {
+				t.Fatalf("当前月份 %v，所选月份 %v，快照应用 %d 次", latest.Peek(), month.Peek(), applied)
+			}
+		}
+		advance(dec.AddDate(0, 1, 0))
+		month.Set(dec)
+		advance(dec)
+	})
+}
+
 func TestListeningFeedRetryWhileVisible(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var reads atomic.Int32
@@ -73,7 +112,7 @@ func TestListeningFeedRetryWhileVisible(t *testing.T) {
 					return "a", 1, nil
 				}
 				return "", 0, errors.New("暂时不可用")
-			}, func(int) {})
+			}, nil, func(int) {})
 		}, 420, 640)
 		defer checkAndCloseUI(t, tt)
 		flushUI(tt)

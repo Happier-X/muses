@@ -92,7 +92,7 @@ func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 		data := ui.NewSignal(&historySnapshot{})
 		refreshing, status, requestRefresh := listeningFeed(12*time.Second, func(ctx context.Context, after string) (string, *historySnapshot, error) {
 			return readHistory(ctx, after, time.Now, loadRecent)
-		}, data.Set)
+		}, nil, data.Set)
 		toolTopBar(router, "历史记录", nil, nil)
 		ui.DynamicOn(func() bool { return len(data.Get().rows) > 0 }, func(hasHistory bool) {
 			if !hasHistory {
