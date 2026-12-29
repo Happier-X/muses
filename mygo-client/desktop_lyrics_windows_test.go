@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +157,39 @@ func TestDesktopLyricsReopenAtDraggedPosition(t *testing.T) {
 	_, got = desktopLyricPlacement(mygo.Rectangle{Width: 1000, Height: 600}, 68, &previous)
 	if got != (mygo.Point{X: 0, Y: 532}) {
 		t.Fatalf("显示器变化后歌词应留在工作区内，实际位置 %+v", got)
+	}
+}
+
+func BenchmarkDesktopTimedLyric(b *testing.B) {
+	line := lyricLine{Text: strings.Repeat("星", 80), Syllables: make([]lyricWord, 80)}
+	for i := range line.Syllables {
+		line.Syllables[i] = lyricWord{Text: "星", StartTimeMS: int64(i * 100), EndTimeMS: int64((i + 1) * 100)}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if len(desktopTimedLyric(line).Syllables) != 80 {
+			b.Fatal("音节丢失")
+		}
+	}
+}
+
+func TestDesktopTimedLyricExactMatch(t *testing.T) {
+	line := lyricLine{Text: " 星🎵 ", Syllables: []lyricWord{
+		{Text: " 星", StartTimeMS: 1, EndTimeMS: 0},
+		{Text: ""},
+		{Text: "🎵 ", StartTimeMS: 2, EndTimeMS: 3},
+	}}
+	if got := desktopTimedLyric(line); !reflect.DeepEqual(got, line) {
+		t.Fatal("原文完全匹配时应保留首尾空格和原始音节", got)
+	}
+	line.Syllables[2].EndTimeMS = 1
+	if got := desktopTimedLyric(line); len(got.Syllables) != 0 {
+		t.Fatal("空音节不能让无效时间的歌词启用逐字高亮")
+	}
+	line.Syllables[2].EndTimeMS = 3
+	line.Text = " 星🎶 "
+	if got := desktopTimedLyric(line); len(got.Syllables) != 0 {
+		t.Fatal("等长但内容不同的音节不应启用逐字高亮")
 	}
 }
 

@@ -9,31 +9,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func desktopTimedLyric(line lyricLine) lyricLine {
-	var joined strings.Builder
-	for _, word := range line.Syllables {
-		joined.WriteString(word.Text)
-	}
-	raw := joined.String()
-	if raw != line.Text && strings.TrimSpace(raw) != line.Text {
-		line.Syllables = nil
-		return line
-	}
-	if raw != line.Text {
-		start := len(raw) - len(strings.TrimLeftFunc(raw, unicode.IsSpace))
-		end := start + len(line.Text)
-		var words []lyricWord
-		var cursor int
-		for _, word := range line.Syllables {
-			next := cursor + len(word.Text)
-			from, to := max(start, cursor), min(end, next)
-			if from < to {
-				word.Text = raw[from:to]
-				words = append(words, word)
-			}
-			cursor = next
+func desktopWordsMatch(text string, words []lyricWord) bool {
+	for _, word := range words {
+		var ok bool
+		text, ok = strings.CutPrefix(text, word.Text)
+		if !ok {
+			return false
 		}
-		line.Syllables = words
+	}
+	return text == ""
+}
+
+func desktopTimedLyric(line lyricLine) lyricLine {
+	// 常见的完全匹配无需拼接整行。只有不匹配时才尝试裁掉首尾空白。
+	if !desktopWordsMatch(line.Text, line.Syllables) {
+		line.Syllables = trimDesktopWords(line)
 	}
 	if !slices.ContainsFunc(line.Syllables, func(word lyricWord) bool {
 		return word.Text != "" && word.EndTimeMS >= word.StartTimeMS
@@ -41,6 +31,31 @@ func desktopTimedLyric(line lyricLine) lyricLine {
 		line.Syllables = nil
 	}
 	return line
+}
+
+func trimDesktopWords(line lyricLine) []lyricWord {
+	var joined strings.Builder
+	for _, word := range line.Syllables {
+		joined.WriteString(word.Text)
+	}
+	raw := joined.String()
+	if strings.TrimSpace(raw) != line.Text {
+		return nil
+	}
+	start := len(raw) - len(strings.TrimLeftFunc(raw, unicode.IsSpace))
+	end := start + len(line.Text)
+	words := make([]lyricWord, 0, len(line.Syllables))
+	var cursor int
+	for _, word := range line.Syllables {
+		next := cursor + len(word.Text)
+		from, to := max(start, cursor), min(end, next)
+		if from < to {
+			word.Text = line.Text[from-start : to-start]
+			words = append(words, word)
+		}
+		cursor = next
+	}
+	return words
 }
 
 func desktopLyricMarquee(line lyricLine, font func() float32, weight s.Attr, tint func() s.Color, position func() int64) {
