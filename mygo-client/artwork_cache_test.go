@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -18,6 +19,76 @@ func testArtworkBitmap(t *testing.T, red uint8) trackArtwork {
 		t.Fatal(err)
 	}
 	return trackArtwork{bitmap: bitmap}
+}
+
+func TestArtworkCachePlayingSwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := &artworkCache{}
+		old, updated := testArtworkBitmap(t, 80), testArtworkBitmap(t, 120)
+		cache.remember("a", old, true)
+		p := state{SongID: "a"}
+		v := &screen{player: ui.NewSignalFunc(p, nil)}
+		var shown trackArtwork
+		var pending int
+		canceled := make(chan struct{})
+		tt := ui.NewTester(func() {
+			art := v.observePlayingArtwork(cache, func(ctx context.Context, id string, color bool) (trackArtwork, error) {
+				if id == "slow" {
+					<-ctx.Done()
+					close(canceled)
+					return old, nil
+				}
+				if id == "missing" {
+					return trackArtwork{}, errors.New("无封面")
+				}
+				return updated, nil
+			})
+			ui.Watch(func() trackArtwork { return art(v.player.Get().SongID) }, func(next, _ trackArtwork) {
+				shown = next
+				if next.pending {
+					pending++
+				}
+			})
+		}, 320, 200)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		if shown.bitmap != old.bitmap || pending != 0 {
+			t.Fatal("命中缓存时不应出现占位图")
+		}
+		change := func(id string) {
+			p.SongID = id
+			v.player.Set(p)
+			tt.Frame()
+			flushUI(tt)
+		}
+		change("slow")
+		if !shown.pending || shown.bitmap != nil {
+			t.Fatal("加载中不应沿用上一首封面")
+		}
+		before := pending
+		change("a")
+		select {
+		case <-canceled:
+		default:
+			t.Fatal("切歌后未取消旧请求")
+		}
+		if shown.bitmap != old.bitmap || pending != before {
+			t.Fatal("切回已缓存曲目时闪过占位图")
+		}
+		p.TagsRevision++
+		change("a")
+		if shown.bitmap != updated.bitmap || shown.pending {
+			t.Fatal("标签更新后未替换旧封面")
+		}
+		change("missing")
+		if shown.bitmap != nil || shown.pending || shown.id != "missing" {
+			t.Fatal("加载失败后应退出等待状态")
+		}
+		change("")
+		if shown != (trackArtwork{}) {
+			t.Fatal("清空播放队列后应清除封面")
+		}
+	})
 }
 
 func TestArtworkCacheCoalescesAndReuses(t *testing.T) {

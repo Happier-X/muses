@@ -531,42 +531,42 @@ func watchMiniLyricLine(lines []lyricLine, position func() int64, subtitle *ui.S
 }
 
 func (v *screen) playingArtwork() func(string) trackArtwork {
-	view := ui.Current()
+	return v.observePlayingArtwork(artworkMemoryCache, loadArtwork)
+}
+
+func (v *screen) observePlayingArtwork(cache *artworkCache, load func(context.Context, string, bool) (trackArtwork, error)) func(string) trackArtwork {
 	result := ui.NewSignal(trackArtwork{})
-	current := ui.NewMemo(func() string { return v.playerStatus().SongID })
-	revision := ui.NewMemo(func() int64 { return v.playerStatus().TagsRevision })
-	var cancel context.CancelFunc
-	ui.OnCleanup(func() {
-		if cancel != nil {
-			cancel()
-		}
-	})
 	type artworkKey struct {
 		id       string
 		revision int64
 	}
-	ui.Watch(func() artworkKey { return artworkKey{current.Get(), revision.Get()} }, func(key, prev artworkKey) {
+	ui.Watch(func() artworkKey {
+		p := v.playerStatus()
+		return artworkKey{p.SongID, p.TagsRevision}
+	}, func(key, prev artworkKey) {
 		id := key.id
-		if id != "" && id == prev.id && key.revision != prev.revision {
-			artworkMemoryCache.invalidate(id)
-		}
-		if cancel != nil {
-			cancel()
-		}
-		result.Set(trackArtwork{id: id, pending: id != ""})
 		if id == "" {
+			result.Set(trackArtwork{})
 			return
 		}
-		ctx, stop := context.WithCancel(context.Background())
-		cancel = stop
-		go func() {
-			cover, _ := fetchArtwork(ctx, id, true)
-			view.Post(func() {
-				if ctx.Err() == nil && v.player.Peek().SongID == id {
-					result.Set(cover)
-				}
-			})
-		}()
+		if id == prev.id && key.revision != prev.revision {
+			cache.invalidate(id)
+		}
+		// 切回已取色的曲目时直接显示封面，避免先闪一帧占位图。
+		if cover, ok := cache.lookup(id, true); ok {
+			result.Set(cover)
+			return
+		}
+		result.Set(trackArtwork{id: id, pending: true})
+		request := ui.NewAsync(func() string { return id }, func(ctx context.Context, id string) (trackArtwork, error) {
+			cover, _ := cache.load(ctx, id, true, load)
+			return cover, nil
+		})
+		ui.Watch(request.Get, func(cover, _ trackArtwork) {
+			if cover.id == id {
+				result.Set(cover)
+			}
+		})
 	})
 	return func(id string) trackArtwork {
 		cover := result.Get()
