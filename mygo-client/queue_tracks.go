@@ -74,9 +74,10 @@ func watchQueueTracks(view *ui.Context, cached *ui.Signal[map[string]song], init
 	result := ui.NewAsync(request.Get, func(ctx context.Context, batch *queueTrackBatch) (*queueTrackBatch, error) {
 		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		defer cancel()
-		found, err := load(ctx, batch.missing)
+		// 部分失败时保留命中项，按未命中的 ID 重试。取消或超时的结果不写入缓存。
+		found, _ := load(ctx, batch.missing)
 		next := &queueTrackBatch{tracks: batch.tracks, attempt: batch.attempt + 1}
-		if err != nil || len(found) == 0 {
+		if ctx.Err() != nil || len(found) == 0 {
 			next.missing = batch.missing
 			return next, nil
 		}

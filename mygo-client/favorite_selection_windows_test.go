@@ -211,6 +211,17 @@ func TestFavoriteDisplayWithoutEngine(t *testing.T) {
 	}
 }
 
+func TestLoadQueueTracksKeepsLocalOnOnlineFailure(t *testing.T) {
+	testRoomLibrary(t)
+	withoutEngine(t)
+	local.Transport = roundTrip(func(*http.Request) (*http.Response, error) { return nil, windows.WSAECONNREFUSED })
+	writePersonal(t, map[string]any{"favorite_songs_v1": "{"})
+	queue, err := loadQueueTracks(t.Context(), []string{"a", "online:unavailable"})
+	if err == nil || len(queue) != 1 || queue["a"].Title != "alpha" {
+		t.Fatalf("在线补查失败应同时返回错误和已读取的本地歌曲，得到 %v，错误 %v", queue, err)
+	}
+}
+
 func TestDisplayStaleHandshakeDoesNotRestartEngine(t *testing.T) {
 	testRoomLibrary(t)
 	withoutEngine(t)

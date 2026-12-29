@@ -133,7 +133,8 @@ func loadQueueTracks(ctx context.Context, ids []string) (map[string]song, error)
 		}
 	}
 	if err := completeQueueTracks(ctx, missing, found, sessionErr); err != nil {
-		return nil, err
+		// 在线补查失败不影响已读取的本地歌曲和有效的会话、目录缓存。
+		return found, err
 	}
 	return found, ctx.Err()
 }

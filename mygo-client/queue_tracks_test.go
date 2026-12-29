@@ -12,6 +12,37 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestQueueTrackCachePartialFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var cached *ui.Signal[map[string]song]
+		var reads atomic.Int32
+		ids := ui.NewSignalFunc([]string{"本地", "online:a"}, nil)
+		tt := ui.NewTester(func() {
+			cached = queueTrackCache(ids.Get,
+				func() map[string]*song { return nil },
+				func(ctx context.Context, ids []string) (map[string]song, error) {
+					if reads.Add(1) == 1 {
+						return map[string]song{"本地": {ID: "本地", Title: "本地曲目"}}, errors.New("在线会话暂不可用")
+					}
+					if !slices.Equal(ids, []string{"online:a"}) {
+						t.Errorf("重试重复读取已命中曲目 %v", ids)
+					}
+					return map[string]song{"online:a": {ID: "online:a"}}, nil
+				})
+		}, 420, 640)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		if cached.Peek()["本地"].Title != "本地曲目" {
+			t.Fatal("在线查询失败时丢失了已查到的本地歌曲")
+		}
+		tt.Advance(2 * time.Second)
+		flushUI(tt)
+		if reads.Load() != 2 || len(cached.Peek()) != 2 || cached.Peek()["online:a"].ID != "online:a" {
+			t.Fatal("恢复后没有合并两批结果", cached.Peek())
+		}
+	})
+}
+
 func TestQueueTrackCacheRetryMissingOnly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ids := ui.NewSignalFunc([]string{"甲", "乙"}, nil)
