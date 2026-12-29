@@ -237,10 +237,20 @@ func widePlayerLayout(width, height float32) bool {
 	return width >= 768 && height > 0 && height < width
 }
 
-// 用相邻播放状态之间的单调时间推进音节，暂停、换歌或失联时停止。
+// 按当前窗口管理时钟，主窗口隐藏不影响独立的桌面歌词窗口。
 func (v *screen) lyricPosition(id string) func() int64 {
-	view := ui.Current()
 	position := ui.NewSignal[int64](0)
+	ui.Watch(ui.Current().WindowHidden().Get, func(hidden, _ bool) {
+		if !hidden {
+			v.bindLyricClock(id, position)
+		}
+	})
+	return position.Get
+}
+
+// 用相邻播放状态之间的单调时间推进音节，暂停、换歌或失联时停止。
+func (v *screen) bindLyricClock(id string, position *ui.Signal[int64]) {
+	view := ui.Current()
 	loop := ui.OnFrame(func(frame ui.Frame) bool {
 		state := v.player.Peek()
 		if state.SongID != id || !state.IsPlaying || state.SampledAt.IsZero() {
@@ -262,7 +272,6 @@ func (v *screen) lyricPosition(id string) func() int64 {
 			loop.Stop()
 		}
 	}, nil)
-	return position.Get
 }
 
 func (v *screen) currentTrack() song {
@@ -489,7 +498,9 @@ func (v *screen) observeMiniLyrics(load func(context.Context, string) ([]lyricLi
 			// 隐藏时释放帧循环，恢复时沿用歌词并从当前播放位置重新定位。
 			ui.Watch(hidden.Get, func(paused, _ bool) {
 				if !paused {
-					watchMiniLyricLine(lines, v.lyricPosition(key.id), subtitle)
+					position := ui.NewSignal[int64](0)
+					v.bindLyricClock(key.id, position)
+					watchMiniLyricLine(lines, position.Get, subtitle)
 				}
 			})
 		}, nil)

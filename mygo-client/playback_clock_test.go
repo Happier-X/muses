@@ -81,6 +81,56 @@ func TestPlaybackClockTextOnlyChangesOnSecond(t *testing.T) {
 	}
 }
 
+func TestPlaybackClockWindowVisibility(t *testing.T) {
+	p := state{SongID: "a", PositionMs: 1200, IsPlaying: true}
+	v := &screen{player: ui.NewSignalFunc(p, nil)}
+	var position func() int64
+	tt := ui.NewTester(func() {
+		position = v.lyricPosition("a")
+	}, 320, 200)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	p.SampledAt = tt.Now()
+	v.player.Set(p)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	before := position()
+	if before <= p.PositionMs {
+		t.Fatal("可见时播放位置未逐帧推进")
+	}
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	p.PositionMs, p.SampledAt = 9000, tt.Now()
+	v.player.Set(p)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	if position() != before {
+		t.Fatal("隐藏后仍在刷新播放位置", before, position())
+	}
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	resumed := position()
+	if want := p.positionAt(tt.Now()); resumed != want {
+		t.Fatal("恢复时未立即对齐最新采样", want, position())
+	}
+	tt.Advance(200 * time.Millisecond)
+	if position() <= resumed {
+		t.Fatal("恢复后帧循环未重启")
+	}
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	p.PositionMs, p.IsPlaying = 3500, false
+	v.player.Set(p)
+	tt.Frame()
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if position() != 3500 {
+		t.Fatal("隐藏期间暂停后应保持暂停位置", position())
+	}
+}
+
 func TestPlaybackClockIsolation(t *testing.T) {
 	p := state{SongID: "1", Song: &song{ID: "1", Title: "第一首"}, IsPlaying: true}
 	v := &screen{player: ui.NewSignalFunc(p, nil)}
