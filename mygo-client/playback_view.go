@@ -341,8 +341,17 @@ func seekPosition(fraction float64, duration int64) int64 {
 }
 
 func playerClock(ms int64) string {
-	seconds := max(0, ms) / 1000
+	return formatPlayerSeconds(max(0, ms) / 1000)
+}
+
+func formatPlayerSeconds(seconds int64) string {
 	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
+}
+
+// 滑块保留逐帧精度，时间文字只在跨秒时更新。
+func playerClockText(position func() int64) func() string {
+	seconds := ui.NewMemo(func() int64 { return max(0, position()) / 1000 })
+	return func() string { return formatPlayerSeconds(seconds.Get()) }
 }
 
 func (v *screen) seekBar(id string, position func() int64) {
@@ -413,15 +422,15 @@ func (v *screen) seekBar(id string, position func() int64) {
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Padding(2, 0, 0),
 		s.TextColor(func() s.Color { return tint().Alpha(.68) }), s.FontSize(12), s.FontFeatures("tnum")).Children(func() {
-		ui.Text(func() string {
+		ui.Text(playerClockText(func() int64 {
 			if dragging.Get() {
-				return playerClock(seekPosition(value.Get(), dragDuration))
+				return seekPosition(value.Get(), dragDuration)
 			}
 			if duration := v.playerStatus().DurationMs; duration > 0 {
-				return playerClock(seekPosition(value.Get(), duration))
+				return seekPosition(value.Get(), duration)
 			}
-			return playerClock(position())
-		})
+			return position()
+		}))
 		ui.DynamicOn(v.playbackLoading, func(loading bool) {
 			if loading {
 				ui.Text("正在加载歌曲").Style(s.TextColor(s.Palette.TextMuted))

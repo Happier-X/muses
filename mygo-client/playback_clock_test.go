@@ -51,6 +51,36 @@ func TestPlaybackClockTrackSource(t *testing.T) {
 	check("")
 }
 
+func TestPlaybackClockTextOnlyChangesOnSecond(t *testing.T) {
+	position := ui.NewSignal[int64](0)
+	var text string
+	reads := 0
+	tt := ui.NewTester(func() {
+		label := playerClockText(position.Get)
+		ui.Watch(func() string { reads++; return label() }, func(next, _ string) { text = next })
+	}, 320, 200)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	initial := reads
+	for ms := int64(1); ms < 1000; ms += 16 {
+		position.Set(ms)
+		tt.Frame()
+	}
+	if reads != initial || text != "00:00" {
+		t.Fatal("同一秒内重复生成时间文本", reads, text)
+	}
+	for _, sample := range []struct {
+		ms   int64
+		want string
+	}{{1000, "00:01"}, {60000, "01:00"}, {59999, "00:59"}, {-1, "00:00"}} {
+		position.Set(sample.ms)
+		tt.Frame()
+		if text != sample.want {
+			t.Fatalf("%d 毫秒显示 %s", sample.ms, text)
+		}
+	}
+}
+
 func TestPlaybackClockIsolation(t *testing.T) {
 	p := state{SongID: "1", Song: &song{ID: "1", Title: "第一首"}, IsPlaying: true}
 	v := &screen{player: ui.NewSignalFunc(p, nil)}
