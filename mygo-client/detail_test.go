@@ -421,12 +421,25 @@ func TestSingleLineLyricFillNormalizesTimedLineBreaks(t *testing.T) {
 	if width != want.Width || height != want.Height {
 		t.Fatalf("悬浮歌词应排成单行：得到 %f × %f，预期 %f × %f", width, height, want.Width, want.Height)
 	}
-	line.Syllables = []lyricWord{{Text: "星"}, {Text: "\r\n"}, {Text: "空"}}
-	width, height, _ = shapeLyricFill(line, style, ui.TextShape{}, lyricFillOptions{
-		singleLine: true, orderedWords: true, shadow: ui.TextShadow(0, 1, 3, s.RGB(0, 0, 0)),
-	})
-	if width != want.Width || height != want.Height {
-		t.Fatal("分音节排版应只替换包含换行符的片段", width, height)
+	for _, parts := range [][]string{
+		{"星", "\r\n", "空"},
+		{"星\r", "\n空"},
+		{"星", "\r", "\n", "空"},
+		{"星\r", "\n", "\n空"},
+		{"星\r", "月", "\n空"},
+		{"星\r", "\nשלום"},
+	} {
+		line := lyricLine{Text: strings.Join(parts, "")}
+		for _, part := range parts {
+			line.Syllables = append(line.Syllables, lyricWord{Text: part})
+		}
+		width, height, _ := shapeLyricFill(line, style, ui.TextShape{}, lyricFillOptions{
+			singleLine: true, orderedWords: true, shadow: ui.TextShadow(0, 1, 3, s.RGB(0, 0, 0)),
+		})
+		want := ui.ShapeRichText([]ui.Span{{Text: marqueeLineBreaks.Replace(line.Text)}}, style, 0)
+		if width != want.Width || height != want.Height {
+			t.Errorf("分音节排版 %q 与整行不一致，得到 %f × %f，预期 %f × %f", parts, width, height, want.Width, want.Height)
+		}
 	}
 }
 

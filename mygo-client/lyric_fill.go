@@ -219,8 +219,17 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 		baseStarts = make([]int, 0, expected)
 	}
 	offset := 0
+	previousCR := false
 	visit := func(text string, word *lyricWord) {
 		if options.singleLine {
+			// 跨音节的 CRLF 只占一个空格，由前一个片段的 CR 负责。
+			if previousCR {
+				text = strings.TrimPrefix(text, "\n")
+			}
+			previousCR = strings.HasSuffix(text, "\r")
+			if text == "" {
+				return
+			}
 			// 先匹配原文，再按实际显示的文本记录字形位置。
 			if strings.ContainsAny(text, "\r\n") {
 				text = marqueeLineBreaks.Replace(text)
