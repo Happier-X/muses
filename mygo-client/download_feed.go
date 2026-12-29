@@ -27,7 +27,12 @@ func newDownloadFeed(busy func() bool, load func(context.Context) (downloadQueue
 		err   string
 		delay time.Duration
 	}
-	result := ui.NewAsync(nil, func(ctx context.Context, _ struct{}) (readResult, error) {
+	// 可见性变化由 MyGo 取消上一次读取并丢弃迟到的结果。
+	hidden := view.WindowHidden()
+	result := ui.NewAsync(hidden.Get, func(ctx context.Context, paused bool) (readResult, error) {
+		if paused {
+			return readResult{}, nil
+		}
 		request, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		q, err := load(request)
@@ -39,18 +44,18 @@ func newDownloadFeed(busy func() bool, load func(context.Context) (downloadQueue
 		}
 		return r, nil
 	})
-	hidden := view.WindowHidden()
 	cancelPoll := func() {}
-	var pollDelay time.Duration
-	hasResult := false
-	var schedulePoll func()
-	schedulePoll = func() {
+	var schedulePoll func(time.Duration)
+	schedulePoll = func(delay time.Duration) {
 		if hidden.Peek() {
 			return
 		}
-		cancelPoll = view.After(pollDelay, func() {
+		cancelPoll = view.After(delay, func() {
+			if hidden.Peek() {
+				return
+			}
 			if busy() || feed.refreshing.Peek() {
-				schedulePoll()
+				schedulePoll(delay)
 				return
 			}
 			ui.Refresh(result)
@@ -58,23 +63,25 @@ func newDownloadFeed(busy func() bool, load func(context.Context) (downloadQueue
 	}
 	ui.OnCleanup(func() { cancelPoll() })
 	ui.Watch(hidden.Get, func(isHidden, _ bool) {
-		cancelPoll()
-		if !isHidden && hasResult {
-			schedulePoll()
+		if isHidden {
+			cancelPoll()
+			feed.refreshing.Set(false)
 		}
 	})
 	ui.WatchFunc(result.Get, func(r, _ readResult) {
+		if hidden.Peek() || r.delay == 0 {
+			return
+		}
 		cancelPoll()
-		pollDelay, hasResult = r.delay, true
 		feed.loadError.Set(r.err)
 		if r.model != nil {
 			feed.model.Set(r.model)
 		}
 		feed.refreshing.Set(false)
-		schedulePoll()
+		schedulePoll(r.delay)
 	}, nil)
 	feed.refresh = func() {
-		if busy() {
+		if hidden.Peek() || busy() {
 			feed.refreshing.Set(false)
 			return
 		}
