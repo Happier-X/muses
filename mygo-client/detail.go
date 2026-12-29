@@ -792,7 +792,7 @@ func lyricsView(lines []lyricLine, position func() int64, playing func() bool, p
 				}
 			})
 		}).EstimatedRowHeight(57).Style(s.Width(s.Fill), s.Height(s.Fill))
-		list.TrackScroll(scroll)
+		list.TrackScroll(scroll).Scrollbars(false)
 		if timed {
 			followLyricFocus(list.ScrollTo, viewport, scroll, rowElements, func() lyricFollowTarget {
 				if gap := activeGap.Get(); gap >= 0 {

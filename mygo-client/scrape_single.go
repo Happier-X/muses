@@ -711,7 +711,7 @@ func singleReviewCandidates(data *singleReviewState, group *ui.Signal[int], busy
 			active = 0
 		}
 		if len(data.TextGroups) > 1 {
-			ui.Row().Style(s.Width(s.Fill), s.Height(42), s.Overflow(s.ScrollX), s.Gap(8)).Children(func() {
+			ui.Row().Scrollbars(false).Style(s.Width(s.Fill), s.Height(42), s.Overflow(s.ScrollX), s.Gap(8)).Children(func() {
 				for index, recording := range data.TextGroups {
 					first := recording.Indices[0]
 					hit := data.Text[first]
@@ -735,7 +735,7 @@ func singleReviewCandidates(data *singleReviewState, group *ui.Signal[int], busy
 				}
 			}
 			chartMessage(album)
-			ui.Row().Style(s.Width(s.Fill), s.Overflow(s.ScrollX), s.Align(s.Start), s.Gap(8)).Children(func() {
+			ui.Row().Scrollbars(false).Style(s.Width(s.Fill), s.Overflow(s.ScrollX), s.Align(s.Start), s.Gap(8)).Children(func() {
 				for _, index := range release.Indices {
 					hit := data.Text[index]
 					label := hit.Source
@@ -775,7 +775,7 @@ func singleReviewMedia(id string, data *singleReviewState, busy func() bool, sen
 		})
 	}
 	fieldHeader("cover", "封面", len(data.Covers))
-	ui.Row().Style(s.Width(s.Fill), s.Height(100), s.Overflow(s.ScrollX), s.Gap(8)).Children(func() {
+	ui.Row().Scrollbars(false).Style(s.Width(s.Fill), s.Height(100), s.Overflow(s.ScrollX), s.Gap(8)).Children(func() {
 		ui.Column().Style(s.Width(76), s.Shrink(0), s.Align(s.Center)).Children(func() {
 			coverID := ""
 			if data.HasCurrentCover {

@@ -588,7 +588,7 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 	}
 	if len(online.platforms) > 1 {
 		rows = append(rows, searchResultRow{"online-filters", func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
+			ui.Row().Scrollbars(false).Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
 				chip := func(id, label string) {
 					searchPill(label, func() bool { return id == active }, func() bool { return false }, func() { platform.Set(id) })
 				}
@@ -615,7 +615,7 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 			activeQuality = quality.options.Quality
 		}
 		rows = append(rows, searchResultRow{"online-qualities", func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
+			ui.Row().Scrollbars(false).Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Overflow(s.ScrollX), s.Padding(0, 12), s.Gap(8)).Children(func() {
 				ui.Text("音质").Style(s.Shrink(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				for _, option := range quality.options.Qualities {
 					searchPill(option.Label, func() bool { return option.Key == activeQuality }, v.settingsBusy.Get, func() {

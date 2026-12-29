@@ -80,7 +80,7 @@ func exploreLanding(router *ui.Router, scroll *ui.ScrollState) {
 			return 164
 		}
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.Direction(s.Vertical), s.Overflow(s.Scroll), s.Align(s.Center)).
-			TrackScroll(scroll).PullToRefresh(refreshing, refresh).Children(func() {
+			Scrollbars(false).TrackScroll(scroll).PullToRefresh(refreshing, refresh).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(960), s.Gap(16), s.Dynamic(func() s.Attr {
 				if wide.Get() {
 					return s.Of(s.PaddingTop(8), s.PaddingLeft(24), s.PaddingRight(24))
@@ -204,7 +204,7 @@ func recommendedPlaylists(router *ui.Router, playlists []recommendedPlaylist, co
 		{At: .72, Color: s.RGBA(0, 0, 0, .3)},
 		{At: 1, Color: s.RGBA(0, 0, 0, .8)},
 	}})
-	ui.Row().Style(s.Width(s.Fill), s.Height(func() float32 { return coverSize() + 28 }), s.Overflow(s.ScrollX), s.Gap(14)).Children(func() {
+	ui.Row().Scrollbars(false).Style(s.Width(s.Fill), s.Height(func() float32 { return coverSize() + 28 }), s.Overflow(s.ScrollX), s.Gap(14)).Children(func() {
 		for _, playlist := range playlists {
 			ui.Button("").Label(playlist.Title).Style(flatControl(), s.Width(coverSize), s.MinWidth(coverSize), s.Padding(0)).
 				OnClick(func() {

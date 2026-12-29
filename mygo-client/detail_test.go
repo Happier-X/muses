@@ -433,6 +433,39 @@ func TestLyricsFollowProgress(t *testing.T) {
 	}
 }
 
+func TestLyricsScrollWithoutScrollbar(t *testing.T) {
+	var raw string
+	for i := range 48 {
+		raw += fmt.Sprintf("[00:%02d.00]第 %d 行\n", i, i)
+	}
+	lines := groupLines(storedLyrics(raw, "lrc"))
+	var region lyricDismissRegion
+	tt := ui.NewTester(func() {
+		lyricsView(lines, func() int64 { return 8000 }, func() bool { return false },
+			func() playbackSettings { return playbackSettings{} },
+			func() s.Color { return s.RGB(255, 255, 255) }, &region, nil)
+	}, 360, 540)
+	defer checkAndCloseUI(t, tt)
+	tt.Advance(time.Second)
+	tt.SetPreferences(ui.Preferences{AlwaysShowScrollbars: true})
+	tt.MoveTo(ui.Point{X: 357, Y: 270})
+	tt.Frame()
+	img := tt.Image()
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := img.Bounds().Dx() - 12; x < img.Bounds().Dx(); x++ {
+			if img.RGBAAt(x, y) != img.RGBAAt(img.Bounds().Dx()-20, y) {
+				t.Fatal("歌词右侧出现了滚动条")
+			}
+		}
+	}
+	start := region.scroll.Y()
+	tt.Scroll(ui.Point{X: 180, Y: 270}, 0, 100)
+	tt.Frame()
+	if region.scroll.Y() <= start {
+		t.Fatal("隐藏滚动条后仍应允许滚轮浏览歌词")
+	}
+}
+
 func TestPlayerLyricsResumeAfterTouchAndDelayedSample(t *testing.T) {
 	var raw string
 	for i := range 48 {
