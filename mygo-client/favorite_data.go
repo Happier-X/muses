@@ -162,7 +162,7 @@ func validTrackReference(uri string) bool {
 	return err == nil
 }
 
-func loadFavorites(ctx context.Context, _ string) (library, error) {
+func loadFavorites(ctx context.Context) (library, error) {
 	online, err := onlineFavorites(ctx)
 	if err != nil {
 		return library{}, err

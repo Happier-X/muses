@@ -80,7 +80,7 @@ func libraryQueue(ctx context.Context, body any) (string, []string, error) {
 	var list library
 	var err error
 	if args["scope"] == "favorites" {
-		list, err = loadFavorites(ctx, "")
+		list, err = loadFavorites(ctx)
 	} else {
 		err = collectionSongs(ctx, field, args[field], &list)
 	}
