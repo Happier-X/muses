@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,21 +58,39 @@ func lyricFillBands(width, fade, progress float32) [1 + lyricFadeSteps]lyricFill
 	return bands
 }
 
-// 逐字绘制只依赖本段音节的进度。起唱前和结束后保持固定值，拖动时仍可重新进入。
+// 合并重叠音节，停顿时沿用上一段的结束时间，回拖时按播放位置重新定位。
 func lyricPaintClock(words []lyricWord, position func() int64, active func() bool) *ui.Memo[int64] {
+	byStart := func(a, b lyricWord) int { return cmp.Compare(a.StartTimeMS, b.StartTimeMS) }
+	if !slices.IsSortedFunc(words, byStart) {
+		words = slices.Clone(words)
+		slices.SortFunc(words, byStart)
+	}
+	type gap struct{ from, until int64 }
+	var gaps []gap
 	start, end := int64(math.MaxInt64), int64(math.MinInt64)
-	for _, word := range words {
-		start = min(start, word.StartTimeMS)
+	for i, word := range words {
+		if i == 0 {
+			start = word.StartTimeMS
+		} else if word.StartTimeMS > end {
+			gaps = append(gaps, gap{end, word.StartTimeMS})
+		}
 		end = max(end, word.StartTimeMS, word.EndTimeMS)
 	}
+	empty := len(words) == 0
 	return ui.NewMemo(func() int64 {
-		if !active() || len(words) == 0 {
+		if empty || !active() {
 			return 0
 		}
 		ms := position()
 		if ms < start {
 			// 零时长音节在起点立即完成，不能把起唱前的时间钳制到起点。
 			return math.MinInt64
+		}
+		if len(gaps) > 0 && ms < end {
+			i := sort.Search(len(gaps), func(i int) bool { return ms < gaps[i].until })
+			if i < len(gaps) && ms >= gaps[i].from {
+				return gaps[i].from
+			}
 		}
 		return min(ms, end)
 	})

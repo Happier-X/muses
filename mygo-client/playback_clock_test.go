@@ -164,7 +164,11 @@ func TestPlaybackClockLyricPaintBounds(t *testing.T) {
 		t.Fatal("注音起唱前不应跟随主字刷新")
 	}
 	check(200)
+	before = rubyUpdates
 	check(249)
+	if rubyUpdates != before {
+		t.Fatal("零时长注音完成后，音节间停顿不应重复刷新")
+	}
 	check(250)
 	check(275)
 	check(300)
@@ -190,6 +194,44 @@ func TestPlaybackClockLyricPaintBounds(t *testing.T) {
 	}
 	active.Set(true)
 	check(270)
+}
+
+func TestPlaybackClockLyricGaps(t *testing.T) {
+	words := []lyricWord{
+		{StartTimeMS: 600, EndTimeMS: 800},
+		{StartTimeMS: 100, EndTimeMS: 400},
+		{StartTimeMS: 150, EndTimeMS: 200},
+		{StartTimeMS: 350, EndTimeMS: 500},
+		{StartTimeMS: 900, EndTimeMS: 900},
+	}
+	position := ui.NewSignal[int64](0)
+	var drawn int64
+	updates := 0
+	tt := ui.NewTester(func() {
+		clock := lyricPaintClock(words, position.Get, func() bool { return true })
+		ui.Watch(clock.Get, func(ms, _ int64) { drawn = ms; updates++ })
+	}, 320, 200)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	for _, ms := range []int64{100, 220, 380, 450, 500, 520, 599, 600, 701, 800, 840, 900, 550, 530, 300} {
+		before := updates
+		position.Set(ms)
+		tt.Frame()
+		for _, word := range words {
+			if word.Progress(ms) != word.Progress(drawn) {
+				t.Fatalf("播放位置 %d 与绘制位置 %d 的音节进度不一致", ms, drawn)
+			}
+		}
+		switch ms {
+		case 520, 599, 840, 530:
+			if updates != before {
+				t.Errorf("停顿期间仍刷新 %d", ms)
+			}
+		}
+	}
+	if words[0].StartTimeMS != 600 {
+		t.Fatal("绘制时钟改变了歌词原始顺序")
+	}
 }
 
 func TestPlaybackClockIsolation(t *testing.T) {
