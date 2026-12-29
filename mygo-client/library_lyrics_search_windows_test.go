@@ -82,6 +82,22 @@ func BenchmarkLyricQueryLongLine(b *testing.B) {
 	}
 }
 
+func TestLyricQueryRepairsInvalidUTF8InSnippet(t *testing.T) {
+	for _, tc := range []struct {
+		raw, term string
+		want      lyricSnippet
+	}{
+		{"前\xff\xfeK星\x80后", "k星", lyricSnippet{"前��", "K星", "�后"}},
+		{"前\xff后", "�", lyricSnippet{"前", "�", "后"}},
+		{strings.Repeat("甲", 30) + "\xff命中\xfe" + strings.Repeat("乙", 50), "命中",
+			lyricSnippet{"…" + strings.Repeat("甲", 29) + "�", "命中", "�" + strings.Repeat("乙", 49) + "…"}},
+	} {
+		if got, ok := matchLibraryLyrics(tc.raw, tc.term); !ok || got != tc.want {
+			t.Fatalf("损坏字节应逐个替换并保留高亮边界，得到 %+q，预期 %+q", got, tc.want)
+		}
+	}
+}
+
 func TestLyricQuerySnippetUnicodeEdges(t *testing.T) {
 	for _, size := range []int{0, 1, 29, 30, 31, 8000} {
 		before := strings.Repeat("🎵", size)

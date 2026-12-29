@@ -140,20 +140,37 @@ func (q lyricQuery) match(ctx context.Context, raw string) (lyricSnippet, bool) 
 		before, rest := splitLyricRunes(window, min(index, 30))
 		matched, rest := splitLyricRunes(rest, q.length)
 		after, tail := splitLyricRunes(rest, 50)
-		// 搜索结果的生命周期长于本次读取，不能通过子串保留整首歌词。
-		if skipped != "" {
-			before = "…" + before
-		} else {
-			before = strings.Clone(before)
-		}
-		if tail != "" {
-			after += "…"
-		} else {
-			after = strings.Clone(after)
-		}
-		return lyricSnippet{Before: before, Matched: strings.Clone(matched), After: after}, true
+		return buildLyricSnippet(before, matched, after, skipped != "", tail != ""), true
 	}
 	return lyricSnippet{}, false
+}
+
+// 三段文字共享一份独立的可见片段。损坏字节逐个替换，保持与字符计数一致。
+func buildLyricSnippet(before, matched, after string, leading, trailing bool) lyricSnippet {
+	var text strings.Builder
+	text.Grow(len(before) + len(matched) + len(after) + 2*len("…"))
+	write := func(part string) {
+		if utf8.ValidString(part) {
+			text.WriteString(part)
+			return
+		}
+		for _, r := range part {
+			text.WriteRune(r)
+		}
+	}
+	if leading {
+		text.WriteString("…")
+	}
+	write(before)
+	start := text.Len()
+	write(matched)
+	end := text.Len()
+	write(after)
+	if trailing {
+		text.WriteString("…")
+	}
+	s := text.String()
+	return lyricSnippet{Before: s[:start], Matched: s[start:end], After: s[end:]}
 }
 
 // searchLibraryLyrics 查询含歌词的曲库曲目并登记结果页，供歌词搜索结果播放使用。
