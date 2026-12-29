@@ -166,31 +166,31 @@ func statisticsContent(stats func() playStatistics, latest, month *ui.Signal[tim
 	})
 	top := ui.NewMemoFunc(func() []rankedSong { return stats().TopSongs }, slices.Equal[[]rankedSong])
 	statisticsCard("高频歌曲", func() {
-		ui.DynamicOn(func() int { return len(top.Get()) }, func(count int) {
-			if count == 0 {
-				chartMessage("空空如也~")
+		ui.Show(func() bool { return len(top.Get()) == 0 }, func() { chartMessage("空空如也~") })
+		type item struct {
+			rank int
+			song rankedSong
+		}
+		ui.ForStore(func() []item {
+			songs := top.Get()
+			rows := make([]item, len(songs))
+			for i, song := range songs {
+				rows[i] = item{i + 1, song}
 			}
-			for i := range count {
-				if i > 0 {
-					ui.Divider()
-				}
-				row := ui.NewMemo(func() rankedSong {
-					songs := top.Get()
-					if i >= len(songs) {
-						return rankedSong{}
-					}
-					return songs[i]
-				})
-				// 次数单独绑定，保留封面和正在滚动的标题。
-				ui.DynamicOn(func() rankedSong {
-					song := row.Get()
-					song.PlayCount = 0
-					return song
-				}, func(song rankedSong) {
-					statisticsSong(i+1, song, func() int { return row.Get().PlayCount },
-						func() bool { return song.SongID != "" && song.SongID == playingID() })
-				})
-			}
+			return rows
+		}, func(r item) string { return r.song.SongID }, func(row *ui.Store[item]) {
+			rank := row.Select(func(r *item) int { return r.rank })
+			plays := row.Select(func(r *item) int { return r.song.PlayCount })
+			ui.Show(func() bool { return rank.Get() > 1 }, func() { ui.Divider() })
+			// 换位和次数变化时保留歌曲行，只有元数据变化才重建封面和标题。
+			ui.DynamicOn(func() rankedSong {
+				song := row.Get().song
+				song.PlayCount = 0
+				return song
+			}, func(song rankedSong) {
+				statisticsSong(rank.Get, song, plays.Get,
+					func() bool { return song.SongID != "" && song.SongID == playingID() })
+			})
 		})
 	})
 }
@@ -251,13 +251,15 @@ func statisticsRow(label string, value func() string) {
 	})
 }
 
-func statisticsSong(rank int, song rankedSong, plays func() int, playing func() bool) {
+func statisticsSong(rank func() int, song rankedSong, plays func() int, playing func() bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Padding(0, 12), s.Align(s.Center), s.Gap(10)).Children(func() {
-		rankColor := s.Palette.TextMuted
-		if rank <= 3 {
-			rankColor = s.Palette.Accent
+		rankColor := func() s.Color {
+			if rank() <= 3 {
+				return s.Palette.Accent
+			}
+			return s.Palette.TextMuted
 		}
-		ui.Text(fmt.Sprint(rank)).Style(s.Width(20), s.TextAlign(s.Center), s.TextColor(rankColor))
+		ui.Text(func() string { return fmt.Sprint(rank()) }).Style(s.Width(20), s.TextAlign(s.Center), s.TextColor(rankColor))
 		coverID := ""
 		if song.HasCover {
 			coverID = song.SongID

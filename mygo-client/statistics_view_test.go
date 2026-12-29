@@ -37,9 +37,27 @@ func TestStatisticsViewKeepsRowsOnCountChange(t *testing.T) {
 	if _, ok := tt.Find("新标题"); !ok || reads <= initial || reads >= initial*2 {
 		t.Fatal("标题变化应仅重建对应行", initial, reads)
 	}
+	before := reads
+	b.PlayCount = 11
+	update(b, a)
+	first, ok := tt.Find("新标题")
+	second, found := tt.Find("甲")
+	if !ok || !found || first.Center().Y >= second.Center().Y || reads != before {
+		t.Fatal("换位应移动原有歌曲行", before, reads)
+	}
+	if _, ok := tt.Find("11 次"); !ok {
+		t.Fatal("换位后播放次数未更新")
+	}
 	update(b)
 	if _, ok := tt.Find("甲"); ok {
 		t.Fatal("缩短排行后仍显示旧歌曲")
+	}
+	if reads != before {
+		t.Fatal("移除末行不应重建首行")
+	}
+	update(b, a)
+	if _, ok := tt.Find("甲"); !ok || reads <= before || reads >= before+initial {
+		t.Fatal("追加歌曲应仅创建新行", before, reads)
 	}
 	update()
 	if _, ok := tt.Find("空空如也~"); !ok {
