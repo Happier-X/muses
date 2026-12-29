@@ -5,16 +5,6 @@ import (
 	"strings"
 )
 
-// 收藏列表只展示喜欢的有效引用，判断爱心则必须保留取消喜欢的记录及原始顺序。
-func savedSelections(records []favoriteRecord) []savedFavorite {
-	saved := make([]savedFavorite, 0, len(records))
-	for _, r := range records {
-		t := r.Track
-		saved = append(saved, savedFavorite{ID: t.ID, Title: t.Title, Artist: t.Artist, Liked: r.Liked})
-	}
-	return saved
-}
-
 func pageFavoriteSnapshot(ctx context.Context, pages []string) (favoriteSnapshot, error) {
 	tracks := currentCatalog.selectTracks(pages, nil)
 	snapshot := favoriteSnapshot{Targets: make([]song, 0, len(tracks)), Saved: []savedFavorite{}}

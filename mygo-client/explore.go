@@ -23,7 +23,7 @@ type groupedSearchResults struct {
 	err       string
 	loading   bool
 	paging    *searchPaging
-	liked     func(string) bool
+	liked     func(song) bool
 }
 
 type searchQualityOption struct {
@@ -137,15 +137,7 @@ func (v *screen) onlineSearchScreen(router *ui.Router, route *ui.Route, scroll *
 			return options, nil
 		})
 		ui.WatchFunc(availableQualities.Get, func(options, _ searchQualityOptions) { qualityOptions.Set(options) }, nil)
-		likedOnline := v.onlineLikedSongs(func() string {
-			var ids []string
-			for _, group := range groups.Get() {
-				if group.Results.PageID != "" && len(group.Results.Songs) > 0 {
-					ids = append(ids, group.Results.PageID)
-				}
-			}
-			return strings.Join(ids, ",")
-		})
+		likedOnline := v.searchLikedSongs(groups, readSearchFavorites)
 		start := func(keyword string) {
 			paging.reset()
 			scroll.ScrollTo(0, 0)
@@ -583,7 +575,8 @@ func (v *screen) combinedSearchRows(router *ui.Router,
 		}})
 		for _, track := range group.Results.Songs {
 			rows = append(rows, searchResultRow{"online-" + group.ID + "-" + track.ID, func() {
-				v.searchSongRow(group.Results, track, "search", group.Name, func() bool { return online.liked(track.ID) })
+				liked := ui.NewMemo(func() bool { return online.liked(track) })
+				v.searchSongRow(group.Results, track, "search", group.Name, liked.Get)
 			}})
 		}
 		if group.Results.HasMore {

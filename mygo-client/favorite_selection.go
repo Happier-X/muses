@@ -49,7 +49,17 @@ func fixedFavoritesFile(ctx context.Context, path string) (favoriteIndex, error)
 	return index, err
 }
 
-// 一次索引整页收藏。按位置合并两种命中，保留旧记录中最后一次操作的优先级。
+// 收藏列表只展示喜欢的有效引用，判断爱心则必须保留取消喜欢的记录及原始顺序。
+func savedSelections(records []favoriteRecord) []savedFavorite {
+	saved := make([]savedFavorite, 0, len(records))
+	for _, r := range records {
+		t := r.Track
+		saved = append(saved, savedFavorite{ID: t.ID, Title: t.Title, Artist: t.Artist, Liked: r.Liked})
+	}
+	return saved
+}
+
+// 按位置合并两种命中，保留旧记录中最后一次操作的优先级。
 type selectionIndex struct {
 	saved       []savedFavorite
 	ids, titles map[string][]int
