@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -41,6 +42,62 @@ func TestPlaybackLoading(t *testing.T) {
 	if v.playbackLoading() {
 		t.Fatal("打开结束后应恢复播放控件")
 	}
+}
+
+func TestMiniLyricsVisibilityAndSeek(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := state{SongID: "a", PositionMs: 1500}
+		v := &screen{player: ui.NewSignalFunc(p, nil), preferences: ui.NewSignalFunc(playbackSettings{MiniLyrics: true}, nil)}
+		requests := make(chan string, 8)
+		var current miniLyricSubtitle
+		tt := ui.NewTester(func() {
+			lyric := v.observeMiniLyrics(func(ctx context.Context, id string) ([]lyricLine, error) {
+				requests <- id
+				if id == "plain" {
+					return []lyricLine{{MS: -1, Text: "纯文本"}}, nil
+				}
+				return []lyricLine{{MS: 500, Text: "第一行"}, {MS: 2500, Text: " "}, {MS: 3500, Text: "末行"}}, nil
+			})
+			ui.Watch(lyric, func(value, _ miniLyricSubtitle) { current = value })
+		}, 420, 640)
+		defer checkAndCloseUI(t, tt)
+		flushUI(tt)
+		check := func(text string, progress float32) {
+			t.Helper()
+			tt.Frame()
+			if current.text != text || current.progress != progress {
+				t.Fatalf("期待 %q 进度 %v，实际 %+v", text, progress, current)
+			}
+		}
+		check("第一行", .5)
+		tt.SetWindowHidden(true)
+		tt.Frame()
+		p.PositionMs = 6000
+		v.player.Set(p)
+		check("第一行", .5)
+		tt.SetWindowHidden(false)
+		check("末行", timedLyricProgress(2500, 5000))
+		if len(requests) != 1 {
+			t.Fatal("恢复窗口不应重新请求歌词")
+		}
+		p.PositionMs = 2700
+		v.player.Set(p)
+		check("", 0)
+		p.PositionMs = 1500
+		v.player.Set(p)
+		check("第一行", .5)
+		p.PositionMs = 1800
+		v.player.Set(p)
+		check("第一行", timedLyricProgress(1300, 2000))
+		p.SongID = "plain"
+		v.player.Set(p)
+		tt.Frame()
+		flushUI(tt)
+		check("", 0)
+		if len(requests) != 2 {
+			t.Fatal("切歌应只读取一次新歌词")
+		}
+	})
 }
 
 func TestMiniLyricsReuseLoadedLineDuringTransition(t *testing.T) {

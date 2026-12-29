@@ -459,6 +459,7 @@ type miniLyricSubtitle struct {
 // 壳层保留歌词和滚动进度，展开态与转场中的迷你条共用同一来源。
 func (v *screen) observeMiniLyrics(load func(context.Context, string) ([]lyricLine, error)) func() miniLyricSubtitle {
 	subtitle := ui.NewSignal(miniLyricSubtitle{})
+	hidden := ui.Current().WindowHidden()
 	type lyricRequest struct {
 		id       string
 		revision int64
@@ -481,29 +482,41 @@ func (v *screen) observeMiniLyrics(load func(context.Context, string) ([]lyricLi
 			lines, _ := load(ctx, id)
 			return lines, nil
 		})
-		position := v.lyricPosition(key.id)
-		ui.Watch(func() miniLyricSubtitle {
-			lines, ms := result.Get(), position()
-			index := lyricLineAtStart(lines, ms)
-			if index < 0 || strings.TrimSpace(lines[index].Text) == "" {
-				return miniLyricSubtitle{}
+		ui.WatchFunc(result.Get, func(lines, _ []lyricLine) {
+			if len(lines) == 0 || lines[0].MS < 0 {
+				return
 			}
-			line := lines[index]
-			duration := line.DurationMS
-			if index+1 < len(lines) {
-				duration = lines[index+1].MS - line.MS
-			}
-			if duration <= 0 {
-				duration = 5000
-			}
-			return miniLyricSubtitle{line.Text, timedLyricProgress(ms-line.MS, duration)}
-		}, func(value, _ miniLyricSubtitle) {
-			if request.Peek() == key {
-				subtitle.Set(value)
-			}
-		})
+			// 隐藏时释放帧循环，恢复时沿用歌词并从当前播放位置重新定位。
+			ui.Watch(hidden.Get, func(paused, _ bool) {
+				if !paused {
+					watchMiniLyricLine(lines, v.lyricPosition(key.id), subtitle)
+				}
+			})
+		}, nil)
 	})
 	return subtitle.Get
+}
+
+func watchMiniLyricLine(lines []lyricLine, position func() int64, subtitle *ui.Signal[miniLyricSubtitle]) {
+	ui.Watch(func() int { return lyricLineAtStart(lines, position()) }, func(index, _ int) {
+		if index < 0 || strings.TrimSpace(lines[index].Text) == "" {
+			subtitle.Set(miniLyricSubtitle{})
+			return
+		}
+		line := lines[index]
+		duration := line.DurationMS
+		if index+1 < len(lines) {
+			duration = lines[index+1].MS - line.MS
+		}
+		if duration <= 0 {
+			duration = 5000
+		}
+		ui.Watch(func() float32 {
+			return timedLyricProgress(position()-line.MS, duration)
+		}, func(progress, _ float32) {
+			subtitle.Set(miniLyricSubtitle{line.Text, progress})
+		})
+	})
 }
 
 func (v *screen) playingArtwork() func(string) trackArtwork {
