@@ -166,16 +166,30 @@ func statisticsContent(stats func() playStatistics, latest, month *ui.Signal[tim
 	})
 	top := ui.NewMemoFunc(func() []rankedSong { return stats().TopSongs }, slices.Equal[[]rankedSong])
 	statisticsCard("高频歌曲", func() {
-		ui.Dynamic(func() {
-			songs := top.Get()
-			if len(songs) == 0 {
+		ui.DynamicOn(func() int { return len(top.Get()) }, func(count int) {
+			if count == 0 {
 				chartMessage("空空如也~")
 			}
-			for i, song := range songs {
+			for i := range count {
 				if i > 0 {
 					ui.Divider()
 				}
-				statisticsSong(i+1, song, func() bool { return song.SongID != "" && song.SongID == playingID() })
+				row := ui.NewMemo(func() rankedSong {
+					songs := top.Get()
+					if i >= len(songs) {
+						return rankedSong{}
+					}
+					return songs[i]
+				})
+				// 次数单独绑定，保留封面和正在滚动的标题。
+				ui.DynamicOn(func() rankedSong {
+					song := row.Get()
+					song.PlayCount = 0
+					return song
+				}, func(song rankedSong) {
+					statisticsSong(i+1, song, func() int { return row.Get().PlayCount },
+						func() bool { return song.SongID != "" && song.SongID == playingID() })
+				})
 			}
 		})
 	})
@@ -237,7 +251,7 @@ func statisticsRow(label string, value func() string) {
 	})
 }
 
-func statisticsSong(rank int, song rankedSong, playing func() bool) {
+func statisticsSong(rank int, song rankedSong, plays func() int, playing func() bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(64), s.Padding(0, 12), s.Align(s.Center), s.Gap(10)).Children(func() {
 		rankColor := s.Palette.TextMuted
 		if rank <= 3 {
@@ -255,7 +269,7 @@ func statisticsSong(rank int, song rankedSong, playing func() bool) {
 				songRowText(song.Subtitle, 12, 16, func() s.Color { return s.Palette.TextMuted }, playing, s.Width(s.Fill))
 			}
 		})
-		ui.Textf("%d 次", song.PlayCount).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Text(func() string { return fmt.Sprintf("%d 次", plays()) }).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	})
 }
 

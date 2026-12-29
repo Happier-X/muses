@@ -8,6 +8,45 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestStatisticsViewKeepsRowsOnCountChange(t *testing.T) {
+	month := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	a := rankedSong{SongID: "a", Title: "甲", PlayCount: 8}
+	b := rankedSong{SongID: "b", Title: "乙", PlayCount: 5}
+	data := ui.NewSignalFunc(playStatistics{TopSongs: []rankedSong{a, b}}, nil)
+	reads := 0
+	tt := ui.NewTester(func() {
+		statisticsContent(data.Get, ui.NewSignal(month), ui.NewSignal(month), func() string {
+			reads++
+			return ""
+		})
+	}, 420, 1400)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	initial := reads
+	update := func(songs ...rankedSong) {
+		data.Set(playStatistics{TopSongs: songs})
+		tt.Frame()
+	}
+	a.PlayCount++
+	update(a, b)
+	if _, ok := tt.Find("9 次"); !ok || initial == 0 || reads != initial {
+		t.Fatalf("次数变化应只刷新次数，播放状态读取 %d → %d", initial, reads)
+	}
+	b.Title = "新标题"
+	update(a, b)
+	if _, ok := tt.Find("新标题"); !ok || reads <= initial || reads >= initial*2 {
+		t.Fatal("标题变化应仅重建对应行", initial, reads)
+	}
+	update(b)
+	if _, ok := tt.Find("甲"); ok {
+		t.Fatal("缩短排行后仍显示旧歌曲")
+	}
+	update()
+	if _, ok := tt.Find("空空如也~"); !ok {
+		t.Fatal("清空排行后未显示占位提示")
+	}
+}
+
 func TestStatisticsViewMonthlyLimits(t *testing.T) {
 	month := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	data := ui.NewSignalFunc(playStatistics{Days: map[string]dailyStatistics{
