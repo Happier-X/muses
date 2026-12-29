@@ -266,24 +266,41 @@ func (v *screen) lyricPosition(id string) func() int64 {
 }
 
 func (v *screen) currentTrack() song {
-	p := v.playerStatus()
-	if p.HasSong {
-		return p.Song
+	if v.trackView != nil {
+		return v.trackView()
+	}
+	return v.resolveTrack(v.currentTrackSource())
+}
+
+type trackSource struct {
+	libraryID string
+	track     song
+}
+
+func (v *screen) currentTrackSource() trackSource {
+	p := v.player.Get()
+	if p.Song != nil {
+		return trackSource{track: *p.Song}
 	}
 	if p.SongID == "" {
-		return song{}
+		return trackSource{}
 	}
-	if v.songs != nil {
+	fallback, ok := v.queueAdded[p.SongID]
+	if !ok {
+		fallback = song{ID: p.SongID, Title: "未知曲目"}
+	}
+	return trackSource{libraryID: p.SongID, track: fallback}
+}
+
+func (v *screen) resolveTrack(source trackSource) song {
+	if source.libraryID != "" && v.songs != nil {
 		if data := v.songs.Get(); data != nil {
-			if index := slices.IndexFunc(data.Songs, func(track song) bool { return track.ID == p.SongID }); index >= 0 {
+			if index := slices.IndexFunc(data.Songs, func(track song) bool { return track.ID == source.libraryID }); index >= 0 {
 				return data.Songs[index]
 			}
 		}
 	}
-	if track, ok := v.queueAdded[p.SongID]; ok {
-		return track
-	}
-	return song{ID: p.SongID, Title: "未知曲目"}
+	return source.track
 }
 
 func (v *screen) miniPlayer(artwork func(string) trackArtwork, openQueue func(), player *playerOverlay) {

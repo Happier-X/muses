@@ -69,6 +69,7 @@ type screen struct {
 	songs                                   *ui.Signal[*library]
 	player                                  *ui.Signal[state]
 	statusView                              func() playerStatus
+	trackView                               func() song
 	preferences                             *ui.Signal[playbackSettings]
 	settingsBusy                            *ui.Signal[bool]
 	settingsError                           *ui.Signal[playbackSettingsFailure]

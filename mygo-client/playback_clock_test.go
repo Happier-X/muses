@@ -7,6 +7,50 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestPlaybackClockTrackSource(t *testing.T) {
+	p := state{SongID: "a"}
+	v := &screen{player: ui.NewSignalFunc(p, nil), songs: ui.NewSignal(&library{}), queueAdded: map[string]song{"a": {ID: "a", Title: "队列"}}}
+	var displayed song
+	reads := 0
+	tt := ui.NewTester(func() {
+		v.bindPlayerStatus()
+		ui.Watch(func() song { reads++; return v.currentTrack() }, func(next, _ song) { displayed = next })
+	}, 320, 200)
+	defer checkAndCloseUI(t, tt)
+	check := func(title string) {
+		t.Helper()
+		tt.Frame()
+		if displayed.Title != title {
+			t.Fatalf("预期 %s，实际 %s", title, displayed.Title)
+		}
+	}
+	check("队列")
+	v.songs.Set(&library{Songs: []song{{ID: "a", Title: "曲库"}}})
+	check("曲库")
+	before := reads
+	for i := range 100 {
+		p.PositionMs = int64(i * 16)
+		p.IsPlaying = !p.IsPlaying
+		v.player.Set(p)
+		check("曲库")
+	}
+	if reads != before {
+		t.Fatal("播放状态变化导致曲目绑定重复执行")
+	}
+	p.Song = &song{ID: "a", Title: "播放器"}
+	v.player.Set(p)
+	check("播放器")
+	v.songs.Set(&library{Songs: []song{{ID: "a", Title: "更新"}}})
+	check("播放器")
+	p.Song = nil
+	v.player.Set(p)
+	check("更新")
+	v.player.Set(state{SongID: "b"})
+	check("未知曲目")
+	v.player.Set(state{})
+	check("")
+}
+
 func TestPlaybackClockIsolation(t *testing.T) {
 	p := state{SongID: "1", Song: &song{ID: "1", Title: "第一首"}, IsPlaying: true}
 	v := &screen{player: ui.NewSignalFunc(p, nil)}

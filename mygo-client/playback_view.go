@@ -618,6 +618,9 @@ func statusOf(p state) playerStatus {
 
 func (v *screen) bindPlayerStatus() {
 	v.statusView = ui.NewMemo(func() playerStatus { return statusOf(v.player.Get()) }).Get
+	// 曲库查找只依赖曲目来源，播放时钟、暂停和缓冲变化不应重复扫描。
+	source := ui.NewMemo(v.currentTrackSource)
+	v.trackView = ui.NewMemo(func() song { return v.resolveTrack(source.Get()) }).Get
 }
 
 func (v *screen) playerStatus() playerStatus {

@@ -365,24 +365,28 @@ type desktopLyricLine struct {
 	line               *lyricLine
 }
 
-func selectDesktopLyric(lines []lyricLine, position int64, track song, translation bool) desktopLyricLine {
-	if idx := lyricLineAtStart(lines, position); idx >= 0 && strings.TrimSpace(lines[idx].Text) != "" {
-		active := &lines[idx]
-		var secondary string
-		if translation && strings.TrimSpace(active.Translation) != "" {
-			secondary = active.Translation
+func desktopLyricSelection(lines []lyricLine, position func() int64, track func() song, translation func() bool) func() desktopLyricLine {
+	index := ui.NewMemo(func() int { return lyricLineAtStart(lines, position()) })
+	return ui.NewMemo(func() desktopLyricLine {
+		if idx := index.Get(); idx >= 0 && strings.TrimSpace(lines[idx].Text) != "" {
+			active := &lines[idx]
+			var secondary string
+			if translation() && strings.TrimSpace(active.Translation) != "" {
+				secondary = active.Translation
+			}
+			return desktopLyricLine{active.Text, secondary, active}
 		}
-		return desktopLyricLine{active.Text, secondary, active}
-	}
-	title := track.Title
-	if strings.TrimSpace(title) == "" {
-		title = "Muses"
-	}
-	artist := track.Artist
-	if strings.TrimSpace(artist) == "" {
-		artist = ""
-	}
-	return desktopLyricLine{primary: title, secondary: artist}
+		current := track()
+		title := current.Title
+		if strings.TrimSpace(title) == "" {
+			title = "Muses"
+		}
+		artist := current.Artist
+		if strings.TrimSpace(artist) == "" {
+			artist = ""
+		}
+		return desktopLyricLine{primary: title, secondary: artist}
+	}).Get
 }
 
 func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(string) trackArtwork, preferences func() ui.Preferences) {
@@ -391,10 +395,7 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 		position = v.lyricPosition(id)
 	}
 	font := func() float32 { return float32(desktopLyricSize(v.preferences.Get())) }
-	line := ui.NewMemo(func() desktopLyricLine {
-		prefs := v.preferences.Get()
-		return selectDesktopLyric(lines, position(), v.currentTrack(), prefs.Translation)
-	})
+	line := desktopLyricSelection(lines, position, v.currentTrack, func() bool { return v.preferences.Get().Translation })
 	tint := func(hasWords bool) s.Color {
 		if preferences().HighContrast {
 			return s.RGB(255, 255, 255)
@@ -403,7 +404,7 @@ func (v *screen) desktopLyricLines(id string, lines []lyricLine, artwork func(st
 		return desktopLyricTint(prefs.DesktopColor, artwork(id).tint, prefs.CoverContentColor, hasWords)
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10), s.Gap(2)).Children(func() {
-		ui.DynamicOn(line.Get, func(current desktopLyricLine) {
+		ui.DynamicOn(line, func(current desktopLyricLine) {
 			primary := lyricLine{Text: current.primary}
 			if current.line != nil {
 				primary = desktopTimedLyric(*current.line)

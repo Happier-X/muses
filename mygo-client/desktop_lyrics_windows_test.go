@@ -6,7 +6,61 @@ import (
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
+
+func TestDesktopLyricSelectionTracksLineChanges(t *testing.T) {
+	lines := []lyricLine{{MS: 100, Text: "首行", Translation: "译文"}, {MS: 2000, Text: " "}}
+	position := ui.NewSignal[int64](0)
+	title := ui.NewSignal("歌名")
+	translation := ui.NewSignal(true)
+	trackReads, translationReads := 0, 0
+	var displayed desktopLyricLine
+	tt := ui.NewTester(func() {
+		line := desktopLyricSelection(lines, position.Get, func() song {
+			trackReads++
+			return song{Title: title.Get(), Artist: "歌手"}
+		}, func() bool {
+			translationReads++
+			return translation.Get()
+		})
+		ui.Watch(line, func(next, _ desktopLyricLine) { displayed = next })
+	}, 320, 200)
+	defer checkAndCloseUI(t, tt)
+	tt.Frame()
+	if displayed.primary != "歌名" || displayed.secondary != "歌手" {
+		t.Fatal(displayed)
+	}
+	position.Set(100)
+	tt.Frame()
+	if displayed.line != &lines[0] || displayed.secondary != "译文" {
+		t.Fatal(displayed)
+	}
+	beforeTrack, beforeTranslation := trackReads, translationReads
+	title.Set("新歌名")
+	for i := int64(1); i <= 100; i++ {
+		position.Set(100 + i*16)
+		tt.Frame()
+	}
+	if trackReads != beforeTrack || translationReads != beforeTranslation {
+		t.Fatal("行内进度变化重复读取曲目信息或翻译设置")
+	}
+	translation.Set(false)
+	tt.Frame()
+	if displayed.secondary != "" {
+		t.Fatal("关闭翻译后仍显示译文")
+	}
+	position.Set(2000)
+	tt.Frame()
+	if displayed.primary != "新歌名" {
+		t.Fatal("空白歌词没有使用最新歌名")
+	}
+	position.Set(150)
+	tt.Frame()
+	if displayed.primary != "首行" {
+		t.Fatal("回退后未恢复歌词")
+	}
+}
 
 func TestDesktopLyricsReopenAtDraggedPosition(t *testing.T) {
 	area := mygo.Rectangle{X: -1280, Width: 1280, Height: 800}
