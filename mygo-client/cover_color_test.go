@@ -24,8 +24,8 @@ func TestCoverColorFallsBackOnTransparentOrInvalidImage(t *testing.T) {
 	if sampleCoverColor(transparent) != (coverPalette{}) {
 		t.Fatal("透明封面产生了强调色")
 	}
-	if coverColor([]byte("无效封面")) != (coverPalette{}) {
-		t.Fatal("无效封面产生了强调色")
+	if decodeCoverPixels([]byte("无效封面")) != nil {
+		t.Fatal("无效封面不应提供取色和背景像素")
 	}
 }
 

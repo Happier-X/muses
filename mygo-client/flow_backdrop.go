@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"image"
 	"image/color"
 	_ "image/jpeg"
@@ -46,11 +45,7 @@ func flowPack(alpha, red, green, blue uint32) uint32 {
 	return (alpha&255)<<24 | (red&255)<<16 | (green&255)<<8 | blue&255
 }
 
-func preprocessFlowCover(data []byte) *flowCover {
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
-	}
+func preprocessFlowCover(src image.Image) *flowCover {
 	bounds := src.Bounds()
 	if bounds.Empty() {
 		return nil

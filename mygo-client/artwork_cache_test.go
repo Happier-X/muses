@@ -21,6 +21,34 @@ func testArtworkBitmap(t *testing.T, red uint8) trackArtwork {
 	return trackArtwork{bitmap: bitmap}
 }
 
+func TestArtworkCacheDecodeForPlayback(t *testing.T) {
+	data := testThumbnailPNG(t, 230)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if art, err := decodeArtwork(ctx, "a", data, true); !errors.Is(err, context.Canceled) || art.bitmap != nil || art.flow != nil {
+		t.Fatal("已取消的请求不应解码封面")
+	}
+	list, err := decodeArtwork(t.Context(), "a", data, false)
+	if err != nil || list.bitmap == nil || list.flow != nil || list.tint.IsSet() {
+		t.Fatal("列表只需生成缩略图")
+	}
+	art, err := decodeArtwork(t.Context(), "a", data, true)
+	if err != nil || art.bitmap == nil || art.flow == nil || !art.tint.IsSet() {
+		t.Fatal("播放页应同时生成缩略图、强调色和流动背景")
+	}
+	if w, h := art.bitmap.Size(); w != 384 || h != 192 {
+		t.Fatalf("封面缩放尺寸异常 %d×%d", w, h)
+	}
+	if art.flow.width != 192 || art.flow.height != 96 || len(art.flow.pixels) != 192*96 {
+		t.Fatal("流动背景未保留原图比例")
+	}
+	for _, light := range art.lights {
+		if light.R != 230 || light.G != 95 || light.B != 0 {
+			t.Fatal("背景分区取色与原图不一致", light)
+		}
+	}
+}
+
 func TestArtworkCacheCollectionFirstFrame(t *testing.T) {
 	id := t.Name()
 	artworkMemoryCache.remember(id, testArtworkBitmap(t, 230), false)

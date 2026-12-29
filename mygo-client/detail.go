@@ -597,13 +597,23 @@ func loadArtwork(ctx context.Context, id string, sampleColor bool) (trackArtwork
 	if err != nil || len(data) == 0 {
 		return cover, nil
 	}
+	return decodeArtwork(ctx, id, data, sampleColor)
+}
+
+func decodeArtwork(ctx context.Context, id string, data []byte, sampleColor bool) (trackArtwork, error) {
+	cover := trackArtwork{id: id}
+	if err := ctx.Err(); err != nil {
+		return cover, err
+	}
 	cover.bitmap, _ = ui.DecodeBitmapScaled(data, 384)
 	if sampleColor && cover.bitmap != nil && ctx.Err() == nil {
-		palette := coverColor(data)
-		cover.tint, cover.lights = palette.tint, palette.lights
-		cover.flow = preprocessFlowCover(data)
+		if pixels := decodeCoverPixels(data); pixels != nil && ctx.Err() == nil {
+			palette := sampleCoverColor(pixels)
+			cover.tint, cover.lights = palette.tint, palette.lights
+			cover.flow = preprocessFlowCover(pixels)
+		}
 	}
-	return cover, nil
+	return cover, ctx.Err()
 }
 
 func coverTile(id string, size, radius float32, placeholder string) {

@@ -30,16 +30,17 @@ type coverPalette struct {
 	lights [4]s.Color
 }
 
-func coverColor(data []byte) coverPalette {
+// 播放页取色和流动背景共享原图，二者都受像素上限约束。
+func decodeCoverPixels(data []byte) image.Image {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > (16_000_000/config.Height) {
-		return coverPalette{}
+		return nil
 	}
 	pixels, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return coverPalette{}
+		return nil
 	}
-	return sampleCoverColor(pixels)
+	return pixels
 }
 
 // 按旧版 KMP 的封面算法分桶，再把主色提亮到适合深色播放页的范围。
