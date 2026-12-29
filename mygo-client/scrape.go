@@ -59,6 +59,38 @@ var scrapeFields = []struct{ key, label string }{
 	{"title", "标题"}, {"artist", "歌手"}, {"album", "专辑"}, {"cover", "封面"}, {"lyrics", "歌词"},
 }
 
+const scrapeRequestTimeout = 15 * time.Second
+
+func requestScrapeSnapshot(request context.Context, body map[string]any) (scrapeSnapshot, error) {
+	var data scrapeSnapshot
+	var args any
+	if body != nil {
+		args = body
+	}
+	err := call(request, scrapePath, args, &data)
+	if err == nil && data.Stage == "queue" {
+		if data.QueueIDs != nil {
+			data.Tracks, err = readScrapeTracks(request, data.QueueIDs)
+		}
+		batches, loadErr := readScrapeBatches(request)
+		if loadErr == nil {
+			data.RollbackCount = len(batches)
+		} else if data.Error == "" {
+			data.Error = "标签历史读取失败，队列仍可使用"
+		}
+	}
+	return data, err
+}
+
+// 进度读取不占用操作按钮。开始操作时取消旧读取，避免覆盖停止后的状态。
+func watchScrapeProgress(ctx context.Context, state *ui.Signal[*scrapeSnapshot], busy *ui.Signal[bool],
+	read func(context.Context) (scrapeSnapshot, error), apply func(scrapeSnapshot, error)) {
+	watchVisibleProgress(ctx, time.Second, scrapeRequestTimeout, func() bool {
+		data := state.Get()
+		return !busy.Get() && data != nil && (data.Stage == "matching" || data.Stage == "writing" || data.Undoing)
+	}, read, apply)
+}
+
 func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openReview func(scrapeReviewSelection)) {
 	ui.DynamicOn(func() bool { return router.Path() == "/scrape" }, func(visible bool) {
 		if !visible {
@@ -75,6 +107,20 @@ func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openRev
 		selection := ui.NewSignal[*struct{}](nil)
 		history := ui.NewSignal[*struct{}](nil)
 		expanded := ui.NewSignal("")
+		apply := func(data scrapeSnapshot) {
+			previous := state.Peek()
+			if data.Stage == "result" && (previous == nil || previous.Stage != "result") || previous != nil &&
+				(previous.Stage == "writing" && data.Stage != "writing" || previous.Undoing && !data.Undoing) {
+				select {
+				case v.reload <- struct{}{}:
+				default:
+				}
+			}
+			state.Set(&data)
+			if data.ReviewFirstID != "" {
+				openReview(scrapeReviewSelection{ID: data.ReviewFirstID, Queue: data.ReviewQueue})
+			}
+		}
 		var send func(map[string]any)
 		send = func(body map[string]any) {
 			if busy.Peek() || ctx.Err() != nil {
@@ -85,60 +131,38 @@ func (v *screen) scrapeScreen(router *ui.Router, scroll *ui.ScrollState, openRev
 				status.Set("")
 			}
 			go func() {
-				request, stop := context.WithTimeout(ctx, 15*time.Second)
+				request, stop := context.WithTimeout(ctx, scrapeRequestTimeout)
 				defer stop()
-				var data scrapeSnapshot
-				var args any
-				if body != nil {
-					args = body
-				}
-				err := call(request, scrapePath, args, &data)
-				if err == nil && data.Stage == "queue" {
-					if data.QueueIDs != nil {
-						data.Tracks, err = readScrapeTracks(request, data.QueueIDs)
-					}
-					batches, loadErr := readScrapeBatches(request)
-					if loadErr == nil {
-						data.RollbackCount = len(batches)
-					} else if data.Error == "" {
-						data.Error = "标签历史读取失败，队列仍可使用"
-					}
-				}
+				data, err := requestScrapeSnapshot(request, body)
 				view.Post(func() {
 					if ctx.Err() != nil {
 						return
 					}
-					busy.Set(false)
 					refreshing.Set(false)
 					if err != nil {
+						busy.Set(false)
 						status.Set(err.Error())
 						if body != nil {
 							send(nil)
 						}
 						return
 					}
-					previous := state.Peek()
-					if data.Stage == "result" && (previous == nil || previous.Stage != "result") || previous != nil &&
-						(previous.Stage == "writing" && data.Stage != "writing" || previous.Undoing && !data.Undoing) {
-						select {
-						case v.reload <- struct{}{}:
-						default:
-						}
-					}
-					state.Set(&data)
-					if data.ReviewFirstID != "" {
-						openReview(scrapeReviewSelection{ID: data.ReviewFirstID, Queue: data.ReviewQueue})
-					}
+					apply(data)
+					busy.Set(false)
 				})
 			}()
 		}
 		act := func(action, id string) { send(map[string]any{"action": action, "id": id}) }
 		refresh := func() { act("refreshQueue", "") }
 		view.Post(refresh)
-		repeatWhileVisible(time.Second, func() {
-			if data := state.Peek(); data != nil && (data.Stage == "matching" || data.Stage == "writing" || data.Undoing) {
-				send(nil)
+		watchScrapeProgress(ctx, state, busy, func(request context.Context) (scrapeSnapshot, error) {
+			return requestScrapeSnapshot(request, nil)
+		}, func(data scrapeSnapshot, err error) {
+			if err != nil {
+				status.Set(err.Error())
+				return
 			}
+			apply(data)
 		})
 		toolTopBar(router, "刮削", nil, nil)
 		ui.Dynamic(func() { scrapeNotice(status.Get(), func() { status.Set("") }) })

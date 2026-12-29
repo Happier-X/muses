@@ -1,10 +1,48 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// 状态查询独立于后台任务。每次恢复可见时立即读取，上一轮返回后再计时。
+func watchVisibleProgress[T any](ctx context.Context, interval, timeout time.Duration, active func() bool,
+	read func(context.Context) (T, error), apply func(T, error)) {
+	view := ui.Current()
+	hidden := view.WindowHidden()
+	ui.Watch(func() bool { return !hidden.Get() && active() }, func(active, _ bool) {
+		if !active {
+			return
+		}
+		session, cancel := context.WithCancel(ctx)
+		cancelTimer := func() {}
+		ui.OnCleanup(func() {
+			cancel()
+			cancelTimer()
+		})
+		var poll func()
+		poll = func() {
+			if session.Err() != nil {
+				return
+			}
+			go func() {
+				request, stop := context.WithTimeout(session, timeout)
+				defer stop()
+				data, err := read(request)
+				view.Post(func() {
+					if session.Err() != nil {
+						return
+					}
+					cancelTimer = view.After(interval, poll)
+					apply(data, err)
+				})
+			}()
+		}
+		poll()
+	})
+}
 
 // repeatWhileVisible 在窗口可见时按间隔执行 run。窗口隐藏后取消下一次
 // 计时，再次显示时重新开始；计时器与监听都随当前界面一起释放。

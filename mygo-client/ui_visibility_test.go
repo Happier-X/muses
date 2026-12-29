@@ -40,6 +40,66 @@ func TestRepeatWhileVisiblePausesWhenHidden(t *testing.T) {
 	}
 }
 
+func TestScrapeProgressYieldsToActions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var state *ui.Signal[*scrapeSnapshot]
+		var busy *ui.Signal[bool]
+		var calls atomic.Int32
+		var pending context.Context
+		release := make(chan struct{})
+		tt := ui.NewTester(func() {
+			state = ui.NewSignal(&scrapeSnapshot{Stage: "queue"})
+			busy = ui.NewSignal(false)
+			watchScrapeProgress(t.Context(), state, busy, func(ctx context.Context) (scrapeSnapshot, error) {
+				if calls.Add(1) == 1 {
+					pending = ctx
+					<-release
+					return scrapeSnapshot{Stage: "matching"}, nil
+				}
+				return scrapeSnapshot{Stage: "result"}, nil
+			}, func(data scrapeSnapshot, err error) { state.Set(&data) })
+		}, 420, 600)
+		defer checkAndCloseUI(t, tt)
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if calls.Load() != 0 {
+			t.Error("空闲队列不应查询进度")
+		}
+		state.Set(&scrapeSnapshot{Stage: "matching"})
+		tt.Frame()
+		flushUI(tt)
+		if busy.Peek() || pending == nil {
+			t.Error("匹配进度读取期间应允许停止")
+		}
+		busy.Set(true)
+		tt.Frame()
+		flushUI(tt)
+		if pending == nil || pending.Err() != context.Canceled {
+			t.Error("停止操作未取消旧查询")
+		}
+		state.Set(&scrapeSnapshot{Stage: "preview"})
+		busy.Set(false)
+		close(release)
+		flushUI(tt)
+		if state.Peek().Stage != "preview" || calls.Load() != 1 {
+			t.Fatal("迟到的匹配结果覆盖了停止后的预览")
+		}
+		for _, next := range []scrapeSnapshot{{Stage: "writing"}, {Stage: "queue", Undoing: true}} {
+			state.Set(&next)
+			tt.Frame()
+			flushUI(tt)
+			if state.Peek().Stage != "result" {
+				t.Fatal("写回或撤销未获取最新进度")
+			}
+		}
+		tt.Advance(time.Minute)
+		flushUI(tt)
+		if calls.Load() != 3 {
+			t.Fatal("任务结束后仍在轮询", calls.Load())
+		}
+	})
+}
+
 func TestScrapeHistoryRestore(t *testing.T) {
 	busy := ui.NewSignal(true)
 	entry := ui.NewSignal(scrapeHistoryEntry{id: "song"})
@@ -126,7 +186,7 @@ func TestWebDAVSyncPolling(t *testing.T) {
 		release := make(chan struct{})
 		tt := ui.NewTester(func() {
 			busy = ui.NewSignal(false)
-			watchWebDAVSync(t.Context(), busy.Get, func(ctx context.Context) (webdavSyncState, error) {
+			watchVisibleProgress(t.Context(), 2*time.Second, 10*time.Second, busy.Get, func(ctx context.Context) (webdavSyncState, error) {
 				switch calls.Add(1) {
 				case 1:
 					pending = ctx

@@ -39,42 +39,6 @@ func (v *screen) webdavSyncScreen(router *ui.Router, scroll *ui.ScrollState) {
 	})
 }
 
-// 状态查询独立于同步任务。每次恢复可见时立即读取，上一轮返回后再计时。
-func watchWebDAVSync(ctx context.Context, busy func() bool, read func(context.Context) (webdavSyncState, error), apply func(webdavSyncState, error)) {
-	view := ui.Current()
-	hidden := view.WindowHidden()
-	ui.Watch(func() bool { return !hidden.Get() && busy() }, func(active, _ bool) {
-		if !active {
-			return
-		}
-		session, cancel := context.WithCancel(ctx)
-		cancelTimer := func() {}
-		ui.OnCleanup(func() {
-			cancel()
-			cancelTimer()
-		})
-		var poll func()
-		poll = func() {
-			if session.Err() != nil {
-				return
-			}
-			go func() {
-				request, stop := context.WithTimeout(session, 10*time.Second)
-				defer stop()
-				data, err := read(request)
-				view.Post(func() {
-					if session.Err() != nil {
-						return
-					}
-					cancelTimer = view.After(2*time.Second, poll)
-					apply(data, err)
-				})
-			}()
-		}
-		poll()
-	})
-}
-
 func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState) {
 	ctx, cancel := context.WithCancel(v.viewContext)
 	ui.OnCleanup(cancel)
@@ -130,7 +94,7 @@ func (v *screen) webdavSyncForm(initial webdavSyncState, scroll *ui.ScrollState)
 			v.refreshAfterWebDavSync(initial.LastSync)
 		}
 	})
-	watchWebDAVSync(ctx, func() bool { return result.Get().Busy }, func(request context.Context) (webdavSyncState, error) {
+	watchVisibleProgress(ctx, 2*time.Second, 10*time.Second, func() bool { return result.Get().Busy }, func(request context.Context) (webdavSyncState, error) {
 		return requestDataSync(request, nil)
 	}, update)
 	run := func(action string) {
