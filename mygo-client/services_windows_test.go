@@ -105,7 +105,7 @@ func TestStandalonePlayback(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond * 30)
 	}
-	tasks, err := desktopTasks()
+	tasks, err := desktopTasks(ctx)
 	if err != nil || len(tasks) != 1 || tasks[0].Status != "COMPLETED" {
 		if len(tasks) > 0 && tasks[0].Error != nil {
 			t.Error(*tasks[0].Error)
@@ -178,7 +178,7 @@ func TestStandaloneRecovery(t *testing.T) {
 	if _, err = changeDownload(t.Context(), "remove", "task", ""); err != nil {
 		t.Fatal(err)
 	}
-	tasks, err := desktopTasks()
+	tasks, err := desktopTasks(t.Context())
 	if err != nil || len(tasks) != 1 || tasks[0].Id != "web" {
 		t.Fatal(tasks, err)
 	}

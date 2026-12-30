@@ -48,15 +48,20 @@ func retryDownloadQueueIO(ctx context.Context, operation func() error, rename bo
 	}
 }
 
-// 独立队列一旦存在，即使为空也不能重新导入旧任务。
-func downloadPreferencesSnapshot(ctx context.Context, path string, keys ...string) (preferences.Snapshot, error) {
-	queue := downloadQueuePath()
+// 只重试读取，队列锁、状态转换和写入仍由调用方管理。
+func readDownloadQueueFile(ctx context.Context, path string) ([]byte, error) {
 	var raw []byte
 	err := retryDownloadQueueIO(ctx, func() error {
 		var err error
-		raw, err = os.ReadFile(queue)
+		raw, err = os.ReadFile(path)
 		return err
 	}, false)
+	return raw, err
+}
+
+// 独立队列一旦存在，即使为空也不能重新导入旧任务。
+func downloadPreferencesSnapshot(ctx context.Context, path string, keys ...string) (preferences.Snapshot, error) {
+	raw, err := readDownloadQueueFile(ctx, downloadQueuePath())
 	if errors.Is(err, os.ErrNotExist) {
 		return preferences.Load(path, append(keys, "download_queue_v1")...)
 	}
@@ -148,7 +153,7 @@ func updateDownloadFile(ctx context.Context, req downloadFileRequest) (bool, err
 		return false, err
 	}
 	defer unlock()
-	raw, err := os.ReadFile(path)
+	raw, err := readDownloadQueueFile(ctx, path)
 	missing := errors.Is(err, os.ErrNotExist)
 	if err != nil && !missing {
 		return false, err
@@ -320,7 +325,7 @@ func editDownloadQueue(ctx context.Context, req downloadFileRequest) (any, error
 		return nil, err
 	}
 	defer unlock()
-	raw, err := os.ReadFile(path)
+	raw, err := readDownloadQueueFile(ctx, path)
 	if errors.Is(err, os.ErrNotExist) {
 		if req.Cmd == "transition" {
 			return contract.QueueResult{Legacy: true, Accepted: []string{}}, nil

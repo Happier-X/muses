@@ -48,16 +48,26 @@ func TestDownloadViewPollingSharingViolation(t *testing.T) {
 		if _, err := downloadPreferencesSnapshot(ctx, ""); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("等待队列时应响应取消，得到 %v", err)
 		}
-		done := make(chan error, 1)
+		done := make(chan error, 3)
 		go func() {
 			_, err := downloadPreferencesSnapshot(t.Context(), "")
+			done <- err
+		}()
+		go func() {
+			_, err := desktopTasks(t.Context())
+			done <- err
+		}()
+		go func() {
+			_, _, err := scheduledDownloadRows(t.Context())
 			done <- err
 		}()
 		time.Sleep(30 * time.Millisecond)
 		windows.CloseHandle(handle)
 		handle = windows.InvalidHandle
-		if err := <-done; err != nil {
-			t.Fatalf("解除占用后应能读取队列，得到 %v", err)
+		for range 3 {
+			if err := <-done; err != nil {
+				t.Errorf("解除占用后应能读取队列，得到 %v", err)
+			}
 		}
 	})
 }

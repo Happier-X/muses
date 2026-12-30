@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -97,8 +96,8 @@ func desktopTarget(d downloadState, key string) (*contract.DownloadTarget, error
 	}
 	return t, nil
 }
-func desktopTasks() ([]contract.DownloadTask, error) {
-	raw, err := os.ReadFile(downloadQueuePath())
+func desktopTasks(ctx context.Context) ([]contract.DownloadTask, error) {
+	raw, err := readDownloadQueueFile(ctx, downloadQueuePath())
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +153,7 @@ func (q *desktopQueue) change(ctx context.Context, path string, a map[string]str
 			return err
 		}
 		req := downloadFileRequest{Cmd: "insert", Task: raw}
-		tasks, err := desktopTasks()
+		tasks, err := desktopTasks(ctx)
 		if err != nil {
 			return err
 		}
@@ -202,7 +201,7 @@ func (q *desktopQueue) change(ctx context.Context, path string, a map[string]str
 		} else if json.Unmarshal([]byte(value), &expected) != nil {
 			return invalidDownloadQueue
 		}
-		tasks, err := desktopTasks()
+		tasks, err := desktopTasks(ctx)
 		if err != nil {
 			return err
 		}
@@ -229,7 +228,7 @@ func (q *desktopQueue) change(ctx context.Context, path string, a map[string]str
 	case "retryScrapeBatch", "retryScrapeUpload", "exportScrapeUpload":
 		return pendingAction(ctx, op, id, value, d)
 	case "export":
-		tasks, err := desktopTasks()
+		tasks, err := desktopTasks(ctx)
 		if err != nil {
 			return err
 		}

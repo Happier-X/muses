@@ -234,7 +234,7 @@ func scheduledDownloadRows(ctx context.Context) ([]json.RawMessage, map[string]i
 		return nil, nil, err
 	}
 	defer unlock()
-	raw, err := os.ReadFile(path)
+	raw, err := readDownloadQueueFile(ctx, path)
 	if errors.Is(err, os.ErrNotExist) {
 		cfg, err := platformUpdateConfig(ctx)
 		if err != nil {

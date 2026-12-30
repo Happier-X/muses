@@ -86,7 +86,7 @@ func saveDesktopTask(ctx context.Context, t *contract.DownloadTask, status contr
 		return err
 	}
 	defer unlock()
-	raw, err := os.ReadFile(path)
+	raw, err := readDownloadQueueFile(ctx, path)
 	if err != nil {
 		return err
 	}
