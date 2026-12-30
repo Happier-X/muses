@@ -18,6 +18,49 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestPendingUploadSnapshotSharingViolation(t *testing.T) {
+	standaloneLibrary(t)
+	dir := filepath.Join(appDataDirectory(), "pending-scrape-uploads")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "tasks.json")
+	if err := os.WriteFile(path, []byte(`[{"id":"pending"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		handle, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
+		defer cancel()
+		if _, err := desktopSnapshot(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("等待补传记录时未响应取消，得到 %v", err)
+		}
+		released := make(chan struct{})
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			if nativeQueue.TryLock() {
+				nativeQueue.Unlock()
+			} else {
+				t.Error("等待补传记录时占用了下载队列锁")
+			}
+			windows.CloseHandle(handle)
+			close(released)
+		}()
+		live, err := desktopSnapshot(t.Context())
+		<-released
+		if err != nil || len(live.ScrapeUploads) != 1 || live.ScrapeUploads[0].ID != "pending" {
+			t.Fatal("解除占用后未恢复补传记录", live.ScrapeUploads, err)
+		}
+	})
+}
+
 func TestDownloadViewWithoutEngine(t *testing.T) {
 	testRoomLibrary(t)
 	withoutEngine(t)

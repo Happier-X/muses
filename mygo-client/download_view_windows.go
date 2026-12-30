@@ -37,8 +37,8 @@ func downloadView(ctx context.Context) (liveDownloads, error) {
 	return resolveDownloads(ctx, live, len(live.ScheduledTaskIDs) == 0)
 }
 
-func readPendingUploads() ([]pendingScrapeUpload, error) {
-	raw, err := os.ReadFile(filepath.Join(appDataDirectory(), "pending-scrape-uploads", "tasks.json"))
+func readPendingUploads(ctx context.Context) ([]pendingScrapeUpload, error) {
+	raw, err := readDownloadQueueFile(ctx, filepath.Join(appDataDirectory(), "pending-scrape-uploads", "tasks.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

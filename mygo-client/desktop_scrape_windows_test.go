@@ -154,7 +154,7 @@ func TestStandalonePendingDAV(t *testing.T) {
 	if err == nil {
 		t.Fatal("错误上传被当作成功")
 	}
-	tasks, e := readPendingUploads()
+	tasks, e := readPendingUploads(t.Context())
 	if e != nil || len(tasks) != 1 {
 		t.Fatal(tasks, e, err)
 	}
@@ -172,7 +172,7 @@ func TestStandalonePendingDAV(t *testing.T) {
 	if err = uploadPending(ctx, tasks[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	tasks, e = readPendingUploads()
+	tasks, e = readPendingUploads(t.Context())
 	if e != nil || len(tasks) != 0 {
 		t.Fatal(tasks, e)
 	}

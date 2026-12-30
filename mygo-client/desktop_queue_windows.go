@@ -62,16 +62,16 @@ func (q *desktopQueue) init(ctx context.Context) error {
 	return nil
 }
 func desktopSnapshot(ctx context.Context) (liveDownloads, error) {
-	q := &nativeQueue
-	q.Lock()
-	defer q.Unlock()
 	var live liveDownloads
-	uploads, err := readPendingUploads()
+	// 补传记录独立存储，等待文件解除占用时不阻塞下载调度。
+	uploads, err := readPendingUploads(ctx)
 	if err != nil {
 		return live, err
 	}
 	live.ScrapeUploads = uploads
-	live.ScheduledTaskIDs = q.scheduler.scheduled()
+	nativeQueue.Lock()
+	live.ScheduledTaskIDs = nativeQueue.scheduler.scheduled()
+	nativeQueue.Unlock()
 	scrapeUploads.Lock()
 	live.ScheduledScrapeIDs = append([]string{}, scrapeUploads.ids...)
 	if len(scrapeUploads.ids) > 0 {
