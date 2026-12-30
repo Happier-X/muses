@@ -389,7 +389,24 @@ func exportDesktopAudio(ctx context.Context, t contract.DownloadTask, d download
 	}
 	return saveDesktopCopy(ctx, folder, filepath.Base(*t.LocalAudioPath), func(w io.Writer) error { return verifiedAudio(ctx, t, w) })
 }
+
+// 补传导出使用 io.Copy，按块检查取消，避免继续占用下载队列。
+type desktopCopyWriter struct {
+	ctx context.Context
+	dst io.Writer
+}
+
+func (w desktopCopyWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.dst.Write(p)
+}
+
 func saveDesktopCopy(ctx context.Context, folder, name string, copyFile func(io.Writer) error) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if folder == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -411,7 +428,12 @@ func saveDesktopCopy(ctx context.Context, folder, name string, copyFile func(io.
 		return "", err
 	}
 	defer os.Remove(f.Name())
-	err = copyFile(f)
+	if err = ctx.Err(); err == nil {
+		err = copyFile(desktopCopyWriter{ctx: ctx, dst: f})
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err == nil {
 		err = f.Sync()
 	}

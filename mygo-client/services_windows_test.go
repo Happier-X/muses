@@ -226,6 +226,36 @@ func TestStandaloneRecovery(t *testing.T) {
 	}
 }
 
+func TestDesktopCopyCancellation(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	target, err := saveDesktopCopy(ctx, dir, "sample.mp3", func(w io.Writer) error {
+		if _, err := w.Write([]byte("第一段")); err != nil {
+			return err
+		}
+		cancel()
+		n, err := w.Write([]byte("第二段"))
+		if n != 0 || err != context.Canceled {
+			t.Errorf("取消后仍写入 %d 字节，错误 %v", n, err)
+		}
+		return err
+	})
+	if target != "" || err != context.Canceled {
+		t.Fatal(target, err)
+	}
+	_, err = saveDesktopCopy(ctx, dir, "again.mp3", func(io.Writer) error {
+		t.Error("已取消的导出仍启动复制")
+		return nil
+	})
+	if err != context.Canceled {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("取消后目录应为空", entries, err)
+	}
+}
+
 func TestStandaloneNoOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "sample.mp3")
