@@ -106,9 +106,15 @@ func loadQueueTracks(ctx context.Context, ids []string) (map[string]song, error)
 			localIDs = append(localIDs, id)
 		}
 	}
-	found, err := loadPlayableSongs(ctx, localIDs)
-	if err != nil || len(onlineIDs) == 0 {
-		return found, err
+	found, localErr := loadPlayableSongs(ctx, localIDs)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(onlineIDs) == 0 {
+		return found, localErr
+	}
+	if found == nil {
+		found = make(map[string]song, len(onlineIDs))
 	}
 	active, sessionErr := displayOnlineTracks(ctx, onlineIDs)
 	if err := ctx.Err(); err != nil {
@@ -132,9 +138,10 @@ func loadQueueTracks(ctx context.Context, ids []string) (map[string]song, error)
 			}
 		}
 	}
-	if err := completeQueueTracks(ctx, missing, found, sessionErr); err != nil {
-		// 在线补查失败不影响已读取的本地歌曲和有效的会话、目录缓存。
-		return found, err
+	onlineErr := completeQueueTracks(ctx, missing, found, sessionErr)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return found, ctx.Err()
+	// 两个来源相互独立，部分失败时仍交付另一侧已命中的曲目。
+	return found, errors.Join(localErr, onlineErr)
 }

@@ -13,8 +13,54 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
+
+func TestDownloadViewPollingSharingViolation(t *testing.T) {
+	standaloneLibrary(t)
+	path := downloadQueuePath()
+	if err := os.WriteFile(path, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		handle, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if handle != windows.InvalidHandle {
+				windows.CloseHandle(handle)
+			}
+		}()
+		start := time.Now()
+		if _, err := downloadPreferencesSnapshot(t.Context(), ""); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || time.Since(start) != 200*time.Millisecond {
+			t.Fatalf("持续占用应在有限重试后返回共享冲突，耗时 %v，错误 %v", time.Since(start), err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
+		defer cancel()
+		if _, err := downloadPreferencesSnapshot(ctx, ""); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("等待队列时应响应取消，得到 %v", err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := downloadPreferencesSnapshot(t.Context(), "")
+			done <- err
+		}()
+		time.Sleep(30 * time.Millisecond)
+		windows.CloseHandle(handle)
+		handle = windows.InvalidHandle
+		if err := <-done; err != nil {
+			t.Fatalf("解除占用后应能读取队列，得到 %v", err)
+		}
+	})
+}
 
 func stageQueue(t *testing.T, raw string, revision *string) downloadFileRequest {
 	t.Helper()

@@ -38,7 +38,7 @@ func (q *desktopQueue) init(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	prefs, err := downloadPreferencesSnapshot(filepath.Join(appDataDirectory(), "muses_settings.preferences_pb"))
+	prefs, err := downloadPreferencesSnapshot(ctx, filepath.Join(appDataDirectory(), "muses_settings.preferences_pb"))
 	if err != nil {
 		return err
 	}

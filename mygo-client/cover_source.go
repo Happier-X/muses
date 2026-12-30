@@ -52,7 +52,7 @@ func preferenceCover(ctx context.Context, key, id string) string {
 	}
 	var prefs preferences.Snapshot
 	if key == "download_queue_v1" {
-		prefs, err = downloadPreferencesSnapshot(cfg.LegacySettings)
+		prefs, err = downloadPreferencesSnapshot(ctx, cfg.LegacySettings)
 	} else {
 		prefs, err = preferences.Load(cfg.LegacySettings, key)
 	}

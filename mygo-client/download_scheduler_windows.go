@@ -240,7 +240,7 @@ func scheduledDownloadRows(ctx context.Context) ([]json.RawMessage, map[string]i
 		if err != nil {
 			return nil, nil, err
 		}
-		prefs, err := downloadPreferencesSnapshot(cfg.LegacySettings)
+		prefs, err := downloadPreferencesSnapshot(ctx, cfg.LegacySettings)
 		if err != nil {
 			return nil, nil, err
 		}

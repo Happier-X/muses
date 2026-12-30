@@ -93,6 +93,23 @@ func TestLoadQueueTracksReadsLocalAndOnline(t *testing.T) {
 	}
 }
 
+func TestLoadQueueTracksKeepsOnlineOnLocalFailure(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	if _, err := db.Exec("ALTER TABLE songs RENAME TO unavailable_songs"); err != nil {
+		t.Fatal(err)
+	}
+	old := local
+	t.Cleanup(func() { local = old })
+	local = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		body := `{"songs":[{"id":"online:active","title":"在线曲目","path":"muslx://wy/YQ"}]}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	found, err := loadQueueTracks(t.Context(), []string{"a", "online:active"})
+	if err == nil || len(found) != 1 || found["online:active"].Title != "在线曲目" {
+		t.Fatalf("本地读取失败应保留在线曲目和错误，得到 %v，错误 %v", found, err)
+	}
+}
+
 func TestLoadQueueTrackUsesLocalDatabaseFirst(t *testing.T) {
 	testRoomLibrary(t)
 	old := local

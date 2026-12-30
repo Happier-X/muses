@@ -97,7 +97,7 @@ func readDownloadState(ctx context.Context, queue bool) (downloadState, error) {
 	keys := []string{"download_target_v1", "download_quality", "download_device_directory"}
 	var prefs preferences.Snapshot
 	if queue {
-		prefs, err = downloadPreferencesSnapshot(cfg.LegacySettings, keys...)
+		prefs, err = downloadPreferencesSnapshot(ctx, cfg.LegacySettings, keys...)
 	} else {
 		prefs, err = preferences.Load(cfg.LegacySettings, keys...)
 	}

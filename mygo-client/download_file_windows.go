@@ -26,12 +26,18 @@ var invalidDownloadQueue = errors.New("下载队列格式异常，已保留原�
 
 // Windows 读取队列时可能短暂阻止替换。只重试重命名，保持写锁并复用已刷盘的文件。
 func renameDownloadQueue(ctx context.Context, from, to string) error {
+	return retryDownloadQueueIO(ctx, func() error { return os.Rename(from, to) }, true)
+}
+
+func retryDownloadQueueIO(ctx context.Context, operation func() error, rename bool) error {
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := os.Rename(from, to)
-		if attempt >= 10 || (!errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION)) {
+		err := operation()
+		// 读取时只重试共享冲突，真实的权限错误直接交给调用方。
+		retry := errors.Is(err, windows.ERROR_SHARING_VIOLATION) || (rename && errors.Is(err, windows.ERROR_ACCESS_DENIED))
+		if attempt >= 10 || !retry {
 			return err
 		}
 		select {
@@ -43,8 +49,14 @@ func renameDownloadQueue(ctx context.Context, from, to string) error {
 }
 
 // 独立队列一旦存在，即使为空也不能重新导入旧任务。
-func downloadPreferencesSnapshot(path string, keys ...string) (preferences.Snapshot, error) {
-	raw, err := os.ReadFile(downloadQueuePath())
+func downloadPreferencesSnapshot(ctx context.Context, path string, keys ...string) (preferences.Snapshot, error) {
+	queue := downloadQueuePath()
+	var raw []byte
+	err := retryDownloadQueueIO(ctx, func() error {
+		var err error
+		raw, err = os.ReadFile(queue)
+		return err
+	}, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return preferences.Load(path, append(keys, "download_queue_v1")...)
 	}
