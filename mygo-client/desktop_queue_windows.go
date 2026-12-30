@@ -108,17 +108,17 @@ func desktopTasks(ctx context.Context) ([]contract.DownloadTask, error) {
 	return tasks, nil
 }
 func (q *desktopQueue) change(ctx context.Context, path string, a map[string]string, out any) error {
-	q.Lock()
-	defer q.Unlock()
 	op, id, value := a["action"], a["id"], a["value"]
+	// 弹窗只访问独立的确认状态，无需等待文件导出或队列写入。
 	if op == "duplicate" || op == "confirm" || op == "decline" {
 		q.prompt.Lock()
 		defer q.prompt.Unlock()
-	}
-	switch op {
-	case "duplicate":
-		return desktopReply(out, q.duplicate)
-	case "confirm", "decline":
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if op == "duplicate" {
+			return desktopReply(out, q.duplicate)
+		}
 		if id == "" || id != q.duplicate.ID || q.answer == nil {
 			return staleDownloadQueue
 		}
@@ -126,6 +126,11 @@ func (q *desktopQueue) change(ctx context.Context, path string, a map[string]str
 		q.answer = nil
 		q.duplicate = downloadDuplicate{}
 		return nil
+	}
+	q.Lock()
+	defer q.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := q.init(ctx); err != nil {
 		return err

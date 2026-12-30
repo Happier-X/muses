@@ -17,6 +17,48 @@ import (
 	"time"
 )
 
+func TestDesktopDuplicateWhileQueueBusy(t *testing.T) {
+	answer := make(chan bool, 1)
+	q := &desktopQueue{duplicate: downloadDuplicate{ID: "song"}, answer: answer}
+	// 模拟导出占用队列，弹窗查询和答复都应独立完成。
+	q.Lock()
+	defer q.Unlock()
+	done := make(chan error, 1)
+	ctx := t.Context()
+	go func() {
+		var prompt downloadDuplicate
+		if err := q.change(ctx, downloadsPath, map[string]string{"action": "duplicate"}, &prompt); err != nil {
+			done <- err
+			return
+		}
+		args := map[string]string{"action": "confirm", "id": prompt.ID}
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := q.change(cancelled, downloadsPath, args, nil); err != context.Canceled {
+			done <- fmt.Errorf("已取消的确认请求返回 %v", err)
+			return
+		}
+		args["action"] = "decline"
+		done <- q.change(ctx, downloadsPath, args, nil)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("重复下载弹窗被队列操作阻塞")
+	}
+	select {
+	case ok := <-answer:
+		if ok {
+			t.Fatal("已取消的请求误确认了下载")
+		}
+	default:
+		t.Fatal("未收到拒绝下载的答复")
+	}
+}
+
 func standaloneLibrary(t *testing.T) {
 	t.Helper()
 	testRoomLibrary(t)
