@@ -17,29 +17,38 @@ func skipIndex(order []any, current, delta int) int {
 	return -1
 }
 
+func queueChanges(ids []string, existing []any, remove bool) []int {
+	known := make(map[string]bool, len(existing))
+	for _, id := range existing {
+		known[val(id)] = true
+	}
+	out := []int{}
+	for i, id := range ids {
+		if known[id] == remove {
+			out = append(out, i)
+		}
+	}
+	if remove {
+		slices.Reverse(out)
+	}
+	return out
+}
+
 func sessionPlan(m object) any {
-	ids := as[[]string](m["items"])
 	switch m["cmd"] {
 	case "selection":
-		online := false
-		for _, t := range list(m, "types") {
-			if t == "ONLINE" {
-				online = true
-				break
-			}
-		}
+		ids := decodedStrings(m["items"])
+		online := slices.Contains(list(m, "types"), any("ONLINE"))
 		additions := []int{}
-		if m["id"] == nil {
-			m["cmd"] = "append"
-			additions = sessionPlan(m).([]int)
-		}
 		index := slices.Index(ids, val(m, "id"))
 		action := "replace"
 		if m["id"] == nil {
+			known := list(m, "known")
+			additions = queueChanges(ids, known, false)
 			switch {
 			case len(additions) == 0:
 				action = "skip"
-			case len(list(m, "known")) > 0:
+			case len(known) > 0:
 				action = "append"
 			default:
 				action = "initialize"
@@ -57,6 +66,7 @@ func sessionPlan(m object) any {
 		}
 		return out
 	case "queue":
+		ids := decodedStrings(m["items"])
 		index := slices.Index(ids, val(m, "id"))
 		position := int64(0)
 		if index >= 0 {
@@ -66,21 +76,7 @@ func sessionPlan(m object) any {
 		}
 		return object{"index": index, "position": max(0, position)}
 	case "append", "remove":
-		known := map[string]bool{}
-		for _, id := range list(m, "known") {
-			known[val(id)] = true
-		}
-		out := []int{}
-		remove := m["cmd"] == "remove"
-		for i, id := range ids {
-			if known[id] == remove {
-				out = append(out, i)
-			}
-		}
-		if remove {
-			slices.Reverse(out)
-		}
-		return out
+		return queueChanges(decodedStrings(m["items"]), list(m, "known"), m["cmd"] == "remove")
 	case "skip":
 		return skipIndex(list(m, "order"), integer(m["index"]), integer(m["delta"]))
 	case "duration":

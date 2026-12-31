@@ -15,6 +15,9 @@ func TestNativeBindings(t *testing.T) {
 	if !strings.Contains(sources["PlaybackNative"], "focusSize(width: Int, height: Int): Long") || !strings.Contains(sources["OverlayNative"], ": SystemThumbnailDecoder()") {
 		t.Fatal("通知或缩略图绑定不匹配")
 	}
+	if !strings.Contains(sources["OverlayNative"], "open(service: ByteArray, page: ByteArray): Long") {
+		t.Fatal("歌词快照绑定不匹配")
+	}
 	for _, signature := range []string{
 		"restoreConfig(initialOne: Boolean, initialShuffle: Boolean, currentOne: Boolean, currentShuffle: Boolean): Int",
 		"notificationPoll(now: Long, last: Long, changed: Boolean, song: Boolean, installed: Boolean, requested: Boolean, sameSong: Boolean, hasLines: Boolean, applied: Boolean, songID: ByteArray): Int",

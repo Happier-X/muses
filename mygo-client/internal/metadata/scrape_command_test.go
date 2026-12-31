@@ -8,6 +8,71 @@ import (
 	"testing"
 )
 
+func TestScrapeSingleTogglePlan(t *testing.T) {
+	ids := make([]string, 130)
+	for i := range ids {
+		ids[i] = strconv.Itoa(i)
+	}
+	for _, tc := range []struct {
+		cmd, id string
+		index   int32
+		step    string
+	}{
+		{"toggleChecked", "0", 0, "editOne"},
+		{"toggleField", "64", 64, "editOne"},
+		{"toggleChecked", "129", 129, "editOne"},
+		{"toggleField", "不存在", 0, ""},
+		{"setAllFields", "64", 0, "edit"},
+		{"selectFields", "", 0, "edit"},
+	} {
+		body := object{"action": tc.cmd, "revision": 5, "id": tc.id}
+		run := func(items []string, revision int) contract.ScrapeAction {
+			return as[contract.ScrapeAction](step(t, "scrapeCommand", object{"items": items, "revision": revision, "body": body}))
+		}
+		got := run(ids, 5)
+		want := []string{}
+		if tc.step != "" {
+			want = append(want, tc.step)
+		}
+		if got.Error != nil || !slices.Equal(got.Steps, want) || got.Index != tc.index {
+			t.Fatalf("操作 %v 未按预期定位：%+v", body, got)
+		}
+		if stale := run(ids, 6); stale.Error == nil || len(stale.Steps) != 0 {
+			t.Fatalf("旧版预览不应执行勾选：%+v", stale)
+		}
+		if tc.step == "editOne" {
+			if duplicate := run(append(ids, tc.id), 5); !slices.Equal(duplicate.Steps, []string{"edit"}) {
+				t.Fatalf("重复编号应保留原批量更新：%+v", duplicate)
+			}
+		}
+	}
+}
+
+func TestScrapeSingleToggleSummary(t *testing.T) {
+	rows := []object{
+		{"songId": "甲", "matchedTitle": "标题", "checkedFields": []string{"title"}},
+		{"songId": "乙", "editArtist": "手改", "matchedLyrics": "歌词", "currentTitle": "相同", "matchedTitle": "相同", "checkedFields": []string{}},
+		{"songId": "丙", "coverUrl": "封面"},
+	}
+	summary := func(items any) []any {
+		return step(t, "batch", object{"cmd": "summary", "items": items}).([]any)
+	}
+	for _, body := range []object{
+		{"action": "toggleChecked", "id": "乙"},
+		{"action": "toggleField", "id": "乙", "field": "lyrics"},
+		{"action": "toggleField", "id": "乙", "field": "title"},
+	} {
+		edit := func(items []object) any {
+			return step(t, "batch", object{"cmd": "action", "body": body, "items": items})
+		}
+		got := summary(rows)
+		obj(got[1])["checkedFields"] = get(at(edit(rows[1:2]), 0), "checkedFields")
+		if want := summary(edit(rows)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("单曲更新与整页结果不一致：%v", body)
+		}
+	}
+}
+
 func TestScrapeWriteOrder(t *testing.T) {
 	items := make([]string, 66)
 	items[0], items[63], items[64], items[65] = "z", "b", "c", "a"

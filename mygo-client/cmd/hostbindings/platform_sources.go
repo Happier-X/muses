@@ -473,9 +473,15 @@ import android.provider.Settings
 import android.view.*
 import android.view.accessibility.AccessibilityManager
 import com.muses.player.core.lyrics.DesktopLyricsSnapshot
-import com.muses.player.core.lyrics.overlayPayload
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.*
 import com.muses.player.core.scrape.*
+
+internal fun DesktopLyricsSnapshot.openLyrics(page: DesktopLyricsSnapshot? = null): Long {
+    fun encode(snapshot: DesktopLyricsSnapshot) =
+        Json.encodeToString(DesktopLyricsSnapshot.serializer(), snapshot).encodeToByteArray()
+    return OverlayNative.open(encode(this), page?.let(::encode) ?: byteArrayOf())
+}
 
 @androidx.annotation.Keep
 open class SystemThumbnailDecoder {
@@ -574,7 +580,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
             var pending = 0L
             try {
                 withContext(Dispatchers.Default) {
-                    pending = OverlayNative.open(overlayPayload(id, shared, fallback))
+                    pending = fallback.openLyrics(shared.takeIf { it.songId == id })
                 }
                 if (token != generation || !current()) return
                 check(pending != 0L) { HostNotice.OverlayRead.text }
@@ -1681,10 +1687,7 @@ class PlaybackService : MediaSessionService() {
         var pending = 0L
         try {
             val full = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                val payload = if (document != null) com.muses.player.core.lyrics.notificationPayload(document)
-                else org.json.JSONObject().put("service", org.json.JSONObject().put("raw", raw).put("format", format))
-                    .toString().encodeToByteArray()
-                pending = OverlayNative.open(payload)
+                pending = DesktopLyricsSnapshot(document = document, raw = raw, format = format).openLyrics()
                 if (pending == 0L) return@withContext null
                 raw ?: OverlayNative.sessionLrc(pending).decodeToString()
             }

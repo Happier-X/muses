@@ -77,7 +77,7 @@ func writeRun(m object) any {
 		}
 		return object{"preview": object{"journalId": m["journalId"], "entry": m["entry"], "current": m["song"], "revision": m["before"], "currentValues": beforeTags(obj(m, "song"), obj(m, "tags")), "coverPreviewUri": m["uri"]}}
 	case "locate":
-		i := slices.Index(as[[]string](m["journals"]), val(m, "journalId"))
+		i := slices.Index(decodedStrings(m["journals"]), val(m, "journalId"))
 		if i < 0 {
 			return -1
 		}

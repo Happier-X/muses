@@ -28,7 +28,21 @@ func scrapeCommand(m object) any {
 		steps = []string{"reload", "verifyUndo"}
 	case "undoLast", "undoPending":
 		steps = []string{"dismissError", cmd}
-	case "toggleChecked", "toggleField", "setAllChecked", "setAllFields", "selectFields":
+	case "toggleChecked", "toggleField":
+		// 版本已核对，复用传入的编号定位候选。重复编号仍更新所有匹配行。
+		items := list(m, "items")
+		id, ok := body["id"].(string)
+		index := slices.Index(items, any(id))
+		switch {
+		case !ok || index < 0:
+			steps = []string{}
+		case slices.Contains(items[index+1:], any(id)):
+			steps = []string{"edit"}
+		default:
+			result["index"] = index
+			steps = []string{"editOne"}
+		}
+	case "setAllChecked", "setAllFields", "selectFields":
 		steps = []string{"edit"}
 	case "history", "historyPreview", "historyCover", "restoreHistory":
 		steps = []string{"history"}

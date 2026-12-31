@@ -38,6 +38,28 @@ func include(a []any, v string, yes bool) []any {
 	return slices.DeleteFunc(a, func(x any) bool { return x == v })
 }
 func as[T any](v any) T { var t T; b, _ := json.Marshal(v); json.Unmarshal(b, &t); return t }
+
+// 宿主数组已解码为 []any。直接复用字符串，保留空数组和空值的区别。
+func decodedStrings(v any) []string {
+	switch a := v.(type) {
+	case nil:
+		return nil
+	case []string:
+		return slices.Clone(a)
+	case []any:
+		if a == nil {
+			return nil
+		}
+		out := make([]string, len(a))
+		for i, item := range a {
+			out[i], _ = item.(string)
+		}
+		return out
+	default:
+		return as[[]string](v)
+	}
+}
+
 func wire(v any) string {
 	if v == "GD" {
 		return "gdstudio"

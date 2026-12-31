@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"muses/mygo-client/internal/contract"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +14,46 @@ type overlayDocument struct {
 	SongID, Title, Artist string
 	Raw, Format           string
 	Lines                 []lyricLine
+}
+
+// 直接读取宿主快照，只保留悬浮窗和通知使用的字段，避免整份歌词跨桥往返。
+func decodeOverlaySnapshot(data []byte) (overlayDocument, error) {
+	var snapshot struct {
+		SongID, Raw           *string
+		Title, Artist, Format string
+		Document              struct {
+			Lines []struct {
+				TimeMS            int64
+				Text, Translation string
+				TimingKind        contract.LyricTimingKind
+				Syllables         []lyricWord
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return overlayDocument{}, err
+	}
+	doc := overlayDocument{Title: snapshot.Title, Artist: snapshot.Artist, Format: snapshot.Format}
+	if snapshot.SongID != nil {
+		doc.SongID = *snapshot.SongID
+	}
+	if snapshot.Raw != nil {
+		doc.Raw = *snapshot.Raw
+		return doc, nil
+	}
+	doc.Lines = make([]lyricLine, len(snapshot.Document.Lines))
+	for i, line := range snapshot.Document.Lines {
+		doc.Lines[i] = lyricLine{MS: line.TimeMS, Text: line.Text}
+		// 通知快照不带曲目编号，只保留行时间与正文。
+		if snapshot.SongID != nil {
+			doc.Lines[i].Translation = line.Translation
+			// Kotlin 默认省略 Precise。行级推算的音节不能参与逐字进度。
+			if line.TimingKind == "" || line.TimingKind == contract.LyricTimingKindPrecise {
+				doc.Lines[i].Syllables = line.Syllables
+			}
+		}
+	}
+	return doc, nil
 }
 
 func (d overlayDocument) precise() bool {

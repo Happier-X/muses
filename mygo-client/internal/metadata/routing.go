@@ -8,7 +8,7 @@ import (
 
 func routing(m object) any {
 	platforms := []string{}
-	keys := as[[]string](m["keys"])
+	keys := decodedStrings(m["keys"])
 	if len(keys) == 0 {
 		keys = contract.QualityKeys()
 	}
@@ -132,7 +132,7 @@ func routing(m object) any {
 		return platforms
 	case "resolution":
 		reason := "无法为源 '" + val(m, "platform") + "' " + val(m, "operation") + "。"
-		if failures := as[[]string](m["failures"]); len(failures) > 0 {
+		if failures := decodedStrings(m["failures"]); len(failures) > 0 {
 			reason += "已尝试：" + strings.Join(failures, "；")
 		}
 		return reason

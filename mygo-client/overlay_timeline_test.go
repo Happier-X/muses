@@ -5,6 +5,46 @@ import (
 	"testing"
 )
 
+func TestOverlaySnapshotTiming(t *testing.T) {
+	doc, err := decodeOverlaySnapshot([]byte(`{
+		"songId":"新歌","artist":"歌手","title":"标题","document":{"lines":[
+			{"timeMs":1250,"text":"甲","translation":"译文","syllables":[{"text":"甲","startTimeMs":1250,"endTimeMs":1400}]},
+			{"timeMs":2400,"text":"乙","timingKind":"LineSynchronized","syllables":[{"text":"乙"}]},
+			{"timeMs":3000,"text":"丙","timingKind":"Precise","syllables":[{"text":"丙","ruby":[{"text":"注音"}]}]}
+		]}}`))
+	if err != nil || doc.SongID != "新歌" || doc.Title != "标题" || doc.Artist != "歌手" || len(doc.Lines) != 3 {
+		t.Fatal(doc, err)
+	}
+	first := doc.Lines[0]
+	if first.Translation != "译文" || len(first.Syllables) != 1 || first.Syllables[0].EndTimeMS != 1400 {
+		t.Fatal("默认逐字时间或翻译丢失", first)
+	}
+	if len(doc.Lines[1].Syllables) != 0 || doc.Lines[2].Syllables[0].Ruby[0].Text != "注音" {
+		t.Fatal("行级推算与真实逐字时间混淆", doc.Lines)
+	}
+	if got := doc.sessionLRC(); got != "[00:01.250]甲\n[00:02.400]乙\n[00:03.000]丙" {
+		t.Fatal(got)
+	}
+}
+
+func TestOverlaySnapshotStoredLyrics(t *testing.T) {
+	notification, err := decodeOverlaySnapshot([]byte(`{"document":{"lines":[{"timeMs":1000,"text":"通知","translation":"译文","syllables":[{"text":"通知"}]}]}}`))
+	if err != nil || notification.sessionLRC() != "[00:01.000]通知" || notification.precise() || notification.Lines[0].Translation != "" {
+		t.Fatal("通知应只保留行时间和正文", notification, err)
+	}
+	service, err := decodeOverlaySnapshot([]byte(`{"raw":"[00:01.25]本地歌词","format":"LRC"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := chooseOverlayDocument("", overlayDocument{}, service)
+	if len(doc.Lines) != 1 || doc.Lines[0].MS != 1250 || doc.Lines[0].Text != "本地歌词" {
+		t.Fatal(doc)
+	}
+	if _, err := decodeOverlaySnapshot([]byte(`{"document":`)); err == nil {
+		t.Fatal("不应接受截断的快照")
+	}
+}
+
 func TestOverlayTimelineSelection(t *testing.T) {
 	var precise overlayDocument
 	if err := json.Unmarshal([]byte(`{"songId":"s","title":"原曲","artist":"歌手","lines":[{"timeMs":1000,"text":"你好","translation":"译文","syllables":[{"text":"你","startTimeMs":1000,"endTimeMs":2000},{"text":"好","startTimeMs":2500,"endTimeMs":3500}]},{"timeMs":4000,"text":"下一句","syllables":[{"text":"下一句","startTimeMs":4000,"endTimeMs":6000}]}]}`), &precise); err != nil {

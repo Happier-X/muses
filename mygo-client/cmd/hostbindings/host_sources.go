@@ -2990,6 +2990,7 @@ class MyGoScrape(
     private val actions = Mutex()
     private var previewRevision = Random.nextLong(1L shl 51)
     private var lastPreview: ScrapePageState.Preview? = null
+    private var previewRows: JsonArray? = null
     private data class HistoryReview(val token: Long, val preview: com.muses.player.core.scrape.writeback.HistoryPreview)
     private var historyReview: HistoryReview? = null
     private var historyRestoring = false
@@ -3010,7 +3011,7 @@ class MyGoScrape(
             running = page is ScrapePageState.Writing || page is ScrapePageState.Matching,
             busy = viewModel.undoing.value, pending = viewModel.pendingUndo.value?.journalId,
             result = (page as? ScrapePageState.Result)?.journalId, restoring = historyRestoring,
-            token = historyReview?.token, refreshed = refreshed, revision = preview?.let(::revisionOf),
+            token = historyReview?.token, refreshed = refreshed, revision = preview?.let { revisionOf(it) },
             items = preview?.items?.map { it.songId }
         ).also { it.error?.let { reason -> error(reason) } }
     }
@@ -3033,6 +3034,10 @@ class MyGoScrape(
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
                     val item = preview.items[command.index]
                     return@withLock buildJsonObject { put("lyrics", HostApi.Batch.previewLyrics(item)) }
+                }
+                "editOne" -> {
+                    viewModel.editPreview(body, command.index)
+                    revisionOf(viewModel.pageState.value as ScrapePageState.Preview, command.index)
                 }
                 "apply" -> {
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
@@ -3110,10 +3115,18 @@ class MyGoScrape(
         actions.withLock { viewModel.refreshAfterExternalWriteback(songId) }
     }
 
-    private fun revisionOf(preview: ScrapePageState.Preview): Long {
+    private fun revisionOf(preview: ScrapePageState.Preview, changedIndex: Int? = null): Long {
         if (lastPreview !== preview) {
+            // 只有同步单曲勾选可复用其余行。其他预览变化一律重建摘要。
+            val previous = previewRows
+            previewRows = null
             lastPreview = preview
             previewRevision++
+            if (changedIndex != null && previous != null) {
+                val fields = payload(preview.items[changedIndex].checkedFields)
+                val row = JsonObject(previous[changedIndex].jsonObject + ("checkedFields" to fields))
+                previewRows = JsonArray(previous.toMutableList().also { it[changedIndex] = row })
+            }
         }
         return previewRevision
     }
@@ -3122,6 +3135,7 @@ class MyGoScrape(
         val state = viewModel.pageState.value
         if (state !is ScrapePageState.Preview) {
             lastPreview = null
+            previewRows = null
         }
         val ids = when (state) {
             ScrapePageState.Queue, is ScrapePageState.Result -> store.load().map { it.songId }
@@ -3135,13 +3149,14 @@ class MyGoScrape(
             reviewQueue = viewModel.pendingReviewQueue.value, pending = viewModel.pendingUndo.value,
             queued = payload(ids), matching = state as? ScrapePageState.Matching,
             writing = state as? ScrapePageState.Writing, result = state as? ScrapePageState.Result,
-            revision = preview?.let(::revisionOf), unmatched = preview?.noMatchIds,
+            revision = preview?.let { revisionOf(it) }, unmatched = preview?.noMatchIds,
             networkFailed = preview?.let { viewModel.throttledIds.value },
             titles = preview?.let { viewModel.queueTitles.value }
         )
         if (state !is ScrapePageState.Preview) return page
-        val rows = state.items.chunked(64).flatMap { HostApi.Batch.previewSummary(it) }
-        return JsonObject(page + ("candidates" to JsonArray(rows)))
+        val rows = previewRows ?: JsonArray(state.items.chunked(64).flatMap { HostApi.Batch.previewSummary(it) })
+            .also { previewRows = it }
+        return JsonObject(page + ("candidates" to rows))
     }
 }
 `,
@@ -3943,8 +3958,12 @@ class ScrapeViewModel(
         }
     }
 
-    /** 停止网络匹配，保留已完成的候选；未处理歌曲仍在队列中。 */
-    internal fun editPreview(body: JsonObject) = updatePreview { it.copy(items = it.items.applyPreview(body)) }
+    internal fun editPreview(body: JsonObject, index: Int? = null) = updatePreview { state ->
+        if (index == null) state.copy(items = state.items.applyPreview(body))
+        else state.copy(items = state.items.toMutableList().also {
+            it[index] = listOf(it[index]).applyPreview(body).single()
+        })
+    }
 
     override fun applyPreviewCommand(body: JsonObject) = editPreview(body)
     internal fun confirmSelection(preview: ScrapePageState.Preview, fields: Map<String, Set<String>>,

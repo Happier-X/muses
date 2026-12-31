@@ -64,7 +64,7 @@ func (s *onlineSession) call(m object) any {
 				s.remember(song)
 			}
 		}
-		return object{"songs": s.savedLocked(as[[]string](m["songIds"]))}
+		return object{"songs": s.savedLocked(decodedStrings(m["songIds"]))}
 	case "decode":
 		songs := []contract.Song{}
 		for _, row := range list(m, "saved") {
@@ -79,7 +79,7 @@ func (s *onlineSession) call(m object) any {
 		}
 	case "find":
 		out := map[string]contract.Song{}
-		for _, id := range as[[]string](m["ids"]) {
+		for _, id := range decodedStrings(m["ids"]) {
 			if song, ok := s.tracks[id]; ok {
 				out[id] = song
 			}

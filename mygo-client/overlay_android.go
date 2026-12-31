@@ -58,24 +58,29 @@ type activeOverlayFrame struct {
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_open
-func Java_com_muses_player_core_media_playback_OverlayNative_open(env *C.JNIEnv, receiver C.jobject, payload C.jbyteArray) C.jlong {
+func Java_com_muses_player_core_media_playback_OverlayNative_open(env *C.JNIEnv, receiver C.jobject, service, page C.jbyteArray) C.jlong {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	n := C.overlaySize(env, payload)
-	if n <= 0 || n > 32<<20 {
+	n, m := C.overlaySize(env, service), C.overlaySize(env, page)
+	if n <= 0 || m < 0 || int64(n)+int64(m) > 32<<20 {
 		return 0
 	}
-	data := make([]byte, n)
-	C.overlayRead(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), n)
-	var input struct {
-		SongID        string
-		Page, Service overlayDocument
-	}
-	if json.Unmarshal(data, &input) != nil {
+	data := make([]byte, max(n, m))
+	C.overlayRead(env, service, (*C.jbyte)(unsafe.Pointer(&data[0])), n)
+	fallback, err := decodeOverlaySnapshot(data[:n])
+	if err != nil {
 		return 0
 	}
-	doc := chooseOverlayDocument(input.SongID, input.Page, input.Service)
-	if input.SongID == "" && len(doc.Lines) == 0 {
+	var shared overlayDocument
+	if m > 0 {
+		C.overlayRead(env, page, (*C.jbyte)(unsafe.Pointer(&data[0])), m)
+		shared, err = decodeOverlaySnapshot(data[:m])
+		if err != nil {
+			return 0
+		}
+	}
+	doc := chooseOverlayDocument(fallback.SongID, shared, fallback)
+	if fallback.SongID == "" && len(doc.Lines) == 0 {
 		return 0
 	}
 	id := overlayID.Add(1)

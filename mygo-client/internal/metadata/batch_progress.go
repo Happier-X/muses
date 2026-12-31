@@ -27,7 +27,7 @@ func batchProgress(m object) any {
 		label := "准备匹配…"
 		failed := []string{}
 		if m["retry"] == true {
-			failed = as[[]string](m["failed"])
+			failed = decodedStrings(m["failed"])
 		}
 		if i >= 0 {
 			label = first(str(m, "title"), "正在读取歌曲…")

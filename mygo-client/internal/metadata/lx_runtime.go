@@ -54,7 +54,7 @@ func lxRuntime(m object) any {
 		}
 		return "脚本执行失败：" + val(m, "reason")
 	case "sync":
-		return reconcileScripts(val(m, "mode"), as[[]string](m["stored"]), as[[]string](m["running"]), as[[]bool](m["same"]))
+		return reconcileScripts(val(m, "mode"), decodedStrings(m["stored"]), decodedStrings(m["running"]), as[[]bool](m["same"]))
 	case "load":
 		indices := []int{}
 		for i, id := range list(m, "stored") {
