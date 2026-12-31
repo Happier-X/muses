@@ -239,7 +239,10 @@ func TestFetchFallbackSkipsWhenAlreadyLatest(t *testing.T) {
 func TestChannelAssets(t *testing.T) {
 	const tag = "v1.0.0"
 	var assets []string
-	for _, name := range []string{"Muses-v1.0.0-setup.exe", "muses-v1.0.0-mi.apk", "muses-v1.0.0.apk"} {
+	for _, name := range []string{
+		"Muses-v1.0.0-setup.exe", "muses-v1.0.0-mi.apk", "muses-v1.0.0.apk",
+		"muses-v1.0.0-arm64-v8a.apk", "muses-v1.0.0-mi-armeabi-v7a.apk", "muses-v1.0.0-x86_64.apk",
+	} {
 		assets = append(assets, fmt.Sprintf(`{"name":%q,"browser_download_url":%q,"size":1024,"digest":"sha256:%s"}`, name, releaseBase+"/download/"+tag+"/"+name, strings.Repeat("a", 64)))
 	}
 	body := fmt.Sprintf(`{"tag_name":%q,"assets":[%s]}`, tag, strings.Join(assets, ","))
@@ -247,8 +250,11 @@ func TestChannelAssets(t *testing.T) {
 		asset func(string) string
 		want  string
 	}{
-		{AndroidAssetName("com.muses.player"), "muses-v1.0.0.apk"},
-		{AndroidAssetName("com.miui.player"), "muses-v1.0.0-mi.apk"},
+		{AndroidAssetName("com.muses.player", "unknown"), "muses-v1.0.0.apk"},
+		{AndroidAssetName("com.miui.player", "unknown"), "muses-v1.0.0-mi.apk"},
+		{AndroidAssetName("com.muses.player", "arm64"), "muses-v1.0.0-arm64-v8a.apk"},
+		{AndroidAssetName("com.miui.player", "arm"), "muses-v1.0.0-mi-armeabi-v7a.apk"},
+		{AndroidAssetName("com.muses.player", "amd64"), "muses-v1.0.0-x86_64.apk"},
 	} {
 		s, err := New(Config{Version: "0.9.0", Directory: t.TempDir(), AssetName: tc.asset})
 		if err != nil {

@@ -37,5 +37,5 @@ include(":feature:scrape")
 // 下载、同步与更新安装等后台服务（界面已统一由 MyGo 绘制）
 include(":feature:shell")
 
-// Windows 上仍由 MyGo 调用的后台服务。
+// 仅供旧版数据兼容测试使用，Windows 安装包不再分发此服务。
 include(":engine-host")

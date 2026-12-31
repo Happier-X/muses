@@ -99,7 +99,12 @@ func TestTransferFailurePolicy(t *testing.T) {
 	if get(storagePlan(m), "warning") != "附加文件失败" {
 		t.Fatal(m)
 	}
-	for name, ok := range map[string]bool{"muses-v1.2.3.apk": true, "muses-v1.2.3-mi.apk": true, "../muses-v1.2.3.apk": false, "muses-v1.2.3.apk.tmp": false} {
+	for name, ok := range map[string]bool{
+		"muses-v1.2.3.apk": true, "muses-v1.2.3-mi.apk": true,
+		"muses-v1.2.3-arm64-v8a.apk": true, "muses-v1.2.3-mi-armeabi-v7a.apk": true,
+		"muses-v1.2.3-x86_64.apk": true, "muses-v1.2.3-x86.apk": false,
+		"../muses-v1.2.3.apk": false, "muses-v1.2.3.apk.tmp": false,
+	} {
 		if storagePlan(object{"cmd": "package", "name": name}) != ok {
 			t.Fatal(name)
 		}

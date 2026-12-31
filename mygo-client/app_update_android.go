@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 
 	"muses/mygo-client/internal/updater"
 )
@@ -18,7 +19,7 @@ func platformUpdateConfig(ctx context.Context) (updater.Config, error) {
 	}
 	return updater.Config{Version: info.Version, Directory: filepath.Join(info.FilesDir, "updates"),
 		LegacySettings: filepath.Join(info.FilesDir, "muses_settings.preferences_pb"), AllowAutomatic: true,
-		AssetName: updater.AndroidAssetName(info.Package)}, nil
+		AssetName: updater.AndroidAssetName(info.Package, runtime.GOARCH)}, nil
 }
 
 func platformInstallUpdate(ctx context.Context, path, _ string) (string, error) {

@@ -16,12 +16,25 @@ tasks.named("preBuild") { dependsOn(platformBindings) }
 android {
     namespace = "com.muses.player"
     val generated = layout.buildDirectory.dir("mygo").get().asFile
-    val bridge = rootProject.file("mygo-client/android")
     sourceSets.getByName("main") {
-        kotlin.srcDirs("src/main/kotlin", bridge.resolve("src"), generated.resolve("host"), platformOutput.get().asFile)
+        kotlin.srcDirs(generated.resolve("host"), platformOutput.get().asFile)
         jniLibs.srcDir(generated.resolve("jniLibs"))
     }
     compileSdk = libs.versions.compileSdk.get().toInt()
+    // QuickJS 还附带 32 位 x86 库，该架构没有对应的 MyGo 主库。
+    packaging.jniLibs.excludes += "lib/x86/**"
+
+    // 本地默认只构建已有架构，发布时同时生成旧版更新器需要的通用包。
+    if (providers.gradleProperty("musesSplitApks").orNull == "true") {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a", "x86_64")
+                isUniversalApk = true
+            }
+        }
+    }
 
     defaultConfig {
         minSdk = libs.versions.minSdkApp.get().toInt()

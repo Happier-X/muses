@@ -86,6 +86,7 @@ jobs:
           chmod +x gradlew
           VERSION_CODE=$(git rev-list --count HEAD)
           ./gradlew :app:assembleMusesRelease :app:assembleMiuiRelease \
+            -PmusesSplitApks=true \
             -Pandroid.injected.signing.store.file=${{ github.workspace }}/muses-release.keystore \
             -Pandroid.injected.signing.store.password=${{ secrets.KEYSTORE_PASSWORD }} \
             -Pandroid.injected.signing.key.alias=${{ secrets.KEY_ALIAS }} \
@@ -93,13 +94,9 @@ jobs:
             -Pandroid.injected.versionName="$VERSION" \
             -Pandroid.injected.versionCode=$VERSION_CODE
 
-      - name: Rename muses APK
-        run: |
-          mv app/build/outputs/apk/muses/release/app-muses-release.apk "muses-v${VERSION}.apk"
-
-      - name: Rename miui APK
-        run: |
-          mv app/build/outputs/apk/miui/release/app-miui-release.apk "muses-v${VERSION}-mi.apk"
+      - name: 核对两个渠道的原生库并统计安装包体积
+        shell: pwsh
+        run: ./scripts/package-android.ps1 -Version $env:VERSION
 
       # 说明由安卓 job 生成（有 checkout 可读 changelog）
       - name: Read changelog
@@ -114,6 +111,7 @@ jobs:
           echo "" >> release_body.md
           echo "### 构建产物" >> release_body.md
           echo "- Muses-v${VERSION}-setup.exe — Windows 桌面端" >> release_body.md
+          echo '- 安卓新机优先选 `-arm64-v8a.apk`，32 位 ARM 设备选 `-armeabi-v7a.apk`，64 位 x86 设备选 `-x86_64.apk`。MIUI 定制渠道在架构前带 `-mi`。不确定架构时选下面的通用包。' >> release_body.md
           echo "- \`muses-v${VERSION}.apk\` — 安卓端（包名 \`com.muses.player\`）" >> release_body.md
           echo "- \`muses-v${VERSION}-mi.apk\` — 安卓端 MIUI 定制包（包名 \`com.miui.player\`）" >> release_body.md
 
@@ -123,8 +121,7 @@ jobs:
           name: muses-android
           if-no-files-found: error
           path: |
-            muses-v${{ env.VERSION }}.apk
-            muses-v${{ env.VERSION }}-mi.apk
+            muses-v${{ env.VERSION }}*.apk
             release_body.md
 
   build-windows:

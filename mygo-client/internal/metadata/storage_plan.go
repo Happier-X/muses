@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var updateName = regexp.MustCompile("^muses-v[0-9]+[.][0-9]+[.][0-9]+(-mi)?[.]apk$")
+var updateName = regexp.MustCompile("^muses-v[0-9]+[.][0-9]+[.][0-9]+(-mi)?(-(arm64-v8a|armeabi-v7a|x86_64))?[.]apk$")
 var audioSuffix = regexp.MustCompile("^[A-Za-z0-9]{1,8}$")
 var downloadTypes = map[string]string{"mp3": "audio/mpeg", "flac": "audio/flac", "m4a": "audio/mp4", "ogg": "audio/ogg", "wav": "audio/wav", "aac": "audio/aac", "json": "application/json", "jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif", "lrc": "application/octet-stream"}
 

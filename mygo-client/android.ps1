@@ -45,7 +45,7 @@ try {
         New-Item -ItemType Directory -Force -Path $lib | Out-Null
         $env:GOARCH = $arch
         $env:CC = '"' + $clang + '" --target=' + $target.Triple + '29'
-        go build -buildmode=c-shared -ldflags '-s -w' -o "$lib/libmygoapp.so" .
+        go build -trimpath -buildmode=c-shared -ldflags '-s -w' -o "$lib/libmygoapp.so" .
         if ($LASTEXITCODE -ne 0) { throw "Android $($target.ABI) 原生库编译失败" }
     }
 } finally {

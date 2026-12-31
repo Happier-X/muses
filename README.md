@@ -23,9 +23,11 @@ Muses 是一款跨平台音乐播放器。你可以在同一个曲库里浏览�
 
 | 平台 | 安装包 | 如何选择 |
 | --- | --- | --- |
-| 安卓标准版 | `muses-v*.apk` | 安卓 10 及以上，大多数用户选这个版本 |
-| 安卓 MIUI 定制版 | `muses-v*-mi.apk` | 需要使用 `com.miui.player` 包名时选择 |
-| Windows 64 位 | `Muses-v*-setup.exe` | 自带曲库服务、Java 运行环境和 FFmpeg，无需单独安装 |
+| 安卓标准版 | `muses-v*-arm64-v8a.apk` | 安卓 10 及以上的 64 位 ARM 手机 |
+| 安卓 MIUI 定制版 | `muses-v*-mi-arm64-v8a.apk` | 需要使用 `com.miui.player` 包名的 64 位 ARM 手机 |
+| Windows 64 位 | `Muses-v*-setup.exe` | 自带 FFmpeg，无需单独安装 |
+
+安卓 32 位 ARM 设备选 `armeabi-v7a`，64 位 x86 设备选 `x86_64`。不确定架构或发布页没有分架构包时，选通用包 `muses-v*.apk` 或 `muses-v*-mi.apk`。应用内更新会按当前渠道和运行架构选包。
 
 升级安卓应用时，请沿用原来的渠道。标准版包名为 `com.muses.player`，与 MIUI 定制版不同。从 Windows 旧版 MSI 安装包升级时，请先退出旧版，再按安装向导迁移。
 
