@@ -13,6 +13,52 @@ type playbackQueue struct {
 	Online []savedOnlineSong
 }
 
+// 由串行播放请求持有。版本相同才能复用只读切片，新版本的空列表表示真正清空。
+type queueSnapshot struct {
+	revision int64
+	ids      []string
+}
+
+// 手动切歌、暂停和拖动进度与轮询一样复用已确认的队列。命令可能被界面重复使用。
+func (q *queueSnapshot) requestBody(body any) any {
+	if q.revision == 0 {
+		return body
+	}
+	switch body.(type) {
+	case nil, struct{}:
+		return struct {
+			Revision int64 `json:"queueRevision"`
+		}{q.revision}
+	}
+	args := map[string]any{}
+	switch values := body.(type) {
+	case map[string]any:
+		for k, v := range values {
+			args[k] = v
+		}
+	case map[string]string:
+		for k, v := range values {
+			args[k] = v
+		}
+	case map[string]bool:
+		for k, v := range values {
+			args[k] = v
+		}
+	default:
+		return body
+	}
+	args["queueRevision"] = q.revision
+	return args
+}
+
+func (q *queueSnapshot) accept(next *state) {
+	if next.QueueRevision != 0 && next.QueueRevision == q.revision {
+		next.Queue = q.ids
+		return
+	}
+	q.revision, q.ids = next.QueueRevision, next.Queue
+}
+
 func activeOnlineTracks(ctx context.Context, ids []string) ([]savedOnlineSong, error) {
 	if len(ids) == 0 {
 		return nil, nil

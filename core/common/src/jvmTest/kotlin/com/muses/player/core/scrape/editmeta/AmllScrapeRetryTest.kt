@@ -1,6 +1,5 @@
 package com.muses.player.core.scrape.editmeta
 
-import com.muses.player.core.lyrics.amll.AmllIndexRepository
 import com.muses.player.core.lyrics.amll.AmllTtmlDbClient
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.AmllFailReason
@@ -28,10 +27,14 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         var downloads = 0
         val client = HttpClient(MockEngine(MockEngineConfig().apply {
             dispatcher = StandardTestDispatcher(testScheduler)
-            addHandler { downloads++; respond(if (downloads == 1) "<tt>原歌词</tt>" else "<tt>诊断歌词</tt>") }
+            addHandler {
+                if (it.url.encodedPath.endsWith("/raw-lyrics-index.jsonl")) return@addHandler respond(index)
+                downloads++
+                respond(if (downloads == 1) "<tt>原歌词</tt>" else "<tt>诊断歌词</tt>")
+            }
         }))
         try {
-            val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)), AmllIndexRepository { index })
+            val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)))
             val playback = AmllMatchQuery("歌曲", "曲名", "歌手")
             val original = amll.match(playback)
             assertIs<AmllMatchResult.Ok>(original)
@@ -53,7 +56,7 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         val client = HttpClient(MockEngine(MockEngineConfig().apply {
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler { request ->
-                if (request.url.encodedPath == "/index") {
+                if (request.url.encodedPath.endsWith("/raw-lyrics-index.jsonl")) {
                     indexRequests++
                     if (indexRequests == 1) respond("暂不可用", HttpStatusCode.ServiceUnavailable) else respond(index)
                 } else {
@@ -64,7 +67,7 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         }))
         try {
             val http = LyricsHttp(client, requestGate = ProviderRequestGate(0))
-            val amll = AmllTtmlDbClient(http, AmllIndexRepository { http.getText("https://example.com/index") })
+            val amll = AmllTtmlDbClient(http)
             val playbackQuery = AmllMatchQuery("歌曲", "曲名", "歌手")
             assertEquals(AmllMatchResult.Fail(AmllFailReason.NETWORK), amll.match(playbackQuery))
             assertEquals(AmllMatchResult.Fail(AmllFailReason.NETWORK), amll.match(playbackQuery))
@@ -84,6 +87,7 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         val client = HttpClient(MockEngine(MockEngineConfig().apply {
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler {
+                if (it.url.encodedPath.endsWith("/raw-lyrics-index.jsonl")) return@addHandler respond(index)
                 downloads++
                 when (downloads) {
                     1 -> respond("限流", HttpStatusCode.TooManyRequests)
@@ -93,7 +97,7 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             }
         }))
         try {
-            val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)), AmllIndexRepository { index })
+            val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)))
             val search = EditCloudMetaSearch(emptyList(), emptyList(), listOf(AmllLyricsPort(amll)))
             val limited = search.search(query)
             assertEquals(ProviderFailureKind.RATE_LIMITED, limited.lyrics.sourceFailures.single().kind)
@@ -114,12 +118,13 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         val client = HttpClient(MockEngine(MockEngineConfig().apply {
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler {
+                if (it.url.encodedPath.endsWith("/raw-lyrics-index.jsonl")) return@addHandler respond(index)
                 downloads++
                 respond(if (downloads <= 2) "<html>无效歌词</html>" else "<tt></tt>")
             }
         }))
         try {
-            val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)), AmllIndexRepository { index })
+            val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)))
             val search = EditCloudMetaSearch(emptyList(), emptyList(), listOf(AmllLyricsPort(amll)))
             assertEquals(AmllMatchResult.Fail(AmllFailReason.PARSE), amll.match(AmllMatchQuery("歌曲", "曲名", "歌手")))
             val failed = search.search(query)
@@ -137,6 +142,7 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             val client = HttpClient(MockEngine(MockEngineConfig().apply {
                 dispatcher = StandardTestDispatcher(testScheduler)
                 addHandler {
+                    if (it.url.encodedPath.endsWith("/raw-lyrics-index.jsonl")) return@addHandler respond(index)
                     downloads++
                     if (downloads > 1) respond("<tt></tt>")
                     else if (networkFailure) respond("暂不可用", HttpStatusCode.ServiceUnavailable)
@@ -144,7 +150,7 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
                 }
             }))
             try {
-                val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)), AmllIndexRepository { index })
+                val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)))
                 val result = EditCloudMetaSearch(emptyList(), emptyList(), listOf(AmllLyricsPort(amll))).search(query)
                 assertEquals(EditDimStatus.NETWORK, result.lyrics.status)
                 assertIs<AmllMatchResult.Ok>(amll.match(AmllMatchQuery("歌曲", "曲名", "歌手")))
@@ -157,7 +163,7 @@ class AmllScrapeRetryTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         val client = HttpClient(MockEngine { error("本测试不应联网") })
         try {
             for (reason in AmllFailReason.entries) {
-                val amll = object : AmllTtmlDbClient(LyricsHttp(client), AmllIndexRepository { error("不加载索引") }) {
+                val amll = object : AmllTtmlDbClient(LyricsHttp(client)) {
                     override suspend fun match(query: AmllMatchQuery): AmllMatchResult {
                         assertTrue(query.bypassNegativeCache)
                         return AmllMatchResult.Fail(reason)

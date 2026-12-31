@@ -36,6 +36,7 @@ var PlaybackBuilders = []struct{ Target, Method, Value string }{
 	{"cache", "Cache", "cache"}, {"cache", "UpstreamDataSourceFactory", "network"}, {"cache", "Flags", "CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR"},
 	{"player", "AudioAttributes", "attributes, false"}, {"player", "HandleAudioBecomingNoisy", "true"},
 	{"player", "MediaSourceFactory", "source"}, {"player", "WakeMode", "C.WAKE_MODE_NETWORK"},
+	{"player", "LoadControl", "loadControl"},
 }
 var OverlayPreferences = []struct{ Key, Field, Default string }{
 	{"desktopLyricsEnabled", "enabled", "false"}, {"lyricTranslationEnabled", "translation", "true"},

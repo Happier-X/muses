@@ -23,7 +23,12 @@ type scriptFile struct {
 }
 type storeRequest struct {
 	scriptFile
-	Directory, Cmd, Expected     string
+	Directory, Cmd               string
+	Index                        map[string]string
+	Step                         *updateProgress
+	Now                          int64
+	Raw                          string
+	StatusCode                   int
 	Bundles                      []scriptFile
 	IncludeBuiltins              bool
 	Baseline                     string
@@ -37,22 +42,27 @@ func Scripts(data []byte, base string) []byte {
 	if json.Unmarshal(data, &r) != nil || !filepath.IsAbs(base) || filepath.Clean(r.Directory) != filepath.Clean(base) {
 		return fail()
 	}
-	scriptLock.Lock()
-	defer scriptLock.Unlock()
-	if os.MkdirAll(base, 0700) != nil {
-		return fail()
-	}
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return fail()
-	}
-	defer root.Close()
-	result, err := r.apply(root)
+	r.Directory = base
+	result, err := r.run()
 	if err != nil {
 		return fail()
 	}
 	b, _ := json.Marshal(object{"value": result})
 	return b
+}
+
+func (r storeRequest) run() (any, error) {
+	scriptLock.Lock()
+	defer scriptLock.Unlock()
+	if err := os.MkdirAll(r.Directory, 0700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return r.apply(root)
 }
 func scriptID(id string) bool {
 	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\\:\x00") && filepath.IsLocal(id)
@@ -114,8 +124,9 @@ func storedScript(root *os.Root, id string) object {
 	if err != nil {
 		return nil
 	}
-	meta := LXMeta(string(b))
-	row := object{"id": id, "name": first(meta["name"], id), "meta": meta, "enabled": !present(root, id+".disabled"), "source": string(b), "importedAt": stat.ModTime().UnixMilli(), "isBuiltin": present(root, id+".bundled")}
+	source := string(b)
+	meta := LXMeta(source)
+	row := object{"id": id, "name": first(meta["name"], id), "meta": meta, "enabled": !present(root, id+".disabled"), "source": source, "importedAt": stat.ModTime().UnixMilli(), "isBuiltin": present(root, id+".bundled")}
 	if u, err := root.ReadFile(id + ".url"); err == nil {
 		row["sourceUrl"] = string(u)
 	}
@@ -124,72 +135,55 @@ func storedScript(root *os.Root, id string) object {
 func fingerprint(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 func (r storeRequest) apply(root *os.Root) (any, error) {
 	invalid := errors.New("无效的音源脚本操作")
-	switch r.Cmd {
-	case "active":
-		r.Cmd = "list"
-		all, err := r.apply(root)
-		if err != nil {
+	if len(r.Bundles) != 0 && (r.Cmd == "prepare" || r.Cmd == "active" || r.Cmd == "list") {
+		if err := installBundles(root, r.Bundles); err != nil {
 			return nil, err
 		}
-		active := []object{}
-		for _, row := range all.([]object) {
-			if row["enabled"] == true && (r.IncludeBuiltins || row["isBuiltin"] != true) {
-				active = append(active, object{"id": row["id"], "source": row["source"]})
+	}
+	switch r.Cmd {
+	case "prepare":
+		index := map[string]string{}
+		for _, f := range r.Bundles {
+			if key := scriptIdentity(f.Source); key != "" {
+				index[key] = f.ID
 			}
 		}
-		return active, nil
+		return index, nil
+	case "poll":
+		return r.pollUpdate(root)
 	case "sync":
 		return r.sync(root)
-	}
-	if r.Cmd == "list" || r.Cmd == "ids" {
+	case "active":
+		return activeScripts(root, r.IncludeBuiltins)
+	case "list", "ids":
 		entries, err := os.ReadDir(root.Name())
 		if err != nil {
 			return nil, err
 		}
 		ids := []any{}
 		items := []object{}
-		known := map[string]bool{}
 		for _, e := range entries {
-			if id, ok := strings.CutSuffix(e.Name(), ".bundled"); ok {
-				ids = uniq(ids, id)
-			}
-			if id, ok := strings.CutSuffix(e.Name(), ".js"); ok && scriptID(id) && r.Cmd == "list" {
-				if file := storedScript(root, id); file != nil {
-					items = append(items, file)
-					known[val(file, "source")] = true
+			if r.Cmd == "ids" {
+				if id, ok := strings.CutSuffix(e.Name(), ".bundled"); ok {
+					ids = append(ids, id)
 				}
-			}
-		}
-		for _, f := range r.Bundles {
-			if !scriptID(f.ID) {
-				return nil, invalid
-			}
-			ids = uniq(ids, f.ID)
-			if r.Cmd == "ids" || present(root, f.ID+".bundled") {
 				continue
 			}
-			if !known[f.Source] && !present(root, f.ID+".js") {
-				f.Enabled = true
-				if err := f.save(root); err != nil {
-					return nil, err
-				}
-				known[f.Source] = true
-				row := storedScript(root, f.ID)
-				if row == nil {
-					return nil, invalid
-				}
-				items = append(items, row)
+			id, ok := strings.CutSuffix(e.Name(), ".js")
+			if !ok || !scriptID(id) || !e.Type().IsRegular() {
+				continue
 			}
-			if err := atomicText(root, f.ID+".bundled", fingerprint(f.Source)); err != nil {
-				return nil, err
-			}
-			for _, item := range items {
-				if item["id"] == f.ID {
-					item["isBuiltin"] = true
-				}
+			if file := storedScript(root, id); file != nil {
+				items = append(items, file)
 			}
 		}
 		if r.Cmd == "ids" {
+			for _, f := range r.Bundles {
+				if !scriptID(f.ID) {
+					return nil, invalid
+				}
+				ids = uniq(ids, f.ID)
+			}
 			return ids, nil
 		}
 		sort.SliceStable(items, func(i, j int) bool { return items[i]["importedAt"].(int64) < items[j]["importedAt"].(int64) })
@@ -217,30 +211,8 @@ func (r storeRequest) apply(root *os.Root) (any, error) {
 			}
 		}
 		return exists, nil
-	case "update":
-		row := storedScript(root, r.ID)
-		if row == nil || row["source"] != r.Expected {
-			return false, nil
-		}
-		marker := r.ID + ".bundled"
-		b, err := root.ReadFile(marker)
-		if err != nil {
-			return false, nil
-		}
-		valid := string(b) == fingerprint(r.Expected)
-		for _, f := range r.Bundles {
-			if string(b) == "1" && f.ID == r.ID && f.Source == r.Expected {
-				valid = true
-			}
-		}
-		if !valid {
-			return false, nil
-		}
-		r.Enabled = row["enabled"] == true
-		if err := r.save(root); err != nil {
-			return nil, err
-		}
-		return true, atomicText(root, marker, fingerprint(r.Source))
+	case "get":
+		return storedScript(root, r.ID), nil
 	}
 	return nil, invalid
 }

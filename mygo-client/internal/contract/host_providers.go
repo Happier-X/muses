@@ -38,25 +38,15 @@ type HttpPlan struct {
 	Read    *int64            `json:"read" fallback:"null"`
 }
 
-type ScrapeRequestPlan struct {
-	Url              string            `json:"url"`
-	Headers          map[string]string `json:"headers"`
-	DetailHeaders    map[string]string `json:"detailHeaders" fallback:"emptyMap()"`
-	SkipDetailErrors bool              `json:"skipDetailErrors" fallback:"false"`
-}
-
 type ScrapeResponse struct {
-	Hits    []TextMetaHit `json:"hits" fallback:"emptyList()"`
-	Cover   *string       `json:"cover" fallback:"null"`
-	Details []string      `json:"details" fallback:"emptyList()"`
-}
-
-type CatalogRows struct {
-	Url     *string           `json:"url" fallback:"null"`
-	Headers map[string]string `json:"headers" fallback:"emptyMap()"`
-	Hits    []TextMetaHit     `json:"hits" fallback:"emptyList()"`
-	Covers  []string          `json:"covers" fallback:"emptyList()"`
-	Lyrics  []string          `json:"lyrics" fallback:"emptyList()"`
+	Url        *string           `json:"url" fallback:"null"`
+	Headers    map[string]string `json:"headers" fallback:"emptyMap()"`
+	Hits       []TextMetaHit     `json:"hits" fallback:"emptyList()"`
+	Cover      *string           `json:"cover" fallback:"null"`
+	Lyric      *LyricsHit        `json:"lyric" fallback:"null"`
+	Details    []string          `json:"details" fallback:"emptyList()"`
+	Optional   bool              `json:"optional" fallback:"false"`
+	SkipErrors bool              `json:"skipErrors" fallback:"false"`
 }
 
 type ReadPlan struct {
@@ -66,20 +56,22 @@ type ReadPlan struct {
 }
 
 type AmllReply struct {
-	Index  bool    `json:"index" fallback:"false"`
-	Reason *string `json:"reason" fallback:"null"`
-	File   string  `json:"file" fallback:"\"\""`
-	Score  int32   `json:"score" fallback:"0"`
-	Url    string  `json:"url" fallback:"\"\""`
-	Ttml   string  `json:"ttml" fallback:"\"\""`
+	Index   bool    `json:"index" fallback:"false"`
+	Seconds int64   `json:"seconds" fallback:"0"`
+	Reason  *string `json:"reason" fallback:"null"`
+	File    string  `json:"file" fallback:"\"\""`
+	Score   int32   `json:"score" fallback:"0"`
+	Url     string  `json:"url" fallback:"\"\""`
+	Ttml    string  `json:"ttml" fallback:"\"\""`
 }
 
 type LyricStep struct {
+	Invalid     bool               `json:"invalid" fallback:"false"`
 	Url         string             `json:"url" fallback:"\"\""`
 	Headers     map[string]string  `json:"headers" fallback:"emptyMap()"`
 	Stage       string             `json:"stage" fallback:"\"\""`
 	Value       string             `json:"value" fallback:"\"\""`
-	SongId      string             `json:"songId" fallback:"\"\""`
+	Body        *string            `json:"body" fallback:"null"`
 	Format      OnlineLyricsFormat `json:"format" fallback:"com.muses.player.core.model.lyrics.OnlineLyricsFormat.LRC"`
 	Text        string             `json:"text" fallback:"\"\""`
 	Translation *string            `json:"translation" fallback:"null"`

@@ -202,13 +202,13 @@ func desktopTransfer(ctx context.Context, t *contract.DownloadTask, address stri
 		}
 		args = map[string]any{"action": "poll"}
 		if p.Next == "quality" {
-			args = map[string]any{"action": "quality", "validator": p.Probe, "higher": false}
+			args = map[string]any{"action": "quality", "validator": p.Probe}
 		}
 	}
 }
 
 func (q *desktopQueue) execute(ctx context.Context, t *contract.DownloadTask) error {
-	if !downloadTaskFolder.MatchString(t.Id) || !filepath.IsLocal(t.Id) || t.Target == nil {
+	if !transfer.ValidTaskID(t.Id) || t.Target == nil {
 		return invalidDownloadQueue
 	}
 	d, err := readDownloadState(ctx, false)
@@ -273,7 +273,7 @@ func (q *desktopQueue) execute(ctx context.Context, t *contract.DownloadTask) er
 			artist = *t.Track.Artist
 		}
 		name := meta.DownloadName(artist, t.Track.Title) + "." + p.Extension
-		if !cacheAudioName(name) {
+		if !transfer.CacheAudioName(name) {
 			return os.ErrInvalid
 		}
 		if t.Track.Lyrics == nil && (p.Extension == "mp3" || p.Extension == "flac") {
@@ -298,7 +298,7 @@ func (q *desktopQueue) execute(ctx context.Context, t *contract.DownloadTask) er
 		digest := writeDownloadTags(ctx, &req)
 		if digest == "" {
 			h := sha256.New()
-			if err = copyPart(ctx, dir, name, h); err != nil {
+			if err = transfer.CopyPart(ctx, dir, name, h); err != nil {
 				return err
 			}
 			digest = hex.EncodeToString(h.Sum(nil))
@@ -361,7 +361,7 @@ func (q *desktopQueue) execute(ctx context.Context, t *contract.DownloadTask) er
 }
 
 func verifiedAudio(ctx context.Context, t contract.DownloadTask, dst io.Writer) error {
-	if t.LocalAudioPath == nil || t.LocalAudioHash == nil || !cacheAudioName(filepath.Base(*t.LocalAudioPath)) {
+	if t.LocalAudioPath == nil || t.LocalAudioHash == nil || !transfer.CacheAudioName(filepath.Base(*t.LocalAudioPath)) {
 		return invalidDownloadQueue
 	}
 	dir, err := openDownloadFolder(t.Id)
@@ -370,7 +370,7 @@ func verifiedAudio(ctx context.Context, t contract.DownloadTask, dst io.Writer) 
 	}
 	defer dir.Close()
 	h := sha256.New()
-	if err = streamCacheFile(ctx, dir, filepath.Base(*t.LocalAudioPath), io.MultiWriter(dst, h), false); err != nil {
+	if err = transfer.StreamCacheFile(ctx, dir, filepath.Base(*t.LocalAudioPath), io.MultiWriter(dst, h), false); err != nil {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != *t.LocalAudioHash {
@@ -390,7 +390,7 @@ func exportDesktopAudio(ctx context.Context, t contract.DownloadTask, d download
 	return saveDesktopCopy(ctx, folder, filepath.Base(*t.LocalAudioPath), func(w io.Writer) error { return verifiedAudio(ctx, t, w) })
 }
 
-// 补传导出使用 io.Copy，按块检查取消，避免继续占用下载队列。
+// 导出和写标签时按块检查取消，避免继续占用下载队列。
 type desktopCopyWriter struct {
 	ctx context.Context
 	dst io.Writer
@@ -420,7 +420,7 @@ func saveDesktopCopy(ctx context.Context, folder, name string, copyFile func(io.
 	if err := os.MkdirAll(folder, 0755); err != nil {
 		return "", err
 	}
-	if !cacheAudioName(name) {
+	if !transfer.CacheAudioName(name) {
 		return "", os.ErrInvalid
 	}
 	f, err := os.CreateTemp(folder, ".muses-*.tmp")
@@ -434,13 +434,7 @@ func saveDesktopCopy(ctx context.Context, folder, name string, copyFile func(io.
 	if err == nil {
 		err = ctx.Err()
 	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
+	if err = transfer.FinishDownloadFile(f, err); err != nil {
 		return "", err
 	}
 	ext := filepath.Ext(name)

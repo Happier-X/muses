@@ -15,7 +15,12 @@ import (
 
 	"muses/mygo-client/internal/contract"
 	workflow "muses/mygo-client/internal/metadata"
+	"muses/mygo-client/internal/transfer"
 )
+
+func openDownloadFolder(id string) (*os.Root, error) {
+	return transfer.OpenTaskFolder(transferDirectory(), id)
+}
 
 type downloadTagRequest struct {
 	Cmd, ID, Name string
@@ -39,10 +44,25 @@ func downloadTagsReply(ctx context.Context, data []byte) []byte {
 	return []byte(`{"value":null}`)
 }
 
+// 下载和刮削共用标签改写规则。成功时读取位置停在第一帧音频。
+func audioTagHeader(reader *bufio.Reader, path string, plan contract.TagPlan, cover []byte) []byte {
+	var header []byte
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".flac":
+		header = downloadFLACHeader(reader, plan, cover)
+	case ".mp3":
+		header = downloadMP3Header(reader, plan, cover)
+	}
+	if len(header) > maxLocalHeader {
+		return nil
+	}
+	return header
+}
+
 // 直接从原始分片生成带标签的缓存，在一次顺序写入中计算校验值。
 // 返回空串时由宿主处理不支持的标签结构，原始分片仍可用于重试。
 func writeDownloadTags(ctx context.Context, req *downloadTagRequest) string {
-	if ctx.Err() != nil || !filepath.IsLocal(req.Name) || filepath.Base(req.Name) != req.Name || len(req.Art) > 8<<20 {
+	if ctx.Err() != nil || !transfer.CacheAudioName(req.Name) || len(req.Art) > 8<<20 {
 		return ""
 	}
 	dir, err := openDownloadFolder(req.ID)
@@ -74,14 +94,8 @@ func writeDownloadTags(ctx context.Context, req *downloadTagRequest) string {
 		}
 	}
 	reader := bufio.NewReader(src)
-	var header []byte
-	switch strings.ToLower(filepath.Ext(req.Name)) {
-	case ".flac":
-		header = downloadFLACHeader(reader, plan, req.Art)
-	case ".mp3":
-		header = downloadMP3Header(reader, plan, req.Art)
-	}
-	if len(header) == 0 || len(header) > maxLocalHeader || ctx.Err() != nil {
+	header := audioTagHeader(reader, req.Name, plan, req.Art)
+	if len(header) == 0 || ctx.Err() != nil {
 		return ""
 	}
 	name := ".tags-" + rand.Text() + ".tmp"
@@ -92,29 +106,18 @@ func writeDownloadTags(ctx context.Context, req *downloadTagRequest) string {
 	defer dir.Remove(name)
 	digest := sha256.New()
 	out := io.MultiWriter(dst, digest)
-	_, err = out.Write(header)
-	buf := make([]byte, 256<<10)
 	var copied int64
-	for err == nil && ctx.Err() == nil {
-		n, e := reader.Read(buf)
-		if n > 0 {
-			_, err = out.Write(buf[:n])
-			copied += int64(n)
-		}
-		if e == io.EOF {
-			break
-		}
-		if e != nil {
-			err = e
-			break
-		}
+	if _, err = out.Write(header); err == nil {
+		copied, err = transfer.CopyAudio(ctx, out, reader, info.Size())
 	}
-	if err == nil && ctx.Err() == nil {
-		err = dst.Sync()
+	if err == nil {
+		err = ctx.Err()
 	}
-	closeErr := dst.Close()
-	after, e := src.Stat()
-	if err != nil || closeErr != nil || copied == 0 || e != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
+	if transfer.FinishDownloadFile(dst, err) != nil || copied == 0 {
+		return ""
+	}
+	after, err := src.Stat()
+	if err != nil || !transfer.SameAudioFile(info, after) {
 		return ""
 	}
 	if ctx.Err() != nil || dir.Rename(name, req.Name) != nil {

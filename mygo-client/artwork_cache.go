@@ -8,6 +8,7 @@ import (
 
 const (
 	defaultArtworkEntries = 24
+	maxPlaybackCovers     = 6
 	defaultArtworkBytes   = 24 << 20
 	defaultArtworkTTL     = 5 * time.Minute
 )
@@ -44,6 +45,13 @@ type artworkCall struct {
 }
 
 var artworkMemoryCache = &artworkCache{ttl: defaultArtworkTTL}
+
+// 释放缓存持有的位图。已发出的请求仍可交给原调用者，但不能再写回缓存。
+func (c *artworkCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries, c.recent, c.inflight = nil, nil, nil
+}
 
 func (c *artworkCache) snapshot() time.Time {
 	if c.now != nil {
@@ -128,8 +136,19 @@ func (c *artworkCache) trimLocked() {
 			c.removeRecentLocked(id)
 		}
 	}
-	total := 0
-	for _, entry := range c.entries {
+	// 播放用的封面还持有流动背景。只保留最近几首，列表缩略图仍用原有额度。
+	total, colored := 0, 0
+	for i := len(c.recent) - 1; i >= 0; i-- {
+		id := c.recent[i]
+		entry := c.entries[id]
+		if entry.colored {
+			colored++
+			if colored > maxPlaybackCovers {
+				delete(c.entries, id)
+				c.removeRecentLocked(id)
+				continue
+			}
+		}
 		total += entry.bytes
 	}
 	for len(c.entries) > maxEntries || total > maxBytes {

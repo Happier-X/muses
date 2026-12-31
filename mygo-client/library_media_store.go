@@ -109,17 +109,24 @@ type mediaEntry struct {
 	StoreTitle, StoreArtist, StoreAlbum                                           string
 	DurationMs                                                                    int64
 	Tagged                                                                        bool
+	lyricBytes                                                                    int
+}
+
+func (track *mediaEntry) unpackTags() {
+	if track.Metadata != nil {
+		track.Tagged = true
+		track.Title, track.Artist, track.Album, track.Lyrics = track.Metadata.tags(false)
+		track.AudioQuality = track.Metadata.quality()
+		track.Metadata = nil
+		track.StoreTitle, track.StoreArtist, track.StoreAlbum = "", "", ""
+	}
 }
 
 func (track mediaEntry) song(sourceID string) songRow {
 	id := stableSongID(sourceID, track.File)
 	row := songRow{ID: id, SourceID: sourceID, SourceType: "LOCAL", Path: track.Path,
 		DurationMs: track.DurationMs, DurationSec: track.DurationMs / 1000}
-	if track.Metadata != nil {
-		track.Tagged = true
-		track.Title, track.Artist, track.Album, track.Lyrics = track.Metadata.tags(false)
-		track.AudioQuality = track.Metadata.quality()
-	}
+	track.unpackTags()
 	if track.Tagged {
 		row.TagsVersion = songTagsVersion
 		row.CoverURI = optionalText(track.CoverURI)
@@ -138,8 +145,8 @@ func (track mediaEntry) song(sourceID string) songRow {
 	return row
 }
 
-func commitMediaFolder(ctx context.Context, target mediaFolder, tracks []songRow) (sourceScanResult, error) {
-	result := sourceScanResult{Scanned: len(tracks)}
+func commitMediaRows(ctx context.Context, target mediaFolder, count int, read func(int) (songRow, error)) (sourceScanResult, error) {
+	result := sourceScanResult{Scanned: count}
 	err := withLibrary(ctx, true, func(tx *sql.Tx) error {
 		// 扫描期间可能编辑或移除音源，必须在写事务里重新核对。
 		rows, err := localSourceRows(ctx, tx)
@@ -176,11 +183,11 @@ func commitMediaFolder(ctx context.Context, target mediaFolder, tracks []songRow
 				visible++
 			}
 		}
-		if shouldSkipScan(len(tracks), visible) {
+		if shouldSkipScan(count, visible) {
 			result.Skipped = true
 			return nil
 		}
-		return reconcileSource(ctx, tx, target.id, existing, tracks, &result)
+		return reconcileRows(ctx, tx, target.id, existing, count, read, &result)
 	})
 	if err != nil {
 		return sourceScanResult{}, err

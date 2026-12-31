@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,35 @@ import (
 	"sync/atomic"
 	"testing"
 )
+
+func TestSavedDownloadCheck(t *testing.T) {
+	for _, status := range []int{200, 401, 403, 404, 410, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "HEAD" || r.Header.Get("Authorization") != "Basic test" {
+				t.Error("检查请求错误")
+			}
+			w.WriteHeader(status)
+		}))
+		var m Manager
+		base := t.TempDir()
+		req := command{Action: "start", ID: "lookup", Task: "song", Directory: base, URL: srv.URL, CheckAuthorization: new("Basic test")}
+		var result snapshot
+		for range 10 {
+			data, _ := json.Marshal(req)
+			if err := json.Unmarshal(m.Dispatch(data, base), &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Done {
+				break
+			}
+			req.Action = "poll"
+		}
+		srv.Close()
+		if !result.Decision.Done || result.Decision.Patch != nil || result.Missing != (status == 404 || status == 410) {
+			t.Fatalf("%d: %+v", status, result)
+		}
+	}
+}
 
 func TestUploadRedirectBoundary(t *testing.T) {
 	var leaked atomic.Bool

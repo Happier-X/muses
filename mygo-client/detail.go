@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -553,16 +554,28 @@ func watchMiniLyricLine(lines []lyricLine, position func() int64, subtitle *ui.S
 }
 
 func (v *screen) playingArtwork() func(string) trackArtwork {
-	return v.observePlayingArtwork(artworkMemoryCache, loadArtwork)
+	suspended := ui.NewSignal(false)
+	if runtime.GOOS == "android" {
+		// 安卓 onStop 后通知和悬浮歌词独立工作，保留它们共用的压缩缩略图。
+		ui.OnCleanup(mygo.Power.OnSuspend(func() {
+			suspended.Set(true)
+			artworkMemoryCache.clear()
+		}))
+		ui.OnCleanup(mygo.Power.OnResume(func() { suspended.Set(false) }))
+	}
+	return v.observePlayingArtwork(artworkMemoryCache, loadArtwork, suspended.Get)
 }
 
-func (v *screen) observePlayingArtwork(cache *artworkCache, load func(context.Context, string, bool) (trackArtwork, error)) func(string) trackArtwork {
+func (v *screen) observePlayingArtwork(cache *artworkCache, load func(context.Context, string, bool) (trackArtwork, error), suspended func() bool) func(string) trackArtwork {
 	result := ui.NewSignal(trackArtwork{})
 	type artworkKey struct {
 		id       string
 		revision int64
 	}
 	ui.Watch(func() artworkKey {
+		if suspended() {
+			return artworkKey{}
+		}
 		p := v.playerStatus()
 		return artworkKey{p.SongID, p.TagsRevision}
 	}, func(key, prev artworkKey) {
@@ -591,6 +604,10 @@ func (v *screen) observePlayingArtwork(cache *artworkCache, load func(context.Co
 		})
 	})
 	return func(id string) trackArtwork {
+		// 等待中的封面会让播放页延用旧背景，后台则应直接卸下旧图。
+		if suspended() {
+			return trackArtwork{}
+		}
 		cover := result.Get()
 		if cover.id == id {
 			return cover
@@ -627,13 +644,16 @@ func decodeArtwork(ctx context.Context, id string, data []byte, sampleColor bool
 	if err := ctx.Err(); err != nil {
 		return cover, err
 	}
-	cover.bitmap, _ = ui.DecodeBitmapScaled(data, 384)
-	if sampleColor && cover.bitmap != nil && ctx.Err() == nil {
-		if pixels := decodeCoverPixels(data); pixels != nil && ctx.Err() == nil {
+	if sampleColor {
+		bitmap, pixels := decodePlaybackCover(ctx, data)
+		cover.bitmap = bitmap
+		if pixels != nil {
 			palette := sampleCoverColor(pixels)
 			cover.tint, cover.lights = palette.tint, palette.lights
 			cover.flow = preprocessFlowCover(pixels)
 		}
+	} else {
+		cover.bitmap, _ = ui.DecodeBitmapScaled(data, artworkSide)
 	}
 	return cover, ctx.Err()
 }

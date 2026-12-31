@@ -40,6 +40,13 @@ import kotlinx.serialization.json.*
 	}
 	w.WriteString(`        }
     }
+    suspend fun saveTimeline(queue: List<String>, current: String?, index: Int, position: Long, config: PlayerConfig?) {
+        dataStore.edit { row ->
+            val patch = HostApi.Library.sessionTimeline(queue, current, index, position, config)
+            row[SavedData.snapshot] = patch.getValue("snapshot")
+            patch["config"]?.let { row[SavedData.config] = it }
+        }
+    }
     suspend fun clearSnapshot() { dataStore.edit { it.remove(SavedData.snapshot) } }
     suspend fun removeSongs(songIds: Set<String>) {
         if (songIds.isNotEmpty()) commit { HostApi.Library.sessionRemove(it[SavedData.snapshot], songIds) }

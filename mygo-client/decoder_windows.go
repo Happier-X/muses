@@ -19,27 +19,27 @@ const decodedSampleRate = 48000
 var errInvalidDecoderInput = errors.New("音源地址无效")
 
 type decodedTrack struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	binary   string
-	input    string
-	protocol string
-	frame    int64
-	pipe     io.ReadCloser
-	cmd      *exec.Cmd
-	buffer   []byte
-	eof      bool
-	failed   atomic.Bool
+	ctx    context.Context
+	cancel context.CancelFunc
+	binary string
+	input  string
+	scheme string
+	frame  int64
+	pipe   io.ReadCloser
+	cmd    *exec.Cmd
+	buffer []byte
+	eof    bool
+	failed atomic.Bool
 }
 
 func newDecodedTrack(kind, input string) (*decodedTrack, error) {
-	protocol := "file,pipe"
+	scheme := kind
 	if kind == "http" {
 		address, err := url.Parse(input)
 		if err != nil || address.Host == "" || (address.Scheme != "http" && address.Scheme != "https") {
 			return nil, errInvalidDecoderInput
 		}
-		protocol = "http,https,tcp,tls,crypto,pipe"
+		scheme = address.Scheme
 	} else if kind != "file" || !filepath.IsAbs(input) {
 		return nil, errInvalidDecoderInput
 	}
@@ -48,7 +48,7 @@ func newDecodedTrack(kind, input string) (*decodedTrack, error) {
 		return nil, errors.New("找不到 FFmpeg 解码器")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &decodedTrack{ctx: ctx, cancel: cancel, binary: binary, input: input, protocol: protocol}, nil
+	return &decodedTrack{ctx: ctx, cancel: cancel, binary: binary, input: input, scheme: scheme}, nil
 }
 
 func (*decodedTrack) SampleRate() int { return decodedSampleRate }
@@ -56,9 +56,15 @@ func (*decodedTrack) Channels() int   { return 2 }
 func (*decodedTrack) Len() int64      { return -1 }
 
 func (d *decodedTrack) start() error {
-	args := []string{"-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", d.protocol}
-	if d.protocol != "file,pipe" {
-		args = append(args, "-rw_timeout", "10000000", "-tls_verify", "1")
+	args := []string{"-nostdin", "-v", "error", "-xerror", "-protocol_whitelist"}
+	switch d.scheme {
+	case "https":
+		args = append(args, "http,https,tcp,tls,crypto,pipe", "-rw_timeout", "10000000", "-tls_verify", "1")
+	case "http":
+		// 本机 WebDAV 中转使用明文 HTTP，FFmpeg 会拒绝未被使用的 TLS 选项。
+		args = append(args, "http,tcp,crypto,pipe", "-rw_timeout", "10000000")
+	default:
+		args = append(args, "file,pipe")
 	}
 	if d.frame > 0 {
 		seconds := float64(d.frame) / decodedSampleRate

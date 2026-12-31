@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +17,37 @@ import (
 	"testing"
 	"time"
 )
+
+func BenchmarkCoverPreview(b *testing.B) {
+	for _, size := range []int{160, 1024} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			img := image.NewNRGBA(image.Rect(0, 0, size, size))
+			rng := rand.New(rand.NewPCG(1, 2))
+			for i := range img.Pix {
+				img.Pix[i] = byte(rng.Uint32())
+			}
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, img); err != nil {
+				b.Fatal(err)
+			}
+			uri := "content://media/1"
+			decode := func([]byte) []byte { return buf.Bytes() }
+			if size > 160 {
+				uri = filepath.Join(b.TempDir(), "封面.png")
+				if err := os.WriteFile(uri, buf.Bytes(), 0600); err != nil {
+					b.Fatal(err)
+				}
+				decode = nil
+			}
+			for b.Loop() {
+				var cache previewCache
+				if len(cache.load(b.Context(), uri, decode).png) == 0 {
+					b.Fatal("封面加载失败")
+				}
+			}
+		})
+	}
+}
 
 func testThumbnailPNG(t *testing.T, red uint8) []byte {
 	t.Helper()
@@ -101,6 +133,75 @@ func TestCoverFallbackAndCache(t *testing.T) {
 	}
 	if _, ok := cache.lookup("0"); ok || len(cache.entries) != 20 {
 		t.Fatal("缩略图缓存未淘汰旧项")
+	}
+}
+
+func TestPreviewCacheByteLimit(t *testing.T) {
+	var cache previewCache
+	put := func(key string, capacity int) {
+		cache.remember(key, coverPreview{png: make([]byte, 1, capacity)})
+	}
+	const quarter = previewCacheLimit / 4
+	put("a", quarter)
+	put("b", quarter)
+	put("c", quarter)
+	put("a", 2*quarter)
+	if cache.bytes != previewCacheLimit || len(cache.entries) != 3 {
+		t.Fatal("重复写入未扣除旧缓冲区")
+	}
+	cache.lookup("b")
+	put("d", 3*quarter)
+	put("e", previewCacheLimit+1)
+	if cache.bytes != previewCacheLimit || len(cache.entries) != 2 || cache.entries["b"].png == nil || cache.entries["d"].png == nil {
+		t.Fatal("未按最近使用顺序淘汰，或超限图片挤占了缓存")
+	}
+	cache.clear()
+	put("new", quarter)
+	if cache.bytes != quarter || len(cache.entries) != 1 || len(cache.recent) != 1 {
+		t.Fatal("内存告警后缩略图缓存未重置")
+	}
+}
+
+func TestSystemPreviewPNG(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 160, 80))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 200, A: 128})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	v := decodePreview(data, true)
+	if len(v.png) == 0 || &v.png[0] != &data[0] || v.accent != decodePreview(data, false).accent {
+		t.Fatal("系统缩略图应保留原始透明像素和取色结果")
+	}
+	if len(decodePreview(data[:len(data)/2], true).png) != 0 {
+		t.Fatal("未拒绝损坏的系统缩略图")
+	}
+	large := decodePreview(testThumbnailPNG(t, 90), true)
+	cfg, err := png.DecodeConfig(bytes.NewReader(large.png))
+	if err != nil || cfg.Width != 160 || cfg.Height != 80 {
+		t.Fatal("系统返回大图时仍需缩小", err)
+	}
+}
+
+func TestCoverInputLengths(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/short":
+			w.Header().Set("Content-Length", "4")
+		case "/chunked":
+			w.(http.Flusher).Flush()
+		}
+		w.Write([]byte("abc"))
+	}))
+	defer server.Close()
+	for _, path := range []string{"/fixed", "/chunked"} {
+		if string(readCoverInput(t.Context(), server.URL+path)) != "abc" {
+			t.Fatal("读取封面失败", path)
+		}
+	}
+	if readCoverInput(t.Context(), server.URL+"/short") != nil {
+		t.Fatal("未拒绝传输中断的封面")
 	}
 }
 

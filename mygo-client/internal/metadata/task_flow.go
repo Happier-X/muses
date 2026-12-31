@@ -206,25 +206,37 @@ func ApplyDownloadExecution(binding string, arguments, raw json.RawMessage, embe
 	if !decode(arguments, &args) || args == nil || !decode(raw, &task) || task == nil {
 		return nil, false
 	}
-	if _, exists := args["task"]; exists {
-		return nil, false
+	cmd, ok := applyDownloadStep(binding, args, task)
+	if !ok || cmd == "" {
+		return nil, ok
 	}
-	args["task"] = task
-	stage, m, ok := contract.Bind(binding, args, nil)
-	if !ok || stage != "taskFlow" || m["cmd"] == "recover" || m["cmd"] == "message" {
-		return nil, false
-	}
-	status := contract.DownloadStatus(val(task, "status"))
-	if status == "COMPLETED" || m["cmd"] != "begin" && !status.Active() {
-		return nil, true
-	}
-	if m["cmd"] == "savedBytes" && status != "SAVING" && status != "UPLOADING" {
-		return nil, true
-	}
-	taskFlow(m)
-	if m["cmd"] == "cached" {
+	if cmd == "cached" {
 		task["localLyrics"] = embedded
 	}
 	next, err := json.Marshal(task)
 	return next, err == nil
+}
+
+// 两种存储都在事务内验证当前阶段。空命令表示过期回调，不再改写任务。
+func applyDownloadStep(binding string, args, task object) (string, bool) {
+	if args == nil || task == nil {
+		return "", false
+	}
+	if _, exists := args["task"]; exists {
+		return "", false
+	}
+	args["task"] = task
+	stage, m, ok := contract.Bind(binding, args, nil)
+	if !ok || stage != "taskFlow" || m["cmd"] == "recover" || m["cmd"] == "message" {
+		return "", false
+	}
+	status := contract.DownloadStatus(val(task, "status"))
+	if status == "COMPLETED" || m["cmd"] != "begin" && !status.Active() {
+		return "", true
+	}
+	if m["cmd"] == "savedBytes" && status != "SAVING" && status != "UPLOADING" {
+		return "", true
+	}
+	taskFlow(m)
+	return val(m, "cmd"), true
 }

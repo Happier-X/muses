@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -75,24 +76,104 @@ func scanMediaFolder(ctx context.Context, cache, id, dir string) (sourceScanResu
 		}
 		return readMediaEntries(ctx, file, *reply.Count, root, action == "tags")
 	}
-	rows, err := collectMedia(ctx, target, os.DirFS(root), request)
-	if err != nil {
-		return empty, err
+	return importMedia(ctx, target, os.DirFS(root), request, cache)
+}
+
+const scanLyricBudget = 512 << 10
+
+// 小批歌词直接保留，超出预算的部分按清单顺序暂存，入库时逐首回读。
+type scanLyrics struct {
+	dir  string
+	kept int
+	file *os.File
+}
+
+func (s *scanLyrics) store(item *mediaEntry) error {
+	if len(item.Lyrics) <= scanLyricBudget-s.kept {
+		s.kept += len(item.Lyrics)
+		// 标签去掉首尾空白后可能仍引用整块原始文本。
+		item.Lyrics = strings.Clone(item.Lyrics)
+		return nil
 	}
-	return commitMediaFolder(ctx, target, rows)
+	if s.file == nil {
+		file, err := os.CreateTemp(s.dir, "muses-scan-lyrics-*")
+		if err != nil {
+			return err
+		}
+		s.file = file
+		// 安卓打开后即可移除目录项，进程被系统终止时也不会留下歌词文件。
+		if runtime.GOOS == "android" {
+			if err := os.Remove(file.Name()); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := s.file.WriteString(item.Lyrics); err != nil {
+		return err
+	}
+	item.lyricBytes, item.Lyrics = len(item.Lyrics), ""
+	return nil
+}
+
+func (s *scanLyrics) close() {
+	if s.file != nil {
+		s.file.Close()
+		if runtime.GOOS != "android" {
+			os.Remove(s.file.Name())
+		}
+	}
+}
+
+// 标签读取可能耗时数分钟，全部读完再开启曲库写事务。
+func importMedia(ctx context.Context, target mediaFolder, folder fs.FS, request mediaRequest, cache string) (sourceScanResult, error) {
+	lyrics := scanLyrics{dir: cache}
+	defer lyrics.close()
+	items, err := collectMedia(ctx, target, folder, request, &lyrics)
+	if err != nil {
+		return sourceScanResult{}, err
+	}
+	if lyrics.file != nil {
+		if _, err := lyrics.file.Seek(0, io.SeekStart); err != nil {
+			return sourceScanResult{}, err
+		}
+	}
+	var buf []byte
+	return commitMediaRows(ctx, target, len(items), func(i int) (songRow, error) {
+		item := items[i]
+		items[i] = mediaEntry{}
+		if item.lyricBytes > 0 {
+			if buf == nil {
+				buf = make([]byte, 32<<10)
+			}
+			var text strings.Builder
+			text.Grow(item.lyricBytes)
+			n, err := io.CopyBuffer(&text, io.LimitReader(lyrics.file, int64(item.lyricBytes)), buf)
+			if err != nil {
+				return songRow{}, err
+			}
+			if n != int64(item.lyricBytes) {
+				return songRow{}, io.ErrUnexpectedEOF
+			}
+			item.Lyrics = text.String()
+		}
+		return item.song(target.id), nil
+	})
 }
 
 // 每次只解码一行。列表和标签批次都必须与宿主报告的数量相符。
 func readMediaEntries(ctx context.Context, r io.Reader, count int, root string, tags bool) ([]mediaEntry, error) {
 	dec := json.NewDecoder(r)
-	var entries []mediaEntry
-	seen := map[string]bool{}
+	// 数量来自宿主，仅作为有限的容量提示，仍逐行核对实际数量。
+	hint := min(max(count, 0), 16384)
+	entries := make([]mediaEntry, 0, hint)
+	seen := make(map[string]bool, hint)
 	n := 0
+	var item mediaEntry
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var item mediaEntry
+		item = mediaEntry{}
 		err := dec.Decode(&item)
 		if err == io.EOF {
 			break
@@ -117,7 +198,7 @@ func readMediaEntries(ctx context.Context, r io.Reader, count int, root string, 
 	return entries, nil
 }
 
-func collectMedia(ctx context.Context, target mediaFolder, folder fs.FS, request mediaRequest) ([]songRow, error) {
+func collectMedia(ctx context.Context, target mediaFolder, folder fs.FS, request mediaRequest, lyrics *scanLyrics) ([]mediaEntry, error) {
 	root := strings.TrimRight(target.path, "/")
 	progress := func(current, total int, file string) {
 		activeLocalScan.Store(&localProgress{target.id, scanProgress{Current: current, Total: total, File: file}})
@@ -172,7 +253,6 @@ func collectMedia(ctx context.Context, target mediaFolder, folder fs.FS, request
 			return nil, err
 		}
 	}
-	rows := make([]songRow, 0, len(items))
 	for i := 0; i < len(items); i += mediaBatchSize {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -188,6 +268,9 @@ func collectMedia(ctx context.Context, target mediaFolder, folder fs.FS, request
 			if err != nil {
 				return nil, err
 			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if len(tags) != len(part) {
 				return nil, errors.New("音频标签读取不完整")
 			}
@@ -195,14 +278,15 @@ func collectMedia(ctx context.Context, target mediaFolder, folder fs.FS, request
 				if t.File != part[j].File {
 					return nil, errors.New("音频标签与媒体文件不匹配")
 				}
-				part[j].Metadata = t.Metadata
-				part[j].CoverURI = t.CoverURI
+				item := &part[j]
+				item.Metadata, item.CoverURI = t.Metadata, t.CoverURI
+				item.unpackTags()
+				if err := lyrics.store(item); err != nil {
+					return nil, err
+				}
 			}
 		}
-		for _, item := range part {
-			rows = append(rows, item.song(target.id))
-		}
-		progress(len(rows), len(items), part[len(part)-1].DisplayName)
+		progress(i+len(part), len(items), part[len(part)-1].DisplayName)
 	}
-	return rows, ctx.Err()
+	return items, ctx.Err()
 }

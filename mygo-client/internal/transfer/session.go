@@ -15,11 +15,13 @@ import (
 type command struct {
 	Action, ID, Task, URL, Validator, Directory string
 	Upload                                      *uploadOptions
-	Higher                                      bool
+	CheckAuthorization                          *string
+	Incoming, Existing                          *contract.DownloadAudioQuality
 }
 type snapshot struct {
 	Next     string
 	Decision contract.TransferDecision
+	Missing  bool `json:",omitempty"`
 	uploadState
 	Ready, Done, Unavailable    bool
 	Bytes                       int64
@@ -162,7 +164,12 @@ func (m *Manager) open(r command, base string) *job {
 		defer close(j.done)
 		defer cancel()
 		var err error
-		if r.Upload != nil {
+		if r.CheckAuthorization != nil {
+			missing := savedFileMissing(ctx, r.URL, *r.CheckAuthorization)
+			j.mu.Lock()
+			j.state.Missing = missing
+			j.mu.Unlock()
+		} else if r.Upload != nil {
 			err = j.upload(ctx, base, r)
 		} else {
 			err = j.download(ctx, base, r)
@@ -190,7 +197,7 @@ func (m *Manager) Dispatch(data []byte, base string) []byte {
 		j.mu.Lock()
 		if j.state.Probe != "" && j.state.Probe == r.Validator {
 			j.state.Probe = ""
-			j.answer <- r.Higher
+			j.answer <- r.Incoming != nil && r.Existing != nil && r.Incoming.HigherThan(*r.Existing)
 		}
 		j.mu.Unlock()
 	}

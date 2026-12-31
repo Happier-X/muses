@@ -19,7 +19,10 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-const coverInputLimit = 8 << 20
+const (
+	coverInputLimit   = 8 << 20
+	previewCacheLimit = 2 << 20
+)
 
 // 原图不驻留内存。列表和歌词共用缩略图及取色结果，失败不缓存。
 type coverPreview struct {
@@ -31,6 +34,15 @@ type previewCache struct {
 	mu      sync.Mutex
 	entries map[string]coverPreview
 	recent  []string
+	bytes   int
+}
+
+var mobilePreviews previewCache
+
+func (c *previewCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries, c.recent, c.bytes = nil, nil, 0
 }
 
 func (c *previewCache) lookup(key string) (coverPreview, bool) {
@@ -52,7 +64,7 @@ func (c *previewCache) touch(key string) {
 	c.recent = append(c.recent, key)
 }
 func (c *previewCache) remember(key string, v coverPreview) {
-	if len(v.png) == 0 {
+	if len(v.png) == 0 || cap(v.png) > previewCacheLimit {
 		return
 	}
 	c.mu.Lock()
@@ -61,8 +73,11 @@ func (c *previewCache) remember(key string, v coverPreview) {
 		c.entries = map[string]coverPreview{}
 	}
 	c.touch(key)
+	// 按底层缓冲区容量计费，同一封面并发加载时只计最后一份。
+	c.bytes += cap(v.png) - cap(c.entries[key].png)
 	c.entries[key] = v
-	if len(c.recent) > 20 {
+	for len(c.recent) > 20 || c.bytes > previewCacheLimit {
+		c.bytes -= cap(c.entries[c.recent[0]].png)
 		delete(c.entries, c.recent[0])
 		c.recent = c.recent[1:]
 	}
@@ -70,6 +85,7 @@ func (c *previewCache) remember(key string, v coverPreview) {
 
 func readCoverInput(ctx context.Context, uri string) []byte {
 	var reader io.ReadCloser
+	var size int64
 	if strings.HasPrefix(uri, "https://") || strings.HasPrefix(uri, "http://") {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 		if err != nil || req.URL.User != nil {
@@ -80,17 +96,33 @@ func readCoverInput(ctx context.Context, uri string) []byte {
 			return nil
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.ContentLength > coverInputLimit {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil
 		}
-		reader = resp.Body
+		reader, size = resp.Body, resp.ContentLength
 	} else {
 		f, err := os.Open(uri)
 		if err != nil {
 			return nil
 		}
 		defer f.Close()
-		reader = f
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		reader, size = f, info.Size()
+	}
+	if size > coverInputLimit || size == 0 {
+		return nil
+	}
+	if size > 0 {
+		// 已知长度时一次分配，多读一个字节以拒绝读取期间发生的长度变化。
+		data := make([]byte, size+1)
+		n, err := io.ReadFull(reader, data)
+		if int64(n) != size || err != io.ErrUnexpectedEOF {
+			return nil
+		}
+		return data[:n]
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, coverInputLimit+1))
 	if err != nil || len(data) > coverInputLimit {
@@ -100,12 +132,12 @@ func readCoverInput(ctx context.Context, uri string) []byte {
 }
 
 // 超大原图交给系统降采样，避免在 Go 堆中展开整张相片。
-func decodePreview(data []byte) coverPreview {
+func decodePreview(data []byte, systemThumbnail bool) coverPreview {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Height <= 0 || cfg.Width <= 0 || cfg.Width > 4_000_000/cfg.Height {
 		return coverPreview{}
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, format, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return coverPreview{}
 	}
@@ -118,16 +150,20 @@ func decodePreview(data []byte) coverPreview {
 		draw.ApproxBiLinear.Scale(small, small.Bounds(), img, img.Bounds(), draw.Src, nil)
 		img = small
 	}
-	var out bytes.Buffer
-	if png.Encode(&out, img) != nil {
-		return coverPreview{}
+	// 安卓系统已降采样并编码过的 PNG 可以直接复用，原图仍需重新编码。
+	if !systemThumbnail || format != "png" || sample > 1 || cap(data) > 512<<10 {
+		var out bytes.Buffer
+		if png.Encode(&out, img) != nil {
+			return coverPreview{}
+		}
+		data = out.Bytes()
 	}
 	color := sampleCoverColor(img).tint
 	accent := uint32(0xffffffff)
 	if color.IsSet() {
 		accent = 0xff000000 | uint32(color.R)<<16 | uint32(color.G)<<8 | uint32(color.B)
 	}
-	return coverPreview{out.Bytes(), accent}
+	return coverPreview{data, accent}
 }
 
 func (c *previewCache) load(ctx context.Context, uri string, systemDecode func([]byte) []byte) coverPreview {
@@ -163,10 +199,10 @@ func (c *previewCache) load(ctx context.Context, uri string, systemDecode func([
 		if len(raw) == 0 {
 			return v
 		}
-		v = decodePreview(raw)
+		v = decodePreview(raw, false)
 	}
 	if len(v.png) == 0 && systemDecode != nil && ctx.Err() == nil {
-		v = decodePreview(systemDecode(raw))
+		v = decodePreview(systemDecode(raw), true)
 	}
 	c.remember(key, v)
 	return v

@@ -125,11 +125,16 @@ func (r request) lyrics() object {
 	}
 
 	var raw any
-	if r.Raw != "" {
-		decode([]byte(r.Raw), &raw)
+	invalid := r.Stage != "" && r.Stage != "plain" && r.Stage != "txBody" && !decodeCatalog(r.Raw, &raw)
+	if invalid {
+		raw = nil
 	}
 	if r.Source == "wy" || r.Source == "tx" {
-		return r.platform(raw)
+		step := r.platform(raw)
+		if invalid && (r.Stage == "wyBody" || r.Stage == "txWords") {
+			step["invalid"] = true
+		}
+		return step
 	}
 	if r.Source == "lrclib" {
 		return r.lrclib(raw)

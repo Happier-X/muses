@@ -30,17 +30,29 @@ func TestWriteBatchAndUndo(t *testing.T) {
 	}
 }
 func TestScheduleTransitions(t *testing.T) {
-	add := obj(step(t, "downloadControl", object{"cmd": "scheduleAdd", "pending": []string{"a"}, "requested": []string{"b", "a", "c", "d", "e"}}))
-	if add["launch"] != true || !slices.Equal(as[[]string](add["pending"]), []string{"a", "b", "c", "d", "e"}) {
+	var s scheduleSessions
+	add := s.step(object{"event": "add", "requested": []any{"a", "b", "a", "c", "d", "e"}})
+	if !add.Launch || !slices.Equal(s.sessions[""].pending, []string{"a", "b", "c", "d", "e"}) {
 		t.Fatal(add)
 	}
-	next := obj(step(t, "downloadControl", object{"cmd": "scheduleNext", "pending": add["pending"], "ids": []string{"d", "b", "c", "e"}, "statuses": []string{"PAUSED", "COMPLETED", "DOWNLOADING", "FAILED"}}))
-	if integer(next["index"]) != 0 || !slices.Equal(as[[]string](next["pending"]), []string{"e"}) {
+	next := s.step(object{"event": "next", "ids": []any{"d", "b", "c", "e"}, "statuses": []any{"PAUSED", "COMPLETED", "DOWNLOADING", "FAILED"}})
+	if next.FileId == nil || *next.FileId != "d" || !slices.Equal(s.sessions[""].pending, []string{"e"}) {
 		t.Fatal(next)
 	}
-	pause := obj(step(t, "downloadControl", object{"cmd": "schedulePause", "pending": next["pending"], "id": "d", "active": "d"}))
-	if pause["cancel"] != true || len(list(pause, "pending")) != 1 {
+	pause := s.step(object{"event": "pause", "id": "d"})
+	if !pause.Cancel || len(s.sessions[""].pending) != 1 {
 		t.Fatal(pause)
+	}
+	if len(s.step(object{"session": "2", "event": "snapshot"}).Scheduled) != 0 {
+		t.Fatal("调度会话串用")
+	}
+	if s.step(object{"event": "next", "uploading": true}).Stop || len(s.sessions) != 0 {
+		t.Fatal("上传期间不能停止工作协程，空会话应回收")
+	}
+	s.step(object{"event": "add", "requested": []any{"a"}})
+	s.step(object{"event": "reset"})
+	if len(s.sessions) != 0 {
+		t.Fatal("重置后应释放会话")
 	}
 	state := object{"status": "DOWNLOADING", "resumeValidator": "v", "downloadedBytes": 300}
 	taskFlow(object{"cmd": "reset", "task": state})
@@ -143,12 +155,16 @@ func TestQueueOrderAndActiveDeduplication(t *testing.T) {
 	if !slices.Equal(as[[]string](edit["accepted"]), []string{"z", "a", "b"}) || len(obj(edit, "patches")) != 3 {
 		t.Fatal(edit)
 	}
-	add := obj(step(t, "downloadControl", object{"cmd": "scheduleAdd", "pending": []string{"p", "p", "a"}, "requested": edit["accepted"], "starting": "a", "running": true}))
-	if add["launch"] != false || !slices.Equal(as[[]string](add["pending"]), []string{"p", "z", "b"}) {
-		t.Fatal(add)
+	var s scheduleSessions
+	s.step(object{"event": "add", "requested": []any{"a", "p", "p"}})
+	s.step(object{"event": "next", "ids": []any{"a"}, "statuses": []any{"WAITING"}})
+	add := s.step(object{"event": "add", "requested": edit["accepted"], "running": true})
+	if add.Launch || !slices.Equal(s.sessions[""].pending, []string{"p", "z", "b"}) {
+		t.Fatal(add, s.sessions)
 	}
-	retry := obj(step(t, "downloadControl", object{"cmd": "scheduleAdd", "pending": add["pending"], "requested": []string{"a"}, "running": true}))
-	if retry["launch"] != false || !slices.Equal(as[[]string](retry["pending"]), []string{"p", "z", "b", "a"}) {
-		t.Fatal(retry)
+	s.step(object{"event": "begun", "id": "a"})
+	retry := s.step(object{"event": "add", "requested": []any{"a"}, "running": true})
+	if retry.Launch || !slices.Equal(s.sessions[""].pending, []string{"p", "z", "b", "a"}) {
+		t.Fatal(retry, s.sessions)
 	}
 }

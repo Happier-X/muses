@@ -39,17 +39,10 @@ abstract class ReviewController : ReviewBindings() {
     protected fun diagnosticQuery(song: Song) = HostApi.Review.reviewProbe(
         song.id, song.durationMs, song.durationSec, keyword.value, state.value.stage(), page?.retryingFailures)
 
-    protected fun maySearch(retry: Boolean): Boolean {
-        val failures = page?.run { `)
-	var counts []string
-	for _, key := range []string{"text", "cover", "lyrics"} {
-		counts = append(counts, key+".failedSources.size")
-	}
-	w.WriteString(strings.Join(counts, " + "))
-	w.WriteString(` }
-        return HostApi.Review.reviewPermit(if (retry) "retry" else "search",
-            state.value.stage(), keyword.value.title, page?.retryingFailures, failures)
-    }
+    protected fun searchInput(retry: Boolean) = HostApi.Review.reviewSearch(
+        retry, state.value.stage(), page?.retryingFailures,
+        page?.run { text.failedSources.size + cover.failedSources.size + lyrics.failedSources.size },
+        keyword.value, searchSources.value, page?.let { ReviewInput(it.keyword, it.sources) })
 
     override fun edit(field: String, value: String, keyword: ReviewKeyword) {
         val next = HostApi.Review.reviewInput(keyword, searchSources.value, field, value)

@@ -18,8 +18,9 @@ var storedWordTiming = regexp.MustCompile(`\[\d+,\d+\]|\(\d+,\d+,\d+\)|(?i:<tt\b
 
 // 与旧版已入库的普通 LRC 一致，保留同一行的多时间戳与独立译文开关。
 func storedLRC(text string, merge bool) []Line {
+	rows := splitLyricLines(text)
 	var lines []Line
-	for _, raw := range splitLyricLines(text) {
+	for _, raw := range rows {
 		matches := storedStamp.FindAllStringSubmatchIndex(raw, -1)
 		if len(matches) == 0 {
 			continue
@@ -36,6 +37,9 @@ func storedLRC(text string, merge bool) []Line {
 			seconds, err := strconv.ParseFloat(strings.Replace(raw[m[4]:m[5]], ":", ".", 1), 64)
 			if err != nil {
 				continue
+			}
+			if lines == nil {
+				lines = make([]Line, 0, min(len(rows), 1024))
 			}
 			lines = append(lines, Line{MS: int64((float64(minutes)*60 + seconds) * 1000), Text: body})
 		}
@@ -58,6 +62,10 @@ func storedLRC(text string, merge bool) []Line {
 		}
 		result = append(result, line)
 	}
+	if len(result)*4 < cap(lines)*3 {
+		return slices.Clone(result)
+	}
+	clear(lines[len(result):])
 	return result
 }
 
@@ -92,9 +100,10 @@ func Parse(raw, format string) []Line {
 }
 
 func storedWordLines(raw, format string) []Line {
+	rows := splitLyricLines(raw)
 	var lines []Line
 	flipped := false
-	for _, row := range splitLyricLines(raw) {
+	for _, row := range rows {
 		text := strings.TrimSpace(row)
 		header := storedHeader.FindStringSubmatch(text)
 		var line Line
@@ -113,7 +122,9 @@ func storedWordLines(raw, format string) []Line {
 			timing = storedAngle
 		}
 		matches := timing.FindAllStringSubmatchIndex(text, -1)
-		var body strings.Builder
+		if len(matches) != 0 {
+			line.Syllables = make([]Word, 0, len(matches))
+		}
 		for i, m := range matches {
 			end := len(text)
 			if i+1 < len(matches) {
@@ -129,7 +140,6 @@ func storedWordLines(raw, format string) []Line {
 			}
 			duration := max(1, number(text[m[4]:m[5]]))
 			line.Syllables = append(line.Syllables, Word{Text: word, StartTimeMS: at, EndTimeMS: at + duration})
-			body.WriteString(word)
 		}
 		if header == nil {
 			if len(line.Syllables) == 0 {
@@ -138,7 +148,7 @@ func storedWordLines(raw, format string) []Line {
 			line.MS = line.Syllables[0].StartTimeMS
 			line.DurationMS = max(1, line.Syllables[len(line.Syllables)-1].EndTimeMS-line.MS)
 		}
-		line.Text = strings.TrimSpace(body.String())
+		line.Text = joinWords(line.Syllables)
 		if len(matches) == 0 {
 			line.Text = strings.TrimSpace(text)
 		}
@@ -163,6 +173,9 @@ func storedWordLines(raw, format string) []Line {
 				line.Flipped = true
 			}
 		}
+		if lines == nil {
+			lines = make([]Line, 0, min(len(rows), 1024))
+		}
 		lines = append(lines, line)
 	}
 	slices.SortStableFunc(lines, func(a, b Line) int { return cmp.Compare(a.MS, b.MS) })
@@ -170,6 +183,26 @@ func storedWordLines(raw, format string) []Line {
 }
 
 func number(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }
+
+// 逐字文本和整行共用一份正文，避免任意一个字长期引用包含全部时间标记的原文。
+func joinWords(words []Word) string {
+	size := 0
+	for _, word := range words {
+		size += len(word.Text)
+	}
+	var body strings.Builder
+	body.Grow(size)
+	for i := range words {
+		start := body.Len()
+		body.WriteString(words[i].Text)
+		words[i].Text = body.String()[start:]
+	}
+	return strings.TrimSpace(body.String())
+}
+
 func splitLyricLines(s string) []string {
-	return strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), "\n")
+	if strings.ContainsRune(s, '\r') {
+		s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	}
+	return strings.Split(s, "\n")
 }

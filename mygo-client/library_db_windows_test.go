@@ -95,6 +95,34 @@ func testRoomLibrary(t testing.TB) (*sql.DB, string) {
 	return db, path
 }
 
+func BenchmarkLargeLibrary(b *testing.B) {
+	db, _ := testRoomLibrary(b)
+	_, err := db.Exec(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<9997)
+ INSERT INTO songs(id,sourceId,sourceType,path,title,artist,albumTitle,durationMs,durationSec,tagsVersion,missing,coverUri,audioQuality)
+ SELECT printf('local-%032d',i),'l','LOCAL','/music/'||i||'.flac','歌曲'||i,'歌手'||(i%100),'专辑'||(i%500),
+ 180000,180,1,0,'content://media/'||i,'FLAC' FROM seq`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("load", func(b *testing.B) {
+		for b.Loop() {
+			var list library
+			if err := loadLibrary(b.Context(), &list); err != nil || len(list.Songs) != 10000 {
+				b.Fatal(len(list.Songs), err)
+			}
+		}
+	})
+	b.Run("queue", func(b *testing.B) {
+		args := map[string]string{"songId": "z"}
+		for b.Loop() {
+			_, ids, err := libraryQueue(b.Context(), args)
+			if err != nil || len(ids) != 10000 {
+				b.Fatal(len(ids), err)
+			}
+		}
+	})
+}
+
 func TestLibraryRoomQueries(t *testing.T) {
 	db, _ := testRoomLibrary(t)
 	if _, err := db.Exec("UPDATE songs SET albumTitle='专辑',artist='歌手' WHERE id!='x'"); err != nil {
@@ -104,6 +132,15 @@ func TestLibraryRoomQueries(t *testing.T) {
 	var all library
 	if err := loadLibrary(ctx, &all); err != nil || len(all.Songs) != 3 {
 		t.Fatal(all, err)
+	}
+	_, order, err := libraryQueue(ctx, map[string]string{"songId": "z"})
+	if err != nil || !slices.Equal(order, []string{"z", "a", "x"}) {
+		t.Fatal("普通队列未保留曲库顺序", order, err)
+	}
+	for i, track := range all.Songs {
+		if track.ID != order[i] || track.QualityLabel != []string{"MP3", "SQ", "WAV"}[i] {
+			t.Fatal("列表与队列顺序不一致或相邻曲目音质混用", track)
+		}
 	}
 	for _, tc := range []struct{ route, field, id string }{{"/albums", "albumId", "album:专辑"}, {"/artists", "artistId", "artist:歌手"}} {
 		items, err := loadCollections(ctx, tc.route)

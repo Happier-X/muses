@@ -3,8 +3,41 @@ package metadata
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 )
+
+func TestLyricMemoBudget(t *testing.T) {
+	lyrics, cover := t.Name()+"lyrics", t.Name()+"cover"
+	defer memo(object{"scope": lyrics, "cmd": "clear"})
+	defer memo(object{"scope": cover, "cmd": "clear"})
+	put := func(id string, n int) any {
+		return memo(object{"cmd": "put", "scope": lyrics, "capacity": 16, "id": id, "value": strings.Repeat("x", n)})
+	}
+	get := func(scope, id string) any {
+		return memo(object{"cmd": "get", "scope": scope, "id": id})
+	}
+	put("a", 700<<10)
+	put("b", 700<<10)
+	get(lyrics, "a")
+	put("c", 700<<10)
+	if get(lyrics, "b") != nil || get(lyrics, "a") == nil || get(lyrics, "c") == nil {
+		t.Fatal("超过歌词字节预算时应淘汰最久未访问的条目")
+	}
+	put("a", 10)
+	put("d", 700<<10)
+	if get(lyrics, "c") == nil || get(lyrics, "a") == nil || get(lyrics, "d") == nil {
+		t.Fatal("替换歌词后未归还原有容量")
+	}
+	if put("a", lyricMemoLimit) != false || get(lyrics, "a") != nil {
+		t.Fatal("超大歌词不应入缓存或留下旧版本")
+	}
+	memo(object{"cmd": "put", "scope": cover, "capacity": 1, "id": "a", "value": "封面"})
+	ClearLyricMemos()
+	if get(lyrics, "c") != nil || get(lyrics, "d") != nil || get(cover, "a") == nil {
+		t.Fatal("内存告警时应仅清空歌词缓存")
+	}
+}
 
 func TestNegativeCacheLifecycle(t *testing.T) {
 	scope := t.Name()
@@ -135,18 +168,17 @@ func TestCatalogCachePolicy(t *testing.T) {
 }
 
 func TestCatalogRequestBudget(t *testing.T) {
-	var times []any
-	for range 50 {
-		times = catalogBudget(object{"times": times, "now": json.Number("1")}).([]any)
+	session := t.Name()
+	defer func() { catalogWindows.Lock(); delete(catalogWindows.sessions, session); catalogWindows.Unlock() }()
+	for i := range 50 {
+		if !catalogPermit(session, int64(i+1)) {
+			t.Fatal("提前限流", i)
+		}
 	}
-	raw, _ := json.Marshal(times)
-	if !decode(raw, &times) {
-		t.Fatal("无法读取请求记录")
-	}
-	if catalogBudget(object{"times": times, "now": json.Number("300000")}) != nil {
+	if catalogPermit(session, 300000) {
 		t.Fatal("五分钟内不应允许第 51 次请求")
 	}
-	if len(catalogBudget(object{"times": times, "now": json.Number("300001")}).([]any)) != 1 {
-		t.Fatal("过期记录未移除")
+	if !catalogPermit(session, 300001) || catalogPermit(session, 300001) {
+		t.Fatal("只应释放一个过期名额")
 	}
 }

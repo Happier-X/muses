@@ -18,6 +18,17 @@ var playerSettings = func() map[string]contract.Setting {
 	return out
 }()
 
+func PlaybackPath(path, quality string) string {
+	if quality == "" {
+		return path
+	}
+	ref := parseURI(path)
+	if ref == nil || ref["quality"] == quality {
+		return path
+	}
+	return TrackURI(val(ref, "platform"), val(ref, "musicInfoJson"), val(ref, "sourceId"), quality)
+}
+
 func settings(m object) any {
 	switch m["cmd"] {
 	case "quality":
@@ -27,14 +38,7 @@ func settings(m object) any {
 		}
 		return key
 	case "apply":
-		out := map[string]string{}
-		for id, v := range obj(m, "paths") {
-			t := parseURI(val(v))
-			if t != nil && t["quality"] != m["quality"] {
-				out[id] = TrackURI(val(t, "platform"), val(t, "musicInfoJson"), val(t, "sourceId"), val(m, "quality"))
-			}
-		}
-		return out
+		return PlaybackPath(val(m, "path"), val(m, "quality"))
 	}
 	value, err := PlaybackSettingValue(val(m, "key"), val(m, "value"), m["android"] == true)
 	if err != nil {

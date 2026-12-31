@@ -447,10 +447,23 @@ func (v *screen) seekBar(id string, position func() int64) {
 
 var songSheetMotion = ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: playerMotion})
 
-// 曲库刷新时整体替换，索引只引用当前快照中的歌曲。
-func queueLibraryIndex(data *library) map[string]*song {
+// 短队列只索引需要的编号，长队列用完整索引以便重排时复用。
+func queueLibraryIndex(data *library, subset []string) map[string]*song {
 	if data == nil {
 		return nil
+	}
+	if subset != nil {
+		byID := make(map[string]*song, len(subset))
+		for _, id := range subset {
+			byID[id] = nil
+		}
+		for i := range data.Songs {
+			track := &data.Songs[i]
+			if _, wanted := byID[track.ID]; wanted {
+				byID[track.ID] = track
+			}
+		}
+		return byID
 	}
 	byID := make(map[string]*song, len(data.Songs))
 	for i := range data.Songs {
@@ -510,11 +523,22 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 					ui.Text(message).Style(s.Width(s.Fill), s.MaxLines(2))
 				}
 			})
+			subset := ui.NewMemoFunc(func() []string {
+				queue, data := ids.Get(), v.songs.Get()
+				if data == nil || len(queue)*2 >= len(data.Songs) {
+					return nil
+				}
+				return queue
+			}, slices.Equal)
+			emptyQueue := ui.NewMemo(func() bool { return len(ids.Get()) == 0 })
 			tracks := ui.NewMemoFunc(func() map[string]*song {
-				return queueLibraryIndex(v.songs.Get())
+				if emptyQueue.Get() {
+					return nil
+				}
+				return queueLibraryIndex(v.songs.Get(), subset.Get())
 			}, nil)
 			fetchedTracks := queueTrackCache(ids.Get, tracks.Get, loadQueueTracks)
-			ui.DynamicOn(func() bool { return len(ids.Get()) == 0 }, func(empty bool) {
+			ui.DynamicOn(emptyQueue.Get, func(empty bool) {
 				if empty {
 					ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Height(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						ui.Text("空空如也~").Style(s.TextColor(s.Palette.TextMuted))
@@ -526,7 +550,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 					if state.SongID == id && state.HasSong {
 						return state.Song
 					}
-					if track, ok := tracks.Get()[id]; ok {
+					if track := tracks.Get()[id]; track != nil {
 						return *track
 					}
 					if track, ok := fetchedTracks.Get()[id]; ok {

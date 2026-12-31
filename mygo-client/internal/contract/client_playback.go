@@ -32,6 +32,7 @@ type TransferState struct {
 	Probe       *string          `json:"Probe" fallback:"null"`
 	Expired     bool             `json:"Expired" fallback:"false"`
 	Skipped     bool             `json:"Skipped" fallback:"false"`
+	Missing     bool             `json:"Missing" fallback:"false"`
 	Warnings    []string         `json:"Warnings" fallback:"emptyList()"`
 	Ready       bool             `json:"Ready"`
 	Done        bool             `json:"Done"`

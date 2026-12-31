@@ -71,12 +71,14 @@ type ReviewStep struct {
 }
 
 type MatchProgress struct {
-	Failed  []string          `json:"failed"`
-	Missing []string          `json:"missing"`
-	Message *string           `json:"message" fallback:"null"`
-	Item    *PreviewCandidate `json:"item" fallback:"null"`
-	Remove  bool              `json:"remove" fallback:"false"`
-	Saved   []string          `json:"saved" fallback:"emptySet()" unique:"true"`
+	Outcome  string            `json:"outcome" fallback:"\"\""`
+	Retained []int32           `json:"retained" fallback:"emptyList()"`
+	Failed   []string          `json:"failed"`
+	Missing  []string          `json:"missing"`
+	Message  *string           `json:"message" fallback:"null"`
+	Item     *PreviewCandidate `json:"item" fallback:"null"`
+	Remove   bool              `json:"remove" fallback:"false"`
+	Saved    []string          `json:"saved" fallback:"emptySet()" unique:"true"`
 }
 
 type UploadOutcome struct {
@@ -155,6 +157,7 @@ type DownloadAttempt struct {
 	BackupExt       string                `json:"BackupExt,omitempty" fallback:"\"\""`
 	PreferTruncated bool                  `json:"PreferTruncated,omitempty" fallback:"false"`
 	KeepError       bool                  `json:"KeepError,omitempty" fallback:"false"`
+	RejectUrl       bool                  `json:"RejectUrl,omitempty" fallback:"false"`
 	Levels          []string              `json:"Levels"`
 	Multi           bool                  `json:"Multi"`
 	Started         bool                  `json:"Started"`
@@ -262,9 +265,10 @@ type ScrapeAction struct {
 	Selected []int32  `json:"selected" fallback:"emptyList()"`
 	Index    int32    `json:"index" fallback:"-1"`
 }
-type DownloadSeed struct {
-	Lyrics *string `json:"lyrics" fallback:"null"`
-	Cover  *string `json:"cover" fallback:"null"`
+type DownloadMetadata struct {
+	Tags      ScrapeChanges `json:"tags"`
+	Art       DownloadArt   `json:"art"`
+	HasLyrics bool          `json:"hasLyrics"`
 }
 type UploadDestination struct {
 	Directory *string `json:"directory" fallback:"null"`
@@ -303,6 +307,7 @@ type PlayerState struct {
 	SourceNotice    string       `json:"sourceNotice"`
 	HistoryRevision int64        `json:"historyRevision"`
 	Queue           []string     `json:"queue"`
+	QueueRevision   int64        `json:"queueRevision"`
 	ShuffleEnabled  bool         `json:"shuffleEnabled"`
 	RepeatMode      string       `json:"repeatMode"`
 	IsPlaying       bool         `json:"isPlaying"`
@@ -312,7 +317,7 @@ type PlayerState struct {
 	PlaybackError   *string      `json:"playbackError" fallback:"null"`
 }
 type RecoveryInput struct {
-	Indices   []int32  `json:"Indices"`
+	Indices   *[]int32 `json:"Indices"`
 	ErrorCode int32    `json:"ErrorCode"`
 	Title     *string  `json:"Title"`
 	URI       *string  `json:"URI"`
@@ -341,19 +346,14 @@ type UploadStep struct {
 	Problem *string `json:"problem" fallback:"null"`
 	Timeout int64   `json:"timeout" fallback:"0L"`
 }
-type UpdateItem struct {
-	Id     string  `json:"id"`
-	Script *string `json:"script" fallback:"null"`
-}
 type UpdateStep struct {
 	Wait    *bool       `json:"wait" fallback:"null"`
 	Status  *string     `json:"status" fallback:"null"`
-	Next    *string     `json:"next" fallback:"null"`
 	Url     *string     `json:"url" fallback:"null"`
-	Item    *UpdateItem `json:"item" fallback:"null"`
+	Script  *string     `json:"script" fallback:"null"`
+	Plan    *HttpPlan   `json:"plan" fallback:"null"`
 	Cursor  *JsonObject `json:"cursor" fallback:"null"`
 	Refresh bool        `json:"refresh" fallback:"false"`
-	State   *JsonObject `json:"state" fallback:"null"`
 	Ok      bool        `json:"ok" fallback:"false"`
 }
 type LyricDecision struct {
@@ -398,6 +398,11 @@ type ScriptDecision struct {
 	Enabled bool    `json:"enabled"`
 	Failure *string `json:"failure" fallback:"null"`
 }
+type DownloadChange struct {
+	Task        DownloadTask `json:"task"`
+	ClearLyrics bool         `json:"clearLyrics"`
+	UseEmbedded bool         `json:"useEmbedded"`
+}
 type QueueScheduleStep struct {
 	Task      *DownloadTask `json:"task" fallback:"null"`
 	FileId    *string       `json:"fileId" fallback:"null"`
@@ -405,13 +410,6 @@ type QueueScheduleStep struct {
 	Cancel    bool          `json:"cancel" fallback:"false"`
 	Launch    bool          `json:"launch" fallback:"false"`
 	Stop      bool          `json:"stop" fallback:"false"`
-}
-type ScheduleDecision struct {
-	Pending []string `json:"pending"`
-	Index   int32    `json:"index" fallback:"-1"`
-	Cancel  bool     `json:"cancel" fallback:"false"`
-	Launch  bool     `json:"launch" fallback:"false"`
-	Stop    bool     `json:"stop" fallback:"false"`
 }
 type UploadSummary struct {
 	Id       string  `json:"id"`
@@ -479,14 +477,10 @@ type CacheResult struct {
 	Warning *string `json:"warning" fallback:"null"`
 }
 type TransferDestination struct {
-	Upload  bool    `json:"upload"`
-	Recover bool    `json:"recover"`
-	Warning *string `json:"warning" fallback:"null"`
-}
-type SavedResult struct {
-	Song     *Song    `json:"song" fallback:"null"`
-	Warnings []string `json:"warnings"`
-	Failure  string   `json:"failure"`
+	Target  DownloadTarget `json:"target"`
+	Upload  bool           `json:"upload"`
+	Recover bool           `json:"recover"`
+	Warning *string        `json:"warning" fallback:"null"`
 }
 type DownloadCause struct {
 	Type    string   `json:"type"`
@@ -624,10 +618,13 @@ type PlaybackTags struct {
 	DurationMs   int64   `json:"durationMs" fallback:"0L"`
 	AudioQuality *string `json:"audioQuality" fallback:"null"`
 }
-type TimelineRestore struct {
-	IDs      []string `json:"ids"`
-	Index    int32    `json:"index"`
-	Position int64    `json:"position"`
+
+// 外部曲目只返回引用和变更的地址，宿主保留原始歌词。
+type PlaybackChoice struct {
+	ID    string  `json:"id"`
+	Local *Song   `json:"local"`
+	Saved bool    `json:"saved"`
+	Path  *string `json:"path"`
 }
 
 type CopyStep struct {
@@ -645,6 +642,7 @@ type LocalCopyState struct {
 	Error    *string `json:"error" fallback:"null"`
 }
 type BatchIntent struct {
+	Retry   bool         `json:"retry" fallback:"false"`
 	Effect  string       `json:"effect"`
 	Ids     []string     `json:"ids" fallback:"emptyList()"`
 	Start   *BatchStatus `json:"start" fallback:"null"`

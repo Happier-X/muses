@@ -75,9 +75,9 @@ func TestTrackRoundTripAndDuration(t *testing.T) {
 	}
 }
 func TestScriptDirectoryAndConcurrentEdit(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "scripts")
 	send := func(cmd, id, source string) string {
-		data, _ := json.Marshal(object{"directory": dir, "cmd": cmd, "id": id, "source": source, "expected": "旧版"})
+		data, _ := json.Marshal(object{"directory": dir, "cmd": cmd, "id": id, "source": source})
 		return string(Scripts(data, dir))
 	}
 	if !strings.Contains(send("save", "../outside", "x"), "error") {
@@ -86,8 +86,11 @@ func TestScriptDirectoryAndConcurrentEdit(t *testing.T) {
 	if strings.Contains(send("save", "local", "用户编辑"), "error") {
 		t.Fatal("保存失败")
 	}
-	if send("update", "local", "新版") != `{"value":false}` {
-		t.Fatal("错误覆盖")
+	step := updateProgress{Next: "install", ID: "local", Expected: fingerprint("旧版"), Candidate: fingerprint("新版"), Matched: 1}
+	data, _ := json.Marshal(object{"directory": dir, "cmd": "poll", "step": step, "raw": "新版"})
+	var out object
+	if !decode(Scripts(data, dir), &out) || get(out, "value", "refresh") != false {
+		t.Fatal(out)
 	}
 	b, e := os.ReadFile(filepath.Join(dir, "local.js"))
 	if e != nil || string(b) != "用户编辑" {

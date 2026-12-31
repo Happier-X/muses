@@ -177,7 +177,7 @@ func commitLocal(ctx context.Context, id, root string, fresh bool, tracks []scan
 			return err
 		}
 		visible := 0
-		oldByPath := make(map[string]*songRow, len(existing))
+		oldByPath := make(map[string]*scanReference, len(existing))
 		for i := range existing {
 			row := &existing[i]
 			if !row.Missing {
@@ -199,10 +199,7 @@ func commitLocal(ctx context.Context, id, root string, fresh bool, tracks []scan
 			}
 			seen[key] = true
 			if old := oldByPath[key]; old != nil {
-				copied := *old
-				copied.Path = file
-				copied.Missing = false
-				entities = append(entities, copied)
+				entities = append(entities, songRow{ID: old.ID, Path: file})
 			} else {
 				entities = append(entities, newScannedSong(id, file, track))
 			}

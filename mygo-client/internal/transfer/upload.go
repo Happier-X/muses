@@ -86,6 +86,24 @@ func (u *uploader) send(ctx context.Context, method string, r remote, body io.Re
 	}
 	return res, nil
 }
+
+// 只对明确不存在的文件重新下载。权限、重定向和暂时的网络故障保留已下载状态。
+func savedFileMissing(ctx context.Context, location, authorization string) bool {
+	uri, err := url.Parse(location)
+	if err != nil || uri.User != nil || uri.Host == "" || uri.Scheme != "http" && uri.Scheme != "https" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	u := uploader{uploadOptions: uploadOptions{Authorization: authorization}}
+	response, err := u.send(ctx, http.MethodHead, remote{uri: location}, nil)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	return response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone
+}
+
 func (u *uploader) head(ctx context.Context, uri string) (remote, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()

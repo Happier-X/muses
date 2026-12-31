@@ -21,7 +21,7 @@ var Storage = []struct {
 var PlaybackFields = []struct{ Key, Type, Reader, Default string }{
 	{"snapshot", "PlaybackSnapshot", "sessionRead", ""}, {"config", "PlayerConfig", "sessionConfig", " ?: PlayerConfig()"},
 }
-var PlaybackSaves = []struct{ Name, Field string }{{"Snapshot", "snapshot"}, {"Config", "config"}, {"Session", ""}}
+var PlaybackSaves = []struct{ Name, Field string }{{"Snapshot", "snapshot"}, {"Config", "config"}}
 var QueueEdits = []struct{ Name, Field, Operation string }{{"enqueue", "added", "add"}, {"remove", "removed", "remove"}}
 var StringTransactions = []struct {
 	Name, Compare string

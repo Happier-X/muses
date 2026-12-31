@@ -153,11 +153,9 @@ func (m Method) Domain() string {
 		return "Library"
 	case "audio", "lyricDisplay", "mediaPlan", "overlayControl", "playerCommand":
 		return "Media"
-	case "builtin", "lx", "lxCodec", "lxRuntime", "sourcePlan", "sourceUpdate":
+	case "builtin", "lx", "lxCodec", "lxRuntime", "sourcePlan":
 		return "Source"
 	case "catalogBudget", "chains", "discover", "httpPolicy", "lrcHit", "lrcUrl", "lyricPlan", "memo", "negativeCache", "providerPolicy", "requestPlan", "searchPlan":
-		return "Search"
-	case "wyCrypto":
 		return "Search"
 	case "aiInput", "available", "draft", "review", "reviewCommand", "reviewControl", "reviewField", "reviewLifecycle", "reviewSession", "reviewSnapshot":
 		return "Review"

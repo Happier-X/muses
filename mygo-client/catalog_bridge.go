@@ -6,6 +6,7 @@ import (
 	"io"
 	"muses/mygo-client/internal/lyric"
 	metasearch "muses/mygo-client/internal/metadata"
+	"muses/mygo-client/internal/transfer"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 )
 
 var sourceManager metasearch.SourceManager
+var hostDownloads = downloadScheduler{migrateOnOpen: true}
 
 type catalogCommand struct {
 	Op, URL    string
@@ -23,7 +25,7 @@ type catalogCommand struct {
 
 func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []byte {
 	var command catalogCommand
-	if json.Unmarshal(data, &command) != nil || len(data) > 1<<20 && command.Op != "parseLyrics" && command.Op != "metadata" && command.Op != "scriptStore" && command.Op != "libraryRepository" && command.Op != "sourceManager" {
+	if json.Unmarshal(data, &command) != nil || len(data) > 1<<20 && command.Op != "parseLyrics" && command.Op != "metadata" && command.Op != "scriptStore" && command.Op != "libraryRepository" && command.Op != "sourceManager" && command.Op != "downloadTags" {
 		return []byte("[]")
 	}
 	return dispatchCatalogCommand(ctx, command, data, lookup)
@@ -40,6 +42,15 @@ func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []
 		return repositoryReply(ctx, hostDatabasePath(), data)
 	case "listening":
 		return listeningRequest(ctx, data)
+	case "downloadTags":
+		return downloadTagsReply(ctx, data)
+	case "downloadQueue":
+		if appDataDirectory() == "" {
+			return []byte(`{"error":"下载目录尚未初始化"}`)
+		}
+		return hostDownloads.reply(ctx, data)
+	case "downloadCache":
+		return transfer.CacheReply(ctx, data, transferDirectory())
 	case "transferAudio":
 		return audioTransfers.Dispatch(data, transferDirectory())
 	case "tagCache":

@@ -22,7 +22,7 @@ func alias(port, value string) service                         { return service{
 
 var serviceGroups = []serviceGroup{
 	{"engine", "DesktopModule", "engine", "data.repository.* data.log.ErrorLogStore scrape.writeback.UploadedAudioInvalidator :com.muses.player.download.MyGoDownloads", "val engineModule", []service{
-		alias("com.muses.player.core.download.DownloadQueueFile", "DesktopQueueFile"), alias("", "engineSettings"), provide("SettingsRepository", "SettingsRepository", 0, "engineSettings"),
+		alias("", "engineSettings"), provide("SettingsRepository", "SettingsRepository", 0, "engineSettings"),
 		alias("CredentialsRepository", "engineCredentials"), alias("SongRepository", "GoLibrary"), alias("SourceRepository", "GoLibrary"),
 		provide("ErrorLogStore", "EngineLog", 0), singleton("UploadedAudioInvalidator", 0, "::invalidateAudioCache"),
 		singleton("MusicEngine", 4, "downloads = { MyGoDownloads(get(), get()) }"),
@@ -34,8 +34,7 @@ var serviceGroups = []serviceGroup{
 	}},
 	{"services", "LyricsModule", "core.lyrics.di", "lyrics.* lyrics.amll.* lyrics.http.* lyrics.lrclib.* lyrics.provider.*", "val lyricsModule", []service{
 		singleton("LyricsHttp", 0),
-		singleton("AmllIndexRepository", 0, "loadFromNetwork = { get<LyricsHttp>().getText(AMLL_INDEX_URL, timeoutSec = AMLL_INDEX_TIMEOUT_SEC) }"),
-		singleton("AmllTtmlDbClient", 0, "http = get()", "indexRepository = get()"),
+		singleton("AmllTtmlDbClient", 1),
 		singleton("LrclibProvider", 0, "http = get()"),
 		singleton("LyricsMatcher", 1, "PlatformLyricsProvider.defaultChain(get()) + get<LrclibProvider>()"),
 	}},
@@ -66,7 +65,7 @@ var serviceGroups = []serviceGroup{
 		provide("OnlineTrackMetadataResolver", "CachedOnlineTrackMetadataResolver", 0, "LxOnlineMetadataResolver(get())"),
 	}},
 	{"shell", "ShellModule", "feature.shell.di", "model.online.* lyrics.LyricsMatcher", "val shellModule", []service{
-		singleton("com.muses.player.sync.SyncStorage", 4), singleton("com.muses.player.core.download.DownloadQueueStore", 1, "getOrNull<com.muses.player.core.download.DownloadQueueFile>()"),
+		singleton("com.muses.player.sync.SyncStorage", 4), singleton("com.muses.player.core.download.DownloadQueueStore", 1, "java.io.File(com.muses.player.core.data.platform.PlatformDirs.appDataDir(), \"downloads-v1.json\")", "com.muses.player.core.download.DownloadAudioFiles"),
 		singleton("com.muses.player.core.data.repository.FavoriteSongsStore", 1),
 		singleton("com.muses.player.download.DownloadManager", 6, "getOrNull<OnlineTrackMetadataResolver>() ?: NoOpOnlineTrackMetadataResolver",
 			"getOrNull<LyricsMatcher>()", "com.muses.player.download.createDownloadStorage(get())", "transfer = get<MyGoCatalog>().request",

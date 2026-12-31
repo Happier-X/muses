@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/color"
+	"image/draw"
 	"testing"
 )
 
@@ -19,12 +20,25 @@ func TestCoverColorKeepsDominantHueReadable(t *testing.T) {
 	}
 }
 
+func TestCoverPixelAlpha(t *testing.T) {
+	bounds := image.Rect(10, 20, 11, 21)
+	for _, img := range []draw.Image{image.NewRGBA(bounds), image.NewNRGBA(bounds)} {
+		for _, alpha := range []uint8{0, 24, 128, 255} {
+			img.Set(10, 20, color.NRGBA{R: 240, G: 86, B: 3, A: alpha})
+			want := color.NRGBAModel.Convert(img.At(10, 20)).(color.NRGBA)
+			if got := coverPixel(img, 10, 20); got != want {
+				t.Fatalf("透明度 %d 的像素发生变化，得到 %v，预期 %v", alpha, got, want)
+			}
+		}
+	}
+}
+
 func TestCoverColorFallsBackOnTransparentOrInvalidImage(t *testing.T) {
 	transparent := image.NewNRGBA(image.Rect(0, 0, 8, 8))
 	if sampleCoverColor(transparent) != (coverPalette{}) {
 		t.Fatal("透明封面产生了强调色")
 	}
-	if decodeCoverPixels([]byte("无效封面")) != nil {
+	if bitmap, pixels := decodePlaybackCover(t.Context(), []byte("无效封面")); bitmap != nil || pixels != nil {
 		t.Fatal("无效封面不应提供取色和背景像素")
 	}
 }

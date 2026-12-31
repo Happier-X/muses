@@ -85,39 +85,7 @@ func rebuildDerivedIndexes(ctx context.Context, tx *sql.Tx) error {
 		id                 string
 		artist, albumTitle sql.NullString
 	}
-	var all []trackRef
-	for rows.Next() {
-		var item trackRef
-		if err := rows.Scan(&item.id, &item.artist, &item.albumTitle); err != nil {
-			rows.Close()
-			return err
-		}
-		all = append(all, item)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-
-	if _, err := tx.ExecContext(ctx, "DELETE FROM song_album_cross_ref"); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM song_artist_cross_ref"); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM albums"); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM artists"); err != nil {
-		return err
-	}
-	if len(all) == 0 {
-		return nil
-	}
-
 	type group struct {
-		name        string
 		firstArtist sql.NullString
 		songIDs     []string
 	}
@@ -128,7 +96,7 @@ func rebuildDerivedIndexes(ctx context.Context, tx *sql.Tx) error {
 	add := func(g *groups, key string, item trackRef, keepArtist bool) {
 		entry, ok := g.items[key]
 		if !ok {
-			entry = &group{name: key}
+			entry = &group{}
 			g.items[key] = entry
 			g.order = append(g.order, key)
 		}
@@ -139,7 +107,13 @@ func rebuildDerivedIndexes(ctx context.Context, tx *sql.Tx) error {
 	}
 	albums := &groups{items: map[string]*group{}}
 	artists := &groups{items: map[string]*group{}}
-	for _, item := range all {
+	// 按原始顺序直接分组，避免索引之外再保留整份曲目列表。
+	var item trackRef
+	for rows.Next() {
+		if err := rows.Scan(&item.id, &item.artist, &item.albumTitle); err != nil {
+			rows.Close()
+			return err
+		}
 		album := "未知专辑"
 		if item.albumTitle.Valid {
 			if trimmed := strings.TrimSpace(item.albumTitle.String); trimmed != "" {
@@ -154,6 +128,16 @@ func rebuildDerivedIndexes(ctx context.Context, tx *sql.Tx) error {
 			}
 		}
 		add(artists, artist, item, false)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, query := range []string{"DELETE FROM song_album_cross_ref", "DELETE FROM song_artist_cross_ref", "DELETE FROM albums", "DELETE FROM artists"} {
+		if _, err := tx.ExecContext(ctx, query); err != nil {
+			return err
+		}
 	}
 	for _, key := range albums.order {
 		entry := albums.items[key]

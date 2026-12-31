@@ -32,6 +32,7 @@ type state struct {
 	SongID                 string
 	Song                   *song
 	Queue                  []string
+	QueueRevision          int64
 	QueueIndex             *int
 	ShuffleEnabled         bool
 	RepeatMode             string

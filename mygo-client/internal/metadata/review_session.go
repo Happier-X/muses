@@ -4,15 +4,18 @@ import "muses/mygo-client/internal/contract"
 
 func reviewSession(m object) any {
 	switch m["cmd"] {
-	case "permit":
-		allow := false
-		switch m["intent"] {
-		case "search":
-			allow = m["phase"] != "writing" && str(m, "title") != ""
-		case "retry":
-			allow = m["phase"] == "review" && m["retry"] != true && integer(m["failures"]) > 0
+	case "search":
+		if m["retry"] == true {
+			if m["phase"] != "review" || m["busy"] == true || integer(m["failures"]) <= 0 {
+				return nil
+			}
+			// 重试仍沿用上次检索条件，保留尚未提交的搜索词和来源。
+			return m["previous"]
 		}
-		return allow
+		if m["phase"] == "writing" || str(m, "keyword", "title") == "" {
+			return nil
+		}
+		return object{"keyword": m["keyword"], "sources": m["sources"]}
 	case "probe":
 		if m["phase"] == "writing" || m["phase"] == "searching" || m["retry"] == true {
 			return nil
@@ -75,16 +78,6 @@ func reviewSession(m object) any {
 			out["review"] = next
 		}
 		return out
-	case "retry":
-		if m["busy"] == true {
-			return false
-		}
-		for _, d := range []string{"text", "cover", "lyrics"} {
-			if len(list(m, d)) > 0 {
-				return true
-			}
-		}
-		return false
 	case "query":
 		q := contract.EditCloudMetaQuery{SongId: val(m, "id"), Title: val(m, "keyword", "title")}
 		artist, album := val(m, "keyword", "artist"), val(m, "keyword", "album")

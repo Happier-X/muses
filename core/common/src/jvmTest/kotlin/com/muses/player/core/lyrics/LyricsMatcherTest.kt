@@ -33,7 +33,7 @@ class LyricsMatcherTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() 
     private class FakeAmll(
         var result: com.muses.player.core.model.lyrics.AmllMatchResult =
             com.muses.player.core.model.lyrics.AmllMatchResult.Fail(com.muses.player.core.model.lyrics.AmllFailReason.NO_MATCH),
-    ) : AmllTtmlDbClient(http = com.muses.player.core.lyrics.http.LyricsHttp(), indexRepository = com.muses.player.core.lyrics.amll.AmllIndexRepository { "" }) {
+    ) : AmllTtmlDbClient(http = com.muses.player.core.lyrics.http.LyricsHttp()) {
         override suspend fun match(query: com.muses.player.core.model.lyrics.AmllMatchQuery): com.muses.player.core.model.lyrics.AmllMatchResult {
             return result
         }

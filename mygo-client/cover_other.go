@@ -4,8 +4,6 @@ package main
 
 import "context"
 
-var mobilePreviews previewCache
-
 func loadPlatformCover(ctx context.Context, id string) ([]byte, error) {
 	uri, fallback := resolveCover(ctx, id)
 	if uri == "" {

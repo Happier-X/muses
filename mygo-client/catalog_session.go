@@ -26,11 +26,22 @@ func (s savedOnlineSong) track() song {
 	return song{ID: s.ID, Title: s.Title, Artist: s.Artist, Album: s.Album, DurationMs: s.DurationMS, HasCover: strings.TrimSpace(s.CoverURI) != ""}
 }
 
-// 页面按首次出现的顺序保存不可变引用。翻页不改变已有队列。
+// 每次翻页只追加本页的新曲目，历史批次只读，分支翻页也不改写旧队列。
 type catalogPage struct {
 	id, group string
-	tracks    []savedOnlineSong
+	batches   [][]savedOnlineSong
 }
+
+func (p catalogPage) tracks(yield func(savedOnlineSong) bool) {
+	for _, batch := range p.batches {
+		for _, track := range batch {
+			if !yield(track) {
+				return
+			}
+		}
+	}
+}
+
 type catalogSession struct {
 	mu    sync.RWMutex
 	pages []catalogPage
@@ -56,33 +67,47 @@ func registerCatalog(ctx context.Context, group, parent string, songs []catalogS
 }
 
 func (c *catalogSession) register(group, parent, quality string, songs []catalogSong) (string, error) {
-	var tracks []savedOnlineSong
+	page := catalogPage{group: group}
 	if parent != "" {
 		c.mu.RLock()
 		i := slices.IndexFunc(c.pages, func(p catalogPage) bool { return p.id == parent && group != "" && p.group == group })
 		if i >= 0 {
-			tracks = slices.Clone(c.pages[i].tracks)
+			page.batches = slices.Clip(c.pages[i].batches)
 		}
 		c.mu.RUnlock()
 		if i < 0 {
 			return "", errors.New("搜索结果已失效，请重新搜索")
 		}
 	}
-	seen := make(map[string]bool, len(tracks)+len(songs))
-	for _, s := range tracks {
+	capacity := len(songs)
+	for _, batch := range page.batches {
+		capacity += len(batch)
+	}
+	seen := make(map[string]bool, capacity)
+	for s := range page.tracks {
 		seen[s.ID] = true
 	}
+	var tracks []savedOnlineSong
 	for _, s := range songs {
 		if group != "" && group != "preview" && s.Platform != group || s.Platform == "" || s.SongID == "" {
 			return "", errors.New("歌曲平台或编号无效")
 		}
 		id := "online:" + s.Platform + ":" + s.SongID
 		if !seen[id] {
+			if tracks == nil {
+				tracks = make([]savedOnlineSong, 0, len(songs))
+			}
 			tracks = append(tracks, catalogReference(s, quality))
 			seen[id] = true
 		}
 	}
-	id := rand.Text()
+	if len(tracks) > 0 {
+		if len(tracks)*2 < cap(tracks) {
+			tracks = slices.Clone(tracks)
+		}
+		page.batches = append(page.batches, tracks)
+	}
+	page.id = rand.Text()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	count, oldest := 0, -1
@@ -97,8 +122,8 @@ func (c *catalogSession) register(group, parent, quality string, songs []catalog
 	if count >= 12 {
 		c.pages = slices.Delete(c.pages, oldest, oldest+1)
 	}
-	c.pages = append(c.pages, catalogPage{id, group, tracks})
-	return id, nil
+	c.pages = append(c.pages, page)
+	return page.id, nil
 }
 
 func (c *catalogSession) selectTracks(pages, ids []string) []savedOnlineSong {
@@ -112,7 +137,10 @@ func (c *catalogSession) selectTracks(pages, ids []string) []savedOnlineSong {
 				if p.id != id {
 					continue
 				}
-				for _, s := range p.tracks {
+				if len(pages) == 1 && len(p.batches) > 0 {
+					return slices.Concat(p.batches...)
+				}
+				for s := range p.tracks {
 					if !seen[s.ID] {
 						out = append(out, s)
 						seen[s.ID] = true
@@ -128,10 +156,13 @@ func (c *catalogSession) selectTracks(pages, ids []string) []savedOnlineSong {
 		wanted[id] = savedOnlineSong{}
 	}
 	for i := len(c.pages) - 1; i >= 0 && len(seen) < len(wanted); i-- {
-		for _, s := range c.pages[i].tracks {
+		for s := range c.pages[i].tracks {
 			if _, ok := wanted[s.ID]; ok && !seen[s.ID] {
 				wanted[s.ID] = s
 				seen[s.ID] = true
+				if len(seen) == len(wanted) {
+					break
+				}
 			}
 		}
 	}

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +14,34 @@ import (
 
 	"github.com/egoist/mygo/ui"
 )
+
+func BenchmarkPlaybackArtwork(b *testing.B) {
+	for _, alpha := range []bool{false, true} {
+		name := "opaque"
+		if alpha {
+			name = "alpha"
+		}
+		b.Run(name, func(b *testing.B) {
+			img := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+			for i := 0; i < len(img.Pix); i += 4 {
+				img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = byte(i/4), byte(i/1024), 120, 255
+				if alpha {
+					img.Pix[i+3] = byte(i / 4)
+				}
+			}
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, img); err != nil {
+				b.Fatal(err)
+			}
+			for b.Loop() {
+				art, err := decodeArtwork(b.Context(), "song", buf.Bytes(), true)
+				if err != nil || art.bitmap == nil || art.flow == nil {
+					b.Fatal("播放封面解码失败", err)
+				}
+			}
+		})
+	}
+}
 
 func testArtworkBitmap(t *testing.T, red uint8) trackArtwork {
 	t.Helper()
@@ -82,9 +113,12 @@ func TestArtworkCachePlayingSwitch(t *testing.T) {
 		v := &screen{player: ui.NewSignalFunc(p, nil)}
 		var shown trackArtwork
 		var pending int
+		suspended := ui.NewSignal(false)
+		var requests atomic.Int32
 		canceled := make(chan struct{})
 		tt := ui.NewTester(func() {
 			art := v.observePlayingArtwork(cache, func(ctx context.Context, id string, color bool) (trackArtwork, error) {
+				requests.Add(1)
 				if id == "slow" {
 					<-ctx.Done()
 					close(canceled)
@@ -94,7 +128,7 @@ func TestArtworkCachePlayingSwitch(t *testing.T) {
 					return trackArtwork{}, errors.New("无封面")
 				}
 				return updated, nil
-			})
+			}, suspended.Get)
 			ui.Watch(func() trackArtwork { return art(v.player.Get().SongID) }, func(next, _ trackArtwork) {
 				shown = next
 				if next.pending {
@@ -132,6 +166,19 @@ func TestArtworkCachePlayingSwitch(t *testing.T) {
 		if shown.bitmap != updated.bitmap || shown.pending {
 			t.Fatal("标签更新后未替换旧封面")
 		}
+		suspended.Set(true)
+		cache.clear()
+		count := requests.Load()
+		change("skipped")
+		change("latest")
+		if shown != (trackArtwork{}) || requests.Load() != count {
+			t.Fatal("后台仍保留旧背景或请求了新封面")
+		}
+		suspended.Set(false)
+		flushUI(tt)
+		if shown.id != "latest" || shown.bitmap != updated.bitmap || requests.Load() != count+1 {
+			t.Fatal("前台恢复时应只加载最新歌曲的封面")
+		}
 		change("missing")
 		if shown.bitmap != nil || shown.pending || shown.id != "missing" {
 			t.Fatal("加载失败后应退出等待状态")
@@ -141,6 +188,30 @@ func TestArtworkCachePlayingSwitch(t *testing.T) {
 			t.Fatal("清空播放队列后应清除封面")
 		}
 	})
+}
+
+func TestArtworkClearDuringLoad(t *testing.T) {
+	var cache artworkCache
+	art := testArtworkBitmap(t, 100)
+	cache.remember("old", art, false)
+	finish := make(chan struct{})
+	call, err := cache.join(t.Context(), "pending", false, func(context.Context, string, bool) (trackArtwork, error) {
+		<-finish
+		return art, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.clear()
+	close(finish)
+	<-call.done
+	if len(cache.entries) != 0 || len(cache.recent) != 0 || call.artwork.bitmap != art.bitmap {
+		t.Fatal("清理后旧请求只能返回给原调用者，不能重新占用缓存")
+	}
+	cache.remember("new", art, false)
+	if _, ok := cache.lookup("new", false); !ok {
+		t.Fatal("清理后无法重新缓存")
+	}
 }
 
 func TestArtworkCacheCoalescesAndReuses(t *testing.T) {
@@ -284,6 +355,25 @@ func TestArtworkCacheFailuresAndInvalidation(t *testing.T) {
 	}
 	if _, err := cache.load(context.Background(), "song", false, fetch); err != nil || calls.Load() != 3 {
 		t.Fatal("失效后应重新加载")
+	}
+}
+
+func TestPlaybackCoverRetention(t *testing.T) {
+	var cache artworkCache
+	art := testArtworkBitmap(t, 77)
+	cache.remember("列表", art, false)
+	for _, id := range []string{"一", "二", "三", "四", "五", "六"} {
+		cache.remember(id, art, true)
+	}
+	cache.lookup("一", true)
+	cache.remember("七", art, true)
+	if _, ok := cache.lookup("二", true); ok || len(cache.entries) != maxPlaybackCovers+1 {
+		t.Fatal("没有按最近使用顺序淘汰播放封面")
+	}
+	for _, id := range []string{"一", "七", "列表"} {
+		if _, ok := cache.lookup(id, id != "列表"); !ok {
+			t.Fatal("误删封面", id)
+		}
 	}
 }
 

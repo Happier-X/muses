@@ -77,10 +77,10 @@ func TestLoadQueueTracksReadsLocalAndOnline(t *testing.T) {
 
 	currentCatalog.mu.Lock()
 	previous := currentCatalog.pages
-	currentCatalog.pages = []catalogPage{{tracks: []savedOnlineSong{
+	currentCatalog.pages = []catalogPage{{batches: [][]savedOnlineSong{{
 		{ID: "online:a", Title: "旧标题", Path: "muslx://wy/YQ"},
 		{ID: "online:missing", Title: "缓存曲目", Path: "muslx://wy/Yg"},
-	}}}
+	}}}}
 	currentCatalog.mu.Unlock()
 	t.Cleanup(func() {
 		currentCatalog.mu.Lock()

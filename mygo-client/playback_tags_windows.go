@@ -158,7 +158,7 @@ func playbackFilenameTitle(path, fallback string) string {
 	if strings.HasPrefix(path, "content://") {
 		return fallback
 	}
-	clean := strings.SplitN(path, "?", 2)[0]
+	clean, _, _ := strings.Cut(path, "?")
 	if i := strings.LastIndexAny(clean, "/\\"); i >= 0 {
 		clean = clean[i+1:]
 	}
@@ -168,7 +168,7 @@ func playbackFilenameTitle(path, fallback string) string {
 	if strings.TrimSpace(clean) == "" {
 		return fallback
 	}
-	if decoded, err := url.PathUnescape(strings.ReplaceAll(clean, "+", "%2B")); err == nil {
+	if decoded, err := url.PathUnescape(clean); err == nil {
 		return decoded
 	}
 	return clean
@@ -176,79 +176,41 @@ func playbackFilenameTitle(path, fallback string) string {
 
 // applyPlaybackTags 对齐 PlaybackLazyScan.merge / coverBackfill 与 MusicEngine.refreshPlaybackTags 的字段保护。
 func applyPlaybackTags(old songRow, tags playbackTags, coverURI string) *songRow {
-	title := tags.Title
-	if strings.TrimSpace(title) == "" {
-		title = playbackFilenameTitle(old.Path, old.Title)
-	}
-	artist := optionalText(tags.Artist)
-	album := optionalText(tags.Album)
-	lyrics := optionalText(tags.Lyrics)
-	lyricsFormat := old.LyricsFormat
-	if !(old.Lyrics.Valid && old.Lyrics.String == tags.Lyrics) {
-		lyricsFormat = sql.NullString{}
-	}
-	lyricsSource := sql.NullString{}
-	if lyrics.Valid {
-		lyricsSource = sql.NullString{String: "embedded", Valid: true}
-	}
-	cover := sql.NullString{}
-	if coverURI != "" {
-		cover = sql.NullString{String: coverURI, Valid: true}
-	}
-	durationMs, durationSec := old.DurationMs, old.DurationSec
-	if tags.DurationMS > 0 {
-		durationMs, durationSec = tags.DurationMS, tags.DurationMS/1000
-	}
-	audioQuality := old.AudioQuality
-	if strings.TrimSpace(tags.Quality) != "" {
-		audioQuality = sql.NullString{String: tags.Quality, Valid: true}
-	}
-	merged := old
-	merged.Title, merged.Artist, merged.AlbumTitle = title, artist, album
-	merged.Lyrics, merged.LyricsFormat, merged.LyricsSource = lyrics, lyricsFormat, lyricsSource
-	merged.MetaTitle, merged.MetaArtist, merged.MetaAlbum, merged.MetaCover =
-		sql.NullString{}, sql.NullString{}, sql.NullString{}, sql.NullString{}
-	merged.CoverURI = cover
-	merged.DurationMs, merged.DurationSec = durationMs, durationSec
-	merged.TagsVersion = songTagsVersion
-	merged.AudioQuality = audioQuality
-
-	var candidate songRow
-	if merged != old {
-		candidate = merged
-	} else {
-		if old.MetaCover.Valid || (old.CoverURI.Valid && strings.TrimSpace(old.CoverURI.String) != "") || strings.TrimSpace(coverURI) == "" {
-			return nil
+	refreshed := old
+	refreshed.TagsVersion = songTagsVersion
+	if !old.MetaTitle.Valid {
+		refreshed.Title = tags.Title
+		if strings.TrimSpace(tags.Title) == "" {
+			refreshed.Title = playbackFilenameTitle(old.Path, old.Title)
 		}
-		candidate = old
-		candidate.CoverURI = sql.NullString{String: coverURI, Valid: true}
 	}
-
-	refreshed := candidate
-	if old.MetaTitle.Valid {
-		refreshed.Title = old.Title
+	if !old.MetaArtist.Valid {
+		refreshed.Artist = optionalText(tags.Artist)
 	}
-	if old.MetaArtist.Valid {
-		refreshed.Artist = old.Artist
+	if !old.MetaAlbum.Valid {
+		refreshed.AlbumTitle = optionalText(tags.Album)
 	}
-	if old.MetaAlbum.Valid {
-		refreshed.AlbumTitle = old.AlbumTitle
-	}
-	if old.MetaCover.Valid {
-		refreshed.CoverURI = old.CoverURI
-	} else if coverURI != "" {
+	if !old.MetaCover.Valid && coverURI != "" {
 		refreshed.CoverURI = sql.NullString{String: coverURI, Valid: true}
-	} else {
-		refreshed.CoverURI = old.CoverURI
 	}
-	keepLyrics := strings.TrimSpace(tags.Lyrics) == "" && !(old.LyricsSource.Valid && old.LyricsSource.String == "embedded")
-	if keepLyrics {
-		refreshed.Lyrics = old.Lyrics
-		refreshed.LyricsFormat = old.LyricsFormat
-		refreshed.LyricsSource = old.LyricsSource
+	if tags.DurationMS > 0 {
+		refreshed.DurationMs, refreshed.DurationSec = tags.DurationMS, tags.DurationMS/1000
 	}
-	refreshed.MetaTitle, refreshed.MetaArtist, refreshed.MetaAlbum, refreshed.MetaCover =
-		old.MetaTitle, old.MetaArtist, old.MetaAlbum, old.MetaCover
+	if quality := optionalText(tags.Quality); quality.Valid {
+		refreshed.AudioQuality = quality
+	}
+	// 文件不再提供歌词时，只清除原先来自文件的歌词。
+	lyrics := optionalText(tags.Lyrics)
+	if lyrics.Valid || old.LyricsSource.Valid && old.LyricsSource.String == "embedded" {
+		refreshed.Lyrics = lyrics
+		refreshed.LyricsSource = sql.NullString{}
+		if lyrics.Valid {
+			refreshed.LyricsSource = sql.NullString{String: "embedded", Valid: true}
+		}
+		if !old.Lyrics.Valid || old.Lyrics.String != tags.Lyrics {
+			refreshed.LyricsFormat = sql.NullString{}
+		}
+	}
 	if refreshed == old {
 		return nil
 	}

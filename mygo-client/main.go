@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	metasearch "muses/mygo-client/internal/metadata"
 	"runtime"
 	"slices"
 	"time"
@@ -19,6 +20,11 @@ func main() {
 	var playbackDone <-chan struct{}
 	var navigationSnapshot dockSnapshot
 	if runtime.GOOS == "android" {
+		mygo.App.OnMemoryWarning(func() {
+			artworkMemoryCache.clear()
+			mobilePreviews.clear()
+			metasearch.ClearLyricMemos()
+		})
 		mygo.App.OnSaveState(func() []byte {
 			data, _ := json.Marshal(navigationSnapshot)
 			return data

@@ -80,6 +80,11 @@ android {
     }
 }
 
+// 发布 APK 压缩原生库，由系统在安装时解压当前架构。调试包仍直接映射库文件。
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    variant.packaging.jniLibs.useLegacyPackaging.set(true)
+}
+
 // 只在真正构建安卓应用任务时校验 MyGo 产物，避免 :engine-host 等其它模块被牵连。
 gradle.taskGraph.whenReady {
     val buildingApp = allTasks.any { it.project.path == project.path }

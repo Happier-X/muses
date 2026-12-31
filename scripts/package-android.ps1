@@ -32,6 +32,7 @@ foreach ($channel in 'muses', 'miui') {
             foreach ($arch in $expected) {
                 $lib = $zip.GetEntry("lib/$arch/libmygoapp.so")
                 if (!$lib.Length) { throw "$name 缺少 $arch 的 MyGo 原生库" }
+                if ($lib.CompressedLength -ge $lib.Length) { throw "$name 的 $arch MyGo 原生库未压缩" }
                 $mygo += $lib.CompressedLength
             }
             $report += '| {0} | {1:F2} | {2:F2} | {3:F2} |' -f $name, ($file.Length / 1MB), ($native / 1MB), ($mygo / 1MB)

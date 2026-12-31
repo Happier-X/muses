@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/binary"
 	"io"
 	"strings"
@@ -18,10 +17,9 @@ func downloadFLACHeader(r *bufio.Reader, plan contract.TagPlan, cover []byte) []
 	}
 	header := []byte("fLaC")
 	lastBlock := -1
-	add := func(kind byte, data []byte) {
+	addBlockHeader := func(kind byte, size int) {
 		lastBlock = len(header)
-		header = binary.BigEndian.AppendUint32(header, uint32(kind)<<24|uint32(len(data)))
-		header = append(header, data...)
+		header = binary.BigEndian.AppendUint32(header, uint32(kind)<<24|uint32(size))
 	}
 	var comments []byte
 	remaining := maxLocalHeader
@@ -35,22 +33,26 @@ func downloadFLACHeader(r *bufio.Reader, plan contract.TagPlan, cover []byte) []
 		if remaining < 0 || kind > 6 || (count == 0) != (kind == 0) || kind == 0 && n != 34 {
 			return nil
 		}
-		data := make([]byte, n)
-		if _, err := io.ReadFull(r, data); err != nil {
-			return nil
-		}
 		switch {
 		case kind == 4:
 			if comments != nil || n < 8 {
 				return nil
 			}
-			comments = data
-		case kind == 6 && plan.Remove:
-			// 新封面在注释后统一写入。
-		case kind == 1:
-			// 重新生成文件时不复制旧的填充块。
+			comments = make([]byte, n)
+			if _, err := io.ReadFull(r, comments); err != nil {
+				return nil
+			}
+		case kind == 1 || kind == 6 && plan.Remove:
+			// 跳过填充和待替换的旧封面，避免为整块数据分配内存。
+			if _, err := r.Discard(n); err != nil {
+				return nil
+			}
 		default:
-			add(kind, data)
+			addBlockHeader(kind, n)
+			header = append(header, make([]byte, n)...)
+			if _, err := io.ReadFull(r, header[len(header)-n:]); err != nil {
+				return nil
+			}
 		}
 		if block[0]&128 != 0 {
 			break
@@ -64,16 +66,18 @@ func downloadFLACHeader(r *bufio.Reader, plan contract.TagPlan, cover []byte) []
 	if comments == nil {
 		return nil
 	}
-	add(4, comments)
+	addBlockHeader(4, len(comments))
+	header = append(header, comments...)
 	if plan.Mime != nil {
-		be := binary.BigEndian
-		pic := be.AppendUint32(nil, 3)
-		pic = be.AppendUint32(pic, uint32(len(*plan.Mime)))
-		pic = append(pic, *plan.Mime...)
+		// 图片块包含八个四字节整数、媒体类型和图片内容。
+		addBlockHeader(6, 8*4+len(*plan.Mime)+len(cover))
+		header = binary.BigEndian.AppendUint32(header, 3)
+		header = binary.BigEndian.AppendUint32(header, uint32(len(*plan.Mime)))
+		header = append(header, *plan.Mime...)
 		for _, v := range []int{0, int(plan.Width), int(plan.Height), 0, 0, len(cover)} {
-			pic = be.AppendUint32(pic, uint32(v))
+			header = binary.BigEndian.AppendUint32(header, uint32(v))
 		}
-		add(6, append(pic, cover...))
+		header = append(header, cover...)
 	}
 	header[lastBlock] |= 128
 	return header
@@ -83,44 +87,19 @@ func downloadComments(data []byte, edits map[string]string) []byte {
 	le := binary.LittleEndian
 	vendor := []byte("Muses")
 	var kept [][]byte
-	read := func() ([]byte, bool) {
-		if len(data) < 4 {
-			return nil, false
-		}
-		n := int(le.Uint32(data))
-		if n > len(data)-4 {
-			return nil, false
-		}
-		value := data[4 : 4+n]
-		data = data[4+n:]
-		return value, true
-	}
 	if data != nil {
 		var ok bool
-		vendor, ok = read()
-		if !ok || len(data) < 4 {
-			return nil
-		}
-		count := le.Uint32(data)
-		if count > 4096 {
-			return nil
-		}
-		data = data[4:]
-		for range count {
-			field, ok := read()
-			key, _, found := bytes.Cut(field, []byte("="))
-			if !ok || !found {
-				return nil
-			}
-			name := strings.ToUpper(string(key))
+		vendor, ok = readVorbisComments(data, true, func(field []byte, equal int) bool {
+			name := strings.ToUpper(string(field[:equal]))
 			if name == "UNSYNCEDLYRICS" || name == "UNSYNCED LYRICS" || strings.HasPrefix(name, "LYRICS-") {
 				name = "LYRICS"
 			}
 			if _, replace := edits[name]; !replace {
 				kept = append(kept, field)
 			}
-		}
-		if len(data) != 0 {
+			return true
+		})
+		if !ok {
 			return nil
 		}
 	}

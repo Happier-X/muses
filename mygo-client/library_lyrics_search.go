@@ -182,16 +182,17 @@ func searchLibraryLyrics(ctx context.Context, keyword string) (searchPage, error
 	page := searchPage{LyricSnippets: map[string]lyricSnippet{}}
 	var ids []string
 	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path,lyrics
+		rows, err := tx.QueryContext(ctx, `SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,
+ CASE WHEN audioQuality IS NULL THEN path ELSE '' END,lyrics
  FROM songs WHERE missing=0 AND lyrics IS NOT NULL AND TRIM(lyrics) <> '' ORDER BY title COLLATE NOCASE ASC`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
+		var track song
+		var cover, quality sql.NullString
+		var path, lyrics string
 		for rows.Next() {
-			var track song
-			var cover, quality sql.NullString
-			var path, lyrics string
 			if err := rows.Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.DurationMs,
 				&cover, &quality, &path, &lyrics); err != nil {
 				return err

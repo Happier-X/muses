@@ -91,6 +91,25 @@ class GdScrapeProvidersTest {
         }
     }
 
+    @Test fun `更换专辑复用目录且自动匹配只返回最佳发行`() = runTest {
+        val catalog = """[
+            {"id":"1","name":"测试歌曲","artist":["测试歌手"],"album":"原版","pic_id":"11"},
+            {"id":"2","name":"测试歌曲","artist":["测试歌手"],"album":"新版","pic_id":"21"}
+        ]"""
+        withClient(searchBody = catalog) { client, requests ->
+            val text = GdTextProvider(client)
+            val q = OnlineTextQuery(query.songId, query.title, artist = query.artist, album = "新版")
+            assertEquals("新版", text.search(q)?.album)
+            assertEquals(listOf("原版", "新版"), text.searchCandidates(q).map { it.album })
+            val cover = GdCoverProvider(client)
+            for (album in listOf("新版", "原版")) {
+                assertNotNull(cover.searchCoverUrl(OnlineCoverQuery(q.songId, q.title, q.artist, album)))
+            }
+            assertEquals(1, requests.count { it.url.parameters["types"] == "search" })
+            assertEquals(listOf("21", "11"), requests.mapNotNull { it.url.parameters["id"] })
+        }
+    }
+
     @Test fun `明确选择其他来源时不会调用GD接口`() = runTest {
         withClient { client, requests ->
             val result = EditCloudMetaSearch(listOf(GdTextProvider(client)), listOf(GdCoverProvider(client)), listOf(GdLyricsPort(client)))

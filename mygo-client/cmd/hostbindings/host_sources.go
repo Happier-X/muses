@@ -11,12 +11,6 @@ expect object PlatformCryptoEngine {
     fun decrypt(blob: ByteArray): ByteArray
 }
 `,
-		"Entities": `package com.muses.player.core.data.db
-
-object SongTags {
-    const val TAGS_VERSION = 1
-}
-`,
 		"ErrorLogStore": `package com.muses.player.core.data.log
 
 /** 平台事件入口，缓冲、恢复和导出由 MyGo 处理。 */
@@ -73,10 +67,11 @@ class FavoriteSongsStore(private val dataStore: DataStore<Preferences>) {
     internal suspend fun selections() = savedSongs.load(dataStore)
     val changes = dataStore.data.map { it[savedSongs.key] }.distinctUntilChanged().map { Unit }
 
-    suspend fun savedOnlineSongs(): Map<String, Song> = buildMap {
-        val saved = selections()
-        val online = HostApi.Library.queueOnlineFavorites(references = saved.map { it.track.reference })
-        online.forEach { saved[it].track.run { put(id, toSong()) } }
+    suspend fun savedOnlineSongs(ids: Set<String>): Map<String, Song> = buildMap {
+        selections().asSequence().map { it.track }.filter { it.id in ids }.chunked(64).forEach { batch ->
+            val selected = HostApi.Library.queueOnlineFavorites(batch.map { it.id }, batch.map { it.reference })
+            selected.forEach { (id, index) -> put(id, batch[index].toSong()) }
+        }
     }
 
     private fun revision(prefs: Preferences, track: DownloadTrack): String {
@@ -223,6 +218,11 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.request.prepareRequest
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import io.ktor.http.HttpMethod
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
@@ -246,8 +246,26 @@ class LyricsHttp(
     suspend fun postText(url: String, body: String, headers: Map<String, String> = emptyMap()) =
         execText(url, headers, null, body)
 
-    suspend fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap()) =
-        observeProviderRequest(url) { Json.parseToJsonElement(postText(url, body, headers)) }
+    internal suspend fun stream(url: String, seconds: Long, consume: (ByteArray, Int) -> Unit) =
+        requestGate.withSource(url) {
+            val plan = HostApi.Search.requestPlanLyrics(headers = emptyMap(), body = null, seconds = seconds)
+            beforeRequest()
+            client.prepareRequest(url) { plan.configure(this) }.execute { response ->
+                if (!response.status.isSuccess()) throw ProviderHttpException(response.status.value)
+                val channel = response.bodyAsChannel()
+                val bytes = ByteArray(48 * 1024)
+                var used = 0
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = channel.readAvailable(bytes, used, bytes.size - used)
+                    if (n < 0) break
+                    used += n
+                    if (used == bytes.size) { consume(bytes, used); used = 0 }
+                }
+                channel.closedCause?.let { throw it }
+                if (used > 0) consume(bytes, used)
+            }
+        }
 
     private suspend fun execText(url: String, headers: Map<String, String>, seconds: Long?, body: String?) =
         requestGate.withSource(url) {
@@ -468,6 +486,11 @@ fun providerFailureKind(error: Exception): ProviderFailureKind = HostApi.Search.
 private class FailureCapture : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<FailureCapture>
     var failure: Exception? = null
+    fun record(error: Exception) = synchronized(this) { if (failure == null) failure = error }
+}
+
+internal suspend fun recordInvalidProviderResponse() {
+    currentCoroutineContext()[FailureCapture]?.record(ProviderResponseException())
 }
 
 /** 保留来源内部的备用接口回退；只有最终没有候选时，才重新抛出被内部吞掉的传输失败。 */
@@ -498,7 +521,7 @@ suspend fun <T> observeProviderRequest(url: String, block: suspend () -> T): T =
             host = location.host,
             path = location.encodedPath,
         )
-        if (!expected) synchronized(capture) { if (capture.failure == null) capture.failure = e }
+        if (!expected) capture.record(e)
     }
     throw e
 }
@@ -559,43 +582,20 @@ internal fun providerRequestKey(url: String) = providerPermit(url, 0).key
 		"GoMetadata": `package com.muses.player.core.scrape
 
 import com.muses.player.core.model.scrape.*
-import com.muses.player.core.network.observeProviderRequest
 import com.muses.player.core.scrape.cover.*
 import com.muses.player.core.scrape.http.ScrapeHttp
 import com.muses.player.core.scrape.text.*
 import kotlinx.serialization.json.*
 
-private suspend fun ScrapeHttp.searchSource(
-    source: String, title: String?, artist: String?, album: String?, cover: Boolean, candidates: Boolean,
-): ScrapeResponse {
-    val plan = NativeApi.scrapePlan(source = source, title = title, artist = artist, album = album, cover = cover, candidates = candidates) ?: return ScrapeResponse()
-    val raw = getText(plan.url, plan.headers)
-    val result = observeProviderRequest(plan.url) {
-        NativeApi.scrapeParse(source = source, title = title, artist = artist, album = album, cover = cover, candidates = candidates, raw = raw) ?: HostNotice.SearchMalformed.fail()
-    }
-    for (url in result.details) {
-        hostAttempt({
-            val headers = plan.headers + plan.detailHeaders
-            val pic = NativeApi.scrapeDetail(source = source, title = title, artist = artist, album = album, cover = cover, candidates = candidates, raw = getText(url, headers))
-            if (pic.isNotEmpty()) return ScrapeResponse(cover = pic)
-        }) { e ->
-            if (!plan.skipDetailErrors) throw e
-        }
-    }
-    return result
+class GoTextProvider(http: ScrapeHttp, override val id: OnlineTextSource) : TextMetaProvider {
+    private val catalog = SearchCatalog(id.wire, http)
+    override suspend fun search(query: OnlineTextQuery) = catalog.search("best", query.title, query.artist, query.album).hits.firstOrNull()
+    override suspend fun searchCandidates(query: OnlineTextQuery) = catalog.search("candidates", query.title, query.artist, query.album).hits
 }
 
-class GoTextProvider(private val http: ScrapeHttp, override val id: OnlineTextSource) : TextMetaProvider {
-    private suspend fun hits(q: OnlineTextQuery, candidates: Boolean) =
-        http.searchSource(id.wire, q.title, q.artist, q.album, false, candidates).hits
-
-    override suspend fun search(query: OnlineTextQuery) = pickBestHit(hits(query, false), query)
-    override suspend fun searchCandidates(query: OnlineTextQuery) = hits(query, true)
-}
-
-class GoCoverProvider(private val http: ScrapeHttp, override val id: OnlineCoverSource) : CoverProvider {
-    override suspend fun searchCoverUrl(query: OnlineCoverQuery) =
-        http.searchSource(id.wire, query.title, query.artist, query.album, true, false).cover
+class GoCoverProvider(http: ScrapeHttp, override val id: OnlineCoverSource) : CoverProvider {
+    private val catalog = SearchCatalog(id.wire, http)
+    override suspend fun searchCoverUrl(query: OnlineCoverQuery) = catalog.search("cover", query.title, query.artist, query.album).cover
 }
 
 val workflowJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
@@ -618,38 +618,52 @@ inline fun <T> hostOptional(call: () -> T): T? = hostAttempt(call) { null }
 
 import com.muses.player.core.network.*
 import com.muses.player.core.scrape.http.ScrapeHttp
+import com.muses.player.core.scrape.international.optionalResult
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.*
 
+/** 共享目录只串行化查询和填充缓存。详情请求仍由各来源的请求队列调度。 */
 internal class SearchCatalog(
     private val source: String,
-    private val now: () -> Long,
     private val http: ScrapeHttp,
-    private val beforeRequest: suspend () -> Unit = {},
+    private val now: (() -> Long)? = null,
+    private val enabled: (suspend () -> Boolean)? = null,
 ) {
-    private val mutex = Mutex()
-    private val session = java.util.UUID.randomUUID().toString()
+    private val session = now?.let { java.util.UUID.randomUUID().toString() }
+    private val mutex = session?.let { Mutex() }
 
-    private suspend fun fetch(url: String, headers: Map<String, String> = emptyMap()): JsonElement {
-        beforeRequest()
-        return http.getJson(url, headers)
+    private suspend fun fetch(url: String, headers: Map<String, String>): String {
+        if (source == "gd" && !HostApi.Search.catalogPermit(requireNotNull(session), requireNotNull(now)()))
+            throw ProviderHttpException(429)
+        return http.getText(url, headers)
     }
 
-    suspend fun search(title: String, artist: String?, album: String? = null): CatalogRows {
+    suspend fun search(dimension: String, title: String?, artist: String?, album: String?): ScrapeResponse {
+        if (enabled?.invoke() == false) return ScrapeResponse()
         val diagnostic = kotlin.coroutines.coroutineContext[ProviderDiagnosticContext.Key] != null
-        return mutex.withLock {
-            val plan = NativeApi.catalog(source = source, stage = "lookup", session = session, now = now(), diagnosing = diagnostic, title = title, artist = artist, album = album, document = null)
-                ?: HostNotice.SearchMalformed.fail()
-            val url = plan.url ?: return@withLock plan
-            fetch(url, plan.headers).let { NativeApi.catalog(source = source, stage = "search", session = session, now = now(), diagnosing = diagnostic, title = title, artist = artist, album = album, document = it) }
-                ?: HostNotice.SearchMalformed.fail()
+        fun step(stage: String, raw: String?) = NativeApi.scrapeSearch(source, dimension, title, artist, album,
+            stage, session, now?.invoke(), diagnostic, raw) ?: throw ProviderResponseException()
+        suspend fun lookup(): ScrapeResponse {
+            val plan = step("lookup", null)
+            val url = plan.url ?: return plan
+            val raw = fetch(url, plan.headers)
+            return observeProviderRequest(url) { step("search", raw) }
         }
+        val result = mutex?.withLock { lookup() } ?: lookup()
+        for (url in result.details) {
+            if (enabled?.invoke() == false) return ScrapeResponse()
+            val raw = when {
+                result.optional -> optionalResult { fetch(url, result.headers) }
+                result.skipErrors -> hostOptional { fetch(url, result.headers) }
+                else -> fetch(url, result.headers)
+            } ?: continue
+            val detail = observeProviderRequest(url) {
+                NativeApi.scrapeDetail(source, dimension, raw) ?: throw ProviderResponseException()
+            }
+            if (detail.cover != null || detail.lyric != null) return detail
+        }
+        return result
     }
-
-    suspend fun cover(url: String, headers: Map<String, String> = emptyMap()) =
-        fetch(url, headers).let { NativeApi.catalogCover(source = source, stage = "cover", session = session, now = now(), document = it.jsonObject) }?.takeIf(String::isNotEmpty)
-    suspend fun lyric(url: String) = fetch(url).let { NativeApi.catalogLyric(source = source, stage = "lyric", session = session, now = now(), document = it.jsonObject) }
 }
 `,
 		"CoverMatch": `package com.muses.player.core.scrape.cover
@@ -877,31 +891,10 @@ class EditCloudMetaSearch(
 		"GdScrapeProviders": `package com.muses.player.core.scrape.gdstudio
 import com.muses.player.core.data.store.platformNowMs
 import com.muses.player.core.scrape.http.ScrapeHttp
-import com.muses.player.core.network.ProviderHttpException
-import com.muses.player.core.scrape.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import com.muses.player.core.scrape.SearchCatalog
 
-/** GD 音乐台（music.gdstudio.xyz）刮削接口，三个维度共用搜索结果及请求预算。 */
-class GdScrapeClient(
-    private val http: ScrapeHttp,
-    private val enabled: suspend () -> Boolean = { true },
-    private val now: () -> Long = { platformNowMs() },
-) {
-    private val budgetMutex = Mutex()
-    private var requestTimes = emptyList<Long>()
-    private val catalog = SearchCatalog("gd", now, http) {
-        budgetMutex.withLock {
-            requestTimes = HostApi.Search.catalogBudget(times = payload(requestTimes), now = now())
-                ?: throw ProviderHttpException(429)
-        }
-    }
-
-    internal suspend fun search(title: String, artist: String?, album: String? = null) =
-        if (enabled()) catalog.search(title, artist, album) else CatalogRows()
-
-    internal suspend fun cover(url: String) = if (enabled()) catalog.cover(url) else null
-    internal suspend fun lyrics(url: String) = if (enabled()) catalog.lyric(url) else null
+class GdScrapeClient(http: ScrapeHttp, enabled: suspend () -> Boolean = { true }, now: () -> Long = { platformNowMs() }) {
+    internal val catalog = SearchCatalog("gd", http, now, enabled)
 }
 `,
 		"ScrapeHttp": `package com.muses.player.core.scrape.http
@@ -911,7 +904,6 @@ import com.muses.player.core.lyrics.http.configure
 import com.muses.player.core.lyrics.http.providerHttpClient
 import com.muses.player.core.network.ProviderHttpException
 import com.muses.player.core.network.ProviderRequestGate
-import com.muses.player.core.network.observeProviderRequest
 import com.muses.player.core.scrape.*
 import com.muses.player.core.webdav.WebDavRateLimiter
 import io.ktor.client.HttpClient
@@ -924,9 +916,6 @@ import kotlin.math.min
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.*
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 
 /** 每次重试重新获取限流许可。Go 决定等待时间、重试上限及读取策略。 */
 class ScrapeHttp(
@@ -939,13 +928,6 @@ class ScrapeHttp(
     /** 跨端文本 GET：非 2xx 抛 IOException("http <status>")，429 自动退避重试 1 次 */
     suspend fun getText(url: String, headers: Map<String, String> = emptyMap()): String =
         executeWithRetry(url, headers) { bodyAsText() }
-
-    /** 文本 GET + JSON 解析；解析失败抛序列化异常（与 Web JSON.parse 抛错一致） */
-    suspend fun getJson(url: String, headers: Map<String, String> = emptyMap()): JsonElement {
-        val text = getText(url, headers)
-        // 响应结构不稳定，调用方用 JsonElement 松散解析，不做强类型映射
-        return observeProviderRequest(url) { Json.parseToJsonElement(text) }
-    }
 
     /** 动态封面端点先验证状态和图片头；按块读取并及时关闭响应，不完整下载大图。 */
     suspend fun verifyImage(url: String) {
@@ -975,13 +957,8 @@ class ScrapeHttp(
             } finally { channel.cancel(null) }
         }
 
-    private sealed interface RequestAttempt<out T> {
-        data class Success<T>(val value: T) : RequestAttempt<T>
-        data class Retry(val delayMs: Long?) : RequestAttempt<Nothing>
-    }
-
-    /** 共享的 429 感知重试骨架：限流 acquire + Retry-After 退避 + 最多 1 次重试。 */
-    private suspend fun <T> executeWithRetry(
+    /** 每个请求在读取完响应或关闭通道后才开始退避。 */
+    private suspend fun <T : Any> executeWithRetry(
         url: String,
         headers: Map<String, String>,
         onSuccess: suspend io.ktor.client.statement.HttpResponse.() -> T,
@@ -991,20 +968,19 @@ class ScrapeHttp(
         while (true) {
             rateLimiter.acquire()
             beforeRequest()
-            val outcome = client.prepareRequest(url) { request.configure(this) }.execute { response ->
-                val plan = HostApi.Search.httpResponse(
-                    status = response.status.value, attempt = if (response.status.value == 429) attempt++ else null,
-                    header = response.headers["Retry-After"], now = if (response.status.value == 429) nowMs() else null
-                )
-                if (plan.success) RequestAttempt.Success(response.onSuccess())
-                else {
+            var wait = 0L
+            val value = client.prepareRequest(url) { request.configure(this) }.execute { response ->
+                val status = response.status.value
+                val plan = HostApi.Search.httpResponse(status, attempt, response.headers["Retry-After"], nowMs())
+                if (plan.success) response.onSuccess() else {
                     response.bodyAsChannel().cancel(null)
-                    if (!plan.limited) throw ProviderHttpException(response.status.value)
-                    RequestAttempt.Retry(plan.wait)
+                    wait = plan.wait ?: throw ProviderHttpException(status)
+                    null
                 }
             }
-            if (outcome is RequestAttempt.Success) return@withSource outcome.value
-            delay((outcome as RequestAttempt.Retry).delayMs ?: throw ProviderHttpException(429))
+            if (value != null) return@withSource value
+            attempt++
+            delay(wait)
         }
         @Suppress("UNREACHABLE_CODE")
         HostNotice.RequestLoop.fail()
@@ -1044,18 +1020,12 @@ import com.muses.player.core.data.store.platformNowMs
 import com.muses.player.core.model.scrape.*
 import com.muses.player.core.network.ProviderHttpException
 import com.muses.player.core.network.expectingProviderNotFound
-import com.muses.player.core.scrape.cover.*
-import com.muses.player.core.scrape.editmeta.*
 import com.muses.player.core.scrape.http.ScrapeHttp
-import com.muses.player.core.scrape.text.*
-import com.muses.player.core.scrape.*
+import com.muses.player.core.scrape.SearchCatalog
 
-class MusicBrainzClient(private val http: ScrapeHttp, private val now: () -> Long = { platformNowMs() }) {
-    private val catalog = SearchCatalog("mb", now, http)
-
-    internal suspend fun search(query: OnlineTextQuery) = search(query.title, query.artist).hits
-    internal suspend fun search(title: String, artist: String?, album: String? = null) = catalog.search(title, artist, album)
-    internal suspend fun cover(url: String, headers: Map<String, String>) = catalog.cover(url, headers)
+class MusicBrainzClient(http: ScrapeHttp, now: () -> Long = { platformNowMs() }) {
+    internal val catalog = SearchCatalog("mb", http, now)
+    internal suspend fun search(query: OnlineTextQuery) = catalog.search("candidates", query.title, query.artist, query.album).hits
 }
 
 internal suspend fun <T> optionalResult(fetch: suspend () -> T): T? =
@@ -1691,8 +1661,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 /**
  * 刮削写回编排 + 回滚 journal（规格书 = src/features/scrape/writeback.ts，五步流程逐一对齐）：
@@ -1757,14 +1725,6 @@ class WritebackOrchestrator(
 
     private inline fun <T> optional(action: () -> T): T? = hostOptional { action() }
 
-    private suspend fun commitLibrary(id: String, changes: ScrapeChanges, outcome: FileWriteOutcome): Boolean {
-        if (!outcome.result.ok) return false
-        return optional {
-            val next = HostApi.Write.saveWritten(file = outcome.result, song = songRepository.getSong(id), changes = changes, written = outcome.coverWritten)
-            next?.let { songRepository.upsert(it) } != null
-        } == true
-    }
-
     private fun coverPlan(changes: ScrapeChanges) = HostApi.Write.writePlanCover(
         uri = changes.coverUri,
         remote = changes.coverRemoteUrl,
@@ -1808,7 +1768,8 @@ class WritebackOrchestrator(
             }) { _ -> true }
             currentCoroutineContext().ensureActive()
             val failure = HostApi.Write.writeCheck(
-                id = candidate.songId, failed = failed, song = current,
+                id = candidate.songId, failed = failed, exists = current != null,
+                song = current?.takeIf { candidate.expectedFileRevision != null },
                 expected = candidate.expectedFileRevision, revision = revision,
                 original = payload(candidate.expectedFileRevision?.let { candidate.song })
             )
@@ -1834,7 +1795,10 @@ class WritebackOrchestrator(
                     coverWrites[candidate.songId] = outcome.coverWritten
                     invalidate(candidate.song)
                 }
-                val updated = commitLibrary(candidate.songId, changes, outcome)
+                val updated = fileResult.ok && optional {
+                    val song = candidate.song
+                    songRepository.commitWritten(song.id, song.sourceId, song.path, changes, outcome.coverWritten)
+                } == true
                 HostApi.Write.writePlanResultFile(id = candidate.songId, file = fileResult, updated = updated, written = outcome.coverWritten)
             }) { e ->
                 HostApi.Write.writePlanResult(id = candidate.songId, exception = HostNotice.WriteFailed.detail(e))
@@ -1860,15 +1824,10 @@ class WritebackOrchestrator(
             coroutineScope {
                 batch.groups.flatMap { group ->
                     if (group.limit == 1) group.items.map { writeOne(checked[it]) }
-                    else {
-                        val permits = Semaphore(group.limit)
-                        group.items.map { i -> async {
-                            permits.withPermit {
-                                currentCoroutineContext().ensureActive()
-                                writeOne(checked[i])
-                            }
-                        } }.awaitAll()
-                    }
+                    else group.items.map { i -> async {
+                        currentCoroutineContext().ensureActive()
+                        writeOne(checked[i])
+                    } }.awaitAll()
                 } + preparationFailures
             }
         } catch (e: CancellationException) {
@@ -2711,59 +2670,6 @@ import com.muses.player.core.data.store.createDataStore
 import java.io.File
 
 // 同一个偏好文件只能有一个活动实例。凭据和设置共用引擎的数据目录。
-internal object DesktopQueueFile : com.muses.player.core.download.DownloadQueueFile {
-    override fun embedRemote(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, urls: List<String>) =
-        com.muses.player.core.scrape.NativeApi.embedRemoteTags(id, name, changes, urls)
-    override fun embed(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, cover: ByteArray?): String? {
-        if (cover != null && cover.size > 8 * 1024 * 1024) return null
-        return com.muses.player.core.scrape.NativeApi.embedDownloadTags(id, name, changes, cover?.let { java.util.Base64.getEncoder().encodeToString(it) })
-    }
-    override fun inspect(id: String, name: String) = com.muses.player.core.scrape.NativeApi.inspectDownload(id, name)
-    override fun backup(id: String, event: String) = com.muses.player.core.scrape.NativeApi.downloadBackup(id, event)
-    override fun stage(id: String, name: String) = com.muses.player.core.scrape.NativeApi.stageDownloadCache(id, name)
-    override fun finish(id: String, name: String, stage: String, written: Boolean) =
-        com.muses.player.core.scrape.NativeApi.finishDownloadCache(id, name, stage, written)
-    override fun clean(id: String, event: String, name: String) =
-        com.muses.player.core.scrape.NativeApi.cleanDownloadCache(id, event, name)
-    private val root get() = File(PlatformDirs.appDataDir())
-    override fun read(): String? = try {
-        java.nio.file.Files.readString(File(root, "downloads-v1.json").toPath())
-    } catch (_: java.nio.file.NoSuchFileException) { null }
-
-    override fun commit(previous: String?, next: String) {
-        val revision = previous?.let {
-            java.security.MessageDigest.getInstance("SHA-256").digest(it.encodeToByteArray()).joinToString("") { b -> "%02x".format(b) }
-        }
-        val staged = File.createTempFile(".muses-queue-", ".tmp", root)
-        try {
-            staged.writeText(next)
-            check(com.muses.player.core.scrape.NativeApi.commitQueue(staged.name, revision))
-        } finally { staged.delete() }
-    }
-
-    override fun schedule(session: String, event: String, id: String?, requested: List<String>, uploading: Boolean) =
-        com.muses.player.core.scrape.NativeApi.scheduleQueue(session, event, id, requested, uploading)
-    override fun insert(task: com.muses.player.core.model.download.DownloadTask, previous: String?) =
-        com.muses.player.core.scrape.NativeApi.insertQueueTask(task, previous)
-
-    override fun remove(id: String) = com.muses.player.core.scrape.NativeApi.removeQueueTask(id)
-
-    override fun favorites(plan: com.muses.player.core.download.FavoriteBatch, saved: List<com.muses.player.core.data.repository.FavoriteSelection>, quality: String?) =
-        com.muses.player.core.scrape.NativeApi.commitQueueFavorites(plan, saved, quality)
-
-    override fun execute(id: String, binding: String, arguments: kotlinx.serialization.json.JsonObject, embedded: String?) =
-        com.muses.player.core.scrape.NativeApi.queueExecution(id, binding, arguments, embedded)
-
-    override fun dispatch(session: String, request: com.muses.player.core.download.QueueTransition) =
-        com.muses.player.core.scrape.NativeApi.dispatchDownloadQueue(session, request)
-
-    override fun transition(request: com.muses.player.core.download.QueueTransition) =
-        com.muses.player.core.scrape.NativeApi.transitionQueue(request)
-
-    override fun progress(id: String, patch: com.muses.player.core.download.TransferPatch) =
-        com.muses.player.core.scrape.NativeApi.queueProgress(id, patch)
-}
-
 internal val engineSettings by lazy { createDataStore() }
 internal val engineCredentials by lazy { PlatformCredentials(engineSettings) }
 
@@ -3131,13 +3037,12 @@ class MyGoScrape(
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
                     val fields = workflowJson.decodeFromJsonElement<Map<String, Set<String>>>(body.getValue("fields"))
                     val selected = command.selected.map(preview.items::get)
-                    val current = songs.getSongs(fields.keys.toList())
-                    for (part in selected.chunked(32)) {
+                    for (part in selected.asSequence().chunked(32)) {
                         val ids = part.map { it.songId }.toSet()
                         check(HostApi.Batch.checkSelection(
                             items = part,
                             fields = payload(fields.filterKeys { it in ids }),
-                            current = payload(current.filterKeys { it in ids }),
+                            current = payload(songs.getSongs(ids.toList())),
                         )) { HostNotice.SelectionChanged.text }
                     }
                     check(viewModel.pageState.value === preview) { HostNotice.PreviewChanged.text }
@@ -3282,8 +3187,8 @@ class MyGoSingleReview(
         var state: ScrapeReviewState? = null
         var revision = 0L
         val saved = CompletableDeferred<Unit>()
-        var lyrics = emptyList<EditLyricsCandidate>()
-        var lyricPreviews = emptyList<LyricsCandidatePreview>()
+        var lyrics: List<EditLyricsCandidate>? = null
+        var lyricPreviews: JsonElement? = null
     }
 
     suspend fun request(body: JsonObject): JsonObject = withContext(dispatcher) {
@@ -3341,8 +3246,7 @@ class MyGoSingleReview(
                     val index = gate.index
                     val items = requireNotNull(review).lyrics.items
                     val candidate = items.getOrNull(index) ?: HostNotice.LyricExpired.fail()
-                    val preview = session.lyricPreviews.getOrNull(index)?.takeIf { session.lyrics === items }
-                        ?: lyricsCandidatePreview(candidate)
+                    val preview = lyricsCandidatePreview(candidate)
                     return@withLock buildJsonObject { put("text", preview.text ?: preview.snippet) }
                 }
                 else -> vm.executeAction(gate, output, lrcApiSettings, drafts)
@@ -3364,30 +3268,30 @@ class MyGoSingleReview(
         val draftWriteFailed = !drafts.awaitPendingWrites(session.id)
         val state = current(session)
         if (state is ScrapeReviewState.Success) session.saved.await()
-        if (state is ScrapeReviewState.Review && session.lyrics !== state.lyrics.items) {
-            session.lyrics = state.lyrics.items
-            session.lyricPreviews = state.lyrics.items.map(::lyricsCandidatePreview)
-        }
+        val items = (state as? ScrapeReviewState.Review)?.lyrics?.items
+        val cached = session.lyricPreviews?.takeIf { items != null && session.lyrics == items }
         val ai = session.vm.aiState.value
         val success = state as? ScrapeReviewState.Success
         val lrcApi = lrcApiSettings.readBaseUrl()
-        return HostApi.Review.reviewSnapshot(
+        val snapshot = HostApi.Review.reviewSnapshot(
             revision = session.revision, songTitle = session.vm.currentSong?.title,
             keyword = session.vm.keyword.value, error = session.vm.applyError.value,
             draftWriteFailed = draftWriteFailed, lrcApi = lrcApi, matching = ai == ScrapeAiState.Matching,
             aiError = (ai as? ScrapeAiState.Failed)?.message, decision = (ai as? ScrapeAiState.Ready)?.decision,
             page = state.stage(), reason = (state as? ScrapeReviewState.Empty)?.reason,
             writtenId = session.vm.lastWrittenSongId, nextId = success?.nextSongId, coverSkipped = success?.coverSkipped,
-            previews = if (state is ScrapeReviewState.Review) payload(session.lyricPreviews.map {
-                mapOf("kind" to it.kind, "snippet" to it.snippet)
-            }) else JsonNull,
+            previews = cached ?: JsonNull,
             diagnostics = session.vm.diagnostics.value, sources = session.vm.searchSources.value,
             state = when (state) {
-                is ScrapeReviewState.Review -> payload(state)
+                is ScrapeReviewState.Review -> payload(state.copy(song = state.song.copy(lyrics = null),
+                    lyrics = state.lyrics.copy(items = if (cached == null) state.lyrics.items else emptyList())))
                 is ScrapeReviewState.Empty -> payload(state.failures)
                 else -> JsonNull
             }
         )
+        session.lyrics = items
+        session.lyricPreviews = snapshot["lyrics"]
+        return snapshot
     }
 }
 `,
@@ -3442,16 +3346,12 @@ import com.muses.player.core.scrape.NativeApi
 import com.muses.player.core.scrape.editmeta.EditLyricsCandidate
 import com.muses.player.core.lyrics.parser.GoLyrics
 
-val LyricsCandidatePreview.snippet: String get() = text?.lineSequence()?.filter(String::isNotBlank)?.take(3)
-    ?.joinToString("\n") { if (it.length > 100) it.take(100) + "…" else it }
-    ?: HostNotice.PreviewUnavailable.text
-
 /** 仅生成展示文本，不修改候选及其译文；由界面在后台调用。 */
 internal fun lyricsCandidatePreview(candidate: EditLyricsCandidate): LyricsCandidatePreview {
-    if (candidate.text.length > 256 * 1024) return LyricsCandidatePreview(HostNotice.LongLyrics.text)
+    if (candidate.text.length > 256 * 1024) return LyricsCandidatePreview(kind = HostNotice.LongLyrics.text)
     return runCatching {
-        NativeApi.parsePreview(send = GoLyrics.request, format = candidate.format.lowercase(), raw = candidate.text, preview = true)
-    }.getOrElse { LyricsCandidatePreview(HostNotice.CheckFormat.text) }
+        NativeApi.parsePreview(send = GoLyrics.request, format = candidate.format, raw = candidate.text, snippet = true)
+    }.getOrElse { LyricsCandidatePreview(kind = HostNotice.CheckFormat.text) }
 }
 `,
 		"ScrapeModels": `package com.muses.player.feature.scrape
@@ -3745,14 +3645,11 @@ class ScrapeReviewViewModel constructor(
 
     private fun startSearch(retry: Boolean) {
         stopSourceDiagnostics()
-        if (!maySearch(retry)) return
+        val input = searchInput(retry) ?: return
         val previous = if (retry) _state.value as? ScrapeReviewState.Review else null
-        launchSearch(previous?.song ?: currentSong ?: return, previous)
-    }
-
-    private fun launchSearch(song: Song, previous: ScrapeReviewState.Review?) {
-        val kw = previous?.keyword ?: _keyword.value
-        val sources = previous?.sources ?: _searchSources.value
+        val song = previous?.song ?: currentSong ?: return
+        val kw = input.keyword
+        val sources = input.sources
         _applyError.value = null
         cancelAiMatching()
         searchAbortFlag.set(true)
@@ -3773,7 +3670,8 @@ class ScrapeReviewViewModel constructor(
                 if (seq != searchSeq) return@launch
                 val latest = if (previous == null) null else (_state.value as? ScrapeReviewState.Review ?: return@launch)
                 val plan = HostApi.Review.reviewResults(result = result,
-                    current = latest?.let { JsonObject(payload(it).jsonObject - setOf("text", "cover", "lyrics")) } ?: JsonNull,
+                    current = latest?.let { payload(it.copy(text = it.text.copy(items = emptyList()),
+                        cover = it.cover.copy(items = emptyList()), lyrics = it.lyrics.copy(items = emptyList()))) } ?: JsonNull,
                     song = if (latest == null) payload(fresh) else JsonNull, sources = sources, next = nextSongId, keyword = kw)
                 if (previous == null) {
                     currentSong = fresh
@@ -3897,7 +3795,7 @@ class ScrapeViewModel(
 ) : BatchBindings() {
     private var matchingJob: Job? = null
     private var writebackJob: Job? = null
-    private var interruptedPreview = ScrapePageState.Preview(emptyList())
+    private var interruptedPreview: (() -> ScrapePageState.Preview)? = null
     private var resultPreview = ScrapePageState.Preview(emptyList())
     private val reviewTracker = ReviewQueueTracker()
     val pendingReviewQueue: StateFlow<List<String>> = reviewTracker.queue
@@ -3914,8 +3812,7 @@ class ScrapeViewModel(
             hostAttempt({
                 val ids = queueStore.load().map { it.songId }
                 _queueSongIds.value = ids
-                val songs = songRepository.getSongs(ids)
-                _queueTitles.value = songs.mapValues { it.value.title }
+                _queueTitles.value = songRepository.scrapeSongs(ids).mapValues { it.value.title }
 
                 val journal = writebackOrchestrator.getCurrentRollbackJournal()
             _pendingUndo.value = HostApi.Batch.batchProgressPending(
@@ -3965,8 +3862,12 @@ class ScrapeViewModel(
             review?.items.orEmpty().map { it.songId }, review?.noMatchIds.orEmpty(),
         ) ?: return null
         when (intent.effect) {
-            "match" -> matchSongs(intent.ids, preview ?: ScrapePageState.Preview(emptyList()), requireNotNull(intent.start))
-            "stop" -> { matchingJob?.cancel(); _pageState.value = interruptedPreview }
+            "match" -> matchSongs(intent.ids, preview ?: ScrapePageState.Preview(emptyList()), requireNotNull(intent.start), intent.retry)
+            "stop" -> {
+                matchingJob?.cancel()
+                interruptedPreview?.let { _pageState.value = it() }
+                interruptedPreview = null
+            }
             "stopWriteback" -> writebackJob?.cancel()
             "undo" -> undo(requireNotNull(intent.id), intent.pending)
             "reviewWritebackFailure" -> _pageState.value = resultPreview.copy(
@@ -3974,6 +3875,8 @@ class ScrapeViewModel(
             "startReviewQueue" -> return reviewTracker.start(intent.ids)
             "queue" -> {
                 matchingJob?.cancel()
+                interruptedPreview = null
+                resultPreview = ScrapePageState.Preview(emptyList())
                 _pageState.value = ScrapePageState.Queue
                 _errorMessage.value = null
                 reloadQueue()
@@ -3988,15 +3891,22 @@ class ScrapeViewModel(
             _throttleMessage.value = it.message
         }
 
-    private fun matchSongs(ids: List<String>, base: ScrapePageState.Preview, start: BatchStatus) {
-        val retry = _pageState.value is ScrapePageState.Preview
+    private fun matchSongs(ids: List<String>, base: ScrapePageState.Preview, start: BatchStatus, retry: Boolean) {
         _errorMessage.value = null
         _throttledIds.value = start.failed
         _throttleMessage.value = start.message
-        interruptedPreview = base
+        val items = base.items.associateByTo(linkedMapOf()) { it.songId }
+        val outcomes = ArrayList<String>(ids.size)
+        fun snapshot(): ScrapePageState.Preview {
+            val settled = progress("settle", base.noMatchIds) {
+                put("ids", payload(ids.take(outcomes.size)))
+                put("outcomes", payload(outcomes))
+            }
+            return ScrapePageState.Preview(items.values.toList(), settled.missing)
+        }
+        interruptedPreview = ::snapshot
         _pageState.value = ScrapePageState.Matching(start.current, start.count, start.label)
         matchingJob = workflowScope.launch {
-            val items = base.items.toMutableList()
             hostAttempt({
                 ids.forEachIndexed { index, songId ->
                     _pageState.value = HostApi.Review.matchingRow(index = index, total = ids.size, title = _queueTitles.value[songId], active = false)
@@ -4014,22 +3924,22 @@ class ScrapeViewModel(
                         matchTextAndCover(song)
                     }
                     currentCoroutineContext().ensureActive()
-                    val i = items.indexOfFirst { it.songId == songId }
-                    val next = progress("match", interruptedPreview.noMatchIds) {
+                    val next = HostApi.Batch.batchProgress("match", emptyList(), emptyList()) {
                         put("id", songId)
                         put("song", payload(song))
                         put("match", payload(match))
-                        put("previous", payload(items.getOrNull(i)))
+                        put("previous", payload(items[songId]))
                     }
-                    if (next.remove) items.removeAll { it.songId == songId }
-                    next.item?.let { if (i < 0) items.add(it) else items[i] = it }
-                    interruptedPreview = ScrapePageState.Preview(items.toList(), next.missing)
+                    if (next.remove) items.remove(songId)
+                    next.item?.let { items[songId] = it }
+                    outcomes.add(next.outcome)
                 }
             }) { _ ->
                 currentCoroutineContext().ensureActive()
                 _errorMessage.value = HostApi.Review.batchIssue(operation = "match", busy = null)
             }
-            _pageState.value = interruptedPreview
+            _pageState.value = snapshot()
+            interruptedPreview = null
         }
     }
 
@@ -4054,14 +3964,14 @@ class ScrapeViewModel(
     fun confirmWriteback(reviewedCovers: Map<String, ByteArray>) {
         val state = _pageState.value as? ScrapePageState.Preview ?: return
         val selected = buildMap {
-            for (part in state.items.chunked(64)) putAll(HostApi.Batch.previewChanges(part))
+            for (part in state.items.asSequence().chunked(64)) putAll(HostApi.Batch.previewChanges(part))
         }
         if (selected.isEmpty()) return
         _errorMessage.value = null
         _pageState.value = ScrapePageState.Writing(selected.size)
         writebackJob = workflowScope.launch {
             try {
-                val songs = songRepository.getSongs(selected.keys.toList())
+                val songs = songRepository.scrapeSongs(selected.keys.toList())
                 val changes = selected.filterKeys { it in songs }
                 if (changes.isEmpty()) {
                     _errorMessage.value = HostApi.Review.batchIssue(operation = "missing", busy = null)
@@ -4074,8 +3984,11 @@ class ScrapeViewModel(
                     reviewedCovers = reviewedCovers,
                 )
                 lastJournalId = applied.journalId
-                val next = progress("complete", state.noMatchIds) { put("results", payload(applied.results)) }
-                resultPreview = state.copy(items = state.items.filterNot { it.songId in next.saved }, noMatchIds = next.missing)
+                val next = progress("complete", state.noMatchIds) {
+                    put("results", payload(applied.results))
+                    put("items", payload(state.items.map { it.songId }))
+                }
+                resultPreview = state.copy(items = next.retained.map(state.items::get), noMatchIds = next.missing)
                 _pageState.value = ScrapePageState.Result(
                     applied.results, applied.journalId, state.items.associate { it.songId to it.songTitle },
                 )
@@ -4113,7 +4026,10 @@ class ScrapeViewModel(
                     unconfirmed = result.unconfirmed,
                 )
                 if (plan.error != null) _errorMessage.value = plan.error else lastJournalId = null
-                if (plan.queue) _pageState.value = ScrapePageState.Queue
+                if (plan.queue) {
+                    resultPreview = ScrapePageState.Preview(emptyList())
+                    _pageState.value = ScrapePageState.Queue
+                }
                 if (plan.refresh) reloadQueue().join()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { _errorMessage.value = HostApi.Review.batchIssue(operation = "undo", busy = (e as? WritebackInProgressException)?.message) }
@@ -4935,16 +4851,8 @@ class PlaybackPreferences(private val settings: SettingsRepository) {
     suspend fun preferredQuality(): String =
         HostApi.Library.settingsQuality(settings.onlinePreferredQuality.first())
 
-    suspend fun applyQuality(queue: List<Song>): List<Song> {
-        if (queue.none { it.sourceType == SourceType.ONLINE }) return queue
-        val quality = preferredQuality()
-        return queue.chunked(64).flatMap { batch ->
-            val changes = HostApi.Library.applyQuality(quality = quality, paths = buildJsonObject {
-                batch.forEachIndexed { i, song -> if (song.sourceType == SourceType.ONLINE) put(i.toString(), song.path) }
-            })
-            batch.mapIndexed { i, song -> changes[i.toString()]?.let { song.copy(path = it) } ?: song }
-        }
-    }
+    suspend fun applyQuality(track: Song): Song = if (track.sourceType == SourceType.ONLINE)
+        track.copy(path = HostApi.Library.applyQuality(preferredQuality(), track.path)) else track
 }
 `,
 		"LxCrypto": `package com.muses.player.core.lxsdk.crypto
@@ -5005,46 +4913,22 @@ interface LxCrypto {
 		"LxHttpClient": `package com.muses.player.core.lxsdk.http
 
 import com.muses.player.core.lyrics.http.execute
-import com.muses.player.core.scrape.*
-import kotlinx.serialization.json.*
-
-import io.ktor.client.HttpClient
 import com.muses.player.core.lyrics.http.providerHttpClient
-import io.ktor.client.request.request
-import io.ktor.client.statement.HttpResponse
+import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.lyrics.http.HttpPlan
+import io.ktor.client.HttpClient
 import io.ktor.client.statement.bodyAsText
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/**
-` +
-			" * 洛雪 `lx.request(url, options, callback)` 的 Ktor 实现。\n" +
-			` *
-` +
-			" * options 支持（对齐洛雪规范）：`method` / `headers` / `body` / `form` / `formData` / `timeout`。\n" +
-			` * 返回响应体文本（由 JS shim 负责 JSON 解析，与洛雪宿主行为一致）。
- *
- * 说明：洛雪源普遍依赖真实网络与特定 UA/Referer，本层不做重试与限流——
-` +
-			" * 「保留失败语义」交脚本自行 catch（脚本里大量 `request(...).catch(...)` 逻辑）。\n" +
-			` */
-class LxHttpClient(
-    private val client: HttpClient = providerHttpClient(),
-    private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true },
-) {
-
-    /**
-     * 执行请求，返回响应体文本。
-     * 非 2xx 不抛错（脚本可能依赖错误响应体内容），仅网络异常向上抛。
-     */
-    suspend fun request(url: String, optionsJson: String?): String {
-        return execute(url, optionsJson).bodyAsText()
-    }
+/** 脚本选项由 Go 解析，宿主只执行可取消的请求，不自动重试。 */
+class LxHttpClient(private val client: HttpClient = providerHttpClient()) {
+    internal suspend fun requestUpdate(url: String, plan: HttpPlan): Pair<Int, String> =
+        plan.execute(client, url).let { it.status.value to it.bodyAsText() }
 
     /** 向 JS 传递真实响应，避免丢失状态码和 Content-Length 等头部。 */
     suspend fun requestResponseJson(url: String, optionsJson: String?): String {
-        val response = execute(url, optionsJson)
+        val response = HostApi.Search.requestPlanScript(raw = optionsJson ?: "{}").execute(client, url)
         return buildJsonObject {
             put("body", response.bodyAsText())
             put("statusCode", response.status.value)
@@ -5054,12 +4938,6 @@ class LxHttpClient(
                 }
             })
         }.toString()
-    }
-
-    private suspend fun execute(url: String, optionsJson: String?): HttpResponse {
-        val raw = optionsJson?.let { runCatching { json.parseToJsonElement(it).toString() }.getOrNull() }
-        val plan = HostApi.Search.requestPlanScript(raw = raw ?: "{}")
-        return plan.execute(client, url)
     }
 }
 `,
@@ -5249,13 +5127,6 @@ suspend fun LyricsMatcher.matchDocument(
     }
 }
 `,
-		"AmllIndex": `package com.muses.player.core.lyrics.amll
-
-const val AMLL_INDEX_URL = "https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main/metadata/raw-lyrics-index.jsonl"
-const val AMLL_INDEX_TIMEOUT_SEC = 20L
-
-class AmllIndexRepository(val loadFromNetwork: suspend () -> String)
-`,
 		"AmllTtmlDbClient": `package com.muses.player.core.lyrics.amll
 
 import com.muses.player.core.scrape.hostAttempt
@@ -5269,39 +5140,45 @@ import com.muses.player.core.network.ProviderDiagnosticContext
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.*
+import kotlin.io.encoding.Base64
 
 open class AmllTtmlDbClient(
     private val http: LyricsHttp,
-    private val indexRepository: AmllIndexRepository,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val session = UUID.randomUUID().toString()
     private val loading = Mutex()
 
+    private suspend fun loadIndex(plan: AmllReply) {
+        fun send(stage: String, raw: String? = null) = check(NativeApi.amllIndex(session, stage, raw))
+        send("begin")
+        try {
+            http.stream(plan.url, plan.seconds) { bytes, count -> send("chunk", Base64.encode(bytes, 0, count)) }
+            send("finish")
+        } catch (failure: Throwable) {
+            runCatching { send("discard") }
+            throw failure
+        }
+    }
+
     open suspend fun match(query: AmllMatchQuery): AmllMatchResult {
         val diagnosing = kotlin.coroutines.coroutineContext[ProviderDiagnosticContext.Key] != null
-        fun invoke(stage: String, raw: String? = null, reset: Boolean = false, last: Boolean = false,
+        fun invoke(stage: String, raw: String? = null,
             score: Int = 0, value: String? = null) = NativeApi.amll(session = session, stage = stage, songId = query.songId, title = query.title,
             artist = query.artist, album = query.album, duration = query.durationSec?.takeIf { it.isFinite() && it > 0 }, now = nowMs(), diagnosing = diagnosing,
-            bypass = query.bypassNegativeCache, raw = raw, reset = reset, last = last, score = score, value = value)
+            bypass = query.bypassNegativeCache, raw = raw, score = score, value = value)
         val reply = hostAttempt({
             var plan = invoke("match")
             if (plan.index) loading.withLock {
-                if (invoke("match").index) {
-                    // 分批传送大索引，每批都在完整的 JSON 行之间切分。
-                    val text = indexRepository.loadFromNetwork()
-                    var start = 0
-                    do {
-                        val end = text.indexOf('\n', start + 128 * 1024).let { if (it < 0) text.length else it + 1 }
-                        invoke("index", text.substring(start, end), start == 0, end == text.length)
-                    start = end
-                    } while (start < text.length)
-                }
                 plan = invoke("match")
+                if (plan.index) {
+                    loadIndex(plan)
+                    plan = invoke("match")
+                }
             }
+            if (plan.index) return AmllMatchResult.Fail(AmllFailReason.NETWORK)
             if (plan.url.isEmpty()) plan else {
-                val text = http.getText(plan.url, emptyMap(), 12L)
+                val text = http.getText(plan.url, timeoutSec = plan.seconds)
                 invoke("fetched", text, score = plan.score, value = plan.file)
             }
         }) { _ ->
@@ -5360,13 +5237,11 @@ object LxLyricParser {
 `,
 		"KgKwMgProviders": `package com.muses.player.core.lyrics.provider
 
-import com.muses.player.core.scrape.hostAttempt
-
+import com.muses.player.core.scrape.hostOptional
 import com.muses.player.core.scrape.NativeApi
-
+import com.muses.player.core.network.recordInvalidProviderResponse
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.*
-import kotlinx.serialization.json.*
 
 internal fun LyricStep.hit() = text.takeIf { it.isNotBlank() }?.let {
     OnlineLyricsProviderHit(text = it, format = format, translationText = translation)
@@ -5379,30 +5254,13 @@ internal suspend fun lookupLyrics(http: LyricsHttp, query: OnlineLyricsQuery, so
     while (true) {
         val step = NativeApi.lyrics(source = source, value = value, ref = query.trackRef.takeIf { stage.isEmpty() },
             title = query.title, artist = query.artist, album = query.album, duration = query.durationSec?.takeIf { it.isFinite() && it > 0 }, stage = stage, raw = raw)
-        if (step.value.isNotEmpty()) value = step.value
-        when (step.stage) {
-            "wyPrivate" -> {
-                raw = fetchWyEapiLyric(http, value.toLong())?.toString().orEmpty()
-                stage = "wyBody"
-                continue
-            }
-            "txPrivate" -> {
-                fetchTxQrc(http, step.songId.toLong())?.let {
-                    return OnlineLyricsProviderHit(text = it, format = OnlineLyricsFormat.QRC)
-                }
-                stage = "txFallback"
-                raw = ""
-                continue
-            }
-        }
+        if (step.invalid) recordInvalidProviderResponse()
         if (step.url.isEmpty()) return step.hit()
+        value = step.value
         stage = step.stage
-        raw = hostAttempt({
-            http.getText(step.url, step.headers)
-        }) { _ ->
-            if (stage != "exact") return null
-            ""
-        }
+        raw = hostOptional {
+            step.body?.let { http.postText(step.url, it, step.headers) } ?: http.getText(step.url, step.headers)
+        }.orEmpty()
     }
 }
 `,
@@ -5435,96 +5293,6 @@ class PlatformLyricsProvider(
             HostApi.Search.lyricPlanOrder()
                 .map { PlatformLyricsProvider(it, http) }
     }
-}
-`,
-		"TxLyricsProvider": `package com.muses.player.core.lyrics.provider
-
-import com.muses.player.core.scrape.hostOptional
-import com.muses.player.core.lyrics.http.LyricsHttp
-import com.muses.player.core.scrape.NativeApi
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
-
-private val TX_DESKTOP_HEADERS = mapOf(
-    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/86.0.4240.198 Safari/537.36",
-    "Referer" to "https://y.qq.com",
-    "Content-Type" to "application/json",
-    "Accept" to "application/json,text/plain,*/*",
-)
-
-internal suspend fun fetchTxQrc(http: LyricsHttp, songId: Long): String? {
-    val payload = """
-        {"comm":{"ct":"19","cv":"1859","uin":"0"},"req":{"method":"GetPlayLyricInfo",
-        "module":"music.musichallSong.PlayLyricInfo","param":{"format":"json","crypt":1,"ct":19,
-        "cv":1873,"interval":0,"lrc_t":0,"qrc":1,"qrc_t":0,"roma":1,"roma_t":0,"songID":$songId,
-        "trans":1,"trans_t":0,"type":-1}}}
-    """.trimIndent().replace(Regex("\\s"), "")
-
-    return hostOptional {
-        val body = http.postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", payload, TX_DESKTOP_HEADERS) as? JsonObject
-            ?: return null
-        if (body["code"]?.jsonPrimitive?.content != "0") return null
-        val req = body["req"] as? JsonObject ?: return null
-        if (req["code"]?.jsonPrimitive?.content != "0") return null
-        val hex = (req["data"] as? JsonObject)?.get("lyric")?.jsonPrimitive?.content?.trim()?.takeUnless { it.isEmpty() } ?: return null
-        NativeApi.qrc(hex)
-    }
-}
-`,
-		"WyLyricsProvider": `package com.muses.player.core.lyrics.provider
-
-import com.muses.player.core.scrape.hostOptional
-import com.muses.player.core.scrape.HostApi
-import com.muses.player.core.lyrics.http.LyricsHttp
-import kotlinx.serialization.json.JsonObject
-
-private val WY_EAPI_HEADERS = mapOf(
-    "User-Agent" to "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36",
-    "origin" to "https://music.163.com",
-    "Referer" to "https://music.163.com/",
-    "Content-Type" to "application/x-www-form-urlencoded",
-    "Accept" to "*/*",
-)
-
-internal suspend fun fetchWyEapiLyric(http: LyricsHttp, id: Long): JsonObject? {
-    val apiPath = "/api/song/lyric/v1"
-    // -1：请求翻译/原文/逐字；0 时部分环境不返回 tlyric
-    val payload = """{"id":$id,"cp":false,"tv":-1,"lv":-1,"rv":-1,"kv":-1,"yv":1,"ytv":1,"yrv":-1}"""
-    return hostOptional {
-        val params = HostApi.Search.wyEapi(apiPath, payload)
-        http.postJson(
-            "https://interface3.music.163.com/eapi/song/lyric/v1",
-            "params=$params",
-            WY_EAPI_HEADERS,
-        ) as? JsonObject
-    }
-}
-`,
-		"PlaybackLazyScan": `package com.muses.player.core.media.scanner
-import com.muses.player.core.scrape.HostApi
-
-import com.muses.player.core.scrape.payload
-
-import com.muses.player.core.data.db.SongTags
-import com.muses.player.core.model.Song
-
-/**
- * 播放时懒扫描编排（U26 上收自安卓 PlaybackService.onEvents，android/desktop 双端共用）。
- *
- * 契约（与安卓侧逐字对齐）：
- * - 调用方核对缓存有效性后提供文件快照，版本已齐也允许更新；
- * - 数据库只缓存文件实际标签，旧刮削标记不能阻挡刷新；
- * - 空字段表示文件中没有该标签，读取失败则传 null 并保留数据库；
- * - 入库走 SongRepository.upsert 唯一路径（同步重建派生索引）。
- *
- * @param tags 文件标签快照（调用方负责读取：安卓经 AudioTagReader Range 探测，
- *   桌面经 JaudiotaggerTagPort 读本地缓存文件）；null = 读取失败，本次跳过（下次重试）。
- * @return 更新后的 Song（需入库），或 null（快照未变化 / 标签读取失败）。
- */
-object PlaybackLazyScan {
-
-    fun merge(song: Song, tags: com.muses.player.core.scrape.PlaybackTags?): Song? =
-        HostApi.Media.playbackTags(SongTags.TAGS_VERSION, song, tags)
 }
 `,
 		"LyricsPorts": `package com.muses.player.core.scrape.editmeta
@@ -5730,7 +5498,6 @@ import com.muses.player.core.lxsdk.musicPlatforms
 import com.muses.player.core.lxsdk.LxScriptRepository
 import com.muses.player.core.lyrics.LyricsMatcher
 import com.muses.player.core.lyrics.matchDocument
-import com.muses.player.core.lyrics.parser.LxLyricParser
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.download.*
 import com.muses.player.core.model.online.OnlineTrackMetadataResolver
@@ -5838,12 +5605,9 @@ class DownloadManager(
     }
 
     private suspend fun completeScrapeUpload(task: com.muses.player.core.scrape.writeback.PendingScrapeUpload) {
-        val song = songs.getSong(task.songId)
-        if (song != null && song.sourceId == task.sourceId) {
-            songs.upsert(HostApi.Storage.davComplete(song = song, changes = task.metadata))
-            uploadedAudioInvalidator?.invalidate(song.path)
-            scrapeQueueStore?.remove(listOf(song.id))
-        }
+        val path = songs.commitUpload(task.songId, task.sourceId, task.metadata) ?: return
+        uploadedAudioInvalidator?.invalidate(path)
+        scrapeQueueStore?.remove(listOf(task.songId))
     }
 
     suspend fun exportScrapeUploadFile(id: String) {
@@ -5852,36 +5616,28 @@ class DownloadManager(
     }
 
     suspend fun exportDownloadFile(id: String) {
-        val task = currentTasks().firstOrNull { it.id == id }
+        ready.await()
+        val task = store.lookup(id)
         HostApi.Download.downloadExport(found = task != null, busy = task?.status?.active, scheduled = id in scheduledTaskIds(),
             path = task?.localAudioPath)?.let { error(it) }
-        storage.save(listOf(verifiedAudio(requireNotNull(task), null)), DownloadTarget()) { _, _ -> }
+        requireNotNull(task)
+        storage.save(listOf(verifiedAudio(task.localAudioPath, task.localAudioHash, null)), DownloadTarget()) { _, _ -> }
     }
 
-    private fun verifiedAudio(task: DownloadTask, directory: File?): File {
-        val path = requireNotNull(task.localAudioPath)
-        HostApi.Download.verifyDownload(file = path, directory = directory?.absolutePath, expected = task.localAudioHash)?.let { error(it) }
+    private fun verifiedAudio(path: String?, hash: String?, directory: File?): File {
+        HostApi.Download.verifyDownload(file = requireNotNull(path), directory = directory?.absolutePath, expected = hash)?.let { error(it) }
         return File(path)
     }
 
-    private val webDavClient = client.newBuilder().protocols(listOf(Protocol.HTTP_1_1))
-        // PUT 可能已经落盘，断连后先核验；禁止底层在未确认结果时自动重发。
-        .retryOnConnectionFailure(false)
-        // 文件查询与核验不沿用上传的长等待，避免一次 HEAD / GET 阻塞队列 15 分钟。
-        .readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS)
-        .callTimeout(90, TimeUnit.SECONDS).build()
     private val scheduler = store.scheduler
     private val ready = scope.async {
         scheduler.open()
         store.recoverInterrupted()
     }
     val tasks = store.tasks
+    val activeDownload = store.activeDownload
     internal suspend fun awaitReady() { ready.await() }
 
-    suspend fun currentTasks(): List<DownloadTask> {
-        ready.await()
-        return store.load()
-    }
     suspend fun saveDefaultTarget(target: DownloadTarget) = store.setDefaultTarget(target)
     suspend fun currentDefaultTarget(): DownloadTarget = store.defaultTarget.first()
     suspend fun currentSources() = sources.observeSources().first()
@@ -5926,35 +5682,31 @@ class DownloadManager(
         ready.await()
         if (parseOnlineTrack(song.path) == null) return HostNotice.UnsupportedDownload.text
         // 已经下过、且文件还在的曲子不再重复入队；文件已被删掉则替换旧记录重新下
-        val existing = store.load().firstOrNull { it.track.id == song.id }
+        val existing = store.lookup(song.id, byTrack = true)
         val quality = settings.downloadPreferredQuality.first()
         val exists = existing?.status == DownloadStatus.COMPLETED && savedDownloadStillExists(existing)
         HostApi.Library.queueEnqueue(
             status = existing?.status?.name,
             exists = exists,
-            rank = LxQuality.fromKey(quality)?.rank ?: 0,
-            previous = existing?.let { LxQuality.fromKey(it.quality)?.rank } ?: 0,
+            quality = quality,
+            previous = existing?.quality,
         )?.let { return it }
         val replacement = DownloadTask(UUID.randomUUID().toString(), song.downloadTrack(), quality)
         return store.enqueueOrReplace(replacement, existing?.id)
     }
 
-    private suspend fun savedDownloadStillExists(task: DownloadTask): Boolean {
+    private suspend fun savedDownloadStillExists(task: com.muses.player.core.model.download.DownloadLookup): Boolean {
         val location = task.savedLocation ?: return false
         val servers = if (location.startsWith("http")) currentSources() else emptyList()
         val index = HostApi.Download.downloadSaved(location = location, id = task.target?.sourceId, servers = servers)
         val source = when (index) {
             -3 -> return false
-            -2 -> return storage.exists(task)
+            -2 -> return storage.exists(location)
             -1 -> return true
             else -> servers[index]
         }
         val authorization = Credentials.basic(source.username.orEmpty(), credentials.getPassword(source.id).orEmpty())
-        return runCatching {
-            network(Request.Builder().url(location.toHttpUrl()).header("Authorization", authorization).head().build(), webDavClient) { response ->
-                !HostApi.Download.downloadMissing(response.code)
-            }
-        }.getOrDefault(true)
+        return hostAttempt({ !runTransfer(task.id, location, checkAuthorization = authorization).Missing }) { true }
     }
 
     private val downloadCommands = kotlinx.coroutines.sync.Mutex()
@@ -6025,17 +5777,6 @@ class DownloadManager(
 
     private val transitions = DownloadTransitions(store)
 
-    private suspend fun effectiveTarget(preferred: DownloadTarget?): DownloadTarget {
-        // MyGo 可直接更新曲库，保存前重新查询，避免使用上次订阅的旧音源。
-        val available = currentSources()
-        val configured = currentDefaultTarget()
-        return HostApi.Download.destinationEffective(
-            preferred = preferred,
-            configured = configured,
-            sources = available,
-        )
-    }
-
     private suspend fun execute(task: DownloadTask) {
         try {
             transitions.taskBegin(task.id)
@@ -6050,16 +5791,17 @@ class DownloadManager(
             val scratch = File(directory, "audio.part")
             val warnings = preparation.warnings.toMutableList()
             val (audio, lyrics) = if (preparation.cached) {
-                val file = verifiedAudio(task, directory)
+                val file = verifiedAudio(task.localAudioPath, task.localAudioHash, directory)
                 val inspection = inspectAudio(task.id, file)
                 validateAudioDuration(inspection.durationMs, task.track)
                 if (preparation.rate) rate(task, file, inspection.quality, warnings)
                 file to task.localLyrics
             } else prepareAudio(task, requireNotNull(preparation.ref), scratch, warnings)
 
-            val target = effectiveTarget(task.target)
             val total = audio.length()
-            val destination = HostApi.Download.transferDestination(task = task.summary(), target = target, total = total)
+            // 保存前重新查询，避免使用已移除的音源。
+            val destination = HostApi.Download.transferDestination(task.summary(), currentSources(), currentDefaultTarget(), total)
+            val target = destination.target
             destination.warning?.let(warnings::add)
             transitions.taskTransfer(task.id, target = target, total = total, warnings = warnings)
             val files = listOf(audio)
@@ -6068,23 +5810,19 @@ class DownloadManager(
                 val saved = uploaded ?: storage.save(files, target) { bytes, size ->
                     transitions.taskSavedBytes(task.id, bytes = bytes, total = size)
                 }
-                val result = HostApi.Download.savedResult(track = task.track.copy(lyrics = null), target = target, saved = saved, lyrics = lyrics)
-                warnings.addAll(result.warnings)
-                result.song?.let { song ->
-                    hostAttempt({ songs.upsert(song) }) { _ -> warnings += result.failure }
+                warnings.addAll(saved.warnings)
+                hostAttempt({ songs.commitDownload(task.track.copy(lyrics = null), target, saved, lyrics) }) {
+                    warnings += HostNotice.DownloadSyncFailed.text
+                    false
                 }
                 transitions.taskComplete(task.id, location = saved.location, warnings = warnings, total = total, skipped = saved.skippedExisting)
             }
-            val cacheFiles = store.audioFiles
-            if (cacheFiles == null) {
-                scratch.delete()
-                audio.delete()
-            } else hostOptional { cacheFiles.clean(task.id, "complete", audio.name) }
+            withContext(NonCancellable) { hostOptional { NativeApi.cleanDownloadCache(transfer, task.id, "complete", audio.name) } }
         } catch (e: CancellationException) {
             withContext(NonCancellable) { transitions.taskCancel(task.id) }
             throw e
         } catch (e: Exception) {
-            val phase = store.load().firstOrNull { it.id == task.id }?.status
+            val phase = store.lookup(task.id)?.status
             val causes = generateSequence<Throwable>(e) { it.cause }.take(64).map { cause ->
                 DownloadCause(cause.javaClass.name, cause.message,
                     generateSequence<Class<*>>(cause.javaClass) { it.superclass }.map { it.name }.toList(),
@@ -6105,41 +5843,33 @@ class DownloadManager(
         val audio = File(scratch.parentFile, downloadBaseName(task.track) + "." + extension)
         transitions.taskMetadata(task.id)
         rate(task, audio, measured, warnings)
-        val (lyrics, art, failed) = collectMetadata(task, audioRef)
-        val tags = HostApi.Download.prepareDownloadTags(track = task.track.copy(lyrics = null), lyrics = lyrics)
+        val (info, failed) = collectMetadata(task, audioRef)
+        val tags = info.tags
+        val art = info.art
         val files = store.audioFiles.takeIf { extension == "mp3" || extension == "flac" }
         val native = if (art.local) null else files?.embedRemote(task.id, audio.name, tags, art.urls)
         val cover = if (native == null) readDownloadCover(art.urls) else null
-        warnings.addAll(HostApi.Download.metadataWarnings(failed = failed, lyrics = lyrics, cover = native?.cover ?: (cover != null)))
+        warnings.addAll(HostApi.Download.metadataWarnings(failed = failed, hasLyrics = info.hasLyrics, cover = native?.cover ?: (cover != null)))
         val digest = native?.hash ?: files?.embed(task.id, audio.name, tags, cover)
         var written = digest != null
         val hash = digest ?: run {
-            val cacheFiles = store.audioFiles
-            val cache = if (cacheFiles == null) {
-                scratch.copyTo(audio, overwrite = true)
-                written = hostAttempt({ tagPort.writeTags(audio, tags, cover).ok }) { _ -> false }
-                if (!written) scratch.copyTo(audio, overwrite = true)
-                HostApi.Download.confirmCache(file = audio.absolutePath, written = written)
-            } else {
-                val stage = cacheFiles.stage(task.id, audio.name)
-                try {
-                    val edit = File(audio.parentFile, stage)
-                    written = hostAttempt({ tagPort.writeTags(edit, tags, cover).ok }) { _ -> false }
-                    currentCoroutineContext().ensureActive()
-                    cacheFiles.finish(task.id, audio.name, stage, written)
-                } catch (e: Exception) {
-                    hostOptional { cacheFiles.clean(task.id, "abort", stage) }
-                    throw e
-                }
+            val stage = NativeApi.stageDownloadCache(transfer, task.id, audio.name)
+            val cache = try {
+                val edit = File(audio.parentFile, stage)
+                written = hostAttempt({ tagPort.writeTags(edit, tags, cover).ok }) { _ -> false }
+                currentCoroutineContext().ensureActive()
+                NativeApi.finishDownloadCache(transfer, task.id, audio.name, stage, written)
+            } catch (e: Exception) {
+                withContext(NonCancellable) { hostOptional { NativeApi.cleanDownloadCache(transfer, task.id, "abort", stage) } }
+                throw e
             }
             cache.error?.let { error(it) }
             cache.warning?.let(warnings::add)
             requireNotNull(cache.hash)
         }
-        val embedded = lyrics.takeIf { written }
+        val embedded = tags.lyrics.takeIf { written }
         transitions.taskCached(task.id, audio.absolutePath, hash, warnings, embedded)
-        val cacheFiles = store.audioFiles
-        if (cacheFiles == null) scratch.delete() else hostOptional { cacheFiles.clean(task.id, "part", "") }
+        hostOptional { NativeApi.cleanDownloadCache(transfer, task.id, "part", "") }
         return audio to embedded
     }
 
@@ -6170,8 +5900,6 @@ class DownloadManager(
         val taskId = task.id
         var state = HostApi.Download.attemptStart(state = null, requested = requested.key, multi = candidateProvider != null)
         val items = mutableListOf(ref)
-        val fallback = File(scratch.parentFile, "audio.fallback")
-        val files = store.audioFiles
         val rejected = mutableSetOf<String>()
         var lastError: Exception? = null
         var truncated: DownloadQualityUnavailable? = null
@@ -6189,8 +5917,7 @@ class DownloadManager(
                         continue
                     }
                     "restore" -> {
-                        if (files == null) fallback.copyTo(scratch, overwrite = true)
-                        else check(files.backup(taskId, "restore")) { "备用音频恢复失败" }
+                        check(NativeApi.downloadBackup(transfer, taskId, "restore")) { "备用音频恢复失败" }
                         transitions.taskRestore(taskId, quality = state.BackupLevel, bytes = scratch.length())
                         return Triple(items[state.BackupIndex], state.BackupExt, state.Best)
                     }
@@ -6210,7 +5937,7 @@ class DownloadManager(
                         previous = task.requestedQuality, resumable = !task.resumeValidator.isNullOrBlank())
                     if (state.Next != "fetch") continue
                     if (state.Reset) {
-                        resetPart(taskId, scratch)
+                        resetPart(taskId)
                         transitions.taskReset(taskId)
                     }
                     transitions.taskDownloading(taskId, quality = resolved.quality?.key)
@@ -6218,8 +5945,7 @@ class DownloadManager(
                     state = HostApi.Download.attemptAudio(state, quality.name, actual.takeIf { state.Multi }, ext)
                     if (state.Next == "accept") return Triple(item, ext, actual)
                     if (state.Save) {
-                        if (files == null) scratch.copyTo(fallback, overwrite = true)
-                        else check(files.backup(taskId, "save")) { "备用音频保存失败" }
+                        check(NativeApi.downloadBackup(transfer, taskId, "save")) { "备用音频保存失败" }
                     }
                 } catch (e: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
@@ -6232,27 +5958,24 @@ class DownloadManager(
                 } catch (e: DownloadQualityUnavailable) {
                     lastError = e
                     if (e.truncated) truncated = e
-                    if (e.truncated || state.Multi) url?.let { rejected.add(it.url) }
                     state = HostApi.Download.attemptUnavailable(
                         state = state,
                         truncated = e.truncated,
                         retry = resolveAudio == null,
                         actual = url?.quality?.key,
                     )
+                    if (state.RejectUrl) url?.let { rejected.add(it.url) }
                 }
             }
         } finally {
-            if (candidateProvider != null) {
-                if (files == null) fallback.delete()
-                else runCatching { files.backup(taskId, "clear") }
+            if (candidateProvider != null) withContext(NonCancellable) {
+                runCatching { NativeApi.downloadBackup(transfer, taskId, "clear") }
             }
         }
     }
 
-    private fun resetPart(taskId: String, scratch: File) {
-        val files = store.audioFiles
-        if (files == null) scratch.delete()
-        else check(files.clean(taskId, "part", "")) { "无法清理旧音频分片，请重试" }
+    private suspend fun resetPart(taskId: String) {
+        check(NativeApi.cleanDownloadCache(transfer, taskId, "part", "")) { "无法清理旧音频分片，请重试" }
     }
 
     private suspend fun fetchAudio(task: DownloadTask, url: String, scratch: File, validator: String?): Pair<String, DownloadAudioQuality?> {
@@ -6263,22 +5986,15 @@ class DownloadManager(
             validateAudioDuration(inspection.durationMs, task.track)
         } catch (e: DownloadQualityUnavailable) {
             // 试听分片不能续传、不能作为音质降档的备用音频保存。
-            resetPart(task.id, scratch)
+            resetPart(task.id)
             transitions.taskReset(task.id)
             throw e
         }
         return extension to inspection.quality
     }
 
-    private fun inspectAudio(id: String, audio: File, extension: String? = null): DownloadInspection {
-        store.audioFiles?.inspect(id, audio.name)?.let { return it }
-        if (extension == null) return inspectAudioHeader(audio)
-        val probe = File(audio.parentFile, "duration-probe.$extension")
-        return try {
-            audio.copyTo(probe, overwrite = true)
-            inspectAudioHeader(probe)
-        } finally { probe.delete() }
-    }
+    private fun inspectAudio(id: String, audio: File, extension: String? = null): DownloadInspection =
+        store.audioFiles?.inspect(id, audio.name) ?: inspectAudioHeader(audio, extension)
 
     private fun validateAudioDuration(actual: Long?, track: DownloadTrack) {
         HostApi.Download.durationFailure(actual, track.durationMs, track.reference.takeIf { track.durationMs <= 0 })?.let {
@@ -6286,34 +6002,20 @@ class DownloadManager(
         }
     }
 
-    private data class DownloadMetadata(
-        val lyrics: String?, val art: com.muses.player.core.scrape.DownloadArt, val failed: Boolean,
-    )
-
-    private suspend fun collectMetadata(task: DownloadTask, ref: OnlineTrackRef): DownloadMetadata {
-        val seed = HostApi.Download.downloadMetaSeed(track = task.track, ref = ref)
+    private suspend fun collectMetadata(task: DownloadTask, ref: OnlineTrackRef): Pair<com.muses.player.core.scrape.DownloadMetadata, Boolean> {
         val policy = HostApi.Download.metadataPolicy()
         var failed = false
         val script = hostAttempt({
-            val raw = withTimeoutOrNull(policy.script) { metadata.resolveLyrics(ref) }
-            raw?.let { LxLyricParser.parse(it.lyric, it.tlyric, it.rlyric, it.lxlyric) }?.let { doc ->
-                HostApi.Download.downloadMetaLyrics(
-                    lines = doc.lines.map { it.copy(syllables = emptyList()) },
-                    timed = doc.lines.any { it.syllables.isNotEmpty() && it.timeMs >= 0 && it.text.isNotBlank() },
-                )
-            }
+            withTimeoutOrNull(policy.script) { metadata.resolveLyrics(ref) }?.let(HostApi.Download::downloadScript)
         }) { _ -> failed = true; null }
         val matched = if (script?.match == false) null else hostAttempt({
             withTimeoutOrNull(policy.match) {
                 lyricsMatcher?.matchDocument(task.track.id, task.track.title, task.track.artist,
                     task.track.album, task.track.durationMs, songPath = ref.encode())
-            }?.let { doc ->
-                HostApi.Download.downloadMetaLyrics(lines = doc.lines.map { it.copy(syllables = emptyList()) }, timed = false).lyrics
-            }
+            }?.lines?.map { it.copy(syllables = emptyList()) }
         }) { _ -> failed = true; null }
-        val resolved = hostOptional { withTimeoutOrNull(policy.cover) { metadata.resolveCover(ref) } }
-        val art = HostApi.Download.metadataArt(original = seed.cover, resolved = resolved)
-        return DownloadMetadata(matched ?: script?.lyrics ?: seed.lyrics, art, failed)
+        val cover = hostOptional { withTimeoutOrNull(policy.cover) { metadata.resolveCover(ref) } }
+        return HostApi.Download.downloadMetadata(task.track, ref, script?.lyrics, matched, cover) to failed
     }
 
     private suspend fun readDownloadCover(urls: List<String>): ByteArray? {
@@ -6348,19 +6050,19 @@ class DownloadManager(
 
     private suspend fun runTransfer(
         taskId: String, url: String, validator: String? = null,
-        upload: UploadParams? = null, audio: File? = null,
+        upload: UploadParams? = null, audio: File? = null, checkAuthorization: String? = null,
     ): TransferState {
         val session = UUID.randomUUID().toString()
         var state: TransferState? = null
         suspend fun exchange(action: String) = when (action) {
             "start" -> NativeApi.transferStart(send = transfer, id = session, task = taskId, directory = storage.stagingDirectory.absolutePath,
-                url = url, validator = validator, upload = upload)
+                url = url, validator = validator, upload = upload, checkAuthorization = checkAuthorization)
             "quality" -> {
                 val name = requireNotNull(state?.Probe)
                 require(File(name).name == name && name.startsWith("quality-"))
                 val incoming = inspectAudio(taskId, requireNotNull(audio)).quality
                 val old = inspectAudio(taskId, File(audio.parentFile, name)).quality
-                NativeApi.transferQuality(send = transfer, id = session, validator = name, higher = incoming != null && old != null && incoming.higherThan(old))
+                NativeApi.transferQuality(transfer, session, name, incoming, old)
             }
             "cancel" -> NativeApi.transferCancel(send = transfer, id = session)
             "poll" -> NativeApi.transferPoll(send = transfer, id = session)
@@ -6437,7 +6139,7 @@ interface DownloadStorage {
      * 判定不了时返回 true —— 宁可提示「已下载过」，也不要重复下一份文件。
      * WebDAV 是远端地址，判断在 [DownloadManager] 里做。
      */
-    suspend fun exists(task: DownloadTask): Boolean
+    suspend fun exists(location: String): Boolean
 }
 
 expect fun createDownloadStorage(settings: SettingsRepository): DownloadStorage
@@ -6630,7 +6332,7 @@ class MyGoCatalog(val request: suspend (ByteArray) -> ByteArray) :
             val hit = when (source) {
                 "session" -> OnlineTrackSession.find(id)
                 "library" -> GoLibrary.playable(id)
-                "favorites" -> favorites.savedOnlineSongs()[id]
+                "favorites" -> favorites.savedOnlineSongs(setOf(id))[id]
                 "history" -> history()
                 "catalog" -> find(id)
                 else -> null
@@ -6747,15 +6449,9 @@ class DownloadService : Service() {
         startForeground(ID, notification(preparing))
         scope.launch {
             var last = preparing
-            combine(manager.tasks, manager.pendingScrapeUploads, manager.uploadingScrapeId) { tasks, uploads, uploadId ->
-                val task = tasks.firstOrNull { it.status.active }
-                when {
-                    task != null -> task.status.label to task.track.title
-                    uploadId != null -> uploads.firstOrNull { it.id == uploadId }?.let { HostNotice.ScrapeUploading.text to it.title }
-                    else -> null
-                }
-            }.distinctUntilChanged().flowOn(Dispatchers.Default).collect { item ->
-                val text = item?.let { (label, title) -> "$label · $title" } ?: preparing
+            combine(manager.activeDownload, manager.pendingScrapeUploads, manager.uploadingScrapeId) { active, uploads, uploadId ->
+                active ?: uploads.firstOrNull { it.id == uploadId }?.let { "${HostNotice.ScrapeUploading.text} · ${it.title}" } ?: preparing
+            }.distinctUntilChanged().flowOn(Dispatchers.Default).collect { text ->
                 if (text == last) return@collect
                 notifications.notify(ID, notification(text))
                 last = text
@@ -6813,8 +6509,7 @@ private class AndroidDownloadStorage(
     override val stagingDirectory = File(context.filesDir, "pending-downloads")
     private val resolver get() = context.contentResolver
 
-    override suspend fun exists(task: DownloadTask): Boolean {
-        val location = task.savedLocation ?: return false
+    override suspend fun exists(location: String): Boolean {
         // 设备/本地下载落的是 SAF 或 MediaStore 的 content URI，按 URI 查存在性
         if (location.startsWith("content://")) {
             return runCatching {
@@ -6977,10 +6672,7 @@ import kotlinx.coroutines.flow.first
 actual fun createDownloadStorage(settings: SettingsRepository): DownloadStorage = object : DownloadStorage {
     override val cacheDirectory = File(System.getProperty("java.io.tmpdir"), "muses-downloads")
     override val stagingDirectory = File(com.muses.player.core.data.platform.PlatformDirs.appDataDir(), "pending-downloads")
-    override suspend fun exists(task: DownloadTask): Boolean {
-        val location = task.savedLocation ?: return false
-        return File(location).isFile
-    }
+    override suspend fun exists(location: String) = File(location).isFile
     override suspend fun save(files: List<File>, target: DownloadTarget, progress: suspend (Long, Long) -> Unit): SavedDownload {
         // 设备下载目录可由用户自定义；未设置时落用户主目录的 Downloads/Muses
         val copy = DownloadCopy(files, target, settings.downloadDeviceDirectory.first(),
@@ -7074,10 +6766,7 @@ open class LxCryptoJvm : LxCrypto {
 
 import com.muses.player.core.scrape.HostNotice
 
-import com.muses.player.core.scrape.hostAttempt
-import com.muses.player.core.scrape.HostApi
-
-import com.muses.player.core.data.platform.PlatformDirs
+import com.muses.player.core.scrape.hostOptional
 import com.muses.player.core.data.repository.SettingsRepository
 import com.muses.player.core.lxsdk.LxScriptRepository
 import com.muses.player.core.lxsdk.http.LxHttpClient
@@ -7091,26 +6780,18 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
-import java.io.File
 
-/** Android 后台任务和桌面运行期间共享的每周音源更新器。 */
+/** 在后台调度检查，宿主负责可取消的网络请求和 QuickJS 校验。 */
 class BuiltinLxSourceUpdater(
     private val store: FileLxScriptStore,
     private val repository: LxScriptRepository,
     private val settings: SettingsRepository,
     private val http: LxHttpClient,
-    private val stateFile: () -> File = { File(PlatformDirs.appDataDir(), "builtin-lx-update.json") },
     private val clock: () -> Long = System::currentTimeMillis,
-    private val fetch: (suspend (String) -> String)? = null,
 ) {
     private val mutex = Mutex()
     private val _status = MutableStateFlow(HostNotice.WeeklyUpdate.text)
     val status = _status.asStateFlow()
-
-    companion object {
-        const val WEEK_MS = 7L * 24 * 60 * 60 * 1_000
-    }
 
     suspend fun setEnabled(enabled: Boolean) {
         settings.setBuiltinLxSourcesEnabled(enabled)
@@ -7131,68 +6812,42 @@ class BuiltinLxSourceUpdater(
     suspend fun checkIfDue(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
-            if (store.list().none { it.isBuiltin }) return@withLock true
-            val file = stateFile()
-            val previous = runCatching { Json.parseToJsonElement(file.readText()) }.getOrNull() ?: JsonNull
-            val bundles by lazy { BundledLxScripts.load() }
-            var step = HostApi.Source.updatePoll(step = JsonNull, now = clock(), previous = previous, raw = null, bundled = null, outcome = null)
+            var step = store.poll(step = null, now = clock(), raw = null, statusCode = null)
             step.wait?.let { return@withLock it }
             _status.value = requireNotNull(step.status)
-            while (step.next != null) {
+            while (step.cursor != null) {
                 if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
-                val next = requireNotNull(step.next)
-                val url = requireNotNull(step.url)
-                var raw: String? = null
-                val outcome = hostAttempt({
-                    if (next == "install") install(requireNotNull(step.item), url)
-                    else { raw = get(url); "received" }
-                }) { _ -> "failed" }
-                step = HostApi.Source.updatePoll(step = requireNotNull(step.cursor), now = null, previous = JsonNull, raw = raw,
-                    bundled = if (next == "candidate") bundles else null, outcome = outcome)
+                val script = step.script
+                val result = hostOptional {
+                    if (script == null) http.requestUpdate(requireNotNull(step.url), requireNotNull(step.plan))
+                    else {
+                        require(repository.validate(script).sources.isNotEmpty()) { HostNotice.NoProvider.text }
+                        null to script
+                    }
+                }
+                if (!settings.builtinLxSourcesEnabled.first()) return@withLock true
+                step = store.poll(step = requireNotNull(step.cursor), now = null, raw = result?.second, statusCode = result?.first)
             }
             if (step.refresh) repository.refreshFromStore()
-            file.parentFile?.mkdirs()
-            file.writeText(requireNotNull(step.state).toString())
             _status.value = requireNotNull(step.status)
             step.ok
         }
     }
-
-    private suspend fun install(item: com.muses.player.core.scrape.UpdateItem, url: String): String {
-        val id = item.id
-        val current = store.get(id) ?: return "missing"
-        val script = requireNotNull(item.script)
-        if (script == current.source) return "unchanged"
-        require(repository.validate(script).sources.isNotEmpty()) { HostNotice.NoProvider.text }
-        if (!settings.builtinLxSourcesEnabled.first()) return "missing"
-        return if (store.updateBuiltin(id, current.source, script, url)) "updated" else "unchanged"
-    }
-
-    private suspend fun get(url: String): String = fetch?.invoke(url) ?: run {
-        requireNotNull(HostApi.Source.updateResponse(http.requestResponseJson(url, HostApi.Source.updateHttp()))) {
-            HostNotice.UpdateService.text
-        }
-    }
-
-    internal fun sanitize(id: String, source: String): String = requireNotNull(HostApi.Source.builtinSanitize(id = id, source = source)) { if (id == "builtin-xigua") HostNotice.ChannelChanged.text else HostNotice.RequiresCard.text }
 }
 `,
 		"BundledLxScripts": `package com.muses.player.core.lxsdk.store
 
+import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.HostNotice
 
-/** 随应用发布的免费音源；保持稳定 ID，文件库只做首次安装。 */
+/** 宿主只负责从应用资源中读取脚本。 */
 
 object BundledLxScripts {
     private const val RESOURCE_ROOT = "/lxscripts/"
 
-    fun load(): List<BundledLxScript> = resource("index.tsv").lineSequence()
-        .filter { it.isNotBlank() && !it.startsWith("#") }
-        .map { line ->
-            val fields = line.split('\t')
-            require(fields.size == 3) { HostNotice.ManifestFormat.text }
-            BundledLxScript(fields[0], resource(fields[1]), fields[2])
-        }.toList()
+    fun load(): List<BundledLxScript> = requireNotNull(HostApi.Source.scriptManifest(resource("index.tsv"))) {
+        HostNotice.ManifestFormat.text
+    }.map { BundledLxScript(it.getValue("id"), resource(it.getValue("file")), it.getValue("url")) }
 
     private fun resource(name: String): String =
         checkNotNull(BundledLxScripts::class.java.getResourceAsStream(RESOURCE_ROOT + name)) {
@@ -9466,7 +9121,7 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             """{"revision":$revision,"liked":true,"replace":[]}"""
         ).jsonObject
         assertEquals("true", commitSelection(song, change)["committed"].toString())
-        assertEquals(song.path, savedOnlineSongs()[song.id]?.path)
+        assertEquals(song.path, savedOnlineSongs(setOf(song.id))[song.id]?.path)
     }
 
     @Test fun favoriteDownloadExcludesExistingLibraryAndReusesCrossPlatformQueueTask() = runBlocking {
@@ -10075,7 +9730,9 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
                 sourceType = SourceType.WEBDAV,
                 metaSources = com.muses.player.core.model.scrape.MetaSources(title = com.muses.player.core.model.scrape.MetaFieldSource.SCRAPE),
                 lyricsSource = com.muses.player.core.model.scrape.LyricsSource.SCRAPE)
-            val repository = object : SongRepository by h.songs {
+            val repository = object : SongRepository {
+                override suspend fun duplicates(song: Song) = h.songs.duplicates(song)
+                override suspend fun deleteSourceSongs(sourceId: String) = h.songs.deleteSourceSongs(sourceId)
                 override suspend fun getSong(id: String) = song
                 override suspend fun upsert(value: Song) { song = value }
             }

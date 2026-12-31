@@ -113,15 +113,16 @@ import java.io.File
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.audio.AudioHeader
 
-private inline fun <T> File.probe(read: (AudioHeader) -> T): T? = try {
-    read(AudioFileIO.read(this).audioHeader)
+private inline fun <T> File.probe(extension: String? = null, read: (AudioHeader) -> T): T? = try {
+    val audio = if (extension == null) AudioFileIO.read(this) else AudioFileIO.readAs(this, extension)
+    read(audio.audioHeader)
 } catch (e: Throwable) {
     if (e is kotlinx.coroutines.CancellationException || e is InterruptedException) throw e
     null
 }
 private fun AudioHeader.durationMillis() = trackLength.toLong().takeIf { it > 0 }?.times(1000)
 fun audioDurationMs(file: File) = file.probe { it.durationMillis() }
-fun inspectAudioHeader(file: File) = file.probe {
+fun inspectAudioHeader(file: File, extension: String? = null) = file.probe(extension) {
     DownloadInspection(it.durationMillis(), it.measureQuality())
 } ?: DownloadInspection()
 

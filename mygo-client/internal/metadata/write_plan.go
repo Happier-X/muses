@@ -80,7 +80,7 @@ func writePlan(m object) any {
 		if m["failed"] == true {
 			return writeFailure(id, "song_read_failed", "读取歌曲信息失败，请稍后重试")
 		}
-		if song == nil {
+		if song == nil && (m["exists"] != true || m["expected"] != nil) {
 			return writeFailure(id, "song_missing", "歌曲已不在曲库中，请返回队列刷新")
 		}
 		if m["expected"] != nil {

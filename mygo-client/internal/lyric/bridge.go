@@ -6,7 +6,7 @@ import (
 )
 
 type request struct {
-	Preview                                       bool
+	Preview, Snippet                              bool
 	Format, Raw, Translation, Romanization, Words string
 }
 
@@ -43,6 +43,14 @@ func (r request) parse() []Line {
 	}
 	annotate(lines, secondary(r.Romanization), true)
 	return lines
+}
+
+// ParseLX 供下载写标签直接使用，逐字时间和译文沿用播放页的解析与对齐规则。
+func ParseLX(raw, translation, romanization, words string) []Line {
+	if strings.TrimSpace(raw) == "" && strings.TrimSpace(words) == "" {
+		return nil
+	}
+	return (request{Format: "lx", Raw: raw, Translation: translation, Romanization: romanization, Words: words}).parse()
 }
 
 // 平台标签写入与在线音源使用同一份文档，省略缺失的可选字段。
@@ -86,6 +94,10 @@ func Dispatch(data []byte) []byte {
 	var r request
 	if json.Unmarshal(data, &r) != nil {
 		return []byte("{\"lines\":[]}")
+	}
+	if r.Snippet {
+		b, _ := json.Marshal(CandidatePreview(r.Raw, r.Format))
+		return b
 	}
 	if r.Preview {
 		b, _ := json.Marshal(preview(r.Raw, r.Format))

@@ -77,19 +77,24 @@ func libraryQueue(ctx context.Context, body any) (string, []string, error) {
 	} else if _, ok := args["artistId"]; ok {
 		field = "artistId"
 	}
-	var list library
+	var ids []string
 	var err error
 	if args["scope"] == "favorites" {
+		var list library
 		list, err = loadFavorites(ctx)
+		ids = make([]string, len(list.Songs))
+		for i := range list.Songs {
+			ids[i] = list.Songs[i].ID
+		}
 	} else {
-		err = collectionSongs(ctx, field, args[field], &list)
+		err = withCollection(ctx, field, func(tx *sql.Tx) error {
+			var readErr error
+			ids, readErr = readQueueIDs(ctx, tx, field, args[field])
+			return readErr
+		})
 	}
 	if err != nil {
 		return "", nil, err
-	}
-	ids := make([]string, len(list.Songs))
-	for i, t := range list.Songs {
-		ids[i] = t.ID
 	}
 	if !slices.Contains(ids, args["songId"]) {
 		return "", nil, errors.New("歌曲已不在曲库中")
@@ -98,26 +103,38 @@ func libraryQueue(ctx context.Context, body any) (string, []string, error) {
 }
 
 func collectionSongs(ctx context.Context, field, id string, out *library) error {
-	read := func(tx *sql.Tx) error {
+	return withCollection(ctx, field, func(tx *sql.Tx) error {
 		tracks, err := readSongs(ctx, tx, field, id)
 		if err == nil {
 			out.Songs = tracks
 		}
 		return err
-	}
+	})
+}
+
+func withCollection(ctx context.Context, field string, read func(*sql.Tx) error) error {
 	if field == "albumId" || field == "artistId" {
 		return withIndexedLibrary(ctx, read)
 	}
 	return withLibrary(ctx, false, read)
 }
 
-func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error) {
-	query := "SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path,sourceType FROM songs WHERE missing=0"
+// 列表和播放队列共用筛选条件及顺序，避免只查编号时被索引改变顺序。
+func collectionRows(ctx context.Context, tx *sql.Tx, field, id, columns string) (*sql.Rows, int, error) {
+	query := " FROM songs WHERE missing=0"
+	order := ""
 	var args []any
 	switch field {
 	case "":
+		order = " ORDER BY rowid"
 	case "favorites":
-		query += " AND sourceType<>'ONLINE' ORDER BY title COLLATE NOCASE"
+		query += " AND sourceType<>'ONLINE'"
+		order = " ORDER BY title COLLATE NOCASE"
+	case "search":
+		query += " AND (title LIKE ? COLLATE NOCASE OR artist LIKE ? COLLATE NOCASE OR albumTitle LIKE ? COLLATE NOCASE)"
+		order = " ORDER BY title COLLATE NOCASE"
+		pattern := "%" + id + "%"
+		args = []any{pattern, pattern, pattern}
 	case "albumId":
 		query += " AND id IN (SELECT songId FROM song_album_cross_ref WHERE albumId=?)"
 		args = []any{id}
@@ -125,27 +142,101 @@ func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error
 		query += " AND id IN (SELECT songId FROM song_artist_cross_ref WHERE artistId=?)"
 		args = []any{id}
 	default:
-		return nil, errors.New("未知曲库分组")
+		return nil, 0, errors.New("未知曲库分组")
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+query, args...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT "+columns+query+order, args...)
+	return rows, count, err
+}
+
+func compareCollectionSongs(titleA, idA, titleB, idB string) int {
+	if c := strings.Compare(strings.ToLower(titleA), strings.ToLower(titleB)); c != 0 {
+		return c
+	}
+	return strings.Compare(idA, idB)
+}
+
+func readQueueIDs(ctx context.Context, tx *sql.Tx, field, id string) ([]string, error) {
+	columns := "id"
+	if field != "" {
+		columns = "id,title"
+	}
+	rows, count, err := collectionRows(ctx, tx, field, id, columns)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var tracks []song
+	ids := make([]string, 0, count)
+	if field == "" {
+		var key string
+		for rows.Next() {
+			if err := rows.Scan(&key); err != nil {
+				return nil, err
+			}
+			ids = append(ids, key)
+		}
+		return ids, rows.Err()
+	}
+	// 专辑和歌手按 Unicode 小写标题排序，不能改用 SQLite 的 ASCII 排序。
+	type item struct{ id, title string }
+	items := make([]item, 0, count)
+	var track item
 	for rows.Next() {
-		var t song
-		var cover, quality sql.NullString
-		var path, source string
+		if err := rows.Scan(&track.id, &track.title); err != nil {
+			return nil, err
+		}
+		items = append(items, track)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(items, func(a, b item) int {
+		return compareCollectionSongs(a.title, a.id, b.title, b.id)
+	})
+	for _, track := range items {
+		ids = append(ids, track.id)
+	}
+	return ids, nil
+}
+
+func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error) {
+	rows, count, err := collectionRows(ctx, tx, field, id,
+		"id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,CASE WHEN audioQuality IS NULL THEN path ELSE '' END,sourceType")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tracks := make([]song, 0, count)
+	// 仅在本次读取中共享重复标签，避免把所有不同的专辑名长期留在索引里。
+	labels := make(map[string]string)
+	share := func(s string) string {
+		if existing, ok := labels[s]; ok {
+			return existing
+		}
+		if len(labels) < 4096 {
+			labels[s] = s
+		}
+		return s
+	}
+	var t song
+	var cover, quality sql.NullString
+	var path, source string
+	for rows.Next() {
 		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.DurationMs, &cover, &quality, &path, &source); err != nil {
 			return nil, err
 		}
-		t.HasCover = cover.Valid && (runtime.GOOS != "android" && field != "favorites" || strings.TrimSpace(cover.String) != "")
-		if source != "ONLINE" || runtime.GOOS == "android" {
+		t.HasCover = cover.Valid && (runtime.GOOS != "android" && field != "favorites" && field != "search" || strings.TrimSpace(cover.String) != "")
+		t.Artist, t.Album = share(t.Artist), share(t.Album)
+		t.QualityLabel = ""
+		if source != "ONLINE" || runtime.GOOS == "android" || field == "search" {
 			t.QualityLabel = quality.String
 			if !quality.Valid {
 				t.QualityLabel = audioFormat(path)
 			}
+			t.QualityLabel = share(t.QualityLabel)
 		}
 		tracks = append(tracks, t)
 	}
@@ -154,10 +245,7 @@ func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error
 	}
 	if field == "albumId" || field == "artistId" {
 		slices.SortFunc(tracks, func(a, b song) int {
-			if c := strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)); c != 0 {
-				return c
-			}
-			return strings.Compare(a.ID, b.ID)
+			return compareCollectionSongs(a.Title, a.ID, b.Title, b.ID)
 		})
 	}
 	return tracks, nil

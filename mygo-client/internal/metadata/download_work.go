@@ -4,9 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-)
 
-const DownloadTagWarning = "歌曲信息内嵌失败，已跳过，可稍后刮削"
+	"muses/mygo-client/internal/contract"
+)
 
 // 大音频始终在临时目录中。宿主只负责平台标签、网络及持久化调用。
 func downloadWork(m object) any {
@@ -39,40 +39,16 @@ func downloadWork(m object) any {
 			hash = get(pendingAudio(object{"cmd": "digest", "file": file}), "hash")
 		}
 		return downloadControl(object{"cmd": "integrity", "valid": valid, "expected": m["expected"], "hash": hash, "export": export})
-	case "tag":
-		track := obj(m, "track")
-		return object{"title": track["title"], "artist": track["artist"], "album": track["album"], "lyrics": m["lyrics"]}
-	case "cache":
-		file := val(m, "file")
-		f, e := os.OpenFile(file, os.O_RDWR, 0)
-		if e != nil {
-			return object{"error": "本地音频无法打开"}
-		}
-		e = f.Sync()
-		closeErr := f.Close()
-		if e != nil || closeErr != nil {
-			return object{"error": "本地音频保存失败"}
-		}
-		result := obj(pendingAudio(object{"cmd": "digest", "file": file}))
-		if result["hash"] == nil {
-			return object{"error": "本地音频完整性核验失败"}
-		}
-		if m["written"] != true {
-			result["warning"] = DownloadTagWarning
-		}
-		return result
 	case "destination":
-		target := m["target"]
+		target := destination(object{"cmd": "effective", "preferred": task["target"], "configured": m["configured"], "sources": m["sources"]})
+		if get(target, "kind") == nil {
+			target = object{"kind": "DEVICE", "label": "设备下载目录"}
+		}
 		warning := downloadMeta(object{"cmd": "target", "previous": task["target"], "target": target, "changed": !reflect.DeepEqual(task["target"], target)})
 		recover := taskFlow(object{"cmd": "recover", "task": task, "target": target, "total": m["total"]})
-		return object{"upload": get(target, "kind") == "WEBDAV", "recover": recover, "warning": warning}
+		return object{"target": target, "upload": get(target, "kind") == "WEBDAV", "recover": recover, "warning": warning}
 	case "saved":
-		saved := obj(m, "saved")
-		var song any
-		if saved["skippedExisting"] != true {
-			song = downloadMeta(object{"cmd": "library", "track": m["track"], "target": m["target"], "physical": saved["physicalPath"], "location": saved["location"], "lyrics": m["lyrics"]})
-		}
-		return object{"song": song, "warnings": saved["warnings"], "failure": "文件已保存，曲库同步失败，请重新扫描音源"}
+		return DownloadSong(as[contract.DownloadTrack](m["track"]), as[contract.DownloadTarget](m["target"]), as[contract.SavedDownload](m["saved"]), as[*string](m["lyrics"]))
 	case "duration":
 		if message := DownloadDurationFailure(longValue(m["actual"]), longValue(m["expected"]), val(m, "reference")); message != "" {
 			return message

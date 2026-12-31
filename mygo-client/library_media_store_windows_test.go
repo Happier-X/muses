@@ -3,12 +3,20 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 const mediaRecord = `{"file":"/storage/emulated/0/Music/曲目.flac","path":"content://media/external/audio/media/1","title":"原始标题","artist":"歌手","album":"专辑","lyrics":"第一句\n第二句","coverUri":"file:///covers/1","durationMs":2405,"tagged":true,"audioQuality":"FLAC"}`
+
+func commitMediaFolder(ctx context.Context, target mediaFolder, tracks []songRow) (sourceScanResult, error) {
+	return commitMediaRows(ctx, target, len(tracks), func(i int) (songRow, error) { return tracks[i], nil })
+}
 
 func TestMediaStoreImportAndRescan(t *testing.T) {
 	db, _ := testRoomLibrary(t)
@@ -71,6 +79,37 @@ func TestMediaStoreImportAndRescan(t *testing.T) {
 	}
 }
 
+func TestMediaStoreRescanKeepsEditedFields(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	ctx := t.Context()
+	target, err := prepareMediaFolder(ctx, "", "/Music")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := decodeMediaRows(ctx, strings.NewReader(mediaRecord+`
+{"file":"/Music/b.flac","path":"content://media/2","storeTitle":"乙"}`), target.id, 2)
+	if err != nil || rows[1].Lyrics.Valid || rows[1].TagsVersion != 0 || rows[1].Title != "乙" {
+		t.Fatal("媒体条目之间残留元数据", rows, err)
+	}
+	if _, err := commitMediaFolder(ctx, target, rows); err != nil {
+		t.Fatal(err)
+	}
+	target.fresh = false
+	if _, err := db.Exec("UPDATE songs SET title='人工',metaTitle='人工',lyrics='保留',missing=1 WHERE id=?", rows[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	light := songRow{ID: rows[1].ID, Path: "content://media/3", Title: "系统", Artist: optionalText("歌手"), DurationMs: 3500, DurationSec: 3}
+	result, err := commitMediaFolder(ctx, target, []songRow{light})
+	if err != nil || result.Missing != 1 || result.Added != 0 {
+		t.Fatal(result, err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM songs WHERE sourceId=? AND missing=0 AND title='人工'
+ AND lyrics='保留' AND artist='歌手' AND durationMs=3500 AND tagsVersion=0 AND path='content://media/3'`, target.id).Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}
+
 func TestMediaStoreRejectPartialScan(t *testing.T) {
 	for _, input := range []string{"", mediaRecord[:30], mediaRecord + "\n" + mediaRecord, "{}"} {
 		if _, err := decodeMediaRows(t.Context(), strings.NewReader(input), "s", 2); err == nil {
@@ -81,6 +120,78 @@ func TestMediaStoreRejectPartialScan(t *testing.T) {
 	cancel()
 	if _, err := decodeMediaRows(ctx, strings.NewReader(mediaRecord), "s", 1); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestMediaImportLargeLyrics(t *testing.T) {
+	for _, mode := range []string{"成功", "取消", "截断", "写入失败"} {
+		t.Run(mode, func(t *testing.T) {
+			defer activeLocalScan.Store(nil)
+			db, _ := testRoomLibrary(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			target, err := prepareMediaFolder(ctx, "", "/Music")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache := t.TempDir()
+			dir := cache
+			if mode == "写入失败" {
+				dir = filepath.Join(cache, "不存在")
+			}
+			items := make([]mediaEntry, mediaBatchSize+1)
+			want := make(map[string]string)
+			for i := range items {
+				file := fmt.Sprintf("/Music/%d.flac", i)
+				items[i] = mediaEntry{File: file, Path: fmt.Sprintf("content://media/%d", i)}
+				want[file] = "[00:01]" + file + strings.Repeat("词", 5000+i)
+			}
+			request := func(_ context.Context, action string, files []string) ([]mediaEntry, error) {
+				if action == "list" {
+					return items, nil
+				}
+				if len(files) == 1 {
+					entries, err := os.ReadDir(cache)
+					if err != nil || len(entries) != 1 {
+						t.Fatal("超出预算后应共用一个临时文件", entries, err)
+					}
+					switch mode {
+					case "取消":
+						cancel()
+					case "截断":
+						if err := os.Truncate(filepath.Join(cache, entries[0].Name()), 0); err != nil {
+							t.Fatal(err)
+						}
+						return []mediaEntry{{File: files[0]}}, nil
+					}
+				}
+				tags := make([]mediaEntry, len(files))
+				for i, file := range files {
+					tags[i] = mediaEntry{File: file, Metadata: &scanMetadata{Fields: map[string]string{"lyrics": want[file]}}}
+				}
+				return tags, nil
+			}
+			result, err := importMedia(ctx, target, fstest.MapFS{}, request, dir)
+			if entries, readErr := os.ReadDir(cache); readErr != nil || len(entries) != 0 {
+				t.Fatal("残留扫描文件", entries, readErr)
+			}
+			if mode != "成功" {
+				var n int
+				if err == nil || db.QueryRow("SELECT (SELECT count(*) FROM sources WHERE id=?)+(SELECT count(*) FROM songs WHERE sourceId=?)", target.id, target.id).Scan(&n) != nil || n != 0 {
+					t.Fatal("异常导入没有完整回滚", n, err)
+				}
+				return
+			}
+			if err != nil || result.Added != len(want) {
+				t.Fatal(result, err)
+			}
+			for file, text := range want {
+				var got string
+				if err := db.QueryRow("SELECT lyrics FROM songs WHERE id=?", stableSongID(target.id, file)).Scan(&got); err != nil || got != text {
+					t.Fatal("歌词丢失或错位", file, err)
+				}
+			}
+		})
 	}
 }
 

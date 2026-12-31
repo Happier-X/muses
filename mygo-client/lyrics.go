@@ -193,6 +193,8 @@ func groupLines(lines []lyricLine) []lyricLine {
 		}
 		out = append(out, l)
 	}
+	// 合并译文后，切片尾部不能继续持有已丢弃的逐字和伴唱数据。
+	clear(lines[len(out):])
 	return out
 }
 

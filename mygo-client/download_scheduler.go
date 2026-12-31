@@ -11,11 +11,14 @@ import (
 
 	"muses/mygo-client/internal/contract"
 	workflow "muses/mygo-client/internal/metadata"
+	"muses/mygo-client/internal/transfer"
 )
 
 // 每个回调服务持有一个调度器。重启引擎只恢复持久任务，不继承旧协程的调度状态。
 type downloadScheduler struct {
 	mu               sync.Mutex
+	migrateOnOpen    bool
+	inspect          transfer.Inspector
 	session          string
 	pending          []string
 	active, starting string
@@ -177,6 +180,11 @@ func (s *downloadScheduler) step(ctx context.Context, r downloadFileRequest) (do
 	}
 	if r.Event == "open" {
 		if s.session != r.Session {
+			if s.migrateOnOpen {
+				if err := initializeDownloadQueue(ctx); err != nil {
+					return step, err
+				}
+			}
 			s.reset()
 			s.session = r.Session
 			s.stopping = nil
@@ -236,11 +244,7 @@ func scheduledDownloadRows(ctx context.Context) ([]json.RawMessage, map[string]i
 	defer unlock()
 	raw, err := readDownloadQueueFile(ctx, path)
 	if errors.Is(err, os.ErrNotExist) {
-		cfg, err := platformUpdateConfig(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		prefs, err := downloadPreferencesSnapshot(ctx, cfg.LegacySettings)
+		prefs, err := downloadPreferencesSnapshot(ctx, legacyDownloadSettings())
 		if err != nil {
 			return nil, nil, err
 		}

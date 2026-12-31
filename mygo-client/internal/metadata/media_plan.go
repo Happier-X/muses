@@ -9,30 +9,6 @@ import (
 
 func mediaPlan(m object) any {
 	switch m["cmd"] {
-	case "order":
-		indices := map[string]int{}
-		i := 0
-		for _, key := range []string{"online", "local", "saved"} {
-			for _, id := range list(m, key) {
-				if _, ok := indices[val(id)]; !ok {
-					indices[val(id)] = i
-				}
-				i++
-			}
-		}
-		rows := []int{}
-		for _, id := range list(m, "ordered") {
-			if n, ok := indices[val(id)]; ok {
-				rows = append(rows, n)
-			}
-		}
-		return rows
-	case "timeline":
-		m["cmd"] = "restore"
-		ids := mediaPlan(m).([]string)
-		start := obj(sessionPlan(object{"cmd": "queue", "items": ids, "id": m["current"], "position": m["position"], "restore": true}))
-		start["ids"] = ids
-		return start
 	case "buttons":
 		liked := get(m, "state", "current") == true
 		label := val(m, "state", "label")
@@ -74,37 +50,6 @@ func mediaPlan(m object) any {
 		}
 		out["label"] = strings.Join(parts, " - ")
 		return out
-	case "snapshot":
-		items := []object{}
-		for _, id := range list(m, "queue") {
-			items = append(items, object{"songId": id})
-		}
-		unique := []string{}
-		seen := map[string]bool{}
-		for _, id := range as[[]string](m["queue"]) {
-			if !seen[id] {
-				unique = append(unique, id)
-				seen[id] = true
-			}
-		}
-		saved := playingOnline.call(object{"cmd": "exchange", "songIds": unique})
-		return object{"items": items, "onlineSongs": get(saved, "songs"), "originalOrder": items, "currentSongId": m["current"], "positionMs": max(int64(0), longValue(m["position"])), "currentIndex": m["index"]}
-	case "restore":
-		local := map[string]bool{}
-		for _, id := range list(m, "local") {
-			local[val(id)] = true
-		}
-		online := map[string]bool{}
-		for _, id := range list(m, "online") {
-			online[val(id)] = true
-		}
-		ids := []string{}
-		for _, v := range list(m, "queue") {
-			if id := val(v); local[id] || online[id] {
-				ids = append(ids, id)
-			}
-		}
-		return ids
 	case "failure":
 		field := func(k, def string) string {
 			if m[k] == nil {

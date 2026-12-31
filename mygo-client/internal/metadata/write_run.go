@@ -29,14 +29,14 @@ func writeRun(m object) any {
 	case "schedule":
 		kinds := list(m, "types")
 		p := writePlan(object{"cmd": "batch", "types": kinds}).(contract.WriteBatch)
-		groups := []object{}
-		if len(p.Local) > 0 {
-			groups = append(groups, object{"limit": p.Parallel, "items": p.Local})
+		plan := contract.WriteSchedule{Journal: p.Journal, Snapshots: p.Snapshots, Groups: []contract.WriteGroup{}}
+		for batch := range slices.Chunk(p.Local, int(p.Parallel)) {
+			plan.Groups = append(plan.Groups, contract.WriteGroup{Limit: int32(len(batch)), Items: batch})
 		}
 		if len(p.Remote) > 0 {
-			groups = append(groups, object{"limit": 1, "items": p.Remote})
+			plan.Groups = append(plan.Groups, contract.WriteGroup{Limit: 1, Items: p.Remote})
 		}
-		return object{"journal": p.Journal, "snapshots": p.Snapshots, "groups": groups}
+		return plan
 	case "log":
 		songs := object{}
 		for _, k := range []string{"original", "prepared"} {

@@ -148,7 +148,7 @@ func TestFavoriteDisplayWithoutEngine(t *testing.T) {
 	}
 	currentCatalog.mu.Lock()
 	previous := currentCatalog.pages
-	currentCatalog.pages = []catalogPage{{id: "page", tracks: tracks}}
+	currentCatalog.pages = []catalogPage{{id: "page", batches: [][]savedOnlineSong{tracks}}}
 	currentCatalog.mu.Unlock()
 	t.Cleanup(func() {
 		currentCatalog.mu.Lock()

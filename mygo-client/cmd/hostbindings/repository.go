@@ -18,7 +18,7 @@ func repositoryBindings(script bool) string {
 	aliases := map[string]string{"visible": "visibleIds", "untagged": "untaggedIds", "song": "getSong", "songs": "getSongs", "matches": "duplicates", "saveSong": "upsert", "removeSongs": "removeSourceSongs", "sources": "observeSources", "source": "getSource", "saveSource": "upsert", "deleteSource": "deleteById"}
 	if script {
 		op = "scriptStore"
-		aliases = map[string]string{"sync": "applySync", "ids": "builtinIds", "toggle": "setEnabled", "update": "updateBuiltin"}
+		aliases = map[string]string{"sync": "applySync", "ids": "builtinIds", "toggle": "setEnabled"}
 		b.WriteString(`package com.muses.player.core.lxsdk.store
 
 import com.muses.player.core.data.platform.PlatformDirs
@@ -32,15 +32,17 @@ class FileLxScriptStore(
 ) {
     constructor(rootDir: File) : this({ rootDir }, { emptyList() })
     // 平台目录在依赖注入完成后才可访问。
-    private val directory by lazy { rootDirProvider().absolutePath }
-    private val bundles by lazy(bundledScriptsProvider)
-    private var installed = false
-    fun get(id: String) = list().firstOrNull { it.id == id }
+    private val prepared by lazy {
+        val dir = rootDirProvider().absolutePath
+        dir to NativeApi.scriptsPrepare(dir, bundledScriptsProvider())
+    }
+    private val directory get() = prepared.first
 `)
 	} else {
 		b.WriteString(`package com.muses.player.core.data.repository
 
 import com.muses.player.core.model.Song
+import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.scrape.NativeApi
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -55,7 +57,7 @@ object GoLibrary : SongRepository, SourceRepository {
 `)
 	}
 	for _, m := range contract.NativeMethods {
-		if m.Operation != op {
+		if m.Operation != op || script && m.Command == "prepare" {
 			continue
 		}
 		cmd := m.Command
@@ -69,23 +71,19 @@ object GoLibrary : SongRepository, SourceRepository {
 			prefix = ""
 		} else {
 			switch cmd {
-			case "visible", "untagged", "playable", "removeSongs", "queue":
+			case "visible", "untagged", "playable", "removeSongs", "queue", "playback", "playbackInfo", "commitPlaybackTags":
 			case "sources":
 				prefix = "override "
 			default:
 				prefix = "override suspend "
 			}
 		}
-		init := false
 		for _, a := range m.Args {
 			value := a.Name
 			switch {
 			case script && a.Name == "directory":
-			case script && a.Name == "bundles":
-				if a.Type.Kind() == reflect.Pointer {
-					value = "if (installed) null else bundles"
-					init = true
-				}
+			case script && a.Name == "index":
+				value = "prepared.second"
 			case script && cmd == "sync":
 				switch a.Name {
 				case "baseline", "selection":
@@ -98,9 +96,6 @@ object GoLibrary : SongRepository, SourceRepository {
 			case !script && cmd == "matches":
 				value = "song." + a.Name
 			default:
-				if script && value == "expected" {
-					value = "expectedSource"
-				}
 				decl := value + ": " + fieldType(a.Type, false, "", names)
 				if script && cmd == "save" {
 					decl += map[string]string{"enabled": " = true", "sourceUrl": " = null"}[a.Name]
@@ -114,18 +109,28 @@ object GoLibrary : SongRepository, SourceRepository {
 			if cmd == "sync" {
 				params = []string{"body: JsonObject"}
 			}
-			if init {
-				prefix = "@Synchronized "
-				call += ".also { installed = true }"
-			}
 			if cmd == "active" {
 				call += ".map { it.getValue(\"id\") to it.getValue(\"source\") }"
 			}
 		} else {
 			switch cmd {
-			case "songs", "queue":
+			case "playback":
+				params = []string{"ids: List<String>", "online: Map<String, Song>", "saved: Map<String, Song> = emptyMap()", "quality: String? = null", "restore: Boolean = false"}
+				call = `io {
+        ids.asSequence().chunked(64).flatMap { batch ->
+            fun paths(rows: Map<String, Song>) = buildMap<String, String> {
+                if (rows.isNotEmpty()) batch.forEach { id -> rows[id]?.let { put(id, it.path) } }
+            }
+            NativeApi.libraryPlayback(batch, paths(online), paths(saved), quality, restore).map { choice ->
+                choice.local ?: (if (choice.saved) saved else online).getValue(choice.id).let { song ->
+                    choice.path?.let { song.copy(path = it) } ?: song
+                }
+            }
+        }.toList()
+    }`
+			case "songs", "queue", "scrapeSongs":
 				call = "ids.distinct().chunked(128).flatMap { part -> io { NativeApi." + m.Name + "(part) } }"
-				if cmd == "songs" {
+				if cmd != "queue" {
 					call += ".associateBy { it.id }"
 				}
 			case "matches":
@@ -135,6 +140,10 @@ object GoLibrary : SongRepository, SourceRepository {
 				call = "sources.map { io { " + call + " } }"
 			case "source":
 				call = "io { " + call + ".singleOrNull() }"
+			case "commitUpload":
+				call = "io { " + call + ".also { path -> if (path != null) songs.update { it + 1 } } }"
+			case "commitDownload", "commitWritten", "commitPlaybackTags":
+				call = "io { " + call + ".also { saved -> if (saved) songs.update { it + 1 } } }"
 			case "saveSong", "saveSource", "deleteSource":
 				notify := "sourcesChanged()"
 				if cmd == "saveSong" {

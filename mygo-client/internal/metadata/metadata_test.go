@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -42,12 +43,12 @@ func TestRank(t *testing.T) {
 const line = `{"metadata":[["musicName",["Love Story"]],["artists",["Taylor Swift","Ed"]],["album",["Fearless"]]],"rawLyricFile":"test.ttml"}`
 
 func TestIndex(t *testing.T) {
-	e, ok := parseEntry(line)
+	e, ok := parseEntry([]byte(line))
 	if !ok || e.Title != "Love Story" || e.Album != "Fearless" || strings.Join(e.Artists, ",") != "Taylor Swift,Ed" {
 		t.Fatal(e)
 	}
 	for _, v := range []string{"", "not json", `{"rawLyricFile":"x.ttml"}`} {
-		if _, ok := parseEntry(v); ok {
+		if _, ok := parseEntry([]byte(v)); ok {
 			t.Error(v)
 		}
 	}
@@ -61,16 +62,20 @@ func TestIndex(t *testing.T) {
 	}
 }
 func TestAMLLCacheAndPath(t *testing.T) {
-	q := request{Session: t.Name(), Title: "Love Story", SongID: "1", Stage: "index", Reset: true, Last: true}
-	q.amll()
-	q.Stage = ""
+	q := request{Session: t.Name(), Title: "Love Story", SongID: "1"}
+	install := func(raw string) {
+		t.Helper()
+		for _, stage := range []string{"begin", "chunk", "finish"} {
+			if !(request{Session: q.Session, Stage: stage, Raw: base64.StdEncoding.EncodeToString([]byte(raw))}).amllIndex() {
+				t.Fatal(stage)
+			}
+		}
+	}
+	install("")
 	if str(q.amll(), "reason") != "NO_MATCH" {
 		t.Fatal("空索引")
 	}
-	q.Stage = "index"
-	q.Raw = line
-	q.amll()
-	q.Stage = ""
+	install(line)
 	if str(q.amll(), "reason") != "NO_MATCH" {
 		t.Fatal("未命中缓存")
 	}
@@ -78,10 +83,7 @@ func TestAMLLCacheAndPath(t *testing.T) {
 	if str(q.amll(), "file") != "test.ttml" {
 		t.Fatal("人工重试未绕过缓存")
 	}
-	q.Stage = "index"
-	q.Raw = strings.Replace(line, "test.ttml", "../test.ttml", 1)
-	q.amll()
-	q.Stage = ""
+	install(strings.Replace(line, "test.ttml", "../test.ttml", 1))
 	if str(q.amll(), "reason") != "PARSE" {
 		t.Fatal("路径校验失败")
 	}

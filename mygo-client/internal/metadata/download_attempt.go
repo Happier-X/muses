@@ -3,9 +3,11 @@ package metadata
 import (
 	"crypto/sha256"
 	"fmt"
-	"muses/mygo-client/internal/contract"
 	"slices"
 	"strings"
+
+	"muses/mygo-client/internal/contract"
+	"muses/mygo-client/internal/lyric"
 )
 
 // 状态随任务往返，取消任务不需要清理跨进程的全局状态。
@@ -14,6 +16,7 @@ type attemptState = contract.DownloadAttempt
 func downloadAttempt(m object) any {
 	state := as[attemptState](m["state"])
 	state.Save, state.Reset, state.KeepError, state.Resume = false, false, false, false
+	state.RejectUrl = false
 	state.Candidates = nil
 	state.PreferTruncated = state.Multi
 	state.Next = "resolve"
@@ -71,6 +74,7 @@ func downloadAttempt(m object) any {
 		}
 		advance = true
 	case "unavailable":
+		state.RejectUrl = state.Multi || m["truncated"] == true
 		// 多个平台可能返回同一失效链接。记录摘要，保留同档位的其他地址。
 		if state.Multi && state.Current != "" {
 			state.Fetched = append(state.Fetched, state.Current)
@@ -138,48 +142,91 @@ func downloadCandidates(m object) []int32 {
 	return indices
 }
 
+// 脚本原文与匹配结果共用写入格式。保留空时间行，但只有有效逐字正文才跳过在线匹配。
+type downloadLyrics struct {
+	text          strings.Builder
+	usable, timed bool
+}
+
+func (d *downloadLyrics) add(ms int64, text, translation string, timed bool) {
+	if ms < 0 {
+		return
+	}
+	body := strings.TrimSpace(text) != ""
+	translated := strings.TrimSpace(translation) != ""
+	d.usable = d.usable || body || translated
+	d.timed = d.timed || timed && body
+	if d.text.Len() > 0 {
+		d.text.WriteByte('\n')
+	}
+	stamp := fmt.Sprintf("[%02d:%02d.%02d]", ms/60000, ms/1000%60, ms/10%100)
+	d.text.WriteString(stamp)
+	d.text.WriteString(text)
+	if translated {
+		d.text.WriteByte('\n')
+		d.text.WriteString(stamp)
+		d.text.WriteString(translation)
+	}
+}
+func (d *downloadLyrics) result() object {
+	if !d.usable {
+		return object{"match": true}
+	}
+	return object{"lyrics": d.text.String(), "match": !d.timed}
+}
+
+// DownloadSong 使用实际文件路径生成稳定编号，播放地址仍使用存储层返回的位置。
+func DownloadSong(track contract.DownloadTrack, target contract.DownloadTarget, saved contract.SavedDownload, lyrics *string) *contract.Song {
+	if saved.SkippedExisting || target.Kind == "DEVICE" || target.Kind == "" || target.SourceId == nil {
+		return nil
+	}
+	path := saved.Location
+	if saved.PhysicalPath != nil {
+		path = *saved.PhysicalPath
+	}
+	kind := contract.SourceType("LOCAL")
+	if target.Kind == "WEBDAV" {
+		kind = "WEBDAV"
+	}
+	return &contract.Song{
+		Id: fmt.Sprintf("%x", sha256.Sum256([]byte(*target.SourceId+"|"+path))), SourceId: *target.SourceId, SourceType: kind,
+		Path: saved.Location, Title: track.Title, Artist: track.Artist, Album: track.Album,
+		DurationMs: track.DurationMs, DurationSec: track.DurationMs / 1000, Lyrics: lyrics,
+	}
+}
+
 func downloadMeta(m object) any {
 	track := obj(m, "track")
 	switch m["cmd"] {
-	case "library":
-		t := obj(m, "target")
-		if t["kind"] == "DEVICE" || t["sourceId"] == nil {
-			return nil
+	case "script":
+		raw := obj(m, "raw")
+		var d downloadLyrics
+		for _, line := range lyric.ParseLX(val(raw, "lyric"), val(raw, "tlyric"), val(raw, "rlyric"), val(raw, "lxlyric")) {
+			d.add(line.MS, line.Text, line.Translation, len(line.Syllables) > 0)
 		}
-		path := m["physical"]
-		if path == nil {
-			path = m["location"]
+		return d.result()
+	case "lyrics":
+		var d downloadLyrics
+		for _, line := range list(m, "lines") {
+			d.add(longValue(get(line, "timeMs")), val(line, "text"), val(line, "translation"), m["timed"] == true)
 		}
-		typ := "LOCAL"
-		if t["kind"] == "WEBDAV" {
-			typ = "WEBDAV"
+		return d.result()
+	case "finish":
+		lyrics := get(downloadMeta(object{"cmd": "lyrics", "lines": m["lines"]}), "lyrics")
+		if lyrics == nil {
+			lyrics = m["script"]
 		}
-		return object{"id": fmt.Sprintf("%x", sha256.Sum256([]byte(val(t, "sourceId")+"|"+val(path)))), "sourceId": t["sourceId"], "path": m["location"], "title": track["title"], "artist": track["artist"], "album": track["album"], "durationMs": track["durationMs"], "durationSec": longValue(track["durationMs"]) / 1000, "lyrics": m["lyrics"], "sourceType": typ}
-	case "seed":
+		var cover any
 		ref := parseURI(val(track, "reference"))
 		if ref != nil && ref["platform"] == get(m, "ref", "platform") && ref["musicInfoJson"] == get(m, "ref", "musicInfoJson") {
-			return object{"lyrics": track["lyrics"], "cover": track["coverUri"]}
-		}
-		return object{}
-	case "lyrics":
-		lines := []string{}
-		usable := false
-		for _, v := range list(m, "lines") {
-			ms := longValue(get(v, "timeMs"))
-			if ms < 0 {
-				continue
+			if lyrics == nil {
+				lyrics = track["lyrics"]
 			}
-			usable = usable || str(v, "text") != "" || str(v, "translation") != ""
-			time := fmt.Sprintf("[%02d:%02d.%02d]", ms/60000, ms/1000%60, ms/10%100)
-			lines = append(lines, time+val(v, "text"))
-			if str(v, "translation") != "" {
-				lines = append(lines, time+val(v, "translation"))
-			}
+			cover = track["coverUri"]
 		}
-		if !usable {
-			return object{"match": true}
-		}
-		return object{"lyrics": strings.Join(lines, "\n"), "match": m["timed"] != true}
+		art := downloadControl(object{"cmd": "art", "original": cover, "resolved": m["resolved"]})
+		tags := object{"title": track["title"], "artist": track["artist"], "album": track["album"], "lyrics": lyrics}
+		return object{"tags": tags, "art": art, "hasLyrics": strings.TrimSpace(val(lyrics)) != ""}
 	case "target":
 		if m["previous"] == nil || m["changed"] != true {
 			return nil

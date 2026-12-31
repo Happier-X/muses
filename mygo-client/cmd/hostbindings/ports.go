@@ -9,6 +9,23 @@ import (
 
 // 可选能力的保守降级。只有没有版本约束时才允许普通写入。
 var defaults = map[string]string{
+	"SongRepository.commitDownload": ` {
+        val song = HostApi.Download.downloadSong(track, target, receipt, lyrics) ?: return false
+        upsert(song)
+        return true
+    }`,
+	"SongRepository.commitUpload": ` {
+        val current = getSong(id)?.takeIf { it.sourceId == sourceId } ?: return null
+        upsert(HostApi.Storage.davComplete(song = current, changes = pending))
+        return current.path
+    }`,
+	"SongRepository.commitWritten": ` {
+        val current = getSong(id)?.takeIf { it.sourceId == sourceId && it.path == path } ?: return false
+        val next = HostApi.Write.saveWritten(FileWriteResult(true), current, changes, written) ?: return false
+        upsert(next)
+        return true
+    }`,
+	"SongRepository.scrapeSongs":         " = getSongs(ids)",
 	"SongRepository.getSongs":            " = ids.mapNotNull { id -> getSong(id)?.let { id to it } }.toMap()",
 	"OnlinePlayableUrlProbe.canOpen/2":   " = canOpen(url)",
 	"TagPort.readSnapshot":               " = readTags(file)?.let { AudioFileSnapshot(it, false) }",
@@ -25,7 +42,7 @@ var defaults = map[string]string{
 
 func renderPorts(files map[string]*bytes.Buffer) {
 	imports := map[string]string{
-		"data.repository":  "com.muses.player.core.model.* kotlinx.coroutines.flow.Flow",
+		"data.repository":  "com.muses.player.core.model.* com.muses.player.core.model.scrape.* com.muses.player.core.scrape.HostApi com.muses.player.core.scrape.writeback.PendingScrapeMetadata com.muses.player.core.model.download.* com.muses.player.download.SavedDownload kotlinx.coroutines.flow.Flow",
 		"scrape.ports":     "com.muses.player.core.model.scrape.* java.io.File",
 		"scrape.text":      "com.muses.player.core.model.scrape.*",
 		"scrape.writeback": "com.muses.player.core.model.Song com.muses.player.core.model.scrape.* com.muses.player.core.scrape.ports.AudioFileSnapshot",

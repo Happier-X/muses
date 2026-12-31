@@ -17,14 +17,14 @@ import (
 
 type object = map[string]any
 type request struct {
-	Ref                                                   *contract.OnlineTrackRef
-	Session, SongID, Stage                                string
-	Duration                                              float64
-	Now                                                   int64
-	Score                                                 int
-	Bypass, Diagnosing, Last, Reset                       bool
-	Action, Source, Title, Artist, Album, Raw, Value, Hex string
-	Cover, Candidates                                     bool
+	Ref                                              *contract.OnlineTrackRef
+	Session, SongID, Stage, Dimension                string
+	Duration                                         float64
+	Now                                              int64
+	Score                                            int
+	Bypass, Diagnosing                               bool
+	Action, Source, Title, Artist, Album, Raw, Value string
+	Cover, Candidates                                bool
 }
 
 func decode(data []byte, dst any) bool {
@@ -89,6 +89,28 @@ func related(a, b string) bool {
 }
 func escape(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
 
+func (r request) providerHeaders() map[string]string {
+	h := map[string]string{"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:120.0) Gecko/20100101 Firefox/120.0", "Accept": "application/json,text/plain,*/*"}
+	switch r.Source {
+	case "wy":
+		h["Referer"] = "https://music.163.com/"
+	case "kw":
+		h["User-Agent"] = "Mozilla/5.0"
+	case "kg":
+		h["Referer"] = "https://www.kugou.com/"
+	case "mg":
+		h["Referer"] = "https://m.music.migu.cn/"
+	case "tx":
+		h["Referer"] = "https://y.qq.com/"
+	case "itunes":
+		h = map[string]string{}
+		if r.Cover {
+			h["Accept"] = "application/json"
+		}
+	}
+	return h
+}
+
 func (r request) plan() any {
 	album := r.Album
 	if r.Candidates || r.Source == "itunes" && !r.Cover {
@@ -98,48 +120,28 @@ func (r request) plan() any {
 	if q == "" || r.Source == "itunes" && !r.Cover && strings.TrimSpace(r.Title) == "" {
 		return nil
 	}
-	var path, ref string
-	h := map[string]string{"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:120.0) Gecko/20100101 Firefox/120.0", "Accept": "application/json,text/plain,*/*"}
+	var path string
 	switch r.Source {
 	case "wy":
 		path = "https://music.163.com/api/search/get/web?s=" + q + "&type=1&offset=0&total=true&limit=10"
-		ref = "https://music.163.com/"
 	case "kw":
 		path = "https://search.kuwo.cn/r.s?client=kt&all=" + q + "&pn=0&rn=10&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1"
-		h["User-Agent"] = "Mozilla/5.0"
 	case "kg":
 		path = "https://songsearch.kugou.com/song_search_v2?keyword=" + q + "&page=1&pagesize=10&userid=0&clientver=&platform=WebFilter&filter=2&iscorrection=1&privilege_filter=0&area_code=1"
-		ref = "https://www.kugou.com/"
 	case "mg":
 		path = "https://m.music.migu.cn/migu/remoting/scr_search_tag?rows=10&type=2&keyword=" + q + "&pgc=1"
-		ref = "https://m.music.migu.cn/"
 	case "tx":
 		path = "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&w=" + q + "&zhidaqu=1&catZhida=1&t=0&flag=1&ie=utf-8&sem=1&aggr=0&perpage=10&n=10&p=1&remoteplace=txt.mqq.all"
-		ref = "https://y.qq.com/"
 	case "itunes":
 		limit := "20"
-		h = map[string]string{}
 		if r.Cover {
 			limit = "5"
-			h["Accept"] = "application/json"
 		}
 		path = "https://itunes.apple.com/search?term=" + q + "&entity=song&limit=" + limit
 	default:
 		return nil
 	}
-	if ref != "" {
-		h["Referer"] = ref
-	}
-	plan := object{"url": path, "headers": h}
-	if r.Cover {
-		if r.Source == "kw" {
-			plan["detailHeaders"] = object{"Accept": "text/plain,*/*"}
-		}
-		if r.Source == "wy" {
-			plan["skipDetailErrors"] = true
-		}
-	}
-	return plan
+	return object{"url": path, "headers": r.providerHeaders()}
 }
 
 type track struct {
@@ -230,7 +232,7 @@ func (r request) covers(tracks []track) object {
 				details = append(details, "https://music.163.com/api/song/detail/?ids="+escape("["+strconv.FormatInt(id, 10)+"]"))
 			}
 			if len(details) == 3 {
-				return object{"details": details}
+				return r.coverDetails(details)
 			}
 		case "kw":
 			id := t.id
@@ -238,7 +240,7 @@ func (r request) covers(tracks []track) object {
 				id = id[6:]
 			}
 			if id != "" {
-				return object{"details": []string{"https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=" + escape(id)}}
+				return r.coverDetails([]string{"https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=" + escape(id)})
 			}
 		case "tx":
 			if t.release != "" && t.release != "空" && t.release != "0" {
@@ -258,16 +260,24 @@ func (r request) covers(tracks []track) object {
 		}
 	}
 	if len(details) > 0 {
-		return object{"details": details}
+		return r.coverDetails(details)
 	}
 	return object{}
+}
+
+func (r request) coverDetails(urls []string) object {
+	headers := r.providerHeaders()
+	if r.Source == "kw" {
+		headers["Accept"] = "text/plain,*/*"
+	}
+	return object{"details": urls, "headers": headers, "skipErrors": r.Source == "wy"}
 }
 
 var paths = map[string][]string{"kg": {"data", "lists"}, "kw": {"abslist"}, "wy": {"result", "songs"}, "tx": {"data", "song", "list"}, "mg": {"musics"}, "itunes": {"results"}}
 
 func (r request) parse() any {
 	var body object
-	if !decode([]byte(r.Raw), &body) {
+	if !decodeCatalog(r.Raw, &body) {
 		if r.Cover && r.Source == "kw" {
 			return object{}
 		}
@@ -277,15 +287,19 @@ func (r request) parse() any {
 	if r.Source == "itunes" && !r.Cover && rows == nil {
 		return nil
 	}
-	tracks := make([]track, 0, len(rows))
+	if r.Cover {
+		tracks := make([]track, 0, len(rows))
+		for _, row := range rows {
+			tracks = append(tracks, r.track(row))
+		}
+		return r.covers(tracks)
+	}
 	hits := []object{}
 	seen := map[track]bool{}
+	var best track
+	score := -1
 	for _, row := range rows {
 		t := r.track(row)
-		if r.Cover {
-			tracks = append(tracks, t)
-			continue
-		}
 		if r.Source == "itunes" {
 			if str(row, "kind") != "song" || t.title == "" || seen[t] {
 				continue
@@ -294,44 +308,54 @@ func (r request) parse() any {
 		} else if t.artist == "" && t.album == "" {
 			continue
 		}
-		hit := object{"source": strings.ToUpper(r.Source)}
-		for k, v := range map[string]string{"title": t.title, "artist": t.artist, "album": t.album} {
-			if v != "" {
-				hit[k] = v
-			}
+		if r.Candidates {
+			hits = append(hits, r.textHit(t))
+			continue
 		}
-		for k, v := range map[string]string{"candidateId": t.id, "releaseId": t.release} {
-			if v != "" && (v != "0" || r.Source == "itunes") {
-				hit[k] = r.Source + ":" + v
-			}
+		if n := r.hitScore(t.title, t.artist, t.album); n > score {
+			best, score = t, n
 		}
-		if t.duration > 0 {
-			hit["durationSec"] = t.duration
-		}
-		hits = append(hits, hit)
 	}
-	if r.Cover {
-		return r.covers(tracks)
+	if score >= 0 {
+		hits = append(hits, r.textHit(best))
 	}
 	return object{"hits": hits}
 }
 
+func (r request) textHit(t track) object {
+	hit := object{"source": strings.ToUpper(r.Source)}
+	for k, v := range map[string]string{"title": t.title, "artist": t.artist, "album": t.album} {
+		if v != "" {
+			hit[k] = v
+		}
+	}
+	for k, v := range map[string]string{"candidateId": t.id, "releaseId": t.release} {
+		if v != "" && (v != "0" || r.Source == "itunes") {
+			hit[k] = r.Source + ":" + v
+		}
+	}
+	if t.duration > 0 {
+		hit["durationSec"] = t.duration
+	}
+	return hit
+}
+
 func Dispatch(data []byte) []byte {
 	var header struct{ Action, Stage string }
-	if decode(data, &header) && header.Action == "workflow" {
+	if json.Unmarshal(data, &header) == nil && header.Action == "workflow" {
 		raw, _ := json.Marshal(workflow(data, header.Stage))
 		return raw
 	}
 	var r request
-	if !decode(data, &r) {
+	if json.Unmarshal(data, &r) != nil {
 		return []byte("null")
 	}
 	var result any
 	switch r.Action {
-	case "catalog":
-		result = r.catalog(data)
-	case "qrc":
-		result = qrcValue(r.Hex)
+	case "scrape":
+		result = r.scrape()
+	case "scrapeDetail":
+		result = r.scrapeDetail()
 	case "writeback":
 		result = writeback(data, r)
 	case "text":
@@ -340,12 +364,8 @@ func Dispatch(data []byte) []byte {
 		result = r.lyrics()
 	case "amll":
 		result = r.amll()
-	case "plan":
-		result = r.plan()
-	case "parse":
-		result = r.parse()
-	case "detail":
-		result = r.detail()
+	case "amllIndex":
+		result = r.amllIndex()
 	case "artwork":
 		result = artwork(r.Value)
 	}

@@ -82,8 +82,8 @@ import com.muses.player.core.model.scrape.*
 		fmt.Fprintf(w, "class %s(%s) : %s {\n", p.Factory, fields, port)
 		if p.Dimension == "text" {
 			fmt.Fprintf(w, `    override val id = OnlineTextSource.%s
-    override suspend fun searchCandidates(query: OnlineTextQuery) = client.search(query.title, query.artist).hits
-    override suspend fun search(query: OnlineTextQuery) = pickBestHit(searchCandidates(query), query)
+    override suspend fun searchCandidates(query: OnlineTextQuery) = client.catalog.search("candidates", query.title, query.artist, query.album).hits
+    override suspend fun search(query: OnlineTextQuery) = client.catalog.search("best", query.title, query.artist, query.album).hits.firstOrNull()
 }
 `, p.Key)
 			continue
@@ -110,19 +110,11 @@ import com.muses.player.core.model.scrape.*
 				w.WriteString("        return optionalResult { http.getText(url) }?.let(HostApi.Search::lrcHit)\n")
 			}
 		} else {
-			field, resolve := "lyrics", "client.lyrics(url)"
+			field := "lyric"
 			if cover {
-				field = "covers"
-				resolve = "client.cover(url)"
+				field = "cover"
 			}
-			if p.Client == "mb" {
-				resolve = "optionalResult { client.cover(url, rows.headers) }"
-			}
-			fmt.Fprintf(w, `        if (query.artist.isNullOrBlank()) return null
-        val rows = client.search(query.title, query.artist, query.album)
-        for (url in rows.%s) %s?.let { return it }
-        return null
-`, field, resolve)
+			fmt.Fprintf(w, "        return client.catalog.search(%q, query.title, query.artist, query.album).%s\n", p.Dimension, field)
 		}
 		w.WriteString("    }\n}\n")
 	}

@@ -76,11 +76,15 @@ func TestQueueListMovedRows(t *testing.T) {
 
 func TestQueueLibraryIndex(t *testing.T) {
 	data := &library{Songs: []song{{ID: "a"}, {ID: "b"}, {ID: "a", Title: "更新"}}}
-	index := queueLibraryIndex(data)
+	index := queueLibraryIndex(data, nil)
 	if len(index) != 2 || index["a"] != &data.Songs[2] || index["b"] != &data.Songs[1] || index["未知"] != nil {
 		t.Fatal("应引用当前曲库快照，重复编号以最后一条为准")
 	}
-	if len(queueLibraryIndex(nil)) != 0 {
+	short := queueLibraryIndex(data, []string{"a", "a", "未知"})
+	if len(short) != 2 || short["a"] != &data.Songs[2] || short["b"] != nil || short["未知"] != nil {
+		t.Fatal("短队列不应保留无关曲目或覆盖缺失曲目的回退路径")
+	}
+	if len(queueLibraryIndex(nil, nil)) != 0 {
 		t.Fatal("空曲库应返回空索引")
 	}
 }
@@ -90,10 +94,19 @@ func BenchmarkQueueLibraryIndex(b *testing.B) {
 	for i := range data.Songs {
 		data.Songs[i] = song{ID: strconv.Itoa(i), Title: "曲目", Artist: "歌手", Album: "专辑"}
 	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if len(queueLibraryIndex(data)) != len(data.Songs) {
-			b.Fatal("队列索引缺少曲目")
-		}
+	for _, size := range []int{50, 10000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			var subset []string
+			if size < len(data.Songs) {
+				for i := range size {
+					subset = append(subset, data.Songs[i].ID)
+				}
+			}
+			for b.Loop() {
+				if len(queueLibraryIndex(data, subset)) != size {
+					b.Fatal("队列索引缺少曲目")
+				}
+			}
+		})
 	}
 }

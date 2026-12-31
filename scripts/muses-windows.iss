@@ -12,7 +12,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 OutputDir={#OutputPath}
 OutputBaseFilename=Muses-v{#AppVersion}-setup
-Compression=lzma2
+Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
@@ -37,6 +37,8 @@ Source: "{#PayloadPath}\lxscripts\*"; DestDir: "{app}\lxscripts"; Flags: ignorev
 Source: "..\mygo-client\muses.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
+Type: files; Name: "{app}\decoder\avdevice-62.dll"
+Type: files; Name: "{app}\decoder\swscale-9.dll"
 Type: files; Name: "{app}\engine\MusesEngine\app\muses-audio.exe"
 
 [Icons]

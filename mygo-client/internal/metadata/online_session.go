@@ -23,6 +23,28 @@ func refKey(ref contract.OnlineTrackRef) string {
 	return TrackURI(ref.Platform, ref.MusicInfoJson, ref.SourceId, quality)
 }
 
+func (s *onlineSession) saved(ids []string) []contract.SavedOnlineSong {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.savedLocked(ids)
+}
+
+func (s *onlineSession) savedLocked(ids []string) []contract.SavedOnlineSong {
+	songs := []contract.SavedOnlineSong{}
+	for _, id := range ids {
+		song, ok := s.tracks[id]
+		if !ok || parseURI(song.Path) == nil {
+			continue
+		}
+		duration := song.DurationMs
+		if duration <= 0 {
+			duration = song.DurationSec * 1000
+		}
+		songs = append(songs, contract.SavedOnlineSong{Id: song.Id, SourceId: song.SourceId, Path: song.Path, Title: song.Title, Artist: song.Artist, Album: song.Album, CoverUri: song.CoverUri, DurationMs: duration})
+	}
+	return songs
+}
+
 func (s *onlineSession) call(m object) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -42,19 +64,7 @@ func (s *onlineSession) call(m object) any {
 				s.remember(song)
 			}
 		}
-		songs := []contract.SavedOnlineSong{}
-		for _, id := range as[[]string](m["songIds"]) {
-			song, ok := s.tracks[id]
-			if !ok || parseURI(song.Path) == nil {
-				continue
-			}
-			duration := song.DurationMs
-			if duration <= 0 {
-				duration = song.DurationSec * 1000
-			}
-			songs = append(songs, contract.SavedOnlineSong{Id: song.Id, SourceId: song.SourceId, Path: song.Path, Title: song.Title, Artist: song.Artist, Album: song.Album, CoverUri: song.CoverUri, DurationMs: duration})
-		}
-		return object{"songs": songs}
+		return object{"songs": s.savedLocked(as[[]string](m["songIds"]))}
 	case "decode":
 		songs := []contract.Song{}
 		for _, row := range list(m, "saved") {

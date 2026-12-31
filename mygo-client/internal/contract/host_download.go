@@ -122,7 +122,19 @@ type FavoriteEdit struct {
 type TrackKey struct {
 	Id     string  `json:"id"`
 	Title  string  `json:"title"`
-	Artist *string `json:"artist"`
+	Artist *string `json:"artist" fallback:"null"`
+}
+
+// DownloadLookup 只投影检查重复、导出和报告失败需要的字段，不能用于写回队列。
+type DownloadLookup struct {
+	Id             string          `json:"id"`
+	Track          TrackKey        `json:"track"`
+	Quality        string          `json:"quality" fallback:"\"320k\""`
+	Target         *DownloadTarget `json:"target" fallback:"null"`
+	Status         DownloadStatus  `json:"status" fallback:"DownloadStatus.WAITING"`
+	SavedLocation  *string         `json:"savedLocation" fallback:"null"`
+	LocalAudioPath *string         `json:"localAudioPath" fallback:"null"`
+	LocalAudioHash *string         `json:"localAudioHash" fallback:"null"`
 }
 
 type QueueRow struct {

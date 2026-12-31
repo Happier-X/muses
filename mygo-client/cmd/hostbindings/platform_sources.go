@@ -201,10 +201,8 @@ internal class MusesPlugin : PlatformBridge() {
         val online = args.optJSONArray("online")?.let { raw ->
             OnlineTrackSession.decodeSaved(Json.parseToJsonElement(raw.toString())).associateBy { it.id }
         }.orEmpty()
-        val local = GoLibrary.queue(ordered.filterNot { it in online })
-        val saved = if (plan.saved) favorites.savedOnlineSongs() else emptyMap()
-        val pool = online.values + local + saved.values
-        return HostApi.Media.trackOrder(ordered, online.keys.toList(), local.map { it.id }, saved.keys.toList()).map(pool::get)
+        val saved = if (plan.saved) favorites.savedOnlineSongs(ordered.toSet()) else emptyMap()
+        return GoLibrary.playback(ordered, online, saved, playbackPreferences.preferredQuality())
     }
 
     override suspend fun dispatch(host: MyGoActivity, cmd: HostCommand): JsonObject {
@@ -324,20 +322,20 @@ internal class MusesPlugin : PlatformBridge() {
                     val id = requireNotNull(plan.songId)
                     val queue = withContext(Dispatchers.IO) { playbackSongs(args, plan) }
                     require(queue.any { it.id == id }) { HostNotice.SongRemoved.text }
-                    player.play(id, playbackPreferences.applyQuality(queue))
+                    player.play(id, queue)
                     check(player.currentSongId == id) { HostNotice.Connecting.text }
                     plan.shuffle?.let(player::setShuffleEnabled)
                 }
                 "queue-add" -> {
                     val id = requireNotNull(plan.songId)
                     val track = withContext(Dispatchers.IO) { findTrack(id) }
-                    player.addToQueue(playbackPreferences.applyQuality(listOf(track)))
+                    player.addToQueue(listOf(playbackPreferences.applyQuality(track)))
                     check(withTimeoutOrNull(2_000) { player.queueSongIds.first { id in it } } != null) { HostNotice.EnqueueFailed.text }
                 }
                 else -> player.applyAction(plan)
             }
         }
-        return JSONObject(player.snapshot(sourceNotice, MusesCatalog.historyRevision()))
+        return JSONObject(player.snapshot(sourceNotice, MusesCatalog.historyRevision(), args.optLong("queueRevision")))
     }
 }
 
@@ -1040,10 +1038,22 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 
 /** 按实际播放顺序返回媒体索引；关闭循环遍历，保证每个队列项只出现一次。 */
-internal fun Timeline.playbackQueueIndices(shuffleEnabled: Boolean): List<Int> = buildList {
+internal fun Timeline.playbackQueueIndices(shuffleEnabled: Boolean): List<Int> = mapPlaybackQueue(shuffleEnabled) { it }
+
+// 只把实际顺序中的相邻位置交给 Go 选择方向，首尾按原有循环规则连接。
+internal fun Timeline.skipOrder(current: Int, shuffle: Boolean): List<Int> {
+    if (windowCount <= 1) return emptyList()
+    if (current !in 0 until windowCount) return playbackQueueIndices(shuffle)
+    val previous = getPreviousWindowIndex(current, Player.REPEAT_MODE_ALL, shuffle)
+    val next = getNextWindowIndex(current, Player.REPEAT_MODE_ALL, shuffle)
+    if (previous == C.INDEX_UNSET || next == C.INDEX_UNSET) return playbackQueueIndices(shuffle)
+    return listOf(previous, current, next)
+}
+
+internal inline fun <T> Timeline.mapPlaybackQueue(shuffleEnabled: Boolean, item: (Int) -> T): List<T> = buildList(windowCount) {
     var index = getFirstWindowIndex(shuffleEnabled)
     while (index != C.INDEX_UNSET && size < windowCount) {
-        add(index)
+        add(item(index))
         index = getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffleEnabled)
     }
 }
@@ -1052,6 +1062,7 @@ internal fun Timeline.playbackQueueIndices(shuffleEnabled: Boolean): List<Int> =
 import com.muses.player.core.model.playback.PlayerConfig
 import com.muses.player.core.model.playback.RepeatMode
 import com.muses.player.core.data.repository.restoreOnlineSongs
+import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.model.online.parseOnlineTrack
 import com.muses.player.core.scrape.MediaTitle
 import com.muses.player.core.scrape.RecoveryInput
@@ -1131,8 +1142,7 @@ class PlaybackService : MediaSessionService() {
 
     // ── 通知歌词模式 ──
     /** 原始元数据（切歌时快照；开启歌词模式后不从 player.currentMediaItem 读，防脏读） */
-    private var originalTitle: CharSequence? = null
-    private var originalArtist: CharSequence? = null
+    private var original: MediaTitle? = null
     /** 标记当前 MediaItem 是否已被歌词模式修改过（防重复 replaceMediaItem 触发持久化循环） */
     private var metadataModified = false
     /** 当前曲歌词行缓存（解析一次，position 轮询只做二分查找） */
@@ -1307,7 +1317,11 @@ class PlaybackService : MediaSessionService() {
                     overlay.hide()
                     lyricsJob?.cancel()
                     lyricsJob = null
-                    lastId = null
+                    if (lastId != null) {
+                        fallback = DesktopLyricsSnapshot()
+                        coverUri = null
+                        lastId = null
+                    }
                     colorJob?.cancel()
                     colorJob = null
                     colorKey = null
@@ -1326,8 +1340,11 @@ class PlaybackService : MediaSessionService() {
                             player.mediaMetadata.title?.toString().orEmpty(), player.mediaMetadata.artist?.toString())
                         lastId = id
                     }
-                    val song = if (poll and 6 != 0) songRepository.getSong(id)
-                        ?: OnlineTrackSession.find(id) else null
+                    val song = if (poll and 6 != 0) {
+                        val local = if (poll and 4 != 0) songRepository.getSong(id) else GoLibrary.playbackInfo(id)
+                        if (!controls.enabled || player.currentMediaItem?.mediaId != id) continue
+                        local ?: OnlineTrackSession.find(id)
+                    } else null
                     if (poll and 2 != 0) {
                         lastCoverRead = now
                         coverUri = song?.coverUri
@@ -1336,7 +1353,6 @@ class PlaybackService : MediaSessionService() {
                     if (poll and 4 != 0) {
                         lastRead = now
                         if (song != null) {
-                            if (!controls.enabled || player.currentMediaItem?.mediaId != id) continue
                             coverUri = song.coverUri
                             val source = PlaybackNative.desktopSource(
                                 com.muses.player.core.model.online.parseOnlineTrack(song.path) != null,
@@ -1353,8 +1369,8 @@ class PlaybackService : MediaSessionService() {
                     if (!controls.enabled || player.currentMediaItem?.mediaId != id) continue
                     val artwork = if (controls.coverAccentEnabled) coverUri?.takeIf { it.isNotBlank() }
                         ?: player.mediaMetadata.artworkUri?.toString()?.takeIf { allowArtworkFallback } else null
-                    val nextColorKey = id to artwork
-                    if (nextColorKey != colorKey) {
+                    if (colorKey?.first != id || colorKey?.second != artwork) {
+                        val nextColorKey = id to artwork
                         colorJob?.cancel()
                         colorKey = nextColorKey
                         overlay.setAccentColor(null)
@@ -1461,11 +1477,22 @@ class PlaybackService : MediaSessionService() {
                         SessionLyricsBridge.push(mediaSession, null)
                         metadataModified = false
                         appliedLyricMetadata = null
-                        snapshotOriginalMetadata(player)
+                        original = null
                     }
-                    if (!current()) continue
                     if (flags and 2 != 0) {
-                        parseCurrentSongLyrics(requireNotNull(id), ::current)
+                        val songId = requireNotNull(id)
+                        val local = songRepository.getSong(songId)
+                        if (!current()) continue
+                        val online = OnlineTrackSession.find(songId)
+                        if (flags and 1 != 0) {
+                            val item = player.currentMediaItem?.mediaMetadata
+                            original = HostApi.Media.mediaMetadata(
+                                library = MediaTitle(local?.title, local?.artist),
+                                online = MediaTitle(online?.title, online?.artist),
+                                item = MediaTitle(item?.title?.toString(), item?.artist?.toString()),
+                            )
+                        }
+                        (local ?: online)?.let { parseCurrentSongLyrics(it, ::current) }
                         if (!current()) continue
                         lastRead = android.os.SystemClock.elapsedRealtime()
                     }
@@ -1484,33 +1511,8 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private suspend fun snapshotOriginalMetadata(player: Player) {
-        if (metadataModified) return
-        val item = player.currentMediaItem ?: return
-        // 快照优先走 曲库：媒体元数据的 title 可能是「标题-艺术家」等解析拼接值，
-        // 而 artist 字段才是库里的原始艺术家；车机展示的 ucar.* 直接依赖该快照。
-        // 查库失败（如在线曲目）回退媒体元数据，行为不变。
-        val dbSong = withTimeoutOrNull(500) {
-            songRepository.getSong(item.mediaId)
-        }
-        if (player.currentMediaItem?.mediaId != item.mediaId) return
-        val online = OnlineTrackSession.find(item.mediaId)
-        val original = HostApi.Media.mediaMetadata(
-            library = MediaTitle(dbSong?.title, dbSong?.artist),
-            online = MediaTitle(online?.title, online?.artist),
-            item = MediaTitle(item.mediaMetadata.title?.toString(), item.mediaMetadata.artist?.toString()),
-        )
-        originalTitle = original.title
-        originalArtist = original.artist
-        trackLabel = original.label.orEmpty()
-    }
-
-    private var trackLabel = ""
-
-    private suspend fun parseCurrentSongLyrics(songId: String, current: () -> Boolean) {
-        val song = kotlinx.coroutines.withContext(Dispatchers.IO) { songRepository.getSong(songId) }
-            ?: OnlineTrackSession.find(songId) ?: return
-        if (!current()) return
+    private suspend fun parseCurrentSongLyrics(song: Song, current: () -> Boolean) {
+        val songId = song.id
         if (song.sourceType == com.muses.player.core.model.SourceType.ONLINE) {
             if (notificationLyricsSongId == songId) return
             notificationLyricsSongId = songId
@@ -1528,7 +1530,7 @@ class PlaybackService : MediaSessionService() {
         }
         val lyricLine = OverlayNative.lineText(notificationSession, player.currentPosition).decodeToString().ifEmpty { null }
         if (lyricLine != null) {
-            val metadata = PlaybackMetadataUpdates.notificationText(player.mediaMetadata, lyricLine, trackLabel)
+            val metadata = PlaybackMetadataUpdates.notificationText(player.mediaMetadata, lyricLine, original?.label.orEmpty())
             // 相同值跳过：媒体元数据没变就不反复 replaceMediaItem（每轮 Timeline 变更都会触发
             // 持久化保存），车机端同值 setMetadata 也少一次通知刷新。
             val now = android.os.SystemClock.elapsedRealtime()
@@ -1546,8 +1548,8 @@ class PlaybackService : MediaSessionService() {
         SessionLyricsBridge.push(
             session,
             lyricsRaw = lyricsRaw,
-            ucarTitle = originalTitle?.toString(),
-            ucarArtist = originalArtist?.toString(),
+            ucarTitle = original?.title,
+            ucarArtist = original?.artist,
             ucarLine = lyricLine,
         )
     }
@@ -1555,9 +1557,8 @@ class PlaybackService : MediaSessionService() {
     /** 恢复原始 MediaMetadata（关闭歌词模式或切歌时） */
     private fun restoreNotificationMetadata(player: Player) {
         clearNotificationLyrics()
-        val origTitle = originalTitle ?: return
-        val origArtist = originalArtist
-        val metadata = PlaybackMetadataUpdates.notificationText(player.mediaMetadata, origTitle, origArtist)
+        val title = original?.title ?: return
+        val metadata = PlaybackMetadataUpdates.notificationText(player.mediaMetadata, title, original?.artist)
         if (!player.replaceMetadata(metadata)) return
         metadataModified = false
         appliedLyricMetadata = null
@@ -1576,16 +1577,14 @@ class PlaybackService : MediaSessionService() {
 
         val ids = snapshot.items.map { it.songId }
         val online = snapshot.restoreOnlineSongs(Listening.online(ids))
-        val onlineById = online.associateBy { it.id }
-        val local = songRepository.getSongs(ids)
-        val plan = HostApi.Media.restoreTimeline(ids, local.keys.toList(), onlineById.keys.toList(),
-            snapshot.currentSongId, snapshot.positionMs)
-        if (plan.ids.isEmpty()) return
-        val items = plan.ids.map { (local[it] ?: onlineById.getValue(it)).mediaItem() }
+        val songs = GoLibrary.playback(ids, online.associateBy { it.id }, restore = true)
+        if (songs.isEmpty()) return
+        val (index, position) = queueStart(songs, snapshot.currentSongId, snapshot.positionMs)
+        val items = songs.map { it.mediaItem() }
         onMain {
             if (player.mediaItemCount != 0) return@onMain
             OnlineTrackSession.remember(online)
-            player.setMediaItems(items, plan.index, plan.position)
+            player.setMediaItems(items, index, position)
             player.prepare()
         }
     }
@@ -1600,14 +1599,8 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun saveSnapshotNow(player: Player, config: PlayerConfig? = null) {
         val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        val snapshot = HostApi.Media.mediaSnapshot(
-            queue = ids,
-            current = player.currentMediaItem?.mediaId,
-            index = player.currentMediaItemIndex,
-            position = player.currentPosition,
-        )
-        if (config == null) playbackStateRepository.writeSnapshot(snapshot)
-        else playbackStateRepository.writeSession(snapshot, config)
+        playbackStateRepository.saveTimeline(ids, player.currentMediaItem?.mediaId,
+            player.currentMediaItemIndex, player.currentPosition, config)
     }
 
     private val persistenceListener = object : Player.Listener {
@@ -1622,11 +1615,12 @@ class PlaybackService : MediaSessionService() {
             val item = player.currentMediaItem
             val response = generateSequence(error.cause) { it.cause }.take(64)
                 .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-            val order = player.currentTimeline.playbackQueueIndices(player.shuffleModeEnabled)
+            val order = if (player.shuffleModeEnabled) player.currentTimeline.playbackQueueIndices(true) else null
             val input = RecoveryInput(order, error.errorCode, item?.mediaMetadata?.title?.toString(),
                 item?.localConfiguration?.uri?.toString(), response?.dataSpec?.uri?.host,
                 error.errorCodeName, PlaybackSourceMetadata.sourceType(item)?.name, response?.responseCode,
-                item?.mediaId, player.currentMediaItemIndex, order.map { player.getMediaItemAt(it).mediaId })
+                item?.mediaId, player.currentMediaItemIndex,
+                List(order?.size ?: player.mediaItemCount) { player.getMediaItemAt(order?.get(it) ?: it).mediaId })
             val payload = Json.encodeToString(RecoveryInput.serializer(), input).encodeToByteArray()
             val decision = Json.decodeFromString<RecoveryDecision>(PlaybackNative.recoverQueue(payload).decodeToString())
             errorLogStore.log(ErrorLogStore.Level.ERROR, "Playback", decision.Report.detail, error)
@@ -1654,14 +1648,14 @@ class PlaybackService : MediaSessionService() {
             val requested = player.playWhenReady
             val playing = player.isPlaying
             serviceScope.launch {
-                val local = songRepository.getSong(id)
+                val local = GoLibrary.playbackInfo(id)
                 val song = local ?: OnlineTrackSession.find(id) ?: return@launch
                 Listening.event("transition", playing, requested, song.toRecentPlayEntry(System.currentTimeMillis()))
                 if (local == null || local.sourceType == com.muses.player.core.model.SourceType.ONLINE) return@launch
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     try {
-                        val tags = audioTagReader.readTagForUpdate(local.path, id)
-                        com.muses.player.core.media.scanner.PlaybackLazyScan.merge(local, tags)?.let { songRepository.upsert(it) }
+                        val tags = audioTagReader.readTagForUpdate(local.path, id) ?: return@withContext
+                        GoLibrary.commitPlaybackTags(id, local.sourceId, local.path, tags)
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         errorLogStore.log(ErrorLogStore.Level.WARN, "PlaybackLazyScan", "读取标签失败 id=$id", e)
@@ -1811,7 +1805,8 @@ class PlayerConnection(
             mainHandler.post { connect() }
             return
         }
-        controller?.takeIf { it.isConnected }?.let { syncState(it); return }
+        // 首次连接同步完整状态，之后由播放器事件更新队列、元数据和时长。
+        if (controller?.isConnected == true) return
         if (controllerFuture?.isDone == false) return
         val previous = controllerFuture
         controllerFuture = null

@@ -3,6 +3,7 @@ package metadata
 import (
 	linked "container/list"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,11 +27,28 @@ var memos = struct {
 	bytes   int
 }{buckets: map[string]*memoBucket{}}
 
+const lyricMemoLimit = 2 << 20
+
+// 在线解析器用实例编号和数据类型组成作用域。只释放可重新获取的歌词。
+func ClearLyricMemos() {
+	clearAmllMemos()
+	memos.Lock()
+	defer memos.Unlock()
+	memos.order = slices.DeleteFunc(memos.order, func(name string) bool {
+		if !strings.HasSuffix(name, "lyrics") {
+			return false
+		}
+		memos.bytes -= memos.buckets[name].bytes
+		delete(memos.buckets, name)
+		return true
+	})
+}
+
 func (b *memoBucket) remove(e *linked.Element) {
 	row := e.Value.(memoEntry)
 	delete(b.entries, row.key)
 	b.order.Remove(e)
-	n := len(row.raw) + len(row.key)
+	n := cap(row.raw) + len(row.key)
 	b.bytes -= n
 	memos.bytes -= n
 }
@@ -100,23 +118,30 @@ func memo(m object) any {
 		}
 		return row.raw
 	case "put", "miss":
-		if e != nil {
-			b.remove(e)
-		}
 		value := m["value"]
 		if cmd == "miss" {
 			now, _ := strconv.ParseInt(val(m, "now"), 10, 64)
 			value = object{"queryKey": m["query"], "expiresAt": now + 45*60*1000}
 		}
 		data, err := json.Marshal(value)
-		if err != nil || len(data) > 4<<20 {
+		n := cap(data) + len(key)
+		lyrics := strings.HasSuffix(name, "lyrics")
+		if err != nil {
 			return false
 		}
+		if len(data) > 4<<20 || lyrics && n > lyricMemoLimit {
+			if lyrics && e != nil {
+				b.remove(e)
+			}
+			return false
+		}
+		if e != nil {
+			b.remove(e)
+		}
 		b.entries[key] = b.order.PushBack(memoEntry{key, data})
-		n := len(data) + len(key)
 		b.bytes += n
 		memos.bytes += n
-		for len(b.entries) > max(0, min(integer(m["capacity"]), 4096)) {
+		for len(b.entries) > max(0, min(integer(m["capacity"]), 4096)) || lyrics && b.bytes > lyricMemoLimit {
 			b.remove(b.order.Front())
 		}
 		return true

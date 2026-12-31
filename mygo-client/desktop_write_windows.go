@@ -19,6 +19,7 @@ import (
 	"muses/mygo-client/internal/contract"
 	meta "muses/mygo-client/internal/metadata"
 	"muses/mygo-client/internal/preferences"
+	"muses/mygo-client/internal/transfer"
 )
 
 // 保存原始标签头及修改后文件摘要。撤销时只替换头部，并核对音频与曲库是否被其他程序修改过。
@@ -253,14 +254,8 @@ func (h *desktopHistory) replace(ctx context.Context, undo bool, plan contract.T
 		}
 	} else {
 		reader := bufio.NewReader(src)
-		var header []byte
-		switch strings.ToLower(filepath.Ext(row.Path)) {
-		case ".mp3":
-			header = downloadMP3Header(reader, plan, art)
-		case ".flac":
-			header = downloadFLACHeader(reader, plan, art)
-		}
-		if len(header) == 0 || len(header) > maxLocalHeader {
+		header := audioTagHeader(reader, row.Path, plan, art)
+		if len(header) == 0 {
 			return errors.New("仅支持可安全写入的 MP3 和 FLAC 标签，原文件未修改")
 		}
 		offset, e := src.Seek(0, 1)
@@ -354,7 +349,7 @@ func (h *desktopHistory) replace(ctx context.Context, undo bool, plan contract.T
 		}
 		if dav == nil {
 			check, e := os.Lstat(row.Path)
-			if e != nil || !os.SameFile(info, check) || info.Size() != check.Size() || !info.ModTime().Equal(check.ModTime()) {
+			if e != nil || !transfer.SameAudioFile(info, check) {
 				return changedScrape
 			}
 			return os.Rename(dst.Name(), row.Path)

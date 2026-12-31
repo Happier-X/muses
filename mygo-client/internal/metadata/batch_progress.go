@@ -62,11 +62,9 @@ func batchProgress(m object) any {
 		return object{"refresh": true, "queue": m["pending"] != true}
 	}
 	failed, missing := list(m, "failed"), list(m, "missing")
-	done := map[string]bool{}
 	out := object{}
 	if m["cmd"] == "match" {
-		id := val(m, "id")
-		done[id] = true
+		out["outcome"] = "done"
 		if match := obj(m, "match"); match != nil {
 			text, cover := obj(match, "first"), obj(match, "second")
 			m["hit"], m["confidence"], m["coverUrl"] = text["hit"], text["confidence"], cover["remoteUrl"]
@@ -77,34 +75,59 @@ func batchProgress(m object) any {
 			out["remove"] = true
 		} else {
 			if textFailed || coverFailed {
-				out["retry"] = true
+				out["outcome"] = "retry"
 			}
 			if m["hit"] != nil || m["coverUrl"] != nil {
 				m["textFailed"], m["coverFailed"] = textFailed, coverFailed
 				out["item"] = mergeCandidate(m)
 			} else if !textFailed && !coverFailed {
-				out["unmatched"] = true
+				out["outcome"] = "unmatched"
+			}
+		}
+		out["failed"], out["missing"] = []string{}, []string{}
+		return out
+	}
+	// 中止和正常完成都只合并已返回的结果。未执行的重试仍留在原来的队列。
+	touched := map[string]int{}
+	remove := func(v any) bool { return touched[val(v)] != 0 }
+	if m["cmd"] == "settle" {
+		ids, outcomes := list(m, "ids"), list(m, "outcomes")
+		for i, id := range ids[:min(len(ids), len(outcomes))] {
+			touched[val(id)] = i + 1
+		}
+		failed = slices.DeleteFunc(failed, remove)
+		missing = slices.DeleteFunc(missing, remove)
+		for i, status := range outcomes[:min(len(ids), len(outcomes))] {
+			id := val(ids[i])
+			if touched[id] != i+1 {
+				continue
+			}
+			switch status {
+			case "retry":
+				failed = append(failed, id)
+			case "unmatched":
+				missing = append(missing, id)
 			}
 		}
 	} else {
 		ids := []string{}
 		for _, v := range list(m, "results") {
 			id := val(v, "songId")
-			if get(v, "status") == "SUCCESS" && !done[id] {
+			if get(v, "status") == "SUCCESS" && touched[id] == 0 {
 				ids = append(ids, id)
-				done[id] = true
+				touched[id] = 1
 			}
 		}
 		out["saved"] = ids
-	}
-	remove := func(v any) bool { return done[val(v)] }
-	failed = slices.DeleteFunc(failed, remove)
-	missing = slices.DeleteFunc(missing, remove)
-	if out["retry"] == true {
-		failed = append(failed, m["id"])
-	}
-	if out["unmatched"] == true {
-		missing = append(missing, m["id"])
+		retained := []int{}
+		for i, id := range list(m, "items") {
+			if !remove(id) {
+				retained = append(retained, i)
+			}
+		}
+		out["retained"] = retained
+		failed = slices.DeleteFunc(failed, remove)
+		missing = slices.DeleteFunc(missing, remove)
 	}
 	out["failed"], out["missing"] = failed, missing
 	if len(failed) > 0 {
@@ -135,6 +158,7 @@ func batchIntent(m object) any {
 			return nil
 		}
 		effect["effect"] = "match"
+		effect["retry"] = retry
 		effect["ids"] = ids
 		effect["start"] = batchProgress(object{"cmd": "status", "count": len(ids), "retry": retry, "failed": m["failed"], "index": -1})
 	case "reviewWritebackFailure":

@@ -22,24 +22,28 @@ func backdropTestCover() *flowCover {
 func BenchmarkBackdropFrame(b *testing.B) {
 	cover := backdropTestCover()
 	var renderer flowRenderer
+	var shown, spare *image.RGBA
 	b.ReportAllocs()
 	for b.Loop() {
-		renderer.render(cover, 1920, 1080, 1.5)
+		spare, shown = shown, renderer.render(cover, 1920, 1080, 1.5, spare)
 	}
 }
 
 func TestBackdropFrameRefreshesSamples(t *testing.T) {
 	cover := backdropTestCover()
 	var renderer flowRenderer
-	first := renderer.render(cover, 1080, 1920, 0)
-	next := renderer.render(cover, 1080, 1920, 3)
+	first := renderer.render(cover, 1080, 1920, 0, nil)
+	next := renderer.render(cover, 1080, 1920, 3, nil)
 	if bytes.Equal(first.Pix, next.Pix) {
 		t.Fatal("尺寸不变时流光应随时间变化")
 	}
 	for i := range cover.pixels {
 		cover.pixels[i] = 0xff503020
 	}
-	solid := renderer.render(cover, 1080, 1920, 3)
+	solid := renderer.render(cover, 1080, 1920, 3, first)
+	if solid != first {
+		t.Fatal("同尺寸帧未复用已替换的缓冲区")
+	}
 	if !bytes.Equal(solid.Pix, bytes.Repeat([]byte{0x50, 0x30, 0x20, 0xff}, len(solid.Pix)/4)) {
 		t.Fatal("换图后仍残留上一帧的采样颜色")
 	}
@@ -48,8 +52,9 @@ func TestBackdropFrameRefreshesSamples(t *testing.T) {
 func TestBackdropFramePixels(t *testing.T) {
 	cover := backdropTestCover()
 	var renderer flowRenderer
-	first := renderer.render(cover, 1920, 1080, 1.5)
+	first := renderer.render(cover, 1920, 1080, 1.5, nil)
 	saved := bytes.Clone(first.Pix)
+	var frame *image.RGBA
 	// 原渲染器在固定相位下的像素校验值，覆盖缩小、扩容和恢复尺寸。
 	for _, tc := range []struct {
 		width, height int
@@ -58,7 +63,7 @@ func TestBackdropFramePixels(t *testing.T) {
 		{1920, 1080, 1886942610}, {320, 640, 2460348095}, {1, 1, 2099048879},
 		{2560, 3840, 1367037907}, {1920, 1080, 1886942610},
 	} {
-		frame := renderer.render(cover, tc.width, tc.height, 2.5)
+		frame = renderer.render(cover, tc.width, tc.height, 2.5, frame)
 		if got := crc32.ChecksumIEEE(frame.Pix); got != tc.want {
 			t.Fatalf("%d×%d 背景像素发生变化，校验值 %d", tc.width, tc.height, got)
 		}
@@ -111,6 +116,7 @@ func TestBackdropFrameLifecycle(t *testing.T) {
 		cover := ui.NewSignal[*flowCover](nil)
 		open := ui.NewSignal(true)
 		var displayed *flowCover
+		var buffers []*image.RGBA
 		var frames int
 		tt := ui.NewTester(func() {
 			ui.Show(open, func() {
@@ -118,6 +124,7 @@ func TestBackdropFrameLifecycle(t *testing.T) {
 					displayed = source
 					if frame != nil {
 						frames++
+						buffers = append(buffers, frame)
 					}
 				})
 			})
@@ -165,6 +172,20 @@ func TestBackdropFrameLifecycle(t *testing.T) {
 		if frames != 1 || displayed != second {
 			t.Fatal("未显示新封面的流光帧")
 		}
+		for range 2 {
+			startFrame()
+			tt.Frame()
+		}
+		if frames != 3 || buffers[0] == buffers[1] || buffers[0] != buffers[2] {
+			t.Fatal("应交替使用两个缓冲区，不能改写仍在显示的帧")
+		}
+		cover.Set(first)
+		timers(1)
+		startFrame()
+		tt.Frame()
+		if frames != 4 || buffers[3] == buffers[2] || buffers[2].Pix[0] == 0 {
+			t.Fatal("切歌时改写了正在淡出的背景")
+		}
 		cover.Set(nil)
 		timers(0)
 		if displayed != nil {
@@ -175,7 +196,7 @@ func TestBackdropFrameLifecycle(t *testing.T) {
 		open.Set(false)
 		timers(0)
 		tt.Frame()
-		if frames != 1 {
+		if frames != 4 {
 			t.Fatal("离开播放页后仍在交付流光帧")
 		}
 	})

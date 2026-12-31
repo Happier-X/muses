@@ -8,11 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type androidPlayback struct{}
+type androidPlayback struct{ queueSnapshot }
 
-func newPlayback(_ func()) androidPlayback { return androidPlayback{} }
+func newPlayback(_ func()) *androidPlayback { return &androidPlayback{} }
 
-func (androidPlayback) request(ctx context.Context, cmd command, out *state) error {
+func (p *androidPlayback) request(ctx context.Context, cmd command, out *state) error {
 	if cmd.path == "/player/source-remove" {
 		if args, ok := cmd.body.(map[string]string); ok && (args["type"] == "LOCAL" || args["type"] == "WEBDAV") {
 			ids, err := removeLibrarySource(ctx, args["id"], args["type"])
@@ -22,7 +22,7 @@ func (androidPlayback) request(ctx context.Context, cmd command, out *state) err
 			cmd.body = map[string]any{"id": args["id"], "type": args["type"], "songIds": ids}
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 			defer cancel()
-			return call(cleanup, cmd.path, cmd.body, out)
+			ctx = cleanup
 		}
 	}
 	if cmd.path == "/player/play" {
@@ -44,7 +44,11 @@ func (androidPlayback) request(ctx context.Context, cmd command, out *state) err
 		}
 		cmd.body = body
 	}
-	return call(ctx, cmd.path, cmd.body, out)
+	if err := call(ctx, cmd.path, p.requestBody(cmd.body), out); err != nil {
+		return err
+	}
+	p.accept(out)
+	return nil
 }
 
 func (androidPlayback) finish() {}

@@ -3,7 +3,6 @@ package metadata
 import (
 	"encoding/json"
 	"muses/mygo-client/internal/contract"
-	"muses/mygo-client/internal/lyric"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +25,6 @@ func at(v any, i int, keys ...string) any {
 	return nil
 }
 
-// QRC 内容由统一歌词模块解密，宿主和 Android 不再各自携带密码表。
-func qrcValue(hex string) any { return lyric.QrcDecode(hex) }
 func uniq(a []any, v any) []any {
 	if !slices.Contains(a, v) {
 		a = append(a, v)
@@ -60,8 +57,6 @@ func workflow(data []byte, stage string) any {
 		}
 	}
 	switch stage {
-	case "wyCrypto":
-		return lyric.WyEapiParams(val(m, "path"), val(m, "payload"))
 	case "overlayControl":
 		return overlayControl(m)
 	case "reviewControl":
@@ -96,8 +91,6 @@ func workflow(data []byte, stage string) any {
 		return storagePlan(m)
 	case "credentialPlan":
 		return credentialPlan(m)
-	case "sourceUpdate":
-		return sourceUpdate(m)
 	case "searchPlan":
 		return searchPlan(m)
 	case "mediaPlan":
@@ -175,7 +168,11 @@ func workflow(data []byte, stage string) any {
 	case "destination":
 		return destination(m)
 	case "builtin":
-		return builtin(m)
+		entries, err := ScriptManifest(val(m, "raw"))
+		if err != nil {
+			return nil
+		}
+		return entries
 	case "audio":
 		return audioFlow(m)
 	case "mergeCandidate":
@@ -192,7 +189,7 @@ func workflow(data []byte, stage string) any {
 		}
 		return nil
 	case "catalogBudget":
-		return catalogBudget(m)
+		return catalogPermit(val(m, "session"), longValue(m["now"]))
 	case "chains":
 		return hostChains(m["desktop"] == true)
 	case "lx":

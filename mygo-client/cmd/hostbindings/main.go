@@ -28,6 +28,10 @@ func render(specs []contract.Method) []byte {
 			panic("重复的接口 " + m.Name)
 		}
 		seen[m.Name] = true
+		// 下载任务只能通过事务入口提交，避免生成绕过阶段校验的直接调用。
+		if m.Stage == "taskFlow" && m.Result == reflect.TypeFor[contract.DownloadTask]() {
+			continue
+		}
 		var params, values []string
 		extra := ""
 		for _, field := range m.Params() {

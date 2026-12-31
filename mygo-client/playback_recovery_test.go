@@ -3,7 +3,26 @@ package main
 import (
 	"encoding/json"
 	"testing"
+
+	"muses/mygo-client/internal/contract"
 )
+
+func TestMediaRecoveryOrder(t *testing.T) {
+	for _, tc := range []struct {
+		order *[]int32
+		next  int32
+	}{{nil, 2}, {new([]int32{2, 1, 0}), 0}} {
+		var r mediaRecovery
+		data, err := json.Marshal(contract.RecoveryInput{Indices: tc.order, Queue: []string{"甲", "乙", "丙"}, Current: new("乙"), Index: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got contract.RecoveryDecision
+		if err := json.Unmarshal(r.reply(data), &got); err != nil || got.Stop || got.Next != tc.next {
+			t.Fatal(err, got)
+		}
+	}
+}
 
 func TestMediaRecoveryQueue(t *testing.T) {
 	var r mediaRecovery

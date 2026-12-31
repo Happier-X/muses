@@ -2,22 +2,25 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"math"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 type coverColorSample struct {
-	count, red, green, blue int
+	// 每轴最多采样 71 点，单通道之和最多为 71 × 71 × 255。
+	count, red, green, blue uint32
 }
 
 func (sample *coverColorSample) add(pixel color.NRGBA) {
 	sample.count++
-	sample.red += int(pixel.R)
-	sample.green += int(pixel.G)
-	sample.blue += int(pixel.B)
+	sample.red += uint32(pixel.R)
+	sample.green += uint32(pixel.G)
+	sample.blue += uint32(pixel.B)
 }
 
 func (sample coverColorSample) rgb() (float64, float64, float64) {
@@ -30,17 +33,43 @@ type coverPalette struct {
 	lights [4]s.Color
 }
 
-// 播放页取色和流动背景共享原图，二者都受像素上限约束。
-func decodeCoverPixels(data []byte) image.Image {
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > (16_000_000/config.Height) {
-		return nil
+const artworkSide = 384
+
+// 安卓缩略图已是小尺寸 PNG，显示、取色和流光只需解码一次。
+// 大图保留框架的缩放路径，其他格式仍由框架处理照片方向。
+func decodePlaybackCover(ctx context.Context, data []byte) (*ui.Bitmap, image.Image) {
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		return nil, nil
+	}
+	var bitmap *ui.Bitmap
+	if format != "png" || max(config.Width, config.Height) > artworkSide {
+		bitmap, _ = ui.DecodeBitmapScaled(data, artworkSide)
+		if bitmap == nil || config.Width > 16_000_000/config.Height || ctx.Err() != nil {
+			return bitmap, nil
+		}
 	}
 	pixels, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
+	if err != nil || ctx.Err() != nil {
+		return bitmap, nil
 	}
-	return pixels
+	if bitmap == nil {
+		bitmap = ui.NewBitmap(pixels)
+	}
+	return bitmap, pixels
+}
+
+// 常见 PNG 直接读取像素，避免每个采样点都通过颜色接口分配对象。
+func coverPixel(img image.Image, x, y int) color.NRGBA {
+	switch src := img.(type) {
+	case *image.NRGBA:
+		return src.NRGBAAt(x, y)
+	case *image.RGBA:
+		if p := src.RGBAAt(x, y); p.A == 255 {
+			return color.NRGBA(p)
+		}
+	}
+	return color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
 }
 
 // 按旧版 KMP 的封面算法分桶，再把主色提亮到适合深色播放页的范围。
@@ -53,7 +82,7 @@ func sampleCoverColor(pixels image.Image) coverPalette {
 	stepX, stepY := max(1, bounds.Dx()/36), max(1, bounds.Dy()/36)
 	for y := bounds.Min.Y; y < bounds.Max.Y; y += stepY {
 		for x := bounds.Min.X; x < bounds.Max.X; x += stepX {
-			pixel := color.NRGBAModel.Convert(pixels.At(x, y)).(color.NRGBA)
+			pixel := coverPixel(pixels, x, y)
 			if pixel.A <= 24 {
 				continue
 			}

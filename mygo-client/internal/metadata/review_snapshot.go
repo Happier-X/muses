@@ -1,6 +1,10 @@
 package metadata
 
-import "muses/mygo-client/internal/contract"
+import (
+	"muses/mygo-client/internal/contract"
+	"muses/mygo-client/internal/lyric"
+	"strings"
+)
 
 func cloudKeys(lyrics bool) []string {
 	var target any = contract.CloudPlatformId("")
@@ -55,14 +59,24 @@ func reviewSnapshot(m object) any {
 			out[k] = m[k]
 		}
 	case "review":
-		lyrics := []object{}
-		for i, v := range list(m, "previews") {
-			row := obj(v)
-			row["source"] = nil
-			if items := list(s, "lyrics", "items"); i < len(items) {
-				row["source"] = get(items[i], "source")
+		// 同一组候选后续只收摘要。可选性取决于原文，格式暂时无法预览时仍可选择。
+		items := list(s, "lyrics", "items")
+		lyrics := list(m, "previews")
+		if lyrics == nil {
+			lyrics = make([]any, 0, len(items))
+			for _, item := range items {
+				raw := val(item, "text")
+				p := lyric.CandidatePreview(raw, val(item, "format"))
+				lyrics = append(lyrics, object{"source": get(item, "source"), "kind": p["kind"], "snippet": p["snippet"], "usable": strings.TrimSpace(raw) != ""})
 			}
-			lyrics = append(lyrics, row)
+		} else if len(items) > 0 {
+			for i, v := range lyrics {
+				if row := obj(v); i < len(items) && row != nil {
+					row["source"] = get(items[i], "source")
+				}
+			}
+		} else if idx := s["selectedLyricsIndex"]; idx != nil && get(at(lyrics, integer(idx)), "usable") == true {
+			out["available"] = uniq(list(out, "available"), "lyrics")
 		}
 		out["lyrics"] = lyrics
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -88,11 +89,15 @@ func writePlayerFileWithRename(path string, saved any, rename func(string, strin
 }
 
 func writePlayerBytes(path string, data []byte, rename func(string, string) error) error {
+	return writePlayerStream(path, func(w io.Writer) error { _, err := w.Write(data); return err }, rename)
+}
+
+func writePlayerStream(path string, write func(io.Writer) error, rename func(string, string) error) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".player-*.tmp")
 	if err != nil {
 		return err
 	}
-	_, writeErr := tmp.Write(data)
+	writeErr := write(tmp)
 	if writeErr == nil {
 		writeErr = tmp.Sync()
 	}

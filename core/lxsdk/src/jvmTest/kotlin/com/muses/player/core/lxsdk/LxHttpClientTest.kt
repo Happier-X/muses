@@ -8,6 +8,7 @@ import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -25,9 +26,12 @@ class LxHttpClientTest : com.muses.player.core.lyrics.fixture.GoLyricFixture() {
         val http = LxHttpClient(client)
         try {
             assertFailsWith<HttpRequestTimeoutException> {
-                http.request("http://api.test/slow", """{"timeout":50}""")
+                http.requestResponseJson("http://api.test/slow", """{"timeout":50}""")
             }
-            assertEquals("正常响应", http.request("http://api.test/fast", """{"timeout":1000}"""))
+            val raw = http.requestResponseJson("http://api.test/fast", """{"timeout":1000}""")
+            val response = Json.parseToJsonElement(raw).jsonObject
+            assertEquals(200, response.getValue("statusCode").jsonPrimitive.int)
+            assertEquals("正常响应", response.getValue("body").jsonPrimitive.content)
         } finally { client.close() }
     }
 }

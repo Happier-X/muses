@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"muses/mygo-client/internal/contract"
 	"net/url"
-	"reflect"
 	"strconv"
 	"strings"
 )
@@ -95,58 +94,11 @@ func audioFlow(m object) any {
 			s["coverUri"] = m["uri"]
 			return s
 		}
-	case "refresh":
-		if m["tags"] == nil {
-			return nil
-		}
-		before := as[contract.Song](m["song"])
-		m["cmd"] = "scan"
-		next := audioFlow(m)
-		if !reflect.DeepEqual(before, as[contract.Song](next)) {
-			return next
-		}
-		return audioFlow(object{"cmd": "cover", "song": m["song"], "uri": get(m, "tags", "coverUri")})
 	case "scan":
-		s, t := obj(m, "song"), obj(m, "tags")
-		if t == nil || s == nil {
+		if m["song"] == nil || m["tags"] == nil {
 			return nil
 		}
-		if str(t, "title") != "" {
-			s["title"] = t["title"]
-		} else if path := val(s, "path"); !strings.HasPrefix(path, "content://") {
-			name, _, _ := strings.Cut(path, "?")
-			name = name[strings.LastIndex(name, "/")+1:]
-			if dot := strings.LastIndex(name, "."); dot >= 0 {
-				name = name[:dot]
-			}
-			if strings.TrimSpace(name) != "" {
-				if decoded, e := url.PathUnescape(name); e == nil {
-					name = decoded
-				}
-				s["title"] = name
-			}
-		}
-		if s["lyrics"] != t["lyrics"] {
-			s["lyricsFormat"] = nil
-		}
-		s["lyricsSource"] = nil
-		for _, k := range []string{"artist", "album", "lyrics"} {
-			s[k] = nil
-			if str(t, k) != "" {
-				s[k] = t[k]
-			}
-		}
-		if s["lyrics"] != nil {
-			s["lyricsSource"] = "EMBEDDED"
-		}
-		s["metaSources"], s["coverUri"], s["tagsVersion"] = nil, t["coverUri"], m["version"]
-		if t["audioQuality"] != nil {
-			s["audioQuality"] = t["audioQuality"]
-		}
-		if ms, e := strconv.ParseInt(val(t, "durationMs"), 10, 64); e == nil && ms > 0 {
-			s["durationMs"], s["durationSec"] = ms, ms/1000
-		}
-		return s
+		return ScanPlaybackTags(as[contract.Song](m["song"]), as[contract.PlaybackTags](m["tags"]), int32(integer(m["version"])))
 	case "higher":
 		return higherQuality(obj(m, "actual"), obj(m, "other"))
 	case "report":
@@ -160,6 +112,47 @@ func audioFlow(m object) any {
 		return qualityReport(m)
 	}
 	return nil
+}
+
+// ScanPlaybackTags 将安卓文件的完整标签快照写入缓存。空标签意味着文件已清除该项。
+func ScanPlaybackTags(s contract.Song, t contract.PlaybackTags, version int32) contract.Song {
+	nonblank := func(v *string) *string {
+		if v != nil && strings.TrimSpace(*v) != "" {
+			return v
+		}
+		return nil
+	}
+	if nonblank(t.Title) != nil {
+		s.Title = *t.Title
+	} else if !strings.HasPrefix(s.Path, "content://") {
+		name, _, _ := strings.Cut(s.Path, "?")
+		name = name[strings.LastIndex(name, "/")+1:]
+		if dot := strings.LastIndex(name, "."); dot >= 0 {
+			name = name[:dot]
+		}
+		if strings.TrimSpace(name) != "" {
+			if decoded, err := url.PathUnescape(name); err == nil {
+				name = decoded
+			}
+			s.Title = name
+		}
+	}
+	if s.Lyrics != t.Lyrics && (s.Lyrics == nil || t.Lyrics == nil || *s.Lyrics != *t.Lyrics) {
+		s.LyricsFormat = nil
+	}
+	s.Artist, s.Album, s.Lyrics = nonblank(t.Artist), nonblank(t.Album), nonblank(t.Lyrics)
+	s.LyricsSource = nil
+	if s.Lyrics != nil {
+		s.LyricsSource = new(contract.LyricsSourceEmbedded)
+	}
+	s.MetaSources, s.CoverUri, s.TagsVersion = nil, t.CoverUri, version
+	if t.AudioQuality != nil {
+		s.AudioQuality = t.AudioQuality
+	}
+	if t.DurationMs > 0 {
+		s.DurationMs, s.DurationSec = t.DurationMs, t.DurationMs/1000
+	}
+	return s
 }
 
 func higherQuality(a, b object) bool {

@@ -23,7 +23,7 @@ func lxLines(raw, words string, merge bool) []Line {
 			if len(matches) == 0 {
 				continue
 			}
-			var b strings.Builder
+			l.Syllables = make([]Word, 0, len(matches))
 			var offset, last int64
 			for j, m := range matches {
 				end := len(l.Text)
@@ -41,9 +41,8 @@ func lxLines(raw, words string, merge bool) []Line {
 				start := max(last, at+offset)
 				last = start + max(1, number(l.Text[m[4]:m[5]]))
 				l.Syllables = append(l.Syllables, Word{Text: text, StartTimeMS: start, EndTimeMS: last})
-				b.WriteString(text)
 			}
-			l.Text = strings.TrimSpace(b.String())
+			l.Text = joinWords(l.Syllables)
 			if len(l.Syllables) > 0 {
 				precise = true
 				l.DurationMS = max(1, last-l.MS)

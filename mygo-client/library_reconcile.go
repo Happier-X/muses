@@ -88,16 +88,22 @@ type songRow struct {
 	AudioQuality                          sql.NullString
 }
 
-func loadSourceRows(ctx context.Context, tx *sql.Tx, sourceID string) ([]songRow, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT "+songRowColumns+" FROM songs WHERE sourceId=?", sourceID)
+// 扫描只需匹配旧编号和路径，不把全库歌词及人工修订载入内存。
+type scanReference struct {
+	ID, Path string
+	Missing  bool
+}
+
+func loadSourceRows(ctx context.Context, tx *sql.Tx, sourceID string) ([]scanReference, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id,path,missing FROM songs WHERE sourceId=?", sourceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []songRow
+	var result []scanReference
+	var row scanReference
 	for rows.Next() {
-		row, err := scanSongRow(rows.Scan)
-		if err != nil {
+		if err := rows.Scan(&row.ID, &row.Path, &row.Missing); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -236,21 +242,68 @@ func shouldSkipScan(scanned, existingVisible int) bool {
 	return existingVisible >= 10 && scanned*2 < existingVisible
 }
 
+func (row *songRow) hasScanTags() bool {
+	return row.TagsVersion != 0 || row.CoverURI.Valid || row.AudioQuality.Valid ||
+		row.Lyrics.Valid || row.LyricsFormat.Valid || row.LyricsSource.Valid ||
+		row.MetaTitle.Valid || row.MetaArtist.Valid || row.MetaAlbum.Valid || row.MetaCover.Valid
+}
+
+// 系统媒体列表和远程目录不含完整标签。与 mergeScannedSong 一致，
+// 只补空字段，保留已读标签、人工标题、封面和歌词。
+const refreshScannedSong = `UPDATE songs SET missing=0,
+ path=coalesce(?,path),
+ title=CASE WHEN tagsVersion<? AND metaTitle IS NULL THEN coalesce(?,title) ELSE title END,
+ artist=coalesce(artist,?),albumTitle=coalesce(albumTitle,?),
+ durationMs=CASE WHEN durationMs<=0 THEN ? ELSE durationMs END,
+ durationSec=CASE WHEN durationSec<=0 THEN ? ELSE durationSec END
+ WHERE id=? AND sourceId=?`
+
 // 在同一个写事务中合并、标记缺失并更新索引，本地和 WebDAV 音源共用。
-func reconcileSource(ctx context.Context, tx *sql.Tx, id string, existing, entities []songRow, result *sourceScanResult) error {
-	oldByID := make(map[string]*songRow, len(existing))
-	for i := range existing {
-		oldByID[existing[i].ID] = &existing[i]
+func reconcileSource(ctx context.Context, tx *sql.Tx, id string, existing []scanReference, entities []songRow, result *sourceScanResult) error {
+	return reconcileRows(ctx, tx, id, existing, len(entities), func(i int) (songRow, error) { return entities[i], nil }, result)
+}
+
+func reconcileRows(ctx context.Context, tx *sql.Tx, id string, existing []scanReference, count int, read func(int) (songRow, error), result *sourceScanResult) error {
+	seen := make(map[string]bool, len(existing))
+	for _, old := range existing {
+		seen[old.ID] = false
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE songs SET missing=1 WHERE sourceId=?", id); err != nil {
 		return err
 	}
-	scannedIDs := make(map[string]bool, len(entities))
-	added := 0
-	for _, entity := range entities {
-		scannedIDs[entity.ID] = true
-		if old := oldByID[entity.ID]; old != nil {
-			entity = mergeScannedSong(*old, entity)
+	refresh, err := tx.PrepareContext(ctx, refreshScannedSong)
+	if err != nil {
+		return err
+	}
+	defer refresh.Close()
+	added, missing := 0, len(existing)
+	for i := range count {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entity, err := read(i)
+		if err != nil {
+			return err
+		}
+		if matched, exists := seen[entity.ID]; exists {
+			if !matched {
+				seen[entity.ID] = true
+				missing--
+			}
+			if !entity.hasScanTags() {
+				_, err := refresh.ExecContext(ctx, nullableString(optionalText(entity.Path)), songTagsVersion,
+					nullableString(optionalText(entity.Title)), nullableString(entity.Artist), nullableString(entity.AlbumTitle),
+					entity.DurationMs, entity.DurationSec, entity.ID, id)
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			old, _, err := loadSongRow(ctx, tx, entity.ID)
+			if err != nil {
+				return err
+			}
+			entity = mergeScannedSong(old, entity)
 		} else {
 			added++
 		}
@@ -261,12 +314,6 @@ func reconcileSource(ctx context.Context, tx *sql.Tx, id string, existing, entit
 	if err := rebuildDerivedIndexes(ctx, tx); err != nil {
 		return err
 	}
-	missing := 0
-	for _, old := range existing {
-		if !scannedIDs[old.ID] {
-			missing++
-		}
-	}
-	*result = sourceScanResult{Scanned: len(entities), Added: added, Missing: missing}
+	*result = sourceScanResult{Scanned: count, Added: added, Missing: missing}
 	return nil
 }

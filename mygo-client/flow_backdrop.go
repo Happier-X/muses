@@ -2,7 +2,6 @@ package main
 
 import (
 	"image"
-	"image/color"
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
@@ -60,7 +59,7 @@ func preprocessFlowCover(src image.Image) *flowCover {
 		sy := flowClampInt(int(float64(y)/scale), 0, srcHeight-1)
 		for x := range width {
 			sx := flowClampInt(int(float64(x)/scale), 0, srcWidth-1)
-			pixel := color.NRGBAModel.Convert(src.At(bounds.Min.X+sx, bounds.Min.Y+sy)).(color.NRGBA)
+			pixel := coverPixel(src, bounds.Min.X+sx, bounds.Min.Y+sy)
 			red, green, blue := float64(pixel.R), float64(pixel.G), float64(pixel.B)
 			gray := red*.3 + green*.59 + blue*.11
 			pixels[y*width+x] = flowPack(
@@ -145,7 +144,7 @@ func sampleFlowRegion(cover *flowCover, horizontal, vertical float64) uint32 {
 
 type flowRGB struct{ red, green, blue float64 }
 
-// 每个播放页串行渲染，复用计算区，交给 MyGo 的帧独立持有像素。
+// 每个播放页串行渲染，复用计算区。
 type flowRenderer struct {
 	work []uint32
 	rows [4][160]flowRGB
@@ -168,7 +167,7 @@ func (r *flowRenderer) interpolateRows(grid [16]uint32, width int) {
 	}
 }
 
-func (r *flowRenderer) render(cover *flowCover, viewportWidth, viewportHeight int, timeSeconds float64) *image.RGBA {
+func (r *flowRenderer) render(cover *flowCover, viewportWidth, viewportHeight int, timeSeconds float64, result *image.RGBA) *image.RGBA {
 	if cover == nil || cover.width <= 0 || cover.height <= 0 {
 		return nil
 	}
@@ -210,7 +209,9 @@ func (r *flowRenderer) render(cover *flowCover, viewportWidth, viewportHeight in
 	radius := flowClampInt(max(width, height)/18, 1, 12)
 	flowBoxBlur(pixels, r.work[n:2*n], width, height, radius)
 	// 色场始终不透明，可直接输出 MyGo 能接管的预乘 RGBA。
-	result := image.NewRGBA(image.Rect(0, 0, width, height))
+	if result == nil || result.Rect.Dx() != width || result.Rect.Dy() != height {
+		result = image.NewRGBA(image.Rect(0, 0, width, height))
+	}
 	for index, pixel := range pixels {
 		result.Pix[index*4] = byte(pixel >> 16)
 		result.Pix[index*4+1] = byte(pixel >> 8)

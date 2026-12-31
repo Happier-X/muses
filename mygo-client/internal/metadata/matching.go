@@ -231,6 +231,31 @@ func (q textItem) fill(h textItem, stage string) any {
 	return updates
 }
 
+// 自动匹配和独立的候选选择共用评分，平分时保留最先出现的结果。
+func (r request) hitScore(title, artist, album string) int {
+	n := r.score(track{title: title, artist: artist, album: album})
+	if strings.TrimSpace(artist) != "" {
+		n++
+	}
+	if strings.TrimSpace(album) != "" {
+		n++
+	}
+	return n
+}
+
+func (r request) textHits(hits []object) object {
+	if !r.Candidates && len(hits) > 1 {
+		best, score := 0, -1
+		for i, h := range hits {
+			if n := r.hitScore(val(h, "title"), val(h, "artist"), val(h, "album")); n > score {
+				best, score = i, n
+			}
+		}
+		hits = hits[best : best+1]
+	}
+	return object{"hits": hits}
+}
+
 func textMatch(data []byte, r request) any {
 	var input struct {
 		Query, Hit textItem
@@ -287,14 +312,9 @@ func textMatch(data []byte, r request) any {
 		return evaluate(q, h)
 	case "pick":
 		best, score := -1, -1
+		query := request{Title: q.Title, Artist: q.Artist, Album: q.Album}
 		for i, v := range input.Hits {
-			n := (request{Title: q.Title, Artist: q.Artist, Album: q.Album}).score(track{title: v.Title, artist: v.Artist, album: v.Album})
-			if strings.TrimSpace(v.Artist) != "" {
-				n++
-			}
-			if strings.TrimSpace(v.Album) != "" {
-				n++
-			}
+			n := query.hitScore(v.Title, v.Artist, v.Album)
 			if n > score {
 				score = n
 				best = i

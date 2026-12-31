@@ -35,7 +35,8 @@ func TestWindowsUploadQuality(t *testing.T) {
 		{"音质相同", incoming, false, false, false},
 		{"采样率下降", sample(16, 192000), false, false, false},
 		{"多份旧文件只探测一次本地", sample(16, 44100), true, false, false},
-		{"原生探测失败交还宿主", sample(16, 44100), false, true, false},
+		{"宿主确认同音质时保留远端", incoming, false, true, false},
+		{"宿主回传参数后由原生判断升级", sample(16, 44100), false, true, true},
 		{"空响应不覆盖", []byte{}, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,7 +124,13 @@ func TestWindowsUploadQuality(t *testing.T) {
 						t.Fatal(string(raw))
 					}
 					request["Validator"] = reply.Probe
-					request["Higher"] = false
+					for field, name := range map[string]string{"incoming": "song.flac", "existing": reply.Probe} {
+						result, err := inspectMobileDownload(t.Context(), "test-audio", name)
+						if err != nil || result == nil || result.Quality == nil {
+							t.Fatal("移动端探测失败", name, err)
+						}
+						request[field] = result.Quality
+					}
 					answered = true
 				}
 			}

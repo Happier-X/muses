@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"muses/mygo-client/internal/lyric"
@@ -18,12 +17,12 @@ import (
 type lxInvocation struct {
 	path, method, quality, value string
 }
-type lxProgram struct {
-	ID, Source string
-	SourceURL  *string
-}
+type lxProgram = meta.ScriptProgram
 
-var packagedPrograms = sync.OnceValues(readPackagedPrograms)
+var installedScripts struct {
+	sync.Mutex
+	directory string
+}
 
 func readPackagedPrograms() ([]lxProgram, error) {
 	exe, err := os.Executable()
@@ -41,22 +40,19 @@ func readPackagedPrograms() ([]lxProgram, error) {
 	if err != nil {
 		return nil, err
 	}
-	var programs []lxProgram
-	for line := range strings.SplitSeq(string(index), "\n") {
-		fields := strings.Split(strings.TrimSpace(line), "\t")
-		if len(fields) < 2 || strings.HasPrefix(fields[0], "#") {
-			continue
-		}
-		if !filepath.IsLocal(fields[1]) || filepath.Base(fields[1]) != fields[1] {
-			return nil, errors.New("内置音源路径无效")
-		}
-		data, err := os.ReadFile(filepath.Join(dir, fields[1]))
+	entries, err := meta.ScriptManifest(string(index))
+	if err != nil {
+		return nil, err
+	}
+	programs := make([]lxProgram, 0, len(entries))
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, entry.File))
 		if err != nil {
 			return nil, err
 		}
-		p := lxProgram{ID: fields[0], Source: string(data)}
-		if len(fields) > 2 {
-			p.SourceURL = &fields[2]
+		p := lxProgram{ID: entry.ID, Source: string(data)}
+		if entry.URL != "" {
+			p.SourceURL = &entry.URL
 		}
 		programs = append(programs, p)
 	}
@@ -75,28 +71,23 @@ func activePrograms(ctx context.Context, builtins bool) ([]lxProgram, error) {
 			return nil, err
 		}
 		builtins = cfg.Enabled
-		if builtins {
-			bundles, err = packagedPrograms()
-			if err != nil {
-				return nil, err
-			}
+	}
+	if !builtins {
+		return meta.ActiveScripts(dir, false, nil)
+	}
+	installedScripts.Lock()
+	defer installedScripts.Unlock()
+	if installedScripts.directory != dir {
+		bundles, err = readPackagedPrograms()
+		if err != nil {
+			return nil, err
 		}
 	}
-	req, err := json.Marshal(map[string]any{"cmd": "active", "directory": dir, "includeBuiltins": builtins, "bundles": bundles})
-	if err != nil {
-		return nil, err
+	programs, err := meta.ActiveScripts(dir, true, bundles)
+	if err == nil {
+		installedScripts.directory = dir
 	}
-	var result struct {
-		Value []lxProgram
-		Error string
-	}
-	if err = json.Unmarshal(meta.Scripts(req, dir), &result); err != nil {
-		return nil, err
-	}
-	if result.Error != "" {
-		return nil, errors.New(result.Error)
-	}
-	return result.Value, nil
+	return programs, err
 }
 
 func resolveLX(ctx context.Context, path, action, quality string) (string, error) {

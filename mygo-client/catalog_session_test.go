@@ -52,6 +52,32 @@ func TestCatalogPages(t *testing.T) {
 	}
 }
 
+func TestCatalogPageBranches(t *testing.T) {
+	var c catalogSession
+	add := func(parent, id string) string {
+		t.Helper()
+		page, err := c.register("wy", parent, "flac", []catalogSong{{Platform: "wy", SongID: id, Name: id, MusicInfoJSON: "{}"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	parent := add(add(add("", "1"), "2"), "3")
+	left, right := add(parent, "4"), add(parent, "5")
+	tracks := c.selectTracks([]string{left}, nil)
+	if len(tracks) != 4 || tracks[3].Title != "4" {
+		t.Fatal(tracks)
+	}
+	tracks[0].Title = "修改副本"
+	for range 10 {
+		add("", "6")
+	}
+	tracks = c.selectTracks([]string{left, right}, nil)
+	if len(tracks) != 5 || tracks[0].Title != "1" || tracks[3].Title != "4" || tracks[4].Title != "5" {
+		t.Fatal(tracks)
+	}
+}
+
 func flacHeader(seconds uint64) []byte {
 	h := make([]byte, 42)
 	copy(h, "fLaC\x00\x00\x00\x22")

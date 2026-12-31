@@ -47,7 +47,8 @@ func TestPlaybackModePersistence(t *testing.T) {
 	for _, call := range []string{
 		"if (plan.config) saveConfigIfChanged(player)",
 		"playbackStateRepository.writeConfig(config)",
-		"playbackStateRepository.writeSession(snapshot, config)",
+		"playbackStateRepository.saveTimeline(ids, player.currentMediaItem?.mediaId,",
+		"player.currentMediaItemIndex, player.currentPosition, config)",
 	} {
 		if !strings.Contains(service, call) {
 			t.Fatalf("播放服务未接入模式保存逻辑 %s", call)
@@ -58,6 +59,12 @@ func TestPlaybackModePersistence(t *testing.T) {
 func TestBindings(t *testing.T) {
 	text := string(render(contract.Methods))
 	for _, m := range contract.Methods {
+		if m.Stage == "taskFlow" && m.Result == reflect.TypeFor[contract.DownloadTask]() {
+			if strings.Contains(text, "fun "+m.Name+"(") || !strings.Contains(transitions(), m.ID()) {
+				t.Fatal(m.Name)
+			}
+			continue
+		}
 		if strings.Count(text, "fun "+m.Name+"(") != 1 {
 			t.Fatal(m.Name)
 		}
@@ -80,6 +87,26 @@ func TestBindings(t *testing.T) {
 		}
 	}
 }
+func TestNativeRequestChannels(t *testing.T) {
+	api := string(render(contract.Methods))
+	for method, expected := range map[string][]string{
+		"libraryPlayback":   {"nativeValue(exchange(nativeRequest(\"libraryRepository\", checked = true)", "put(\"cmd\", \"playback\")"},
+		"embedDownloadTags": {"it.size <= GoMetadata.limit", "?.let { nativeValue"},
+		"queueExecution":    {"it.size <= 1048576", "?.let { nativeValue"},
+		"probe":             {"send(nativeRequest(", "singleOrNull() == 1.toByte()"},
+		"listenOnline":      {"send(nativeRequest(", "put(\"action\", \"online\")"},
+	} {
+		_, body, ok := strings.Cut(api, "fun "+method+"(")
+		body, _, _ = strings.Cut(body, "\n    fun ")
+		body, _, _ = strings.Cut(body, "\n    suspend fun ")
+		for _, fragment := range expected {
+			if !ok || !strings.Contains(body, fragment) {
+				t.Fatalf("%s 缺少 %s", method, fragment)
+			}
+		}
+	}
+}
+
 func TestRejectReservedFields(t *testing.T) {
 	for _, key := range []string{"op", "action", "stage", "cmd"} {
 		t.Run(key, func(t *testing.T) {

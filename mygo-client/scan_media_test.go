@@ -47,8 +47,8 @@ func TestMediaScanBatchesAndRescan(t *testing.T) {
 		}
 		return nil, nil
 	}
-	rows, err := collectMedia(t.Context(), target, folder, request)
-	if err != nil || len(rows) != 54 || rows[0].Title != "系统标题" || rows[53].Title != "内嵌标题" ||
+	rows, err := collectMedia(t.Context(), target, folder, request, &scanLyrics{})
+	if err != nil || len(rows) != 54 || rows[0].song(target.id).Title != "系统标题" || rows[53].Title != "内嵌标题" ||
 		!slices.Equal(actions, []string{"list:0", "index:50", "index:3", "list:0", "tags:50", "tags:4"}) {
 		t.Fatal(err, len(rows), actions)
 	}
@@ -59,8 +59,8 @@ func TestMediaScanBatchesAndRescan(t *testing.T) {
 	}
 	target.fresh = false
 	actions = nil
-	next, err := collectMedia(t.Context(), target, folder, request)
-	if err != nil || len(next) != 54 || next[53].ID != rows[53].ID || next[53].TagsVersion != 0 || !slices.Equal(actions, []string{"list:0"}) {
+	next, err := collectMedia(t.Context(), target, folder, request, nil)
+	if err != nil || len(next) != 54 || next[53].song(target.id).ID != rows[53].song(target.id).ID || next[53].Tagged || !slices.Equal(actions, []string{"list:0"}) {
 		t.Fatal(err, actions)
 	}
 }
@@ -91,7 +91,7 @@ func TestMediaScanRejectsInvalidBatches(t *testing.T) {
 					return []mediaEntry{{File: files[0]}}, nil
 				}
 			}
-			_, err := collectMedia(ctx, target, fstest.MapFS{"a.mp3": {}}, request)
+			_, err := collectMedia(ctx, target, fstest.MapFS{"a.mp3": {}}, request, &scanLyrics{})
 			if err == nil || mode == "cancel" && !errors.Is(err, context.Canceled) {
 				t.Fatal(mode, err)
 			}

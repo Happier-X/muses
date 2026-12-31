@@ -206,7 +206,31 @@ func (stream probeStream) measurement() scanMetadata {
 
 func (stream probeStream) quality() string { return stream.measurement().quality() }
 
-var scanTagKey = strings.NewReplacer("_", "", "-", "", " ", "")
+func readLocalHeader(target scanTarget, track *scannedFile) bool {
+	ext := strings.ToLower(filepath.Ext(track.Path))
+	if ext != ".flac" && ext != ".mp3" {
+		return false
+	}
+	f, err := os.Open(track.Path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := localHeader{scanMetadata: scanMetadata{Fields: make(map[string]string)}}
+	if ext == ".flac" {
+		if !h.flac(f) {
+			return false
+		}
+	} else if !h.mp3(f) {
+		return false
+	}
+	track.Title, track.Artist, track.Album, track.Lyrics = h.tags(true)
+	track.Tagged, track.Quality, track.DurationMS = true, h.quality(), h.duration
+	if len(h.cover) > 0 {
+		saveLocalCover(target, track, h.cover)
+	}
+	return true
+}
 
 func readLocalTags(ctx context.Context, probe, decoder string, target scanTarget, track *scannedFile) {
 	if ctx.Err() != nil || readLocalHeader(target, track) {
@@ -289,11 +313,7 @@ func probeLocalTags(ctx context.Context, probe, decoder string, target scanTarge
 			if strings.TrimSpace(value) == "" {
 				continue
 			}
-			key = strings.ToLower(key)
-			if strings.HasPrefix(key, "lyrics-") {
-				key = "uslt"
-			}
-			meta.Fields[scanTagKey.Replace(key)] = value
+			meta.Fields[scanFieldKey(key)] = value
 		}
 	}
 	track.Title, track.Artist, track.Album, track.Lyrics = meta.tags(true)

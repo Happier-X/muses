@@ -116,7 +116,19 @@ func libraryRow(s contract.Song) songRow {
 type repositoryRequest struct {
 	Cmd, ID, Title, Artist string
 	IDs                    []string
+	Online, Saved          map[string]string
+	Quality                string
+	Restore                bool
 	Song                   *contract.Song
+	Tags                   *contract.PlaybackTags
+	Track                  *contract.DownloadTrack
+	Target                 *contract.DownloadTarget
+	Receipt                *contract.SavedDownload
+	Lyrics                 *string
+	SourceID, Path         string
+	Changes                *contract.ScrapeChanges
+	Pending                *contract.PendingScrapeMetadata
+	Written                bool
 	Source                 *contract.Source
 }
 
@@ -135,14 +147,32 @@ func repositoryReply(ctx context.Context, path string, data []byte) []byte {
 }
 
 func (q repositoryRequest) execute(ctx context.Context, path string) (any, error) {
+	if q.Cmd == "commitDownload" {
+		if q.Track == nil || q.Target == nil || q.Receipt == nil {
+			return nil, errors.New("缺少下载结果")
+		}
+		q.Song = identity.DownloadSong(*q.Track, *q.Target, *q.Receipt, q.Lyrics)
+		if q.Song == nil {
+			return false, nil
+		}
+		q.Cmd = "saveSong"
+	}
 	if err := ensureLibraryDatabase(ctx, path); err != nil {
 		return nil, err
 	}
-	write := q.Cmd == "saveSong" || q.Cmd == "saveSource" || q.Cmd == "deleteSource" || q.Cmd == "removeSongs"
+	write := q.Cmd == "commitPlaybackTags" || q.Cmd == "commitUpload" || q.Cmd == "commitWritten" || q.Cmd == "saveSong" || q.Cmd == "saveSource" || q.Cmd == "deleteSource" || q.Cmd == "removeSongs"
 	var result any = true
 	err := withLibraryFile(ctx, path, write, func(tx *sql.Tx) error {
 		var err error
 		switch q.Cmd {
+		case "commitWritten", "commitUpload":
+			var path *string
+			path, err = q.commitWritten(ctx, tx)
+			if q.Cmd == "commitUpload" {
+				result = path
+			} else {
+				result = path != nil
+			}
 		case "saveSong":
 			if q.Song == nil || q.Song.Id == "" {
 				return errors.New("缺少歌曲编号")
@@ -182,6 +212,28 @@ func (q repositoryRequest) execute(ctx context.Context, path string) (any, error
 			}
 			result = sources
 			return rows.Err()
+		case "playbackInfo":
+			// 封面和最近播放记录不使用歌词。禁止将此投影当作完整歌曲回写。
+			var row songRow
+			err = tx.QueryRowContext(ctx, `SELECT id,sourceId,sourceType,path,title,artist,albumTitle,durationMs,durationSec,coverUri,metaCover
+ FROM songs WHERE id=?`, q.ID).Scan(&row.ID, &row.SourceID, &row.SourceType, &row.Path, &row.Title, &row.Artist,
+				&row.AlbumTitle, &row.DurationMs, &row.DurationSec, &row.CoverURI, &row.MetaCover)
+			if errors.Is(err, sql.ErrNoRows) {
+				result = nil
+				return nil
+			}
+			result = row.domain()
+		case "commitPlaybackTags":
+			row, ok, e := loadSongRow(ctx, tx, q.ID)
+			result = false
+			if e != nil || !ok || row.Missing || row.SourceType == "ONLINE" || row.SourceID != q.SourceID || row.Path != q.Path || q.Tags == nil {
+				return e
+			}
+			next := libraryRow(identity.ScanPlaybackTags(row.domain(), *q.Tags, songTagsVersion))
+			if next != row {
+				result = true
+				return upsertSong(ctx, tx, next)
+			}
 		case "song", "playable":
 			var row songRow
 			var ok bool
@@ -190,7 +242,9 @@ func (q repositoryRequest) execute(ctx context.Context, path string) (any, error
 			if ok && (!row.Missing || q.Cmd == "song") {
 				result = row.domain()
 			}
-		case "songs", "queue":
+		case "playback":
+			result, err = q.playback(ctx, tx)
+		case "songs", "queue", "scrapeSongs":
 			result, err = q.songs(ctx, tx)
 		case "untagged", "visible", "removeSongs":
 			stmt := "SELECT id FROM songs WHERE missing=0"
@@ -269,11 +323,88 @@ func (q repositoryRequest) execute(ctx context.Context, path string) (any, error
 	return result, err
 }
 
+// 普通播放优先使用本次选择的在线版本，冷启动恢复则优先使用曲库。
+// 候选曲目的歌词保留在宿主，只有选中曲库记录时才需要传回歌曲。
+func (q repositoryRequest) playback(ctx context.Context, tx *sql.Tx) ([]contract.PlaybackChoice, error) {
+	local, err := q.songs(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	library := make(map[string]*contract.Song, len(local))
+	for i := range local {
+		library[local[i].Id] = &local[i]
+	}
+	out := make([]contract.PlaybackChoice, 0, len(q.IDs))
+	for _, id := range q.IDs {
+		item := contract.PlaybackChoice{ID: id}
+		path, online := q.Online[id]
+		if song := library[id]; song != nil && (q.Restore || !online) {
+			if !q.Restore && song.SourceType == contract.SourceTypeOnline {
+				song.Path = identity.PlaybackPath(song.Path, q.Quality)
+			}
+			item.Local = song
+		} else {
+			if !online {
+				var ok bool
+				path, ok = q.Saved[id]
+				if !ok || q.Restore {
+					continue
+				}
+				item.Saved = true
+			}
+			if !q.Restore {
+				if next := identity.PlaybackPath(path, q.Quality); next != path {
+					item.Path = &next
+				}
+			}
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// 普通写回核对文件路径。补传任务沿用曲目编号与音源编号核对，返回当前路径供播放缓存失效。
+func (q repositoryRequest) commitWritten(ctx context.Context, tx *sql.Tx) (*string, error) {
+	upload := q.Cmd == "commitUpload"
+	if q.ID == "" || upload && q.Pending == nil || !upload && q.Changes == nil {
+		return nil, errors.New("缺少写回信息")
+	}
+	var c contract.ScrapeChanges
+	if upload {
+		p := q.Pending
+		c = contract.ScrapeChanges{Title: p.Title, Artist: p.Artist, Album: p.Album, CoverUri: p.CoverUri, Lyrics: p.Lyrics}
+		if p.Lyrics != nil {
+			c.LyricsFormat = libraryFormats.read(textColumn(p.LyricsFormat))
+		}
+	} else {
+		c = *q.Changes
+	}
+	r := libraryRow(identity.ApplyWritten(contract.Song{}, c, upload || q.Written))
+	var path string
+	err := tx.QueryRowContext(ctx, `UPDATE songs SET
+ title=coalesce(?,title),artist=coalesce(?,artist),albumTitle=coalesce(?,albumTitle),
+ metaTitle=coalesce(?,metaTitle),metaArtist=coalesce(?,metaArtist),metaAlbum=coalesce(?,metaAlbum),
+ coverUri=CASE WHEN ? THEN ? ELSE coverUri END,metaCover=coalesce(?,metaCover),
+ lyrics=coalesce(?,lyrics),lyricsSource=coalesce(?,lyricsSource),lyricsFormat=CASE WHEN ? THEN ? ELSE lyricsFormat END
+ WHERE id=? AND sourceId=? AND (? OR path=?) RETURNING path`, c.Title, r.Artist, r.AlbumTitle, r.MetaTitle, r.MetaArtist, r.MetaAlbum,
+		r.MetaCover.Valid, r.CoverURI, r.MetaCover, r.Lyrics, r.LyricsSource, c.LyricsFormat != nil || upload && c.Lyrics != nil, r.LyricsFormat, q.ID, q.SourceID, upload, q.Path).Scan(&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &path, nil
+}
+
 // 按传入顺序恢复队列。普通查询仍能取得标记丢失的记录，播放请求跳过它们。
 func (q repositoryRequest) songs(ctx context.Context, tx *sql.Tx) ([]contract.Song, error) {
 	ordered := []string{}
 	seen := map[string]bool{}
 	for _, id := range q.IDs {
+		if _, online := q.Online[id]; q.Cmd == "playback" && !q.Restore && online {
+			continue
+		}
 		if !seen[id] {
 			seen[id] = true
 			ordered = append(ordered, id)
@@ -286,8 +417,16 @@ func (q repositoryRequest) songs(ctx context.Context, tx *sql.Tx) ([]contract.So
 		for i, id := range chunk {
 			args[i] = id
 		}
-		stmt := "SELECT " + songRowColumns + " FROM songs WHERE id IN (?" + strings.Repeat(",?", len(args)-1) + ")"
-		if q.Cmd == "queue" {
+		columns := songRowColumns
+		if q.Cmd == "scrapeSongs" {
+			// 队列显示与历史标签不需要整库歌词。写入前按编号重新读取文件及快照信息。
+			columns = "id,title,artist"
+		} else if q.Cmd == "playback" {
+			// 本地歌词在播放时按需读取，避免将整条队列的歌词送过 JNI。
+			columns = "id,sourceId,sourceType,path,title,artist,albumTitle,durationMs,durationSec,coverUri,CASE WHEN sourceType='ONLINE' THEN lyrics END"
+		}
+		stmt := "SELECT " + columns + " FROM songs WHERE id IN (?" + strings.Repeat(",?", len(args)-1) + ")"
+		if q.Cmd == "queue" || q.Cmd == "playback" && !q.Restore {
 			stmt += " AND missing=0"
 		}
 		rows, err := tx.QueryContext(ctx, stmt, args...)
@@ -296,7 +435,15 @@ func (q repositoryRequest) songs(ctx context.Context, tx *sql.Tx) ([]contract.So
 		}
 		byID := map[string]contract.Song{}
 		for rows.Next() {
-			r, e := scanSongRow(rows.Scan)
+			var r songRow
+			var e error
+			if q.Cmd == "scrapeSongs" {
+				e = rows.Scan(&r.ID, &r.Title, &r.Artist)
+			} else if q.Cmd == "playback" {
+				e = rows.Scan(&r.ID, &r.SourceID, &r.SourceType, &r.Path, &r.Title, &r.Artist, &r.AlbumTitle, &r.DurationMs, &r.DurationSec, &r.CoverURI, &r.Lyrics)
+			} else {
+				r, e = scanSongRow(rows.Scan)
+			}
 			if e != nil {
 				rows.Close()
 				return nil, e

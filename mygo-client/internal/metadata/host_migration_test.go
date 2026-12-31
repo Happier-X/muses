@@ -27,10 +27,6 @@ func TestPlayerCommandGuards(t *testing.T) {
 	if run("seek", object{"songId": "a", "positionMs": 0})["error"] == nil {
 		t.Fatal("切歌后不能跳转")
 	}
-	v := step(t, "mediaPlan", object{"cmd": "restore", "queue": []string{"c", "b", "a", "b"}, "local": []string{"a"}, "online": []string{"b"}})
-	if !slices.Equal(as[[]string](v), []string{"b", "a", "b"}) {
-		t.Fatal(v)
-	}
 	if LyricPoll(2000, 0, 1000, false, false) != 4 || LyricPoll(0, 0, 0, true, true) != 3 {
 		t.Fatal("歌词刷新时机")
 	}

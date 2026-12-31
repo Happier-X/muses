@@ -2,36 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/binary"
 	"encoding/json"
-	"errors"
-	"io"
-	"os"
 	"path/filepath"
-	"regexp"
 
 	"muses/mygo-client/internal/contract"
 	meta "muses/mygo-client/internal/metadata"
 )
-
-var downloadTaskFolder = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
-
-func openDownloadFolder(id string) (*os.Root, error) {
-	if !downloadTaskFolder.MatchString(id) || !filepath.IsLocal(id) {
-		return nil, os.ErrInvalid
-	}
-	base, err := os.OpenRoot(transferDirectory())
-	if err != nil {
-		return nil, err
-	}
-	defer base.Close()
-	info, err := base.Lstat(id)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, os.ErrInvalid
-	}
-	return base.OpenRoot(id)
-}
 
 type truncatedDownloadError struct{ reason string }
 
@@ -50,40 +26,14 @@ func inspectTaskAudio(ctx context.Context, task *contract.DownloadTask, name str
 }
 
 func inspectDownloadFile(ctx context.Context, id, name string) (*contract.DownloadInspection, error) {
-	if !filepath.IsLocal(name) || filepath.Base(name) != name {
-		return nil, os.ErrInvalid
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if v, err := inspectDownloadHeader(ctx, id, name, false); v != nil || err != nil {
+		return v, err
 	}
 	dir, err := openDownloadFolder(id)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	info, err := dir.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, os.ErrInvalid
-	}
-	if info.Size() == 0 {
-		return nil, nil
-	}
-	f, err := dir.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	// FLAC 的 STREAMINFO 已含时长、位深与采样率，无需读取封面或解析标签。
-	var header [42]byte
-	if _, err := io.ReadFull(f, header[:]); err == nil && string(header[:4]) == "fLaC" {
-		if ms := audioHeaderDuration(header[:]); ms > 0 && info.Size() > int64(len(header)) {
-			v := binary.BigEndian.Uint64(header[18:])
-			q := contract.DownloadAudioQuality{Codec: "flac", Lossless: true, SampleRate: int32(v >> 44), BitDepth: int32(v>>36&31) + 1}
-			if q.BitDepth >= 4 && q.SampleRate <= 655350 {
-				return &contract.DownloadInspection{DurationMs: &ms, Quality: &q}, nil
-			}
-		}
-	}
 	probe, err := decoderTool("ffprobe.exe")
 	if err != nil {
 		return nil, nil
@@ -119,33 +69,4 @@ func downloadInspection(stream probeStream, formatDuration string) *contract.Dow
 	}
 	q := contract.DownloadAudioQuality{Codec: stream.CodecName, Lossless: m.Lossless, BitDepth: int32(m.Bits), SampleRate: int32(m.SampleRate), Bitrate: int64(m.BitrateKbps)}
 	return &contract.DownloadInspection{DurationMs: &ms, Quality: &q}
-}
-
-// 只操作当前任务的两个固定文件。候选保存失败时保留原备用文件和下载分片。
-func manageDownloadBackup(ctx context.Context, id, event string) bool {
-	const part, backup = "audio.part", "audio.fallback"
-	if ctx.Err() != nil {
-		return false
-	}
-	dir, err := openDownloadFolder(id)
-	if err != nil {
-		return false
-	}
-	defer dir.Close()
-	switch event {
-	case "clear":
-		err = dir.Remove(backup)
-		return err == nil || errors.Is(err, os.ErrNotExist)
-	case "restore":
-		info, err := dir.Lstat(backup)
-		return err == nil && info.Mode().IsRegular() && info.Size() > 0 && ctx.Err() == nil && dir.Rename(backup, part) == nil
-	case "save":
-		name := ".fallback-" + rand.Text() + ".tmp"
-		if copyPart(ctx, dir, name, nil) != nil {
-			return false
-		}
-		defer dir.Remove(name)
-		return ctx.Err() == nil && dir.Rename(name, backup) == nil
-	}
-	return false
 }

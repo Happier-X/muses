@@ -1,6 +1,5 @@
 package com.muses.player.core.lyrics
 
-import com.muses.player.core.lyrics.amll.AmllIndexRepository
 import com.muses.player.core.lyrics.amll.AmllTtmlDbClient
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.AmllFailReason
@@ -46,7 +45,7 @@ class OnlineLyricsMatchExtTest : com.muses.player.core.lyrics.fixture.GoLyricFix
     }
 
     private class FakeAmll(var result: AmllMatchResult = AmllMatchResult.Fail(AmllFailReason.NO_MATCH)) :
-        AmllTtmlDbClient(http = LyricsHttp(), indexRepository = AmllIndexRepository { "" }) {
+        AmllTtmlDbClient(http = LyricsHttp()) {
         override suspend fun match(query: AmllMatchQuery): AmllMatchResult = result
     }
 

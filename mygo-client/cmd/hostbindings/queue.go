@@ -17,6 +17,8 @@ import androidx.datastore.preferences.core.*
 import com.muses.player.core.data.repository.*
 import com.muses.player.core.model.download.*
 import com.muses.player.core.scrape.HostApi
+import com.muses.player.core.scrape.NativeApi
+import java.io.File
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,82 +31,37 @@ private suspend fun <R> queueTransaction(store: DataStore<Preferences>, read: (P
     return checkNotNull(result).getOrThrow()
 }
 
-interface DownloadAudioFiles {
-    fun stage(id: String, name: String): String
-    fun finish(id: String, name: String, stage: String, written: Boolean): com.muses.player.download.CacheResult
-    fun clean(id: String, event: String, name: String): Boolean
-    fun embedRemote(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, urls: List<String>): com.muses.player.core.scrape.DownloadEmbedResult?
-    fun embed(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, cover: ByteArray?): String?
-    fun inspect(id: String, name: String): com.muses.player.core.media.scanner.DownloadInspection?
-    fun backup(id: String, event: String): Boolean
+object DownloadAudioFiles {
+    fun embedRemote(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, urls: List<String>) =
+        com.muses.player.core.scrape.NativeApi.embedRemoteTags(id, name, changes, urls)
+    fun embed(id: String, name: String, changes: com.muses.player.core.model.scrape.ScrapeChanges, cover: ByteArray?): String? {
+        if (cover != null && cover.size > 8 * 1024 * 1024) return null
+        return com.muses.player.core.scrape.NativeApi.embedDownloadTags(id, name, changes, cover?.let { java.util.Base64.getEncoder().encodeToString(it) })
+    }
+    fun inspect(id: String, name: String) = com.muses.player.core.scrape.NativeApi.inspectDownload(id, name)
 }
 
-interface DownloadQueueFile : DownloadAudioFiles {
-    fun schedule(session: String, event: String, id: String?, requested: List<String>, uploading: Boolean): QueueScheduleStep
-    fun read(): String?
-    fun commit(previous: String?, next: String)
-    fun insert(task: DownloadTask, previous: String?): DownloadCommit?
-    fun remove(id: String): Boolean?
-    fun favorites(plan: FavoriteBatch, saved: List<FavoriteSelection>, quality: String?): FavoriteQueueResult?
-    fun execute(id: String, binding: String, arguments: kotlinx.serialization.json.JsonObject, embedded: String?): Boolean?
-    fun dispatch(session: String, request: QueueTransition): QueueResult
-    fun transition(request: QueueTransition): QueueResult
-    fun progress(id: String, patch: TransferPatch): Boolean
-}
-
-// 由下载管理器在调度锁内调用。安卓沿用当前进程中的队列，桌面端由 Go 持有调度会话。
-class DownloadScheduler internal constructor(private val file: DownloadQueueFile?) {
+// 仅在宿主测试或尚未迁移的旧设置中使用偏好队列。
+class DownloadScheduler internal constructor(private val file: File?) {
     private val session = java.util.UUID.randomUUID().toString()
-    private var pending = emptyList<String>()
-    private var active: String? = null
-    private var starting: String? = null
+    private fun send(event: String, id: String? = null, ids: List<String> = emptyList(), uploading: Boolean = false,
+        running: Boolean = false, rows: List<DownloadTask> = emptyList()) =
+        if (file != null) NativeApi.scheduleQueue(session, event, id, ids, uploading) else HostApi.Download.queueSchedule(
+            session, event, id, ids, running, uploading, rows.map { it.id }, rows.map { it.status })
 
-    private fun send(event: String, id: String? = null, ids: List<String> = emptyList(), uploading: Boolean = false) =
-        file?.schedule(session, event, id, ids, uploading)
-
-    internal fun dispatch(request: QueueTransition) = checkNotNull(file).dispatch(session, request)
+    internal fun dispatch(request: QueueTransition) = NativeApi.dispatchDownloadQueue(session, request)
     fun open() { send("open") }
-    fun reset() {
-        send("reset")
-        pending = emptyList()
-        active = null
-        starting = null
-    }
-    fun scheduled(): Set<String> = send("snapshot")?.scheduled?.toSet() ?: (pending.toSet() + listOfNotNull(active))
-
-    fun add(ids: Set<String>, running: Boolean): Boolean {
-        send("add", ids = ids.toList())?.let { return it.launch }
-        val step = HostApi.Download.scheduleAdd(pending, ids, running, starting)
-        pending = step.pending
-        return step.launch
-    }
-
-    fun pause(id: String?): Boolean {
-        send("pause", id)?.let { return it.cancel }
-        val step = HostApi.Download.schedulePause(pending, active, id)
-        pending = step.pending
-        return step.cancel
-    }
-
-    fun begun(id: String) {
-        send("begun", id)
-        starting = null
-    }
-
+    fun reset() { send("reset") }
+    fun scheduled() = send("snapshot").scheduled.toSet()
+    fun add(ids: Set<String>, running: Boolean) = send("add", ids = ids.toList(), running = running).launch
+    fun pause(id: String?) = send("pause", id).cancel
+    fun begun(id: String) { send("begun", id) }
     suspend fun snapshot(store: DownloadQueueStore) = if (file == null) store.load() else emptyList()
-
     fun next(rows: List<DownloadTask>, uploading: Boolean): QueueScheduleStep {
-        send("next", uploading = uploading)?.let { step ->
-            val id = step.fileId ?: return step
-            val all = Json.decodeFromString<List<DownloadTask>>(checkNotNull(file?.read()))
-            return step.copy(task = all.first { it.id == id })
-        }
-        val step = HostApi.Download.scheduleNext(pending, rows.map { it.id }, rows.map { it.status }, uploading)
-        pending = step.pending
-        val task = rows.getOrNull(step.index)
-        active = task?.id
-        starting = active
-        return QueueScheduleStep(task = task, stop = step.stop)
+        val step = send("next", uploading = uploading, rows = rows)
+        val id = step.fileId ?: return step
+        val all = if (file == null) rows else Json.decodeFromString<List<DownloadTask>>(file.readText())
+        return step.copy(task = all.first { it.id == id })
     }
 }
 
@@ -133,18 +90,42 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 		}
 		b.WriteString(")\n\n")
 	}
-	b.WriteString(`class DownloadQueueStore(private val dataStore: DataStore<Preferences>, private val file: DownloadQueueFile? = null) {
-    val audioFiles: DownloadAudioFiles? get() = file
+	b.WriteString(`class DownloadQueueStore(private val dataStore: DataStore<Preferences>, private val file: File? = null,
+    val audioFiles: DownloadAudioFiles? = null) {
     val scheduler = DownloadScheduler(file)
     private val queue = SavedData.downloads
     private val revision = MutableStateFlow(0L)
     private val lock = Mutex()
-    val tasks = if (file == null) queue.observe(dataStore) else revision.map { load() }
+    private val progress = MutableStateFlow(0L)
+    val tasks = if (file == null) queue.observe(dataStore) else combine(revision, progress) { _, _ -> load() }
+    // 进度变化不影响前台通知的标题及阶段。
+    val activeDownload = revision.map { com.muses.player.core.scrape.hostOptional { NativeApi.queueNotification() } }
     val defaultTarget = SavedData.target.observe(dataStore)
     suspend fun setDefaultTarget(target: DownloadTarget) = SavedData.target.save(dataStore, target)
+    // 直接从原始存储读取投影，避免恢复全部歌词、在线引用和传输详情。
+    private val lookupJson = Json { ignoreUnknownKeys = true }
+    suspend fun lookup(id: String, byTrack: Boolean = false): DownloadLookup? {
+        if (file != null) return NativeApi.queueLookup(id, byTrack)
+        val raw = dataStore.data.first()[queue.key] ?: return null
+        return lookupJson.decodeFromString<List<DownloadLookup>>(raw).firstOrNull {
+            (if (byTrack) it.track.id else it.id) == id
+        }
+    }
     suspend fun load(): List<DownloadTask> {
-        val raw = file?.read() ?: return queue.load(dataStore)
+        val raw = file?.takeIf { it.exists() }?.readText() ?: return queue.load(dataStore)
         return Json.decodeFromString(raw)
+    }
+
+    // 超过单次回调上限时才整表提交。Go 持锁检查版本、校验临时文件并替换。
+    private fun commitSnapshot(file: File, previous: String?, next: String) {
+        val revision = previous?.let {
+            java.security.MessageDigest.getInstance("SHA-256").digest(it.encodeToByteArray()).joinToString("") { b -> "%02x".format(b) }
+        }
+        val staged = File.createTempFile(".muses-queue-", ".tmp", file.parentFile)
+        try {
+            staged.writeText(next)
+            check(NativeApi.commitQueue(staged.name, revision))
+        } finally { staged.delete() }
     }
 
     private suspend fun <R> transact(plan: (Preferences, List<DownloadTask>) -> Pair<List<DownloadTask>?, R>): R {
@@ -153,11 +134,11 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
             // 收藏和默认音质仍在同一偏好事务中核对，队列单独提交。
             var changed = false
             val result = queueTransaction(dataStore) { prefs ->
-                val raw = backend.read()
+                val raw = if (backend.exists()) backend.readText() else null
                 val rows = if (raw == null) queue.read(prefs) else Json.decodeFromString<List<DownloadTask>>(raw)
                 val (next, value) = plan(prefs, rows)
                 if (next != null && next != rows) {
-                    backend.commit(raw, Json.encodeToString(next))
+                    commitSnapshot(backend, raw, Json.encodeToString(next))
                     changed = true
                 }
                 value
@@ -172,7 +153,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 
     suspend fun saveProgress(id: String, patch: TransferPatch) {
         if (file != null) {
-            lock.withLock { if (file.progress(id, patch)) revision.value++ }
+            lock.withLock { if (NativeApi.queueProgress(id, patch)) progress.value++ }
             return
         }
         transact { _, rows ->
@@ -183,22 +164,34 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
         }
     }
 
-    suspend fun execute(id: String, binding: String, embedded: String?, arguments: () -> kotlinx.serialization.json.JsonObject,
-        apply: (DownloadTask) -> DownloadTask) {
+    suspend fun execute(id: String, binding: String, embedded: String?, arguments: () -> kotlinx.serialization.json.JsonObject) {
+        val args = arguments()
         if (file != null) lock.withLock {
-            file.execute(id, binding, arguments(), embedded)?.let { changed ->
+            NativeApi.queueExecution(id, binding, args, embedded)?.let { changed ->
                 if (changed) revision.value++
                 return
             }
         }
-        update { rows -> rows.map { if (it.id == id) apply(it) else it } }
+        transact { _, rows ->
+            val index = rows.indexOfFirst { it.id == id }
+            if (index < 0) return@transact null to Unit
+            val row = rows[index]
+            val change = HostApi.Download.downloadStep(binding, args, row.copy(track = row.track.copy(lyrics = null), localLyrics = null))
+                ?: return@transact null to Unit
+            val lyrics = when {
+                change.useEmbedded -> embedded
+                change.clearLyrics -> null
+                else -> row.localLyrics
+            }
+            rows.toMutableList().apply { set(index, change.task.copy(track = row.track, localLyrics = lyrics)) } to Unit
+        }
     }
 
     suspend fun commitFavorites(plan: FavoriteBatch): Map<String, String>? {
         if (file != null) lock.withLock {
             val result = queueTransaction(dataStore) { prefs ->
                 val saved = SavedData.favorites.read(prefs).filter { it.liked && it.track.id in plan.selected }
-                file.favorites(plan, saved, prefs[SavedData.quality])
+                NativeApi.commitQueueFavorites(plan, saved, prefs[SavedData.quality])
             }
             if (result != null) {
                 if (result.changed) revision.value++
@@ -219,7 +212,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 
     suspend fun remove(id: String) {
         if (file != null) lock.withLock {
-            file.remove(id)?.let { changed ->
+            NativeApi.removeQueueTask(id)?.let { changed ->
                 if (changed) revision.value++
                 return
             }
@@ -229,7 +222,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
 
     private suspend fun commit(task: DownloadTask, previous: String?): DownloadCommit {
         if (file != null) lock.withLock {
-            file.insert(task, previous)?.let { edit ->
+            NativeApi.insertQueueTask(task, previous)?.let { edit ->
                 if (edit.index != null) revision.value++
                 return edit
             }
@@ -289,7 +282,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
                 }
             }
         }
-        // 安卓和首次迁移前的偏好队列仍需在宿主事务中读取。
+        // 尚未迁移的旧偏好队列沿用宿主事务。
         val accepted = transition("start", ids = { requested }, expected = expected, target = target)
         if (accepted.isNotEmpty()) synchronized(monitor) {
             if (scheduler.add(accepted, running())) onLaunch()
@@ -302,7 +295,7 @@ internal fun List<FavoriteSelection>.bookmarks() = map { QueueBookmark(it.track.
         if (file != null) lock.withLock {
             val result = if (cmd == "configure") {
                 scheduler.dispatch(QueueTransition(cmd, id, emptyList(), expected, target, quality))
-            } else file.transition(QueueTransition(cmd, id, ids().toList(), expected, target, quality))
+            } else NativeApi.transitionQueue(QueueTransition(cmd, id, ids().toList(), expected, target, quality))
             if (!result.legacy) {
                 if (result.changed) revision.value++
                 return result.accepted.toSet()

@@ -62,8 +62,9 @@ type SourceDiagnosticsState struct {
 }
 
 type LyricsCandidatePreview struct {
-	Kind string  `json:"kind"`
-	Text *string `json:"text" fallback:"null"`
+	Snippet string  `json:"snippet" fallback:"\"暂无法生成歌词预览\""`
+	Kind    string  `json:"kind"`
+	Text    *string `json:"text" fallback:"null"`
 }
 
 type EditSourceFailure struct {

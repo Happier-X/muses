@@ -14,7 +14,6 @@ func transitions() string {
 
 import com.muses.player.core.download.DownloadQueueStore
 import com.muses.player.core.model.download.*
-import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.payload
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -32,10 +31,9 @@ internal class DownloadTransitions(private val store: DownloadQueueStore) {
 			continue
 		}
 		params := []string{"id: String"}
-		var args, fields []string
+		var fields []string
 		for _, a := range m.Params() {
 			if a.Key == "task" {
-				args = append(args, "row.summary()")
 				continue
 			}
 			typ := types[a.Kind]
@@ -45,26 +43,19 @@ internal class DownloadTransitions(private val store: DownloadQueueStore) {
 				typ += "?"
 			}
 			params = append(params, a.Key+": "+typ)
-			args = append(args, a.Key)
 			encode := "JsonPrimitive"
 			if a.Kind == "j" {
 				encode = "payload"
 			}
 			fields = append(fields, fmt.Sprintf("put(%q, %s(%s))", a.Key, encode, a.Key))
 		}
-		keep, embedded := "row.localLyrics", "null"
-		switch m.Command {
-		case "complete", "rejectAudio":
-			keep = "null"
-		case "cached":
+		embedded := "null"
+		if m.Command == "cached" {
 			params = append(params, "embedded: String?")
-			keep, embedded = "embedded", "embedded"
+			embedded = "embedded"
 		}
-		fmt.Fprintf(&b, `    suspend fun %s(%s) = store.execute(id, %q, %s,
-        { buildJsonObject { %s } }) { row ->
-        HostApi.Download.%s(%s).copy(track = row.track, localLyrics = %s)
-    }
-`, m.Name, strings.Join(params, ", "), m.ID(), embedded, strings.Join(fields, "; "), m.Name, strings.Join(args, ", "), keep)
+		fmt.Fprintf(&b, `    suspend fun %s(%s) = store.execute(id, %q, %s) { buildJsonObject { %s } }
+`, m.Name, strings.Join(params, ", "), m.ID(), embedded, strings.Join(fields, "; "))
 	}
 	return b.String() + "}\n"
 }

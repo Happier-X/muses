@@ -19,12 +19,18 @@ var librarySearchPages = struct {
 
 const maxLibrarySearchPages = 12
 
-// 登记后页面独占这份列表。查询只读，页面淘汰也不会修改底层数组。
+// 编号列表只读。重复搜索保留独立页面编号，共享顺序相同的快照。
 func registerLibrarySearchPage(ids []string) string {
 	librarySearchPages.Lock()
 	defer librarySearchPages.Unlock()
 	librarySearchPages.next++
 	id := "library:" + strconv.FormatInt(librarySearchPages.next, 10)
+	for _, previous := range librarySearchPages.items {
+		if slices.Equal(previous, ids) {
+			ids = previous
+			break
+		}
+	}
 	librarySearchPages.items[id] = ids
 	librarySearchPages.order = append(librarySearchPages.order, id)
 	for len(librarySearchPages.order) > maxLibrarySearchPages {
@@ -45,33 +51,11 @@ func searchLibrary(ctx context.Context, keyword string) (searchPage, []collectio
 	page := searchPage{}
 	var albums, artists []collection
 	err := withIndexedLibrary(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,path
- FROM songs WHERE missing=0 AND (title LIKE '%'||?||'%' COLLATE NOCASE OR artist LIKE '%'||?||'%' COLLATE NOCASE OR albumTitle LIKE '%'||?||'%' COLLATE NOCASE)
- ORDER BY title COLLATE NOCASE ASC`, term, term, term)
+		var err error
+		page.Songs, err = readSongs(ctx, tx, "search", term)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var track song
-			var cover, quality sql.NullString
-			var path string
-			if err := rows.Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.DurationMs, &cover, &quality, &path); err != nil {
-				rows.Close()
-				return err
-			}
-			track.HasCover = cover.Valid && strings.TrimSpace(cover.String) != ""
-			if quality.Valid {
-				track.QualityLabel = quality.String
-			} else {
-				track.QualityLabel = audioFormat(path)
-			}
-			page.Songs = append(page.Songs, track)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
 
 		albumRows, err := tx.QueryContext(ctx, "SELECT id,title,coalesce(artist,''),songCount FROM albums ORDER BY title COLLATE NOCASE ASC")
 		if err != nil {

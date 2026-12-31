@@ -2,6 +2,45 @@ package metadata
 
 import "testing"
 
+func TestDownloadDestinationBeforeSave(t *testing.T) {
+	preferred := object{"kind": "WEBDAV", "sourceId": "remote", "label": "远程"}
+	configured := object{"kind": "LOCAL", "sourceId": "local", "label": "本地"}
+	remote := object{"id": "remote", "type": "WEBDAV"}
+	local := object{"id": "local", "type": "LOCAL"}
+	for _, tc := range []struct {
+		sources []any
+		kind    string
+		changed bool
+	}{
+		{[]any{local, remote}, "WEBDAV", false},
+		{[]any{local}, "LOCAL", true},
+		{[]any{}, "DEVICE", true},
+	} {
+		v := downloadWork(object{"cmd": "destination", "task": object{"target": preferred}, "configured": configured, "sources": tc.sources})
+		if val(v, "target", "kind") != tc.kind || get(v, "upload") != (tc.kind == "WEBDAV") || (get(v, "warning") != nil) != tc.changed {
+			t.Fatalf("%+v: %v", tc, v)
+		}
+	}
+}
+
+func TestDownloadReplacementQuality(t *testing.T) {
+	q := object{"cmd": "enqueue", "status": "COMPLETED", "exists": true, "previous": "320k"}
+	for _, quality := range []string{"128k", "320k", "未知", "flac"} {
+		q["quality"] = quality
+		if (queueFlow(q) == nil) != (quality == "flac") {
+			t.Fatal(quality)
+		}
+	}
+	q["quality"], q["exists"] = "128k", false
+	if queueFlow(q) != nil {
+		t.Fatal("文件已删除时允许重新下载")
+	}
+	q["status"] = "WAITING"
+	if queueFlow(q) == nil {
+		t.Fatal("等待中的任务不能被替换")
+	}
+}
+
 func TestDownloadResumeDecision(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
@@ -37,11 +76,11 @@ func TestResumeDoesNotSurvivePreview(t *testing.T) {
 		t.Fatal(first)
 	}
 	retry := downloadAttempt(object{"event": "unavailable", "state": first, "truncated": true, "retry": true}).(attemptState)
-	if retry.Resume || retry.Next != "resolve" {
+	if retry.Resume || !retry.RejectUrl || retry.Next != "resolve" {
 		t.Fatal(retry)
 	}
 	url["state"], url["url"] = retry, "second"
-	if next := downloadAttempt(url).(attemptState); next.Next != "fetch" || next.Resume || !next.Reset {
+	if next := downloadAttempt(url).(attemptState); next.Next != "fetch" || next.RejectUrl || next.Resume || !next.Reset {
 		t.Fatal(next)
 	}
 }

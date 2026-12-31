@@ -56,14 +56,14 @@ func TestApplyPlaybackTagsProtectsScrapedFields(t *testing.T) {
 
 func TestApplyPlaybackTagsFallsBackToFilenameAndKeepsLyrics(t *testing.T) {
 	old := basePlaybackSongRow()
-	old.Path = `C:\Music\夜曲%20Live.flac`
+	old.Path = `C:\Music\夜曲%20Live+甲%2B乙.flac?download=1`
 	old.Title = "旧歌"
 	old.Lyrics = sql.NullString{String: "旧歌词", Valid: true}
 	old.LyricsFormat = sql.NullString{String: "lrc", Valid: true}
 	old.CoverURI = sql.NullString{String: "file:///C:/old.jpg", Valid: true}
 	old.TagsVersion = 1
 	got := applyPlaybackTags(old, playbackTags{}, "")
-	if got == nil || got.Title != "夜曲 Live" || got.Lyrics.String != "旧歌词" ||
+	if got == nil || got.Title != "夜曲 Live+甲+乙" || got.Lyrics.String != "旧歌词" ||
 		got.LyricsFormat.String != "lrc" || got.CoverURI.String != "file:///C:/old.jpg" {
 		t.Fatalf("回退或歌词保护不正确：%+v", got)
 	}
@@ -82,6 +82,10 @@ func TestApplyPlaybackTagsSkipsUnchangedSong(t *testing.T) {
 	tags := playbackTags{Title: "歌", Artist: "手", Album: "辑", Lyrics: "词", Quality: "SQ", DurationMS: 1000}
 	if got := applyPlaybackTags(old, tags, "file:///C:/c.jpg"); got != nil {
 		t.Fatalf("未变化不应写回：%+v", got)
+	}
+	tags.Lyrics = ""
+	if got := applyPlaybackTags(old, tags, ""); got == nil || got.Lyrics.Valid || got.LyricsFormat.Valid || got.LyricsSource.Valid {
+		t.Fatalf("已移除的内嵌歌词应连同格式和来源一起清除：%+v", got)
 	}
 }
 

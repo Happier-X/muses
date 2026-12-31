@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -23,38 +22,18 @@ type localHeader struct {
 
 const maxLocalHeader = 10 << 20
 
-func readLocalHeader(target scanTarget, track *scannedFile) bool {
-	ext := strings.ToLower(filepath.Ext(track.Path))
-	if ext != ".flac" && ext != ".mp3" {
-		return false
+var scanTagKey = strings.NewReplacer("_", "", "-", "", " ", "")
+
+func scanFieldKey(key string) string {
+	key = strings.ToLower(key)
+	if strings.HasPrefix(key, "lyrics-") {
+		return "uslt"
 	}
-	f, err := os.Open(track.Path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	h := localHeader{scanMetadata: scanMetadata{Fields: make(map[string]string)}}
-	if ext == ".flac" {
-		if !h.flac(f) {
-			return false
-		}
-	} else if !h.mp3(f) {
-		return false
-	}
-	track.Title, track.Artist, track.Album, track.Lyrics = h.tags(true)
-	track.Tagged, track.Quality, track.DurationMS = true, h.quality(), h.duration
-	if len(h.cover) > 0 {
-		saveLocalCover(target, track, h.cover)
-	}
-	return true
+	return scanTagKey.Replace(key)
 }
 
 func (h *localHeader) field(key, value string) bool {
-	key = strings.ToLower(key)
-	if strings.HasPrefix(key, "lyrics-") {
-		key = "uslt"
-	}
-	key = scanTagKey.Replace(key)
+	key = scanFieldKey(key)
 	if key == "metadatablockpicture" || key == "coverart" {
 		return false
 	}
@@ -128,34 +107,45 @@ func (h *localHeader) flac(f *os.File) bool {
 	return err == nil && frame[0] == 255 && frame[1]&254 == 248
 }
 
-func (h *localHeader) comments(data []byte) bool {
-	if len(data) < 8 {
-		return false
-	}
-	n := int(binary.LittleEndian.Uint32(data))
-	if n < 0 || n > len(data)-8 {
-		return false
-	}
-	count := binary.LittleEndian.Uint32(data[4+n:])
-	data = data[8+n:]
-	if count > 4096 {
-		return false
-	}
-	for range count {
+// 标签文本带小端长度前缀。先核对剩余长度，再把字段交给扫描或写回逻辑。
+func readVorbisComments(data []byte, rewrite bool, visit func(field []byte, equal int) bool) ([]byte, bool) {
+	read := func() []byte {
 		if len(data) < 4 {
-			return false
+			return nil
 		}
-		size := int(binary.LittleEndian.Uint32(data))
-		if size < 0 || size > len(data)-4 {
-			return false
+		n := int(binary.LittleEndian.Uint32(data))
+		if n < 0 || n > len(data)-4 {
+			return nil
 		}
-		key, value, ok := strings.Cut(string(data[4:4+size]), "=")
-		if !ok || !h.field(key, value) {
-			return false
-		}
-		data = data[4+size:]
+		value := data[4 : 4+n]
+		data = data[4+n:]
+		return value
 	}
-	return true
+	vendor := read()
+	if vendor == nil || len(data) < 4 {
+		return nil, false
+	}
+	count := binary.LittleEndian.Uint32(data)
+	if count > 4096 {
+		return nil, false
+	}
+	data = data[4:]
+	for range count {
+		field := read()
+		equal := bytes.IndexByte(field, '=')
+		if equal < 0 || !visit(field, equal) {
+			return nil, false
+		}
+	}
+	return vendor, !rewrite || len(data) == 0
+}
+
+func (h *localHeader) comments(data []byte) bool {
+	_, ok := readVorbisComments(data, false, func(field []byte, equal int) bool {
+		text := string(field)
+		return h.field(text[:equal], text[equal+1:])
+	})
+	return ok
 }
 
 func (h *localHeader) flacPicture(data []byte) bool {
@@ -188,31 +178,43 @@ func id3Size(b []byte) int {
 	return n
 }
 
-func (h *localHeader) mp3(f *os.File) bool {
+// 返回版本和标签长度，版本零表示无效。写回时还要拒绝未知修订版、状态标志和非零填充。
+func readID3(r io.Reader, rewrite bool, visit func(frame []byte) bool) (byte, int) {
 	var head [10]byte
-	if _, err := io.ReadFull(f, head[:]); err != nil || string(head[:3]) != "ID3" || (head[3] != 3 && head[3] != 4) || head[5] != 0 {
-		return false
+	if _, err := io.ReadFull(r, head[:]); err != nil || string(head[:3]) != "ID3" {
+		return 0, 0
 	}
-	size := id3Size(head[6:])
-	if size < 0 || size > maxLocalHeader {
-		return false
+	version, size := head[3], id3Size(head[6:])
+	if version != 3 && version != 4 || head[5] != 0 || rewrite && head[4] != 0 || size < 0 || size > maxLocalHeader {
+		return 0, 0
 	}
 	tags := make([]byte, size)
-	if _, err := io.ReadFull(f, tags); err != nil {
-		return false
+	if _, err := io.ReadFull(r, tags); err != nil {
+		return 0, 0
 	}
 	for count := 0; len(tags) > 0 && tags[0] != 0; count++ {
-		if len(tags) < 10 || count >= 4096 || tags[9] != 0 {
-			return false
+		if len(tags) < 10 || count >= 4096 || tags[9] != 0 || rewrite && tags[8] != 0 {
+			return 0, 0
 		}
 		n := int(binary.BigEndian.Uint32(tags[4:8]))
-		if head[3] == 4 {
+		if version == 4 {
 			n = id3Size(tags[4:8])
 		}
-		if n <= 0 || n > len(tags)-10 || !h.id3Frame(string(tags[:4]), tags[10:10+n]) {
-			return false
+		if n <= 0 || n > len(tags)-10 || !visit(tags[:10+n]) {
+			return 0, 0
 		}
 		tags = tags[10+n:]
+	}
+	if rewrite && len(bytes.Trim(tags, "\x00")) != 0 {
+		return 0, 0
+	}
+	return version, size
+}
+
+func (h *localHeader) mp3(f *os.File) bool {
+	version, size := readID3(f, false, h.id3Frame)
+	if version == 0 {
+		return false
 	}
 	// 只接受带帧数索引的音频，不用首帧码率估算变码率文件的时长。
 	var frame [128]byte
@@ -231,7 +233,8 @@ func (h *localHeader) mp3(f *os.File) bool {
 	return h.BitrateKbps > 0 && h.BitrateKbps <= 640
 }
 
-func (h *localHeader) id3Frame(key string, data []byte) bool {
+func (h *localHeader) id3Frame(frame []byte) bool {
+	key, data := string(frame[:4]), frame[10:]
 	enc, body := data[0], data[1:]
 	switch key {
 	case "APIC":

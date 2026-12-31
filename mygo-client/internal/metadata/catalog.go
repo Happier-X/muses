@@ -5,10 +5,45 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 )
 
 const gdURL = "https://music-api.gdstudio.xyz/api.php?source=netease&types="
+
+// GD 的三个维度共用每五分钟 50 次的滑动窗口。只在实际请求前记账，缓存命中不占用额度。
+type catalogWindow struct {
+	starts      [50]int64
+	next, count int
+}
+
+var catalogWindows = struct {
+	sync.Mutex
+	sessions map[string]*catalogWindow
+}{sessions: make(map[string]*catalogWindow)}
+
+func catalogPermit(session string, now int64) bool {
+	catalogWindows.Lock()
+	defer catalogWindows.Unlock()
+	w := catalogWindows.sessions[session]
+	if w == nil {
+		for id, old := range catalogWindows.sessions {
+			last := old.starts[(old.next+len(old.starts)-1)%len(old.starts)]
+			if last <= now-300000 {
+				delete(catalogWindows.sessions, id)
+			}
+		}
+		w = &catalogWindow{}
+		catalogWindows.sessions[session] = w
+	}
+	if w.count == len(w.starts) && w.starts[w.next] > now-300000 {
+		return false
+	}
+	w.starts[w.next] = now
+	w.next = (w.next + 1) % len(w.starts)
+	w.count = min(w.count+1, len(w.starts))
+	return true
+}
 
 var (
 	singerSeparator = regexp.MustCompile(`[/、,，&;；]+`)
@@ -50,14 +85,21 @@ func (r request) catalogURL() string {
 	return "https://musicbrainz.org/ws/2/recording/?query=" + escape(query) + "&fmt=json&limit=15"
 }
 
-type link struct{ album, picture, lyric string }
+// 缓存只保留可展示的字段和详情标识，详情按每次查询的专辑重新排序。
+type catalogPage struct {
+	At    int64
+	Hits  []object
+	Links []link
+}
+type link struct{ Album, Picture, Lyric string }
 
-func (r request) gd(rows []any) any {
+func (r request) gd(rows []any) *catalogPage {
 	if rows == nil {
 		return nil
 	}
 	hits := []object{}
 	var links []link
+	titleKey, artistKey := compact(r.Title), singerKey(r.Artist)
 	for _, row := range rows {
 		id, title := str(row, "id"), str(row, "name")
 		if id == "" || title == "" || first(str(row, "source"), "netease") != "netease" {
@@ -78,33 +120,30 @@ func (r request) gd(rows []any) any {
 			h["album"] = album
 		}
 		hits = append(hits, h)
-		if strings.TrimSpace(r.Artist) != "" && compact(title) == compact(r.Title) && singerKey(artist) == singerKey(r.Artist) {
+		if strings.TrimSpace(r.Artist) != "" && compact(title) == titleKey && singerKey(artist) == artistKey {
 			links = append(links, link{compact(album), str(row, "pic_id"), first(str(row, "lyric_id"), id)})
 		}
 	}
-	prioritize(links, compact(r.Album))
-	covers, lyrics := []string{}, []string{}
-	for _, l := range links {
-		if l.picture != "" {
-			covers = append(covers, gdURL+"pic&id="+escape(l.picture)+"&size=500")
-		}
-		lyrics = append(lyrics, gdURL+"lyric&id="+escape(l.lyric))
-	}
-	return object{"hits": hits, "covers": covers, "lyrics": lyrics}
+	return &catalogPage{r.Now, hits, links}
 }
 func prioritize(links []link, album string) {
 	if album != "" {
-		sort.SliceStable(links, func(i, j int) bool { return links[i].album == album && links[j].album != album })
+		sort.SliceStable(links, func(i, j int) bool { return links[i].Album == album && links[j].Album != album })
 	}
 }
-func (r request) brainz(rows []any) any {
-	seenHits := map[string]bool{}
+func (r request) brainz(rows []any) *catalogPage {
+	type releaseKey struct {
+		title, artist, album, version, release, candidate string
+		duration                                          float64
+	}
+	seenHits := map[releaseKey]bool{}
 	if rows == nil {
 		return nil
 	}
 	hits := []object{}
 	var links []link
-	query := textItem{Title: r.Title, Artist: r.Artist, Album: r.Album}
+	query := textItem{Title: r.Title, Artist: r.Artist}
+	titleKey, artistKey := compact(r.Title), compact(r.Artist)
 	for _, row := range rows {
 		title := str(row, "title")
 		if title == "" {
@@ -155,70 +194,124 @@ func (r request) brainz(rows []any) any {
 			if duration > 0 {
 				h["durationSec"] = duration
 			}
-			raw, _ := json.Marshal(h)
-			if !seenHits[string(raw)] {
-				seenHits[string(raw)] = true
+			key := releaseKey{title, val(h, "artist"), album, version, rid, val(h, "candidateId"), max(0, duration)}
+			if !seenHits[key] {
+				seenHits[key] = true
 				hits = append(hits, h)
 			}
 			item := textItem{Title: title, Artist: artist, Album: album, VersionInfo: version, DurationSec: duration}
-			if strings.TrimSpace(artist) != "" && compact(title) == compact(r.Title) && compact(artist) == compact(r.Artist) && !evaluate(query, item).Review {
-				links = append(links, link{album: album, picture: rid})
+			if strings.TrimSpace(artist) != "" && compact(title) == titleKey && compact(artist) == artistKey && !evaluate(query, item).Review {
+				links = append(links, link{Album: album, Picture: rid})
 			}
 		}
+	}
+	return &catalogPage{r.Now, hits, links}
+}
+
+func (r request) catalogResult(page *catalogPage) object {
+	if !r.Cover && r.Dimension != "lyrics" {
+		return r.textHits(page.Hits)
+	}
+	links := page.Links
+	if r.Source == "gd" {
+		prioritize(links, compact(r.Album))
+		var urls []string
+		for _, l := range links {
+			if !r.Cover {
+				urls = append(urls, gdURL+"lyric&id="+escape(l.Lyric))
+			} else if l.Picture != "" {
+				urls = append(urls, gdURL+"pic&id="+escape(l.Picture)+"&size=500")
+			}
+		}
+		if len(urls) == 0 {
+			return object{}
+		}
+		return object{"details": urls}
 	}
 	prioritize(links, r.Album)
 	seen := map[string]bool{}
 	covers := []string{}
 	for _, l := range links {
-		if seen[l.picture] {
+		if seen[l.Picture] {
 			continue
 		}
-		seen[l.picture] = true
-		if releasePattern.MatchString(l.picture) {
-			covers = append(covers, "https://coverartarchive.org/release/"+l.picture)
+		seen[l.Picture] = true
+		if releasePattern.MatchString(l.Picture) {
+			covers = append(covers, "https://coverartarchive.org/release/"+l.Picture)
 		}
 		if len(seen) == 3 {
 			break
 		}
 	}
-	return object{"hits": hits, "covers": covers}
+	return object{"details": covers, "headers": brainzHeaders, "optional": true}
 }
-func (r request) catalog(data []byte) any {
-	if r.Stage == "url" {
-		return r.catalogURL()
+
+// 用字符串直接解码并拒绝尾随内容。保留数字原文，避免长编号丢失精度。
+func decodeCatalog(raw string, dst any) bool {
+	d := json.NewDecoder(strings.NewReader(raw))
+	d.UseNumber()
+	return d.Decode(dst) == nil && strings.TrimSpace(raw[d.InputOffset():]) == ""
+}
+
+func (r request) scrape() any {
+	r.Cover = r.Dimension == "cover"
+	r.Candidates = r.Dimension == "candidates"
+	if r.Source == "gd" || r.Source == "mb" {
+		if (r.Cover || r.Dimension == "lyrics") && strings.TrimSpace(r.Artist) == "" {
+			return object{}
+		}
+		var root any
+		if r.Stage == "search" && !decodeCatalog(r.Raw, &root) {
+			return nil
+		}
+		return r.catalogSearch(root)
 	}
-	var input struct{ Document any }
-	if !decode(data, &input) {
+	if r.Stage == "lookup" {
+		if plan := r.plan(); plan != nil {
+			return plan
+		}
+		return object{}
+	}
+	return r.parse()
+}
+
+func (r request) scrapeDetail() any {
+	if r.Source != "gd" && r.Source != "mb" {
+		if pic := r.detail(); pic != "" {
+			return object{"cover": pic}
+		}
+		return object{}
+	}
+	var root object
+	if !decodeCatalog(r.Raw, &root) || root == nil {
 		return nil
 	}
-	root := input.Document
-	switch r.Stage {
-	case "lookup", "search":
-		return r.catalogSearch(root)
-	case "cover":
-		if r.Source == "gd" {
-			if s := str(root, "url"); picturePattern.MatchString(s) {
-				return s
-			}
-			return nil
-		}
-		for _, img := range list(root, "images") {
-			if front, _ := scalar(get(img, "front")); front == "true" {
-				return secure(first(str(img, "thumbnails", "1200"), str(img, "image")))
-			}
-		}
-	case "lyric":
+	if r.Dimension == "lyrics" {
 		s, _ := scalar(get(root, "lyric"))
 		if strings.TrimSpace(s) == "" {
-			return nil
+			return object{}
 		}
 		hit := object{"format": "lrc", "text": s}
 		if t, _ := scalar(get(root, "tlyric")); strings.TrimSpace(t) != "" {
 			hit["translationText"] = t
 		}
-		return hit
+		return object{"lyric": hit}
 	}
-	return nil
+	if r.Source == "gd" {
+		if url := str(root, "url"); picturePattern.MatchString(url) {
+			return object{"cover": url}
+		}
+	} else {
+		for _, img := range list(root, "images") {
+			if front, _ := scalar(get(img, "front")); front == "true" {
+				if url := secure(first(str(img, "thumbnails", "1200"), str(img, "image"))); url != "" {
+					return object{"cover": url}
+				}
+				break
+			}
+		}
+	}
+	return object{}
 }
 
 var lrcTime = regexp.MustCompile(`\[\d{1,3}:\d{2}([.:]\d+)?]`)
@@ -238,62 +331,45 @@ func lrcURL(m object) any {
 	return strings.TrimRight(val(m, "base"), "/") + "/" + path + "?title=" + part(title) + "&artist=" + part(artist) + "&album=" + part(album)
 }
 
-func catalogBudget(m object) any {
-	now := longValue(m["now"])
-	times := list(m, "times")
-	for len(times) > 0 && longValue(times[0]) <= now-300000 {
-		times = times[1:]
-	}
-	if len(times) >= 50 {
-		return nil
-	}
-	return append(times, now)
-}
-
-// 同一个搜索结果可用于多个专辑；缓存原始目录，命中时按本次专辑重新排序。
 func (r request) catalogSearch(root any) any {
 	if strings.TrimSpace(r.Title) == "" {
 		return object{}
 	}
 	url := r.catalogURL()
 	cache := r.Session != "" && !(r.Source == "mb" && r.Diagnosing)
-	key := object{"scope": "catalog:" + r.Source + ":" + r.Session, "id": url}
+	// GD 把标题和歌手拼到同一个查询参数，区分边界以免把不同歌曲的详情混用。
+	key := object{"scope": "catalog:" + r.Source + ":" + r.Session, "id": url + "\x00" + strings.TrimSpace(r.Title)}
 	if r.Stage == "lookup" {
 		if cache {
 			key["cmd"] = "peek"
 			raw, _ := memo(key).(json.RawMessage)
-			var entry struct {
-				At       int64
-				Document any
-			}
-			if len(raw) > 0 && decode(raw, &entry) && r.Now-entry.At < 300000 {
-				root = entry.Document
+			var page catalogPage
+			if len(raw) > 0 && decode(raw, &page) && r.Now >= page.At && r.Now-page.At < 300000 {
+				return r.catalogResult(&page)
 			}
 		}
-		if root == nil {
-			plan := object{"url": url}
-			if r.Source == "mb" {
-				plan["headers"] = brainzHeaders
-			}
-			return plan
+		plan := object{"url": url}
+		if r.Source == "mb" {
+			plan["headers"] = brainzHeaders
 		}
+		return plan
 	}
-	var result any
+	var page *catalogPage
 	if r.Source == "gd" {
-		result = r.gd(list(root))
+		page = r.gd(list(root))
 	} else {
-		result = r.brainz(list(root, "recordings"))
+		page = r.brainz(list(root, "recordings"))
 	}
-	if result != nil && cache && r.Stage == "search" {
+	if page == nil {
+		return nil
+	}
+	if cache && r.Stage == "search" {
 		key["cmd"] = "put"
 		key["capacity"] = 32
-		key["value"] = object{"at": r.Now, "document": root}
+		key["value"] = page
 		memo(key)
 	}
-	if r.Source == "mb" && result != nil {
-		obj(result)["headers"] = brainzHeaders
-	}
-	return result
+	return r.catalogResult(page)
 }
 
 var brainzHeaders = map[string]string{"User-Agent": "Muses/0.9 (https://github.com/Happier-X/muses)", "Accept": "application/json"}

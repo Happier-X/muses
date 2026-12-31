@@ -2,79 +2,207 @@ package metadata
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"unicode/utf16"
 )
 
-func sourceUpdate(m object) any {
-	switch m["cmd"] {
-	case "http":
-		return `{"timeout":20000,"headers":{"User-Agent":"Muses","Accept":"application/vnd.github+json"}}`
-	case "response":
-		var response object
-		if !decode([]byte(val(m, "response")), &response) || integer(response["statusCode"]) != 200 {
-			return nil
+const updateStateName = "builtin-lx-update.json"
+
+type updateState struct {
+	Attempt int64 `json:"attempt"`
+	Success int64 `json:"success"`
+}
+
+// 游标只保存短期进度和校验指纹，脚本正文不随每一步重复传输。
+type updateProgress struct {
+	updateState
+	Next, URL, Version      string
+	URLs                    []string
+	Matched, Updated        int
+	Failed                  bool
+	ID, Expected, Candidate string
+}
+
+func (p *updateProgress) request(next, url string) object {
+	p.Next, p.URL = next, url
+	plan := object{"method": "GET", "timeout": 20000, "headers": map[string]string{"User-Agent": "Muses", "Accept": "application/vnd.github+json"}}
+	return object{"url": url, "plan": plan, "cursor": p}
+}
+
+func (p *updateProgress) finish(root *os.Root, complete bool) (object, error) {
+	completed := complete && p.Matched > 0
+	ok := completed && !p.Failed
+	status := "更新检查失败，保留现有音源，稍后自动重试"
+	if ok {
+		p.Success = p.Attempt
+		status = fmt.Sprintf("已检查 %s，更新 %d 个音源 · 每周自动更新", p.Version, p.Updated)
+	} else if completed {
+		status = "部分音源更新失败，保留旧版，稍后自动重试"
+	}
+	data, err := json.Marshal(p.updateState)
+	if err != nil {
+		return nil, err
+	}
+	if err := atomicText(root, updateStateName, string(data)); err != nil {
+		return nil, err
+	}
+	return object{"status": status, "ok": ok, "refresh": p.Updated > 0}, nil
+}
+
+func (r storeRequest) pollUpdate(root *os.Root) (object, error) {
+	const base = "https://api.github.com/repos/guoyue2010/lxmusic-/contents"
+	// 兼容原宿主存放在应用目录的记录，路径不由调用方传入。
+	parent, err := os.OpenRoot(filepath.Dir(root.Name()))
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	p := r.Step
+	if p == nil {
+		entries, err := os.ReadDir(root.Name())
+		if err != nil {
+			return nil, err
 		}
-		return response["body"]
-	case "poll":
-		step := updateStep(m)
-		if step["next"] == nil {
-			return step
-		}
-		// 只把下一步需要的参数暴露给宿主。进度游标不重复传输脚本文本。
-		out := object{"next": step["next"], "status": step["status"], "url": step["url"], "item": step["item"]}
-		delete(step, "item")
-		out["cursor"] = step
-		return out
-	case "step":
-		return updateStep(m)
-	case "begin":
-		previous := obj(m, "previous")
-		success := previous["success"]
-		if success == nil {
-			success = 0
-		}
-		return object{"wait": builtin(object{"cmd": "wait", "success": success, "attempt": previous["attempt"], "now": m["now"]}), "success": success, "status": "正在检查内置音源更新…"}
-	case "directory", "scripts":
-		var items []any
-		if json.Unmarshal([]byte(val(m, "raw")), &items) != nil {
-			return nil
-		}
-		if m["cmd"] == "directory" {
-			return builtin(object{"cmd": "latest", "items": items})
-		}
-		return builtin(object{"cmd": "urls", "items": items})
-	case "candidate":
-		raw := val(m, "raw")
-		if raw == "" || len(utf16.Encode([]rune(raw))) > 1000000 {
-			return nil
-		}
-		identity := func(code string) any { return builtin(object{"cmd": "identity", "name": LXMeta(code)["name"]}) }
-		key := identity(raw)
-		var id any
-		for _, b := range list(m, "bundled") {
-			if identity(val(b, "source")) == key {
-				id = get(b, "id")
+		installed := false
+		for _, e := range entries {
+			if id, ok := strings.CutSuffix(e.Name(), ".bundled"); ok && scriptID(id) && present(root, id+".js") {
+				installed = true
+				break
 			}
 		}
-		if id == nil {
-			return object{}
+		if !installed {
+			return object{"wait": true}, nil
 		}
-		return object{"id": id, "script": builtin(object{"cmd": "sanitize", "id": id, "source": raw})}
-	case "finish":
-		completed := m["complete"] == true && integer(m["matched"]) > 0
-		success := m["success"]
-		ok := completed && m["failed"] != true
-		status := "更新检查失败，保留现有音源，稍后自动重试"
-		if ok {
-			success = m["now"]
-			status = fmt.Sprintf("已检查 %s，更新 %d 个音源 · 每周自动更新", val(m, "version"), integer(m["updated"]))
-		} else if completed {
-			status = "部分音源更新失败，保留旧版，稍后自动重试"
+		p = &updateProgress{}
+		if data, err := parent.ReadFile(updateStateName); err == nil {
+			var previous updateState
+			if json.Unmarshal(data, &previous) == nil {
+				p.updateState = previous
+			}
 		}
-		return object{"ok": ok, "status": status, "state": object{"attempt": m["now"], "success": success}}
+		const day = 86400000
+		if p.Success > 0 && r.Now >= p.Success && r.Now-p.Success < 7*day {
+			return object{"wait": true}, nil
+		}
+		if p.Attempt > p.Success && r.Now >= p.Attempt && r.Now-p.Attempt < day {
+			return object{"wait": false}, nil
+		}
+		p.Attempt = r.Now
+		first := p.request("directory", base)
+		first["status"] = "正在检查内置音源更新…"
+		return first, nil
 	}
-	return nil
+	if p.Next == "install" {
+		if r.Raw == "" || fingerprint(r.Raw) != p.Candidate {
+			p.Failed = true
+		} else if err := p.install(root, r.Raw); err != nil {
+			p.Failed = true
+		}
+		p.ID, p.Expected, p.Candidate = "", "", ""
+	} else {
+		failed := r.StatusCode != 200
+		switch p.Next {
+		case "directory", "scripts":
+			var items []updateEntry
+			if failed || json.Unmarshal([]byte(r.Raw), &items) != nil {
+				return p.finish(parent, false)
+			}
+			if p.Next == "directory" {
+				p.Version = latestDirectory(items)
+				if p.Version == "" {
+					return p.finish(parent, false)
+				}
+				return p.request("scripts", base+"/"+p.Version), nil
+			}
+			p.URLs = updateURLs(items)
+		case "candidate":
+			if failed || !validUpdateSize(r.Raw) {
+				p.Failed = true
+				break
+			}
+			id := r.Index[scriptIdentity(r.Raw)]
+			if !scriptID(id) {
+				break
+			}
+			current, ok := builtinFingerprint(root, id)
+			if current == "" {
+				break
+			}
+			p.Matched++
+			script, valid := sanitizeBuiltin(id, r.Raw)
+			if !valid {
+				p.Failed = true
+				break
+			}
+			hash := fingerprint(script)
+			if !ok || current == hash {
+				break
+			}
+			p.Next, p.ID, p.Expected, p.Candidate = "install", id, current, hash
+			return object{"cursor": p, "script": script}, nil
+		default:
+			return nil, errors.New("音源更新步骤无效")
+		}
+	}
+	if len(p.URLs) == 0 {
+		return p.finish(parent, true)
+	}
+	url := p.URLs[0]
+	p.URLs = p.URLs[1:]
+	return p.request("candidate", url), nil
+}
+
+func validUpdateSize(raw string) bool {
+	units := 0
+	for _, r := range raw {
+		units += utf16.RuneLen(r)
+		if units > 1000000 {
+			return false
+		}
+	}
+	return units > 0
+}
+
+func builtinFingerprint(root *os.Root, id string) (string, bool) {
+	if !scriptID(id) {
+		return "", false
+	}
+	marker, err := root.ReadFile(id + ".bundled")
+	if err != nil {
+		return "", false
+	}
+	info, err := root.Lstat(id + ".js")
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	b, err := root.ReadFile(id + ".js")
+	if err != nil {
+		return "", false
+	}
+	hash := fingerprint(string(b))
+	return hash, hash == string(marker)
+}
+
+// 引擎校验期间不持有脚本锁。提交前重查当前文件及内置标记，保留用户改动和开关。
+func (p *updateProgress) install(root *os.Root, script string) error {
+	if hash, ok := builtinFingerprint(root, p.ID); !ok || hash != p.Expected {
+		return nil
+	}
+	f := scriptFile{ID: p.ID, Source: script, SourceURL: &p.URL, Enabled: !present(root, p.ID+".disabled")}
+	err := withScriptBackup(root, p.ID, func() error {
+		if err := f.save(root); err != nil {
+			return err
+		}
+		return atomicText(root, p.ID+".bundled", p.Candidate)
+	})
+	if err == nil {
+		p.Updated++
+	}
+	return err
 }
 
 func credentialPlan(m object) any {
@@ -114,86 +242,4 @@ func credentialPlan(m object) any {
 		}
 	}
 	return nil
-}
-
-// 更新过程只在客户端保存短期进度。宿主负责可取消的请求和 QuickJS 校验，不把脚本与更新记录一同保存。
-func updateStep(m object) object {
-	const base = "https://api.github.com/repos/guoyue2010/lxmusic-/contents"
-	step := obj(m, "step")
-	if step == nil {
-		step = sourceUpdate(object{"cmd": "begin", "now": m["now"], "previous": m["previous"]}).(object)
-		if step["wait"] != nil {
-			return step
-		}
-		step["now"] = m["now"]
-		step["next"] = "directory"
-		step["url"] = base
-		return step
-	}
-	finish := func(complete bool) object {
-		step["cmd"] = "finish"
-		step["complete"] = complete
-		result := sourceUpdate(step).(object)
-		result["refresh"] = integer(step["matched"]) > 0
-		return result
-	}
-	failed := m["outcome"] == "failed"
-	switch step["next"] {
-	case "directory":
-		if failed {
-			return finish(false)
-		}
-		version := sourceUpdate(object{"cmd": "directory", "raw": m["raw"]})
-		if version == nil {
-			return finish(false)
-		}
-		step["version"] = version
-		step["next"] = "scripts"
-		step["url"] = base + "/" + val(step, "version")
-		return step
-	case "scripts":
-		if failed {
-			return finish(false)
-		}
-		urls, ok := sourceUpdate(object{"cmd": "scripts", "raw": m["raw"]}).([]string)
-		if !ok {
-			return finish(false)
-		}
-		step["urls"] = as[[]any](urls)
-	case "candidate":
-		if failed {
-			step["failed"] = true
-			break
-		}
-		item, ok := sourceUpdate(object{"cmd": "candidate", "raw": m["raw"], "bundled": m["bundled"]}).(object)
-		if !ok {
-			step["failed"] = true
-			break
-		}
-		if item["id"] != nil {
-			step["next"] = "install"
-			step["item"] = item
-			return step
-		}
-	case "install":
-		delete(step, "item")
-		if m["outcome"] != "missing" {
-			step["matched"] = integer(step["matched"]) + 1
-		}
-		if m["outcome"] == "updated" {
-			step["updated"] = integer(step["updated"]) + 1
-		}
-		if failed {
-			step["failed"] = true
-		}
-	default:
-		return finish(false)
-	}
-	urls := list(step, "urls")
-	if len(urls) == 0 {
-		return finish(true)
-	}
-	step["next"] = "candidate"
-	step["url"], step["urls"] = urls[0], urls[1:]
-	return step
 }

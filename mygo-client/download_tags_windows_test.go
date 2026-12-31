@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -110,6 +111,27 @@ func TestDownloadTagsSamples(t *testing.T) {
 	}
 }
 
+func TestTagPaddingReadOnly(t *testing.T) {
+	frame := make([]byte, 128)
+	copy(frame, "\xff\xfb\x90\x00")
+	copy(frame[36:], "Xing\x00\x00\x00\x01\x00\x00\x00\x01")
+	for name, data := range map[string][]byte{
+		"填充.mp3":   append([]byte("ID3\x04\x00\x00\x00\x00\x00\x02\x00x"), frame...),
+		"尾字节.flac": append(flacHeader(3), 0x84, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 'x', 0xff, 0xf8),
+	} {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if !readLocalHeader(scanTarget{}, &scannedFile{Path: path}) {
+			t.Fatal(name, "扫描应容忍标签尾部的未知字节")
+		}
+		if audioTagHeader(bufio.NewReader(bytes.NewReader(data)), name, contract.TagPlan{}, nil) != nil {
+			t.Fatal(name, "写回不能丢弃未知字节")
+		}
+	}
+}
+
 func TestDownloadTagsGuard(t *testing.T) {
 	part := downloadAudioFixture(t)
 	dir := filepath.Dir(part)
@@ -126,7 +148,8 @@ func TestDownloadTagsGuard(t *testing.T) {
 			t.Fatal("未回退特殊或损坏的文件")
 		}
 	}
-	if err := os.WriteFile(part, []byte{255, 251, 144, 0, 0}, 0600); err != nil {
+	frames := bytes.Repeat([]byte{255, 251, 144, 0, 0}, 120001)
+	if err := os.WriteFile(part, frames, 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -148,6 +171,12 @@ func TestDownloadTagsGuard(t *testing.T) {
 	}
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
 		t.Fatal(files, err)
+	}
+	req.Name = filepath.Base(file)
+	digest := writeDownloadTags(t.Context(), &req)
+	got, err := os.ReadFile(file)
+	if err != nil || digest != fmt.Sprintf("%x", sha256.Sum256(got)) || !bytes.Equal(taggedAudioFrames(t, got, "mp3"), frames) {
+		t.Fatal("跨块写入后校验值或音频帧不一致", err)
 	}
 }
 

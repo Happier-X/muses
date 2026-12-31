@@ -15,7 +15,6 @@ func watchBackdropFrames(viewport ui.Reader[ui.Size], cover func() *flowCover, d
 	hidden := view.WindowHidden()
 	started := view.Now()
 	rendering := false
-	var renderer flowRenderer
 	type source struct {
 		cover  *flowCover
 		active bool
@@ -34,6 +33,9 @@ func watchBackdropFrames(viewport ui.Reader[ui.Size], cover func() *flowCover, d
 			return
 		}
 		const interval = 50 * time.Millisecond
+		// Bitmap.Update 替换后才能复用上一帧。换图时另起一组，避免改写淡出中的位图。
+		var renderer flowRenderer
+		var shown, spare *image.RGBA
 		stopped := false
 		var cancel, tick func()
 		tick = func() {
@@ -45,11 +47,12 @@ func watchBackdropFrames(viewport ui.Reader[ui.Size], cover func() *flowCover, d
 			size := viewport.Peek()
 			phase := view.Now().Sub(started).Seconds() * 2
 			go func() {
-				frame := renderer.render(next.cover, int(size.Width), int(size.Height), phase)
+				frame := renderer.render(next.cover, int(size.Width), int(size.Height), phase, spare)
 				view.Post(func() {
 					rendering = false
 					if !stopped && frame != nil {
 						display(next.cover, frame)
+						spare, shown = shown, frame
 					}
 				})
 			}()

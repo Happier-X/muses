@@ -122,6 +122,10 @@ func TestHostRepository(t *testing.T) {
 	for i := 904; i >= 0; i-- {
 		ids = append(ids, fmt.Sprint(i))
 	}
+	labels := run(repositoryRequest{Cmd: "scrapeSongs", IDs: ids}).([]contract.Song)
+	if len(labels) != 906 || labels[0].Id != "a" || labels[0].Title != "z" || labels[0].Artist == nil || labels[0].Album != nil || labels[1].Id != "904" || labels[905].Id != "0" {
+		t.Fatal("刮削队列的顺序、去重或字段不正确")
+	}
 	rows := run(repositoryRequest{Cmd: "queue", IDs: ids}).([]contract.Song)
 	if len(rows) != 905 || rows[0].Id != "904" || rows[904].Id != "0" {
 		t.Fatal(len(rows))

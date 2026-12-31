@@ -42,10 +42,11 @@ func queueFlow(m object) any {
 		}
 		return ""
 	case "onlineFavorites":
-		result := []int{}
+		// 同一编号存在多次保存时，保留最后一条可解析的在线引用。
+		result := map[string]int32{}
 		for i, v := range list(m, "references") {
-			if parseURI(val(v)) != nil {
-				result = append(result, i)
+			if id := at(m, i, "ids"); id != nil && parseURI(val(v)) != nil {
+				result[val(id)] = int32(i)
 			}
 		}
 		return result
@@ -102,7 +103,15 @@ func queueFlow(m object) any {
 			if m["status"] != "COMPLETED" {
 				return "歌曲已在下载队列中"
 			}
-			if m["exists"] == true && integer(m["rank"]) <= integer(m["previous"]) {
+			rank := func(key string) int {
+				for i, q := range contract.Qualities {
+					if q.Key == key {
+						return i + 1
+					}
+				}
+				return 0
+			}
+			if m["exists"] == true && rank(val(m, "quality")) <= rank(val(m, "previous")) {
 				return "这首歌已经下载过了"
 			}
 		}

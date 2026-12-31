@@ -10,30 +10,20 @@ var addressInError = regexp.MustCompile("(?i)https?://[^[:space:]]+")
 
 func downloadControl(m object) any {
 	switch m["cmd"] {
-	case "scheduleAdd":
-		pending := MergeDownloadStarts(scheduleIDs(m, "pending"), scheduleIDs(m, "requested"), val(m, "starting"))
-		return object{"pending": pending, "launch": len(pending) > 0 && m["running"] != true}
-	case "schedulePause":
-		pending, cancel := PauseDownloads(scheduleIDs(m, "pending"), val(m, "active"), val(m, "id"))
-		return object{"pending": pending, "cancel": cancel}
-	case "scheduleNext":
-		positions := map[string]int{}
-		for i, id := range list(m, "ids") {
-			status := contract.DownloadStatus(val(at(m, i, "statuses")))
-			if !status.Active() && status != "COMPLETED" {
-				positions[val(id)] = i
-			}
+	case "schedule":
+		return mobileSchedules.step(m)
+	case "step":
+		task := obj(m, "task")
+		cmd, ok := applyDownloadStep(val(m, "binding"), obj(m, "arguments"), task)
+		if !ok {
+			return contract.BindingError
 		}
-		index, _, pending := NextDownload(scheduleIDs(m, "pending"), positions)
-		if index < 0 {
-			return object{"pending": pending, "stop": m["uploading"] != true}
+		if cmd == "" {
+			return nil
 		}
-		return object{"index": index, "pending": pending}
+		return object{"task": task, "useEmbedded": cmd == "cached", "clearLyrics": cmd == "complete" || cmd == "rejectAudio"}
 	case "snapshot":
 		return object{"scheduledTaskIds": m["scheduled"], "scheduledScrapeIds": m["retrying"], "scrapeUploading": m["active"], "scrapeUploads": m["uploads"]}
-	case "missing":
-		status := integer(m["status"])
-		return status == 404 || status == 410
 	case "metadataPolicy":
 		return object{"script": 12000, "match": 20000, "cover": 8000, "limit": 8 << 20}
 	case "art":
@@ -57,9 +47,9 @@ func downloadControl(m object) any {
 		return object{"urls": urls, "local": local}
 	case "warnings":
 		messages := []string{}
-		if m["failed"] == true && str(m, "lyrics") == "" {
+		if m["failed"] == true && m["hasLyrics"] != true {
 			messages = append(messages, "歌词获取失败")
-		} else if str(m, "lyrics") == "" {
+		} else if m["hasLyrics"] != true {
 			messages = append(messages, "未找到歌词")
 		}
 		if m["cover"] != true {

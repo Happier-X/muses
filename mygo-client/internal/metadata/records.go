@@ -2,10 +2,11 @@ package metadata
 
 import (
 	"slices"
-
 	"strconv"
 	"strings"
 	"time"
+
+	"muses/mygo-client/internal/contract"
 )
 
 func recordTime(v any) string {
@@ -49,39 +50,52 @@ func setMeta(s, meta object) {
 		}
 	}
 }
-func updateSong(s, c object, written bool) object {
-	meta := obj(s, "metaSources")
-	if meta == nil {
-		meta = object{}
+func updateSong(s, c object, written bool) contract.Song {
+	return ApplyWritten(as[contract.Song](s), as[contract.ScrapeChanges](c), written)
+}
+
+// ApplyWritten 只改动提交的标签。空封面表示清除，没有内嵌的封面仍保留刮削来源。
+func ApplyWritten(s contract.Song, c contract.ScrapeChanges, written bool) contract.Song {
+	var meta contract.MetaSources
+	if s.MetaSources != nil {
+		meta = *s.MetaSources
 	}
-	for _, k := range fields {
-		if c[k] != nil {
-			s[k] = c[k]
-			meta[k] = "EMBEDDED"
-		}
+	if c.Title != nil {
+		s.Title = *c.Title
+		meta.Title = new(contract.MetaFieldSourceEmbedded)
 	}
-	uri := c["coverUri"]
+	if c.Artist != nil {
+		s.Artist = c.Artist
+		meta.Artist = new(contract.MetaFieldSourceEmbedded)
+	}
+	if c.Album != nil {
+		s.Album = c.Album
+		meta.Album = new(contract.MetaFieldSourceEmbedded)
+	}
+	uri := c.CoverUri
 	if uri == nil {
-		uri = c["coverRemoteUrl"]
+		uri = c.CoverRemoteUrl
 	}
 	if uri != nil {
-		if uri == "" {
-			uri = nil
+		s.CoverUri = uri
+		if *uri == "" {
+			s.CoverUri = nil
 		}
-		s["coverUri"] = uri
-		meta["cover"] = "SCRAPE"
+		meta.Cover = new(contract.MetaFieldSourceScrape)
 		if written {
-			meta["cover"] = "EMBEDDED"
+			meta.Cover = new(contract.MetaFieldSourceEmbedded)
 		}
 	}
-	if c["lyrics"] != nil {
-		s["lyrics"] = c["lyrics"]
-		s["lyricsSource"] = "EMBEDDED"
+	if c.Lyrics != nil {
+		s.Lyrics = c.Lyrics
+		s.LyricsSource = new(contract.LyricsSourceEmbedded)
 	}
-	if c["lyricsFormat"] != nil {
-		s["lyricsFormat"] = c["lyricsFormat"]
+	if c.LyricsFormat != nil {
+		s.LyricsFormat = c.LyricsFormat
 	}
-	setMeta(s, meta)
+	if meta != (contract.MetaSources{}) {
+		s.MetaSources = &meta
+	}
 	return s
 }
 func restoreSong(m object) object {

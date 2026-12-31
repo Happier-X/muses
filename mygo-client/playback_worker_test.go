@@ -2,13 +2,100 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestQueueSnapshot(t *testing.T) {
+	var cached queueSnapshot
+	first := state{QueueRevision: 1, Queue: []string{"甲", "乙", "甲"}}
+	cached.accept(&first)
+	progress := state{QueueRevision: 1, Queue: []string{}, PositionMs: 1234}
+	cached.accept(&progress)
+	if !slices.Equal(progress.Queue, first.Queue) || &progress.Queue[0] != &first.Queue[0] || progress.PositionMs != 1234 {
+		t.Fatal("进度轮询没有复用同一版本的队列")
+	}
+	reordered := state{QueueRevision: 2, Queue: []string{"甲", "甲", "乙"}}
+	cached.accept(&reordered)
+	if !slices.Equal(cached.ids, []string{"甲", "甲", "乙"}) || first.Queue[1] != "乙" {
+		t.Fatal("重排结果错误或改写了旧队列")
+	}
+	cached.accept(&state{QueueRevision: 3, Queue: []string{}})
+	if len(cached.ids) != 0 {
+		t.Fatal("清空队列后仍在使用旧版本")
+	}
+	cached.accept(&state{Queue: []string{"丙"}})
+	cached.accept(&state{})
+	if len(cached.ids) != 0 {
+		t.Fatal("无版本信息时应使用完整结果")
+	}
+}
+
+func TestPlaybackCommandQueueRevision(t *testing.T) {
+	var cached queueSnapshot
+	if cached.requestBody(nil) != nil {
+		t.Fatal("首次连接必须读取完整队列")
+	}
+	cached.accept(&state{QueueRevision: 42, Queue: []string{"甲", "乙"}})
+	seek := map[string]any{"positionMs": int64(123), "songId": "乙"}
+	for _, body := range []any{nil, control("next").body, control("previous").body, seek,
+		map[string]string{"mode": "one"}, map[string]bool{"enabled": true}} {
+		raw, err := json.Marshal(cached.requestBody(body))
+		var args map[string]any
+		if err != nil || json.Unmarshal(raw, &args) != nil || args["queueRevision"] != float64(42) {
+			t.Fatal(string(raw), err)
+		}
+		delete(args, "queueRevision")
+		if body != nil {
+			want, _ := json.Marshal(body)
+			got, _ := json.Marshal(args)
+			if string(got) != string(want) {
+				t.Fatalf("命令参数变化 %s，预期 %s", got, want)
+			}
+		}
+	}
+	if len(seek) != 2 {
+		t.Fatal("改写了界面持有的命令")
+	}
+}
+
+func BenchmarkQueuePoll(b *testing.B) {
+	ids := make([]string, 10000)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("local-%032d", i)
+	}
+	for _, mode := range []string{"full", "unchanged"} {
+		b.Run(mode, func(b *testing.B) {
+			payload := map[string]any{"songId": ids[0], "positionMs": 1234, "queue": ids}
+			if mode == "unchanged" {
+				payload["queue"], payload["queueRevision"] = []string{}, 1
+			}
+			data, err := json.Marshal(payload)
+			if err != nil {
+				b.Fatal(err)
+			}
+			cached := queueSnapshot{revision: 1, ids: ids}
+			for b.Loop() {
+				var next state
+				if err := json.Unmarshal(data, &next); err != nil {
+					b.Fatal(err)
+				}
+				cached.accept(&next)
+				if len(next.Queue) != len(ids) {
+					b.Fatal("队列丢失")
+				}
+			}
+			b.ReportMetric(float64(len(data)), "wire-B/op")
+		})
+	}
+}
 
 func TestQueueAddedOnlyAfterConfirmation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

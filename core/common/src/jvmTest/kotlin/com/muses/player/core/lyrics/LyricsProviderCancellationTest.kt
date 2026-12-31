@@ -1,7 +1,6 @@
 package com.muses.player.core.lyrics
 
 import com.muses.player.core.lyrics.provider.lookupLyrics
-import com.muses.player.core.lyrics.amll.AmllIndexRepository
 import com.muses.player.core.lyrics.amll.AmllTtmlDbClient
 import com.muses.player.core.lyrics.http.LyricsHttp
 import com.muses.player.core.model.lyrics.AmllMatchQuery
@@ -10,6 +9,8 @@ import com.muses.player.core.model.lyrics.OnlineLyricsProviderHit
 import com.muses.player.core.model.lyrics.OnlineLyricsQuery
 import com.muses.player.core.model.online.OnlineTrackRef
 import com.muses.player.core.network.ProviderRequestGate
+import com.muses.player.core.network.ProviderResponseException
+import com.muses.player.core.network.captureProviderFailures
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -103,25 +104,41 @@ class LyricsProviderCancellationTest : com.muses.player.core.lyrics.fixture.GoLy
         }
     }
 
+    @Test fun `逐字响应损坏且备用接口未命中时保留响应异常`() = runTest {
+        var calls = 0
+        val client = HttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { respond(if (++calls == 1) "{" else "{}") }
+        }))
+        try {
+            val http = LyricsHttp(client, requestGate = ProviderRequestGate(0))
+            assertFailsWith<ProviderResponseException> {
+                captureProviderFailures { lookupLyrics(http, query("wy", """{"songmid":123}"""), "wy") }
+            }
+            assertEquals(2, calls)
+        } finally { client.close() }
+    }
+
     @Test fun `AMLL索引与歌词取消均不污染同曲负缓存`() = runTest {
         for (cancelIndex in listOf(true, false)) {
             var loads = 0
             var downloads = 0
-            val repository = AmllIndexRepository {
-                loads++
-                if (cancelIndex && loads == 1) throw CancellationException("取消索引加载")
-                """{"rawLyricFile":"测试.ttml","metadata":[["musicName",["曲名"]],["artists",["歌手"]]]}"""
-            }
+            val index = " ".repeat(48 * 1024 - 18) + """{"rawLyricFile":"测试.ttml","metadata":[["musicName",["曲名"]],["artists",["歌手"]]]}"""
             val client = HttpClient(MockEngine(MockEngineConfig().apply {
                 dispatcher = StandardTestDispatcher(testScheduler)
                 addHandler {
+                    if (it.url.encodedPath.endsWith("/raw-lyrics-index.jsonl")) {
+                        loads++
+                        if (cancelIndex && loads == 1) throw CancellationException("取消索引加载")
+                        return@addHandler respond(index)
+                    }
                     downloads++
                     if (!cancelIndex && downloads == 1) throw CancellationException("取消歌词下载")
                     respond("<tt></tt>")
                 }
             }))
             try {
-                val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)), repository)
+                val amll = AmllTtmlDbClient(LyricsHttp(client, requestGate = ProviderRequestGate(0)))
                 val query = AmllMatchQuery("歌曲", "曲名", "歌手")
                 assertFailsWith<CancellationException> { amll.match(query) }
                 assertIs<AmllMatchResult.Ok>(amll.match(query))

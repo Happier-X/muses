@@ -46,6 +46,40 @@ func TestDownloadRejectsPreviewBeforeSaving(t *testing.T) {
 	}
 }
 
+func TestWaveDownloadInspection(t *testing.T) {
+	path := downloadAudioFixture(t)
+	data := make([]byte, 54+48000*6)
+	copy(data, "RIFF")
+	copy(data[8:], "WAVEJUNK")
+	le := binary.LittleEndian
+	le.PutUint32(data[4:], uint32(len(data)-8))
+	le.PutUint32(data[16:], 1)
+	copy(data[22:], "fmt ")
+	le.PutUint32(data[26:], 16)
+	le.PutUint16(data[30:], 1)
+	le.PutUint16(data[32:], 2)
+	le.PutUint32(data[34:], 48000)
+	le.PutUint32(data[38:], 48000*6)
+	le.PutUint16(data[42:], 6)
+	le.PutUint16(data[44:], 24)
+	copy(data[46:], "data")
+	le.PutUint32(data[50:], 48000*6)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := inspectMobileDownload(t.Context(), "test-audio", "audio.part")
+	if err != nil || got == nil || *got.DurationMs != 1000 || !got.Quality.Lossless || got.Quality.SampleRate != 48000 || got.Quality.BitDepth != 24 {
+		t.Fatal(got, err)
+	}
+	for _, pos := range []int{30, 34, 38, 42, 44, 50} {
+		data[pos] ^= 1
+		if inspectWave(bytes.NewReader(data), int64(len(data))) != nil {
+			t.Fatal("接受了无效参数", pos)
+		}
+		data[pos] ^= 1
+	}
+}
+
 func TestDownloadInspection(t *testing.T) {
 	part := downloadAudioFixture(t)
 	header := append(flacHeader(120), 0xFF, 0xF8)

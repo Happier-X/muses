@@ -12,6 +12,18 @@ import (
 func renderNative(out *bytes.Buffer, names map[reflect.Type]string) {
 	out.WriteString(`
 object NativeApi {
+    private fun encode(body: JsonObject, checked: Boolean): ByteArray {
+        val bytes = body.toString().encodeToByteArray()
+        if (checked) require(bytes.size <= GoMetadata.limit) { "请求数据过大，请减少批量处理数量" }
+        return bytes
+    }
+    private inline fun nativeRequest(op: String, checked: Boolean = false, fields: JsonObjectBuilder.() -> Unit): ByteArray =
+        encode(buildJsonObject {
+            put("op", op)
+            fields()
+        }, checked)
+
+    private fun exchange(bytes: ByteArray) = GoMetadata.request(bytes).decodeToString()
     private fun nativeEnvelope(raw: String) = hostResult<JsonObject>(raw).also { data ->
         data["error"]?.jsonPrimitive?.contentOrNull?.let { error(it) }
     }
@@ -69,36 +81,44 @@ object NativeApi {
 		if m.Async() {
 			prefix = "suspend "
 		}
-		fmt.Fprintf(out, "    %sfun %s(%s): %s {\n", prefix, m.Name, strings.Join(params, ", "), typ)
-		fmt.Fprintf(out, "        val bytes = buildJsonObject {\n            put(\"op\", %q)\n            %s\n        }.toString().encodeToByteArray()\n", op, strings.Join(fields, "\n            "))
-		// 单条任务携带大段歌词时仍走同目录临时文件，不突破回调大小限制。
-		if m.Name == "insertQueueTask" || m.Name == "queueExecution" || m.Name == "commitQueueFavorites" {
-			out.WriteString("        if (bytes.size > 1048576) return null\n")
-		}
-		if op == "downloadTags" {
-			out.WriteString("        if (bytes.size > GoMetadata.limit) return null\n")
-		}
+		// 生成时按 Go 契约选定传输、上限及解码方式。专用回调不经过默认连接。
+		checked := ""
 		if op == "libraryRepository" || op == "metadata" {
-			out.WriteString("        require(bytes.size <= GoMetadata.limit) { \"请求数据过大，请减少批量处理数量\" }\n")
+			checked = ", checked = true"
 		}
-		send := "GoMetadata.request"
-		if custom {
-			send = "send"
+		request := fmt.Sprintf("nativeRequest(%q%s) {\n            %s\n        }", op, checked, strings.Join(fields, "\n            "))
+		limit := ""
+		switch {
+		case m.Name == "insertQueueTask" || m.Name == "queueExecution" || m.Name == "commitQueueFavorites":
+			limit = "1048576"
+		case op == "downloadTags":
+			limit = "GoMetadata.limit"
 		}
-		if op == "probe" {
-			out.WriteString("        return send(bytes).singleOrNull() == 1.toByte()\n    }\n")
+		if limit != "" {
+			// 大任务回退到文件提交，避免把整段歌词塞进受限回调。
+			if !strings.HasSuffix(typ, "?") || custom {
+				panic("缺少超限回退 " + m.Name)
+			}
+			request += ".takeIf { it.size <= " + limit + " }"
+			fmt.Fprintf(out, "    fun %s(%s): %s =\n        %s?.let { nativeValue<%s>(exchange(it)) }\n", m.Name, strings.Join(params, ", "), typ, request, typ)
 			continue
 		}
-		fmt.Fprintf(out, "        val response = %s(bytes).decodeToString()\n", send)
-		switch op {
-		case "scriptStore", "libraryRepository", "downloadQueue", "downloadTags":
-			out.WriteString("        return nativeValue(response)\n")
-		case "sourceManager":
-			out.WriteString("        return nativeEnvelope(response)\n")
-		default:
-			out.WriteString("        return hostResult(response)\n")
+		response := "exchange(" + request + ")"
+		if custom {
+			response = "send(" + request + ").decodeToString()"
 		}
-		out.WriteString("    }\n")
+		var result string
+		switch op {
+		case "probe":
+			result = "send(" + request + ").singleOrNull() == 1.toByte()"
+		case "scriptStore", "libraryRepository", "downloadQueue", "downloadCache":
+			result = "nativeValue(" + response + ")"
+		case "sourceManager":
+			result = "nativeEnvelope(" + response + ")"
+		default:
+			result = "hostResult(" + response + ")"
+		}
+		fmt.Fprintf(out, "    %sfun %s(%s): %s =\n        %s\n", prefix, m.Name, strings.Join(params, ", "), typ, result)
 	}
 	out.WriteString("}\n")
 }
