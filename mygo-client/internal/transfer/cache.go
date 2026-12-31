@@ -151,7 +151,7 @@ func cleanCacheEdits(dir *os.Root) bool {
 	}
 	ok := true
 	for _, entry := range entries {
-		if cacheStageName.MatchString(entry.Name()) && !removeCacheFile(dir, entry.Name()) {
+		if (entry.Name() == coverFile || cacheStageName.MatchString(entry.Name())) && !removeCacheFile(dir, entry.Name()) {
 			ok = false
 		}
 	}

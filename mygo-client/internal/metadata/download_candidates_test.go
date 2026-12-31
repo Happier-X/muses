@@ -14,7 +14,7 @@ func TestDownloadMetadataSources(t *testing.T) {
 	}
 	q := object{"cmd": "finish", "track": object{"title": "歌名", "reference": "muslx://wy/e30", "lyrics": "原歌词", "coverUri": "file:///cover"}, "ref": object{"platform": "wy", "musicInfoJson": "{}"}}
 	v := step(t, "downloadMeta", q)
-	if val(v, "tags", "lyrics") != "原歌词" || get(v, "art", "local") != true || get(v, "hasLyrics") != true {
+	if val(v, "tags", "lyrics") != "原歌词" || get(v, "art", "local") != "file:///cover" || get(v, "hasLyrics") != true {
 		t.Fatal(v)
 	}
 	q["ref"] = object{"platform": "tx", "musicInfoJson": "{}"}
@@ -50,12 +50,16 @@ func TestDownloadArtCandidates(t *testing.T) {
 	for _, tc := range []struct {
 		resolved, original string
 		count              int
-		local              bool
+		local              string
 	}{
-		{" https://a ", "https://a", 1, false}, {"https://a", "file:///c:/a", 2, true}, {"file:///c:/a", "https://b", 1, false}, {"", "", 0, false},
+		{" https://a ", "https://a", 1, ""},
+		{"https://a", "file:///c:/a", 1, "file:///c:/a"},
+		{"file:///c:/a", "https://b", 1, ""},
+		{"file:///c:/a", "", 0, ""},
+		{"", "", 0, ""},
 	} {
 		v := step(t, "downloadControl", object{"cmd": "art", "resolved": tc.resolved, "original": tc.original})
-		if len(list(v, "urls")) != tc.count || get(v, "local") != tc.local {
+		if len(list(v, "urls")) != tc.count || val(v, "local") != tc.local {
 			t.Fatal(v)
 		}
 	}

@@ -7,7 +7,6 @@ import (
 	_ "image/gif"
 	"image/png"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -15,12 +14,14 @@ import (
 	"sync"
 	"time"
 
+	"muses/mygo-client/internal/transfer"
+
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
 
 const (
-	coverInputLimit   = 8 << 20
+	coverInputLimit   = transfer.CoverLimit
 	previewCacheLimit = 2 << 20
 )
 
@@ -84,34 +85,27 @@ func (c *previewCache) remember(key string, v coverPreview) {
 }
 
 func readCoverInput(ctx context.Context, uri string) []byte {
-	var reader io.ReadCloser
-	var size int64
 	if strings.HasPrefix(uri, "https://") || strings.HasPrefix(uri, "http://") {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
-		if err != nil || req.URL.User != nil {
-			return nil
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return nil
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil
-		}
-		reader, size = resp.Body, resp.ContentLength
-	} else {
-		f, err := os.Open(uri)
-		if err != nil {
-			return nil
-		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		reader, size = f, info.Size()
+		var data []byte
+		transfer.ReadRemoteCover(ctx, uri, func(reader io.Reader, size int64) bool {
+			data = readCoverData(reader, size)
+			return len(data) > 0
+		})
+		return data
 	}
+	f, err := os.Open(uri)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	return readCoverData(f, info.Size())
+}
+
+func readCoverData(reader io.Reader, size int64) []byte {
 	if size > coverInputLimit || size == 0 {
 		return nil
 	}

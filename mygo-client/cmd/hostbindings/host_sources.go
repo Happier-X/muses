@@ -5508,12 +5508,10 @@ import com.muses.player.core.scrape.ports.JaudiotaggerTagPort
 import com.muses.player.core.scrape.ports.TagPort
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.withLock
-import okhttp3.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Credentials
 
 class DownloadManager(
     private val store: DownloadQueueStore,
@@ -5533,7 +5531,6 @@ class DownloadManager(
      */
     private val resolveTimeoutMs: Long = 120_000L,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(10, TimeUnit.MINUTES).build(),
     private val runningChanged: (Boolean) -> Unit = {},
     private val urlProbe: com.muses.player.core.model.online.OnlinePlayableUrlProbe? = null,
     private val errorLog: ErrorLogStore? = null,
@@ -5847,8 +5844,8 @@ class DownloadManager(
         val tags = info.tags
         val art = info.art
         val files = store.audioFiles.takeIf { extension == "mp3" || extension == "flac" }
-        val native = if (art.local) null else files?.embedRemote(task.id, audio.name, tags, art.urls)
-        val cover = if (native == null) readDownloadCover(art.urls) else null
+        val native = if (art.local != null) null else files?.embedRemote(task.id, audio.name, tags, art.urls)
+        val cover = if (native == null) readDownloadCover(task.id, art) else null
         warnings.addAll(HostApi.Download.metadataWarnings(failed = failed, hasLyrics = info.hasLyrics, cover = native?.cover ?: (cover != null)))
         val digest = native?.hash ?: files?.embed(task.id, audio.name, tags, cover)
         var written = digest != null
@@ -6018,20 +6015,19 @@ class DownloadManager(
         return HostApi.Download.downloadMetadata(task.track, ref, script?.lyrics, matched, cover) to failed
     }
 
-    private suspend fun readDownloadCover(urls: List<String>): ByteArray? {
-        if (urls.isEmpty()) return null
-        val policy = HostApi.Download.metadataPolicy()
-        for (url in urls) {
-            val bytes = hostOptional {
-                if (url.startsWith("file://")) File(java.net.URI(url)).inputStream().use { it.readCoverBytes(policy.limit) }
-                else network(Request.Builder().url(url.toHttpUrl()).build()) { response ->
-                    check(response.isSuccessful)
-                    response.body?.byteStream()?.use { it.readCoverBytes(policy.limit) }
-                }
-            }
-            if (bytes != null && bytes.isNotEmpty()) return bytes
+    private suspend fun readDownloadCover(id: String, art: com.muses.player.core.scrape.DownloadArt): ByteArray? {
+        if (art.urls.isNotEmpty()) hostOptional {
+            val file = File(File(storage.stagingDirectory, id), ".muses-cover.tmp")
+            try {
+                val result = runTransfer(id, "", covers = art.urls)
+                if (result.Location == file.name) file.readBytes() else null
+            } finally { file.delete() }
+        }?.let { return it }
+        val local = art.local ?: return null
+        return hostOptional {
+            File(java.net.URI(local)).inputStream().use { it.readCoverBytes(HostApi.Download.metadataPolicy().limit) }
+                .takeIf { it.isNotEmpty() }
         }
-        return null
     }
 
     private suspend fun upload(files: List<File>, target: DownloadTarget, taskId: String, recoverUpload: Boolean): SavedDownload {
@@ -6050,13 +6046,13 @@ class DownloadManager(
 
     private suspend fun runTransfer(
         taskId: String, url: String, validator: String? = null,
-        upload: UploadParams? = null, audio: File? = null, checkAuthorization: String? = null,
+        upload: UploadParams? = null, audio: File? = null, checkAuthorization: String? = null, covers: List<String>? = null,
     ): TransferState {
         val session = UUID.randomUUID().toString()
         var state: TransferState? = null
         suspend fun exchange(action: String) = when (action) {
             "start" -> NativeApi.transferStart(send = transfer, id = session, task = taskId, directory = storage.stagingDirectory.absolutePath,
-                url = url, validator = validator, upload = upload, checkAuthorization = checkAuthorization)
+                url = url, validator = validator, upload = upload, checkAuthorization = checkAuthorization, covers = covers)
             "quality" -> {
                 val name = requireNotNull(state?.Probe)
                 require(File(name).name == name && name.startsWith("quality-"))
@@ -6087,20 +6083,6 @@ class DownloadManager(
         } finally {
             if (state?.Done != true) withContext(NonCancellable) { runCatching { exchange("cancel") } }
         }
-    }
-
-    private suspend fun <T> network(request: Request, httpClient: OkHttpClient = client, block: suspend (Response) -> T): T = coroutineScope {
-        val call = httpClient.newCall(request)
-        val watcher = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
-            try { awaitCancellation() } finally { call.cancel() }
-        }
-        try { withContext(Dispatchers.IO) { call.execute().use { block(it) } } }
-        catch (e: java.io.IOException) {
-            // call.cancel() 导致的断连保留协程取消语义，避免完成核验后误走失败恢复。
-            currentCoroutineContext().ensureActive()
-            throw e
-        }
-        finally { watcher.cancel() }
     }
 }
 
@@ -9182,7 +9164,6 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
     /** [resolveTimeoutMs] 与生产默认一致；「引擎卡死」用例传更小的值来压缩等待 */
     private class Harness(
         private val resolveTimeoutMs: Long = 120_000L,
-        private val client: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder().build(),
         private val uploadConfirmDelayMs: Long = 30_000L,
         private val uploadCommitTimeoutMs: Long = 120_000L,
         private val tagPort: com.muses.player.core.scrape.ports.TagPort = com.muses.player.core.scrape.ports.JaudiotaggerTagPort,
@@ -9238,7 +9219,7 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             metadataResolver, null, object : DownloadStorage by createDownloadStorage(settings) {
                 override val cacheDirectory = File(root, "cache")
                 override val stagingDirectory = File(root, "cache")
-            }, transfer = ::transfer, resolveTimeoutMs = resolveTimeoutMs, scope = scope, client = client, resolveAudio = if (useDefaultResolver) null else { ref, quality ->
+            }, transfer = ::transfer, resolveTimeoutMs = resolveTimeoutMs, scope = scope, resolveAudio = if (useDefaultResolver) null else { ref, quality ->
                 resolves++
                 resolveTrackOverride?.invoke(ref, quality) ?: resolveOverride?.invoke(quality)
                     ?: LxMusicUrl(server.url("/audio").toString(), LxQuality.Q_128K)
@@ -9326,6 +9307,28 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             assertEquals(task.id, h.store.load().single().id)
             assertEquals("原音频", oldFile.readText())
             assertEquals(0, h.resolves)
+        }
+    }
+
+    @Test fun downloadCoverFallsBackAfterInvalidResponse() = runBlocking {
+        val resolver = object : OnlineTrackMetadataResolver by NoOpOnlineTrackMetadataResolver {
+            lateinit var url: String
+            override suspend fun resolveCover(ref: OnlineTrackRef) = url
+        }
+        Harness(metadataResolver = resolver).use { h ->
+            resolver.url = h.server.url("/broken").toString()
+            val bytes = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZ0AAAAASUVORK5CYII=")
+            h.server.enqueue(MockResponse().setBody(Buffer().write(wav())))
+            h.server.enqueue(MockResponse().setBody("<html>错误页</html>"))
+            h.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+            h.manager.enqueueSong(h.song().copy(coverUri = h.server.url("/original").toString()))
+            h.manager.start(setOf(h.store.load().single().id), h.target).join()
+            h.await(DownloadStatus.COMPLETED)
+            assertEquals(listOf("/audio", "/broken", "/original"), List(3) { h.server.takeRequest(2, TimeUnit.SECONDS)?.path })
+            val audio = File(h.target.directory).listFiles().orEmpty().single()
+            assertContentEquals(bytes, com.muses.player.core.scrape.ports.JaudiotaggerTagPort.readTags(audio)!!.cover)
+            assertTrue(h.root.walkTopDown().none { it.name == ".muses-cover.tmp" })
         }
     }
 
@@ -9586,9 +9589,8 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
         }
     }
 
-    @Test fun uploadWaitsForGatewayCommitBeyondDownloadReadTimeout() = runBlocking {
-        val client = okhttp3.OkHttpClient.Builder().readTimeout(50, TimeUnit.MILLISECONDS).build()
-        Harness(client = client).use { h ->
+    @Test fun uploadWaitsForDelayedGatewayCommit() = runBlocking {
+        Harness().use { h ->
             h.server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest) = when (request.method) {
                     "GET" -> MockResponse().setBody(Buffer().write(wav()))

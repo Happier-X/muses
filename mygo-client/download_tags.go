@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"muses/mygo-client/internal/contract"
 	workflow "muses/mygo-client/internal/metadata"
@@ -62,7 +61,7 @@ func audioTagHeader(reader *bufio.Reader, path string, plan contract.TagPlan, co
 // 直接从原始分片生成带标签的缓存，在一次顺序写入中计算校验值。
 // 返回空串时由宿主处理不支持的标签结构，原始分片仍可用于重试。
 func writeDownloadTags(ctx context.Context, req *downloadTagRequest) string {
-	if ctx.Err() != nil || !transfer.CacheAudioName(req.Name) || len(req.Art) > 8<<20 {
+	if ctx.Err() != nil || !transfer.CacheAudioName(req.Name) || len(req.Art) > coverInputLimit {
 		return ""
 	}
 	dir, err := openDownloadFolder(req.ID)
@@ -128,21 +127,17 @@ func writeDownloadTags(ctx context.Context, req *downloadTagRequest) string {
 
 // 每个候选地址分摊超时预算，封面超时不取消后续音频写入。
 func downloadRemoteCover(ctx context.Context, urls []string, changes contract.ScrapeChanges) ([]byte, contract.TagPlan) {
-	deadline := time.Now().Add(8 * time.Second)
-	for i, uri := range urls {
-		if ctx.Err() != nil || !strings.HasPrefix(uri, "https://") && !strings.HasPrefix(uri, "http://") {
-			continue
-		}
-		attempt, cancel := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(urls)-i))
-		data := readCoverInput(attempt, uri)
-		cancel()
+	var data []byte
+	var plan contract.TagPlan
+	if transfer.WithRemoteCover(ctx, urls, func(reader io.Reader, size int64) bool {
+		data = readCoverData(reader, size)
 		if len(data) == 0 {
-			continue
+			return false
 		}
-		plan := workflow.DownloadTagPlan(changes, data)
-		if plan.Error == nil && plan.Mime != nil && plan.Width > 0 && plan.Height > 0 {
-			return data, plan
-		}
+		plan = workflow.DownloadTagPlan(changes, data)
+		return plan.Error == nil && plan.Mime != nil && plan.Width > 0 && plan.Height > 0
+	}) {
+		return data, plan
 	}
 	return nil, workflow.DownloadTagPlan(changes, nil)
 }

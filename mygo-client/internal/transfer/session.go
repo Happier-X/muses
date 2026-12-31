@@ -15,6 +15,7 @@ import (
 type command struct {
 	Action, ID, Task, URL, Validator, Directory string
 	Upload                                      *uploadOptions
+	Covers                                      []string
 	CheckAuthorization                          *string
 	Incoming, Existing                          *contract.DownloadAudioQuality
 }
@@ -164,7 +165,12 @@ func (m *Manager) open(r command, base string) *job {
 		defer close(j.done)
 		defer cancel()
 		var err error
-		if r.CheckAuthorization != nil {
+		if r.Covers != nil {
+			name := stageCover(ctx, base, r)
+			j.mu.Lock()
+			j.state.Location = name
+			j.mu.Unlock()
+		} else if r.CheckAuthorization != nil {
 			missing := savedFileMissing(ctx, r.URL, *r.CheckAuthorization)
 			j.mu.Lock()
 			j.state.Missing = missing

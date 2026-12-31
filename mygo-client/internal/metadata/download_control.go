@@ -25,10 +25,10 @@ func downloadControl(m object) any {
 	case "snapshot":
 		return object{"scheduledTaskIds": m["scheduled"], "scheduledScrapeIds": m["retrying"], "scrapeUploading": m["active"], "scrapeUploads": m["uploads"]}
 	case "metadataPolicy":
-		return object{"script": 12000, "match": 20000, "cover": 8000, "limit": 8 << 20}
+		return object{"script": 12000, "match": 20000, "cover": 8000, "limit": contract.CoverLimit}
 	case "art":
 		urls := []string{}
-		local := false
+		var local any
 		for _, key := range []string{"resolved", "original"} {
 			uri := str(m, key)
 			if uri == "" || len(urls) > 0 && urls[0] == uri {
@@ -38,7 +38,8 @@ func downloadControl(m object) any {
 				if key != "original" {
 					continue
 				}
-				local = true
+				local = uri
+				continue
 			} else if !strings.HasPrefix(uri, "https://") && !strings.HasPrefix(uri, "http://") {
 				continue
 			}

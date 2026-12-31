@@ -1,12 +1,13 @@
 package metadata
 
 import (
-	"bytes"
 	"encoding/base64"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
+
+	"muses/mygo-client/internal/contract"
 )
 
 var domains = map[string]string{
@@ -38,12 +39,7 @@ func coverHeader(m object) bool {
 	if e != nil {
 		return false
 	}
-	for _, prefix := range []string{"\xff\xd8\xff", "\x89PNG\r\n\x1a\n", "GIF8", "BM"} {
-		if bytes.HasPrefix(data, []byte(prefix)) {
-			return true
-		}
-	}
-	return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP"
+	return contract.HasCoverHeader(data)
 }
 func transport(m object) any {
 	status := integer(m["status"])

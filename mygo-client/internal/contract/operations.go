@@ -1,5 +1,19 @@
 package contract
 
+import "bytes"
+
+const CoverLimit = 8 << 20
+
+// 刮削和下载都先排除伪装成图片的错误页。
+func HasCoverHeader(data []byte) bool {
+	for _, prefix := range []string{"\xff\xd8\xff", "\x89PNG\r\n\x1a\n", "GIF8", "BM"} {
+		if bytes.HasPrefix(data, []byte(prefix)) {
+			return true
+		}
+	}
+	return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP"
+}
+
 type ApplyResult struct {
 	JournalId string            `json:"journalId"`
 	Results   []WritebackResult `json:"results"`
@@ -433,7 +447,7 @@ type DownloadLyricPlan struct {
 }
 type DownloadArt struct {
 	Urls  []string `json:"urls"`
-	Local bool     `json:"local"`
+	Local *string  `json:"local"`
 }
 type QueueStart struct {
 	Index    int32 `json:"index"`
