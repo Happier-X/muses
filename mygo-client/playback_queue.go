@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strings"
 )
@@ -11,6 +12,25 @@ type playbackQueue struct {
 	ID     string
 	Queue  []string
 	Online []savedOnlineSong
+}
+
+// 已在选取搜索或历史引用时校验路径。只补齐宿主 Song 缺少的字段，
+// 队列保留重复项，同一编号沿用原先 associateBy 的最后一条引用。
+type playbackOnlineSong struct {
+	*savedOnlineSong
+	SourceType  contract.SourceType `json:"sourceType"`
+	DurationSec int64               `json:"durationSec,omitempty"`
+}
+
+func (q playbackQueue) onlineByID() map[string]playbackOnlineSong {
+	songs := make(map[string]playbackOnlineSong, len(q.Online))
+	for i := range q.Online {
+		s := &q.Online[i]
+		if s.ID != "" {
+			songs[s.ID] = playbackOnlineSong{s, contract.SourceTypeOnline, s.DurationMS / 1000}
+		}
+	}
+	return songs
 }
 
 // 由串行播放请求持有。版本相同才能复用只读切片，新版本的空列表表示真正清空。

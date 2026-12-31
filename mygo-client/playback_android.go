@@ -32,7 +32,7 @@ func (p *androidPlayback) request(ctx context.Context, cmd command, out *state) 
 		}
 		body := map[string]any{"songId": q.ID, "songIds": q.Queue}
 		if len(q.Online) > 0 {
-			body["online"] = q.Online
+			body["online"] = q.onlineByID()
 		}
 		if args, ok := cmd.body.(map[string]string); ok {
 			if args["scope"] == "favorites" {

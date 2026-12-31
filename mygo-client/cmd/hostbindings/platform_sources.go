@@ -196,11 +196,9 @@ internal class MusesPlugin : PlatformBridge() {
     private suspend fun findTrack(id: String): Song =
         search.lookup(id, favorites, true, "selection") { recentTrack(id) } ?: HostNotice.TrackExpired.fail()
 
-    private suspend fun playbackSongs(args: JSONObject, plan: PlayerAction): List<Song> {
+    private suspend fun playbackSongs(tracks: JSONObject?, plan: PlayerAction): List<Song> {
         val ordered = plan.ordered
-        val online = args.optJSONArray("online")?.let { raw ->
-            OnlineTrackSession.decodeSaved(Json.parseToJsonElement(raw.toString())).associateBy { it.id }
-        }.orEmpty()
+        val online = tracks?.let { Json.decodeFromString<Map<String, Song>>(it.toString()) }.orEmpty()
         val saved = if (plan.saved) favorites.savedOnlineSongs(ordered.toSet()) else emptyMap()
         return GoLibrary.playback(ordered, online, saved, playbackPreferences.preferredQuality())
     }
@@ -304,7 +302,8 @@ internal class MusesPlugin : PlatformBridge() {
         player.connect()
         var sourceNotice = ""
         if (method != playerStatePath) {
-            val plan = player.planAction(method, JsonObject(Json.parseToJsonElement(args.toString()).jsonObject - "online"))
+            val tracks = args.remove("online") as? JSONObject
+            val plan = player.planAction(method, Json.parseToJsonElement(args.toString()).jsonObject)
             plan.error?.let { error(it) }
             when (plan.cmd) {
                 "source-remove" -> withContext(NonCancellable) {
@@ -320,7 +319,7 @@ internal class MusesPlugin : PlatformBridge() {
                 }
                 "play" -> {
                     val id = requireNotNull(plan.songId)
-                    val queue = withContext(Dispatchers.IO) { playbackSongs(args, plan) }
+                    val queue = withContext(Dispatchers.IO) { playbackSongs(tracks, plan) }
                     require(queue.any { it.id == id }) { HostNotice.SongRemoved.text }
                     player.play(id, queue)
                     check(player.currentSongId == id) { HostNotice.Connecting.text }
@@ -473,15 +472,9 @@ import android.provider.Settings
 import android.view.*
 import android.view.accessibility.AccessibilityManager
 import com.muses.player.core.lyrics.DesktopLyricsSnapshot
-import kotlinx.serialization.json.Json
+import com.muses.player.core.lyrics.encodeForPlayback
 import kotlinx.coroutines.*
 import com.muses.player.core.scrape.*
-
-internal fun DesktopLyricsSnapshot.openLyrics(page: DesktopLyricsSnapshot? = null): Long {
-    fun encode(snapshot: DesktopLyricsSnapshot) =
-        Json.encodeToString(DesktopLyricsSnapshot.serializer(), snapshot).encodeToByteArray()
-    return OverlayNative.open(encode(this), page?.let(::encode) ?: byteArrayOf())
-}
 
 @androidx.annotation.Keep
 open class SystemThumbnailDecoder {
@@ -580,7 +573,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
             var pending = 0L
             try {
                 withContext(Dispatchers.Default) {
-                    pending = fallback.openLyrics(shared.takeIf { it.songId == id })
+                    pending = OverlayNative.open(fallback.encodeForPlayback(id), shared.encodeForPlayback(id), notification = false)
                 }
                 if (token != generation || !current()) return
                 check(pending != 0L) { HostNotice.OverlayRead.text }
@@ -1096,6 +1089,7 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.tag.AudioTagReader
 import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
 import com.muses.player.core.lyrics.DesktopLyricsSnapshot
+import com.muses.player.core.lyrics.encodeForPlayback
 import com.muses.player.core.lyrics.DesktopLyricsState
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackSession
@@ -1687,7 +1681,8 @@ class PlaybackService : MediaSessionService() {
         var pending = 0L
         try {
             val full = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                pending = DesktopLyricsSnapshot(document = document, raw = raw, format = format).openLyrics()
+                val snapshot = DesktopLyricsSnapshot(document = document, raw = raw, format = format)
+                pending = OverlayNative.open(snapshot.encodeForPlayback(null), byteArrayOf(), notification = true)
                 if (pending == 0L) return@withContext null
                 raw ?: OverlayNative.sessionLrc(pending).decodeToString()
             }

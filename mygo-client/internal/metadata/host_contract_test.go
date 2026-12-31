@@ -68,10 +68,11 @@ func TestLyricDisplayGuards(t *testing.T) {
 	if ReassertLine(1100, 101, false, true) || !ReassertLine(1101, 101, false, true) || DesktopSource(true, true, true, false) != 0 || DesktopSource(true, false, false, false) != 3 {
 		t.Fatal("不应覆盖既有精确歌词")
 	}
-	doc := object{"lines": []object{{"text": "测试", "timeMs": 1250, "timingKind": "LineSynchronized", "syllables": []object{{"text": "忽略"}}}}}
-	out := obj(step(t, "lyricDisplay", object{"cmd": "overlay", "id": "new", "page": object{"songId": "old"}, "service": object{"songId": "new", "document": doc}}))
-	line := obj(at(out, 0, "service", "lines"))
-	if out["page"] != nil || integer(line["ms"]) != 1250 || line["syllables"] != nil {
+	out := step(t, "lyricDisplay", object{"cmd": "timed", "lines": []object{
+		{"text": "测试", "timeMs": 1250, "timingKind": "LineSynchronized", "syllables": []object{{"text": "忽略"}}},
+	}})
+	line := obj(at(out, 0))
+	if integer(line["ms"]) != 1250 || line["syllables"] != nil {
 		t.Fatal(out)
 	}
 }

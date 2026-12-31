@@ -2,8 +2,22 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
+
+func BenchmarkNotificationSnapshot(b *testing.B) {
+	const row = `{"timeMs":1250,"text":"测试","translation":"译文","syllables":[{"text":"测","startTimeMs":1250,"endTimeMs":1400},{"text":"试","startTimeMs":1400,"endTimeMs":1800}]}`
+	data := []byte(`{"document":{"lines":[` + strings.Repeat(row+",", 511) + row + `]}}`)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		doc, err := decodeNotificationSnapshot(data)
+		if err != nil || len(doc) != 512 || doc[511].Text != "测试" {
+			b.Fatal("通知快照解析失败", err)
+		}
+	}
+}
 
 func TestOverlaySnapshotTiming(t *testing.T) {
 	doc, err := decodeOverlaySnapshot([]byte(`{
@@ -22,23 +36,25 @@ func TestOverlaySnapshotTiming(t *testing.T) {
 	if len(doc.Lines[1].Syllables) != 0 || doc.Lines[2].Syllables[0].Ruby[0].Text != "注音" {
 		t.Fatal("行级推算与真实逐字时间混淆", doc.Lines)
 	}
-	if got := doc.sessionLRC(); got != "[00:01.250]甲\n[00:02.400]乙\n[00:03.000]丙" {
-		t.Fatal(got)
+	if doc.Lines[0].MS != 1250 || doc.Lines[1].MS != 2400 || doc.Lines[2].MS != 3000 {
+		t.Fatal(doc.Lines)
 	}
 }
 
 func TestOverlaySnapshotStoredLyrics(t *testing.T) {
-	notification, err := decodeOverlaySnapshot([]byte(`{"document":{"lines":[{"timeMs":1000,"text":"通知","translation":"译文","syllables":[{"text":"通知"}]}]}}`))
-	if err != nil || notification.sessionLRC() != "[00:01.000]通知" || notification.precise() || notification.Lines[0].Translation != "" {
+	notification, err := decodeNotificationSnapshot([]byte(`{"document":{"lines":[{"timeMs":1000,"text":"通知","translation":"译文","syllables":[{"text":"通知"}]}]}}`))
+	if err != nil || notification.sessionLRC() != "[00:01.000]通知" || notification.lineText(1000) != "通知" {
 		t.Fatal("通知应只保留行时间和正文", notification, err)
 	}
-	service, err := decodeOverlaySnapshot([]byte(`{"raw":"[00:01.25]本地歌词","format":"LRC"}`))
+	service, err := decodeNotificationSnapshot([]byte(`{"raw":"[00:01.25]本地歌词","format":"LRC"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := chooseOverlayDocument("", overlayDocument{}, service)
-	if len(doc.Lines) != 1 || doc.Lines[0].MS != 1250 || doc.Lines[0].Text != "本地歌词" {
-		t.Fatal(doc)
+	if len(service) != 1 || service[0].TimeMS != 1250 || service[0].Text != "本地歌词" {
+		t.Fatal(service)
+	}
+	if _, err := decodeNotificationSnapshot([]byte(`{"document":`)); err == nil {
+		t.Fatal("不应接受截断的通知快照")
 	}
 	if _, err := decodeOverlaySnapshot([]byte(`{"document":`)); err == nil {
 		t.Fatal("不应接受截断的快照")
@@ -116,12 +132,12 @@ func TestOverlayTimelineNewSongAndPlainLines(t *testing.T) {
 }
 
 func TestNotificationTimeline(t *testing.T) {
-	doc := overlayDocument{Lines: []lyricLine{{MS: -10, Text: "忽略"}, {MS: 1250, Text: "在线歌词"}, {MS: 61234, Text: "匹配歌词"}}}
+	doc := notificationTimeline{{TimeMS: -10, Text: "忽略"}, {TimeMS: 1250, Text: "在线歌词"}, {TimeMS: 61234, Text: "匹配歌词"}}
 	if got := doc.sessionLRC(); got != "[00:01.250]在线歌词\n[01:01.234]匹配歌词" {
 		t.Fatal(got)
 	}
-	for ms, want := range map[int64]int{-11: -1, 1249: 0, 1250: 1, 61233: 1, 61234: 2, 90000: 2} {
-		if got := doc.indexAt(ms); got != want {
+	for ms, want := range map[int64]string{-11: "", 1249: "忽略", 1250: "在线歌词", 61233: "在线歌词", 61234: "匹配歌词", 90000: "匹配歌词"} {
+		if got := doc.lineText(ms); got != want {
 			t.Fatal(ms, got)
 		}
 	}

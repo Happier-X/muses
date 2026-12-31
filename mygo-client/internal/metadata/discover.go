@@ -54,6 +54,9 @@ func discover(m object) any {
 		return status
 	case "dimension":
 		items := list(m, "items")
+		if m["dimension"] == "TEXT" && m["query"] != nil {
+			items = rankedTextRows(obj(m, "query"), items, integer(m["limit"]))
+		}
 		if items == nil {
 			items = []any{}
 		}

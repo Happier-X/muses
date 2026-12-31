@@ -16,12 +16,40 @@ type overlayDocument struct {
 	Lines                 []lyricLine
 }
 
-// 直接读取宿主快照，只保留悬浮窗和通知使用的字段，避免整份歌词跨桥往返。
+type notificationLine struct {
+	TimeMS int64
+	Text   string
+}
+
+type notificationTimeline []notificationLine
+
+// 通知和车机只显示行文本，直接解码为时间轴，跳过译文、音节和注音。
+func decodeNotificationSnapshot(data []byte) (notificationTimeline, error) {
+	var snapshot struct {
+		Raw, Format string
+		Document    struct {
+			Lines notificationTimeline
+		}
+	}
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return nil, err
+	}
+	if snapshot.Raw == "" {
+		return snapshot.Document.Lines, nil
+	}
+	parsed := storedLyrics(snapshot.Raw, strings.ToLower(snapshot.Format))
+	lines := make(notificationTimeline, len(parsed))
+	for i, line := range parsed {
+		lines[i] = notificationLine{TimeMS: line.MS, Text: line.Text}
+	}
+	return lines, nil
+}
+
 func decodeOverlaySnapshot(data []byte) (overlayDocument, error) {
 	var snapshot struct {
-		SongID, Raw           *string
-		Title, Artist, Format string
-		Document              struct {
+		SongID, Title, Artist, Format string
+		Raw                           *string
+		Document                      struct {
 			Lines []struct {
 				TimeMS            int64
 				Text, Translation string
@@ -33,24 +61,17 @@ func decodeOverlaySnapshot(data []byte) (overlayDocument, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return overlayDocument{}, err
 	}
-	doc := overlayDocument{Title: snapshot.Title, Artist: snapshot.Artist, Format: snapshot.Format}
-	if snapshot.SongID != nil {
-		doc.SongID = *snapshot.SongID
-	}
+	doc := overlayDocument{SongID: snapshot.SongID, Title: snapshot.Title, Artist: snapshot.Artist, Format: snapshot.Format}
 	if snapshot.Raw != nil {
 		doc.Raw = *snapshot.Raw
 		return doc, nil
 	}
 	doc.Lines = make([]lyricLine, len(snapshot.Document.Lines))
 	for i, line := range snapshot.Document.Lines {
-		doc.Lines[i] = lyricLine{MS: line.TimeMS, Text: line.Text}
-		// 通知快照不带曲目编号，只保留行时间与正文。
-		if snapshot.SongID != nil {
-			doc.Lines[i].Translation = line.Translation
-			// Kotlin 默认省略 Precise。行级推算的音节不能参与逐字进度。
-			if line.TimingKind == "" || line.TimingKind == contract.LyricTimingKindPrecise {
-				doc.Lines[i].Syllables = line.Syllables
-			}
+		doc.Lines[i] = lyricLine{MS: line.TimeMS, Text: line.Text, Translation: line.Translation}
+		// Kotlin 默认省略 Precise。行级推算的音节不能参与逐字进度。
+		if line.TimingKind == "" || line.TimingKind == contract.LyricTimingKindPrecise {
+			doc.Lines[i].Syllables = line.Syllables
 		}
 	}
 	return doc, nil
@@ -143,11 +164,19 @@ func (d overlayDocument) indexAt(position int64) int {
 	return sort.Search(len(d.Lines), func(i int) bool { return d.Lines[i].MS > position }) - 1
 }
 
+func (lines notificationTimeline) lineText(position int64) string {
+	i := sort.Search(len(lines), func(i int) bool { return lines[i].TimeMS > position })
+	if i == 0 {
+		return ""
+	}
+	return strings.TrimSpace(lines[i-1].Text)
+}
+
 // 车机全文使用标准行级 LRC，原有本地歌词由宿主原样传递。
-func (d overlayDocument) sessionLRC() string {
+func (lines notificationTimeline) sessionLRC() string {
 	var text strings.Builder
-	for _, line := range d.Lines {
-		ms := line.MS
+	for _, line := range lines {
+		ms := line.TimeMS
 		if ms < 0 {
 			continue
 		}

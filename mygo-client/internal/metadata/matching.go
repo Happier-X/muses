@@ -322,43 +322,47 @@ func textMatch(data []byte, r request) any {
 		}
 		return best
 	case "rank":
-		seen := map[[9]string]bool{}
-		ids := []int{}
-		scores := make([]evidence, len(input.Hits))
-		for i, item := range input.Hits {
-			key := [9]string{canonical(item.Title), canonical(item.Artist), canonical(item.Album), item.Source, item.RecordingID, item.ReleaseID, item.CandidateID, item.VersionInfo, strconv.FormatFloat(max(0, item.DurationSec), 'g', -1, 64)}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			scores[i] = evaluate(q, item)
-			ids = append(ids, i)
-		}
-		release := func(e evidence) int {
-			if e.Release == nil {
-				return -1
-			}
-			return *e.Release
-		}
-		slices.SortStableFunc(ids, func(i, j int) int {
-			a, b := scores[i], scores[j]
-			if a.Review != b.Review {
-				if a.Review {
-					return 1
-				}
-				return -1
-			}
-			if a.Score != b.Score {
-				return b.Score - a.Score
-			}
-			if release(a) != release(b) {
-				return release(b) - release(a)
-			}
-			return b.Complete - a.Complete
-		})
-		return ids[:min(max(0, input.Max), len(ids))]
+		return rankTextIndices(q, input.Hits, input.Max)
 	}
 	return nil
+}
+
+func rankTextIndices(q textItem, hits []textItem, limit int) []int {
+	seen := map[[9]string]bool{}
+	ids := []int{}
+	scores := make([]evidence, len(hits))
+	for i, item := range hits {
+		key := [9]string{canonical(item.Title), canonical(item.Artist), canonical(item.Album), item.Source, item.RecordingID, item.ReleaseID, item.CandidateID, item.VersionInfo, strconv.FormatFloat(max(0, item.DurationSec), 'g', -1, 64)}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		scores[i] = evaluate(q, item)
+		ids = append(ids, i)
+	}
+	release := func(e evidence) int {
+		if e.Release == nil {
+			return -1
+		}
+		return *e.Release
+	}
+	slices.SortStableFunc(ids, func(i, j int) int {
+		a, b := scores[i], scores[j]
+		if a.Review != b.Review {
+			if a.Review {
+				return 1
+			}
+			return -1
+		}
+		if a.Score != b.Score {
+			return b.Score - a.Score
+		}
+		if release(a) != release(b) {
+			return release(b) - release(a)
+		}
+		return b.Complete - a.Complete
+	})
+	return ids[:min(max(0, limit), len(ids))]
 }
 
 func (q textItem) confident(h textItem) bool {

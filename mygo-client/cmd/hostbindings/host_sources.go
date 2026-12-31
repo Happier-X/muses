@@ -700,9 +700,9 @@ class CoverMatcher(
 		"EditCloudMetaSearch": `package com.muses.player.core.scrape.editmeta
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
-import com.muses.player.core.model.scrape.TextMetaHit
+import com.muses.player.core.model.scrape.OnlineTextQuery
 import com.muses.player.core.scrape.cover.CoverProvider
-import com.muses.player.core.scrape.text.rankTextHits
+import com.muses.player.core.scrape.text.TextMetaProvider
 import com.muses.player.core.network.ProviderHttpException
 import com.muses.player.core.network.ProviderTimeoutException
 import com.muses.player.core.network.providerFailureKind
@@ -730,7 +730,7 @@ private fun sourceFailure(source: String, error: Exception) =
 class EditSearchAbortedException : CancellationException("aborted")
 
 class EditCloudMetaSearch(
-    private val textProviders: List<com.muses.player.core.scrape.text.TextMetaProvider>,
+    private val textProviders: List<TextMetaProvider>,
     private val coverProviders: List<CoverProvider>,
     /**
      * 歌词 provider 全集（id → 端口）；平台过滤后参与。
@@ -809,19 +809,22 @@ class EditCloudMetaSearch(
 
     private suspend inline fun <P, reified T> collect(
         dimension: EditDimKey, providers: List<P>, limit: Int, signal: AbortSignal?, id: (P) -> String,
-        finish: (List<T>) -> List<T> = { it }, fetch: suspend (P) -> List<T>,
+        query: OnlineTextQuery? = null, fetch: suspend (P) -> List<T>,
     ): EditDimResult<T> {
+        val batches = mutableListOf<JsonElement>()
         val items = linkedSetOf<T>()
         val urls = mutableSetOf<String>()
         val errors = mutableListOf<EditSourceFailure>()
         var aborted = false
         for (p in providers) {
-            if (items.size >= limit) break
+            if (query == null && items.size >= limit) break
             try {
                 if (signal?.isAborted() == true) throw EditSearchAbortedException()
                 val hits = fetch(p)
                 if (signal?.isAborted() == true) throw EditSearchAbortedException()
-                hits.filterTo(items) { it !is EditCoverCandidate || urls.add(it.remoteUrl.lowercase()) }
+                if (query != null && p is TextMetaProvider) {
+                    batches.add(buildJsonObject { put("provider", p.id.name); put("hits", payload(hits)) })
+                } else hits.filterTo(items) { it !is EditCoverCandidate || urls.add(it.remoteUrl.lowercase()) }
             } catch (e: EditSearchAbortedException) {
                 aborted = true
                 break
@@ -831,17 +834,16 @@ class EditCloudMetaSearch(
                 errors += sourceFailure(id(p), e)
             }
         }
-        val rows = finish(items.toList())
         return hostResult(HostApi.Search.discoverDimension(
-            dimension = dimension.name,
-            items = payload(rows),
+            dimension = dimension.name, query = query, limit = limit,
+            items = if (query != null) JsonArray(batches) else payload(items.toList()),
             failures = payload(errors),
             aborted = aborted,
         ))
     }
 
-    private inline fun <reified T> hits(dim: EditDimKey, rows: List<T>, source: String? = null): List<T> =
-        hostResult(HostApi.Search.searchPlanHits(dimension = dim.name, hits = payload(rows), provider = source))
+    private inline fun <reified T> hits(dim: EditDimKey, rows: List<T>): List<T> =
+        hostResult(HostApi.Search.searchPlanHits(dimension = dim.name, hits = payload(rows), provider = null))
 
     suspend fun retryFailed(
         query: EditCloudMetaQuery,
@@ -863,9 +865,8 @@ class EditCloudMetaSearch(
         val cq = q.coverQuery()
         return coroutineScope {
             val text = async {
-                collect(EditDimKey.TEXT, plan.text.map(textProviders::get), Int.MAX_VALUE, signal, { it.id.wire },
-                    { rows: List<TextMetaHit> -> rankTextHits(rows, tq, plan.limit) }) { provider ->
-                    hits(EditDimKey.TEXT, requestSource { provider.searchCandidates(tq) }, provider.id.name)
+                collect(EditDimKey.TEXT, plan.text.map(textProviders::get), plan.limit, signal, { it.id.wire }, tq) { provider ->
+                    requestSource { provider.searchCandidates(tq) }
                 }
             }
             val cover = async {
@@ -1138,9 +1139,6 @@ internal fun textRequest(stage: String, query: OnlineTextQuery, hit: TextMetaHit
 
 fun pickBestHit(hits: List<TextMetaHit>, query: OnlineTextQuery): TextMetaHit? =
     hits.getOrNull(match("pick", query, hits = hits))
-
-fun rankTextHits(hits: List<TextMetaHit>, query: OnlineTextQuery, max: Int): List<TextMetaHit> =
-    match<List<Int>>("rank", query, hits = hits, max = max).map(hits::get)
 `,
 		"CoverSnapshotStore": `package com.muses.player.core.scrape.writeback
 
@@ -5017,12 +5015,11 @@ class PlatformCredentials(
 `,
 		"DesktopLyricsState": `package com.muses.player.core.lyrics
 
-import com.muses.player.core.scrape.HostApi
-
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.model.LyricTimingKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
 
 /** 双端悬浮歌词复用播放页已解析的文档，不写库、不补充本地歌词。 */
 object DesktopLyricsState {
@@ -5035,10 +5032,9 @@ fun LyricsDocument.hasPreciseDesktopLyrics(): Boolean = lines.any {
     it.timingKind == LyricTimingKind.Precise && it.syllables.isNotEmpty()
 }
 
-fun overlayPayload(id: String, shared: DesktopLyricsSnapshot, fallback: DesktopLyricsSnapshot) =
-    HostApi.Media.lyricOverlay(id = id, page = shared.takeIf { it.songId == id }, service = fallback.takeIf { it.songId == id }).encodeToByteArray()
-
-fun notificationPayload(document: LyricsDocument) = HostApi.Media.lyricNotification(document.lines).encodeToByteArray()
+fun DesktopLyricsSnapshot.encodeForPlayback(id: String?) = if (songId == id)
+    Json.encodeToString(DesktopLyricsSnapshot.serializer(), this).encodeToByteArray()
+else byteArrayOf()
 `,
 		"LyricsMatcher": `package com.muses.player.core.lyrics
 

@@ -41,31 +41,8 @@ func displayLines(rows []any, voice bool) []object {
 	return result
 }
 func lyricDisplay(m object) any {
-	switch m["cmd"] {
-	case "timed":
+	if m["cmd"] == "timed" {
 		return displayLines(list(m, "lines"), false)
-	case "notification":
-		rows := []object{}
-		for _, l := range list(m, "lines") {
-			rows = append(rows, object{"ms": get(l, "timeMs"), "text": get(l, "text")})
-		}
-		return object{"service": object{"lines": rows}}
-	case "overlay":
-		out := object{"songId": m["id"]}
-		for _, key := range []string{"page", "service"} {
-			s := obj(m, key)
-			if s["songId"] != m["id"] {
-				continue
-			}
-			row := object{"songId": s["songId"], "title": s["title"], "artist": s["artist"]}
-			if s["raw"] != nil {
-				row["raw"], row["format"] = s["raw"], s["format"]
-			} else {
-				row["lines"] = displayLines(list(s, "document", "lines"), false)
-			}
-			out[key] = row
-		}
-		return out
 	}
 	return nil
 }

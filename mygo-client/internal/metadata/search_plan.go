@@ -49,6 +49,45 @@ func searchCandidate(m object) any {
 	}
 	return hit
 }
+func prepareTextHit(row object, provider any) bool {
+	if str(row, "title") == "" && str(row, "artist") == "" && str(row, "album") == "" {
+		return false
+	}
+	row["source"] = provider
+	return true
+}
+
+func rankingItem(row object) textItem {
+	return textItem{
+		Title: val(row, "title"), Artist: val(row, "artist"), Album: val(row, "album"),
+		Source: val(row, "source"), RecordingID: val(row, "recordingId"), ReleaseID: val(row, "releaseId"),
+		CandidateID: val(row, "candidateId"), VersionInfo: val(row, "versionInfo"), DurationSec: num(str(row, "durationSec")),
+	}
+}
+
+// 各来源按请求顺序汇总后统一去重、排序和截断，保留原始候选供审核。
+func rankedTextRows(query object, batches []any, limit int) []any {
+	var rows []any
+	var hits []textItem
+	for _, group := range batches {
+		provider := get(group, "provider")
+		for _, raw := range list(group, "hits") {
+			row := obj(raw)
+			if !prepareTextHit(row, provider) {
+				continue
+			}
+			rows = append(rows, row)
+			hits = append(hits, rankingItem(row))
+		}
+	}
+	indices := rankTextIndices(rankingItem(query), hits, limit)
+	out := make([]any, len(indices))
+	for i, index := range indices {
+		out[i] = rows[index]
+	}
+	return out
+}
+
 func searchPlan(m object) any {
 	switch m["cmd"] {
 	case "diagnostic":
@@ -67,11 +106,8 @@ func searchPlan(m object) any {
 		rows := []any{}
 		for _, v := range list(m, "hits") {
 			row := obj(v)
-			if m["dimension"] == "TEXT" {
-				if str(row, "title") == "" && str(row, "artist") == "" && str(row, "album") == "" {
-					continue
-				}
-				row["source"] = m["provider"]
+			if m["dimension"] == "TEXT" && !prepareTextHit(row, m["provider"]) {
+				continue
 			}
 			if hit := searchCandidate(object{"dimension": m["dimension"], "hit": row}); hit != nil {
 				rows = append(rows, hit)

@@ -41,7 +41,6 @@ import (
 	mediaplan "muses/mygo-client/internal/metadata"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -51,6 +50,7 @@ var overlayHandles sync.Map
 var overlayID atomic.Int64
 
 var overlayTimelines sync.Map
+var notificationTimelines sync.Map
 
 type activeOverlayFrame struct {
 	frame    *overlayFrame
@@ -58,7 +58,7 @@ type activeOverlayFrame struct {
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_open
-func Java_com_muses_player_core_media_playback_OverlayNative_open(env *C.JNIEnv, receiver C.jobject, service, page C.jbyteArray) C.jlong {
+func Java_com_muses_player_core_media_playback_OverlayNative_open(env *C.JNIEnv, receiver C.jobject, service, page C.jbyteArray, notification C.jboolean) C.jlong {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	n, m := C.overlaySize(env, service), C.overlaySize(env, page)
@@ -67,6 +67,15 @@ func Java_com_muses_player_core_media_playback_OverlayNative_open(env *C.JNIEnv,
 	}
 	data := make([]byte, max(n, m))
 	C.overlayRead(env, service, (*C.jbyte)(unsafe.Pointer(&data[0])), n)
+	if notification != 0 {
+		lines, err := decodeNotificationSnapshot(data[:n])
+		if err != nil || len(lines) == 0 || m != 0 {
+			return 0
+		}
+		id := overlayID.Add(1)
+		notificationTimelines.Store(id, lines)
+		return C.jlong(id)
+	}
 	fallback, err := decodeOverlaySnapshot(data[:n])
 	if err != nil {
 		return 0
@@ -159,6 +168,7 @@ func Java_com_muses_player_core_media_playback_OverlayNative_release(env *C.JNIE
 	gestures.Delete(int64(id))
 	overlayHandles.Delete(int64(id))
 	overlayTimelines.Delete(int64(id))
+	notificationTimelines.Delete(int64(id))
 }
 
 // 调用者固定在进入 JNI 时的线程，系统解码只处理内容 URI、超大图及特殊格式。
@@ -200,11 +210,8 @@ func Java_com_muses_player_core_media_playback_OverlayNative_lineText(env *C.JNI
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var raw []byte
-	if value, ok := overlayTimelines.Load(int64(id)); ok {
-		doc := value.(*overlayTimeline).doc
-		if index := doc.indexAt(int64(position)); index >= 0 {
-			raw = []byte(strings.TrimSpace(doc.Lines[index].Text))
-		}
+	if value, ok := notificationTimelines.Load(int64(id)); ok {
+		raw = []byte(value.(notificationTimeline).lineText(int64(position)))
 	}
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(raw))), C.jint(len(raw)))
 }
@@ -213,11 +220,11 @@ func Java_com_muses_player_core_media_playback_OverlayNative_lineText(env *C.JNI
 func Java_com_muses_player_core_media_playback_OverlayNative_sessionLrc(env *C.JNIEnv, receiver C.jobject, id C.jlong) C.jbyteArray {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	value, ok := overlayTimelines.Load(int64(id))
+	value, ok := notificationTimelines.Load(int64(id))
 	if !ok {
 		return C.overlayBytes(env, nil, 0)
 	}
-	raw := []byte(value.(*overlayTimeline).doc.sessionLRC())
+	raw := []byte(value.(notificationTimeline).sessionLRC())
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(raw))), C.jint(len(raw)))
 }
 

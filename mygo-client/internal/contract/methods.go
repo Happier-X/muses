@@ -78,8 +78,6 @@ var Methods = []Method{
 	{"historyRead", "records", "history", "raw:s append:j at:s clear:b!", result[[]ScrapeHistoryEntry]()},
 
 	{"lyricTimed", "lyricDisplay", "timed", "lines:j", result[JsonArray]()},
-	{"lyricNotification", "lyricDisplay", "notification", "lines:j", nil},
-	{"lyricOverlay", "lyricDisplay", "overlay", "id:s page:j service:j", nil},
 	{"downloadStep", "downloadControl", "step", "binding:s! arguments:j task:j", result[*DownloadChange]()},
 	{"taskDecline", "taskFlow", "decline", "task:j", result[DownloadTask]()},
 	{"taskMetadata", "taskFlow", "metadata", "task:j", result[DownloadTask]()},
@@ -142,7 +140,7 @@ var Methods = []Method{
 	{"destinationPaths", "destination", "paths", "path:s", result[[]string]()},
 	{"destinationTarget", "destination", "target", "key:s! sources:j", result[*DownloadTarget]()},
 	{"destinationUrl", "destination", "url", "server:s path:s", result[string]()},
-	{"discoverDimension", "discover", "dimension", "dimension:s items:j failures:j aborted:b!", nil},
+	{"discoverDimension", "discover", "dimension", "dimension:s items:j failures:j aborted:b! query:j limit:n!", nil},
 	{"discoverMerge", "discover", "merge", "result:j aborted:b!", result[EditCloudMetaResult]()},
 	{"discoverMergePrevious", "discover", "merge", "previous:j result:j", result[EditCloudMetaResult]()},
 	{"discoverQuery", "discover", "query", "query:j", result[*EditCloudMetaQuery]()},
