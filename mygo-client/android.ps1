@@ -22,7 +22,7 @@ $targets = @{
 }
 # 交叉编译只在脚本内生效，避免后续桌面测试误用安卓目标。
 $previousEnvironment = @{}
-foreach ($key in 'GOOS', 'GOARCH', 'CGO_ENABLED', 'CGO_LDFLAGS', 'CC') {
+foreach ($key in 'GOOS', 'GOARCH', 'CGO_ENABLED', 'CGO_CFLAGS', 'CGO_LDFLAGS', 'CC') {
     $previousEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
 }
 Push-Location $PSScriptRoot
@@ -38,14 +38,17 @@ try {
     if (!(Test-Path "$hostDir/MyGoActivity.kt")) { throw '找不到 MyGo 安卓宿主源码' }
     $env:GOOS = 'android'
     $env:CGO_ENABLED = '1'
-    $env:CGO_LDFLAGS = '-Wl,-z,max-page-size=16384'
+    # 按函数和数据分节，让链接器剔除未引用的 SQLite 代码，保留 16 KiB 页对齐。
+    $env:CGO_CFLAGS = '-Os -ffunction-sections -fdata-sections'
+    # 最低支持 API 29，压缩重定位表时仍需使用安卓旧版 RELR 标签。
+    $env:CGO_LDFLAGS = '-Wl,--gc-sections,-z,max-page-size=16384,--pack-dyn-relocs=android+relr,--use-android-relr-tags'
     foreach ($arch in $Architectures) {
         $target = $targets[$arch]
         $lib = Join-Path $out "jniLibs/$($target.ABI)"
         New-Item -ItemType Directory -Force -Path $lib | Out-Null
         $env:GOARCH = $arch
         $env:CC = '"' + $clang + '" --target=' + $target.Triple + '29'
-        go build -trimpath -buildmode=c-shared -ldflags '-s -w' -o "$lib/libmygoapp.so" .
+        go build -trimpath -tags sqlite_omit_load_extension -buildmode=c-shared -ldflags '-s -w' -o "$lib/libmygoapp.so" .
         if ($LASTEXITCODE -ne 0) { throw "Android $($target.ABI) 原生库编译失败" }
     }
 } finally {
