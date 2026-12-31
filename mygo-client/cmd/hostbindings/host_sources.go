@@ -757,9 +757,6 @@ class EditCloudMetaSearch(
 
     fun diagnosticTargets(options: SearchOptions = SearchOptions()) = ports(options).targets
 
-    private fun subset(plan: SearchPorts) = EditCloudMetaSearch(plan.text.map(textProviders::get),
-        plan.cover.map(coverProviders::get), plan.lyrics.map(lyricsPorts::get))
-
     suspend fun diagnose(
         query: EditCloudMetaQuery,
         options: SearchOptions = SearchOptions(),
@@ -780,8 +777,7 @@ class EditCloudMetaSearch(
                 )
             val row = hostAttempt({
                 requestSource {
-                    val engine = subset(ports(options, target))
-                    val result = engine.search(query, SearchOptions(dimensions = setOf(target.dimension)))
+                    val result = runSearch(query, options, target = target)
                     diagnosticCoverProbe?.let { probe ->
                         result.cover.items.forEach {
                             checkingImage = true
@@ -811,6 +807,7 @@ class EditCloudMetaSearch(
         dimension: EditDimKey, providers: List<P>, limit: Int, signal: AbortSignal?, id: (P) -> String,
         query: OnlineTextQuery? = null, fetch: suspend (P) -> List<T>,
     ): EditDimResult<T> {
+        if (providers.isEmpty()) return emptyDim()
         val batches = mutableListOf<JsonElement>()
         val items = linkedSetOf<T>()
         val urls = mutableSetOf<String>()
@@ -850,7 +847,7 @@ class EditCloudMetaSearch(
         previous: EditCloudMetaResult,
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
-        val retry = subset(ports(SearchOptions(), retry = previous)).search(query, signal = signal)
+        val retry = runSearch(query, SearchOptions(), signal, retry = previous)
         return HostApi.Search.discoverMergePrevious(previous = previous, result = retry)
     }
 
@@ -858,9 +855,14 @@ class EditCloudMetaSearch(
         query: EditCloudMetaQuery,
         options: SearchOptions = SearchOptions(),
         signal: AbortSignal? = null,
+    ) = runSearch(query, options, signal)
+
+    private suspend fun runSearch(
+        query: EditCloudMetaQuery, options: SearchOptions, signal: AbortSignal? = null,
+        target: SourceDiagnosticTarget? = null, retry: EditCloudMetaResult? = null,
     ): EditCloudMetaResult {
         val q = HostApi.Search.discoverQuery(query = query) ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
-        val plan = ports(options)
+        val plan = ports(options, target, retry)
         val tq = q.textQuery()
         val cq = q.coverQuery()
         return coroutineScope {

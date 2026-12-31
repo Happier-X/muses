@@ -78,12 +78,13 @@ import kotlinx.serialization.json.*
 object GoMetadata {
     const val limit = %d
     lateinit var request: (ByteArray) -> ByteArray
+    internal fun encode(body: JsonObject) = workflowJson.encodeToString(JsonObject.serializer(), body).encodeToByteArray()
     fun call(action: String, body: JsonObjectBuilder.() -> Unit): String {
-        val data = buildJsonObject {
+        val data = encode(buildJsonObject {
             put("op", "metadata")
             put("action", action)
             body()
-        }.toString().encodeToByteArray()
+        })
         require(data.size <= limit) { HostNotice.SongTooLarge.text }
         return request(data).decodeToString()
     }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"muses/mygo-client/internal/contract"
+	mediaplan "muses/mygo-client/internal/metadata"
 	"sort"
 	"strings"
 	"sync"
@@ -104,32 +105,54 @@ func chooseOverlayDocument(id string, page, service overlayDocument) overlayDocu
 type overlayTimeline struct {
 	mu                                   sync.Mutex
 	doc                                  overlayDocument
+	layout                               contract.OverlayInput
 	line                                 int
 	playing, translation                 bool
 	position, sampled, started, revision int64
 }
 
-func (t *overlayTimeline) tick(position, now int64, playing, translation bool) int64 {
+// now 为负时只更新样式。正返回值是待排版版本，零表示复用，负值只重绘暂停帧。
+func (t *overlayTimeline) update(position, now int64, playing, translation bool, installedWidth int, layout contract.OverlayInput) int64 {
+	layout.Width = int32(mediaplan.OverlayWidth(int(layout.Width), float32(layout.Density)))
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	index := t.doc.indexAt(position)
-	if t.revision == 0 || t.line != index || t.translation != translation || t.playing != playing {
-		if t.revision == 0 || t.line != index || t.translation != translation {
+	changed := t.revision == 0
+	if now >= 0 {
+		index := t.doc.indexAt(position)
+		if changed || t.line != index || t.translation != translation {
 			t.started = now
+			changed = true
 		}
-		t.revision++
+		changed = changed || t.playing != playing
+		t.line, t.position, t.sampled, t.playing, t.translation = index, position, now, playing, translation
+		if !changed && installedWidth == int(layout.Width) {
+			if !playing {
+				return -1
+			}
+			return 0
+		}
 	}
-	t.line, t.position, t.sampled, t.playing, t.translation = index, position, now, playing, translation
+	if !changed && t.layout == layout {
+		return 0
+	}
+	t.layout = layout
+	t.revision++
 	return t.revision
 }
 
-func (t *overlayTimeline) apply(spec *overlaySpec) {
+// 排版线程只接收版本号，持锁复制快照后再进行耗时的文字布局。
+func (t *overlayTimeline) frameSpec(revision int64) (overlaySpec, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	spec.Title = t.doc.Title
-	spec.Playing = t.playing
-	spec.Words = nil
-	spec.Secondary = ""
+	if revision != t.revision || revision <= 0 {
+		return overlaySpec{}, false
+	}
+	l := t.layout
+	spec := overlaySpec{
+		Width: int(l.Width), Size: int(l.Size), Density: float32(l.Density), Scaled: float32(l.Scaled),
+		Color: uint32(l.Color), Accent: uint32(l.Accent), Controls: l.Controls, Editing: l.Editing,
+		Title: t.doc.Title, Playing: t.playing,
+	}
 	if t.line >= 0 && t.line < len(t.doc.Lines) {
 		line := t.doc.Lines[t.line]
 		if strings.TrimSpace(line.Text) != "" {
@@ -138,7 +161,7 @@ func (t *overlayTimeline) apply(spec *overlaySpec) {
 			if t.translation && strings.TrimSpace(line.Translation) != "" {
 				spec.Secondary = line.Translation
 			}
-			return
+			return spec, true
 		}
 	}
 	spec.Primary = t.doc.Title
@@ -148,6 +171,7 @@ func (t *overlayTimeline) apply(spec *overlaySpec) {
 	if strings.TrimSpace(t.doc.Artist) != "" {
 		spec.Secondary = t.doc.Artist
 	}
+	return spec, true
 }
 
 func (t *overlayTimeline) clock(now int64) (int64, int64) {

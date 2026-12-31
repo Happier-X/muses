@@ -527,7 +527,6 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
     private var session = 0L
     private var revision = 0L
     private var generation = 0L
-    private var lastSpec: OverlayInput? = null
     private fun changeControls(action: String, size: Int = controls.size) {
         controls = HostApi.Media.overlayControls(actionName = action, visible = controls.visible, editing = controls.editing, size = size)
     }
@@ -582,39 +581,32 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
                 pending = 0L
                 page = shared
                 service = fallback
-                revision = 0
             } finally {
                 if (pending != 0L) OverlayNative.release(pending)
             }
         }
-        val next = OverlayNative.tick(session, position, now, playing, translation)
-        val metrics = context.resources.displayMetrics
-        if (revision != next || params?.width != windowWidth(metrics)) {
-            revision = next
-            refresh()
-        } else if (!playing) view?.invalidate()
+        refresh(position, now, playing, translation)
     }
 
-    private fun windowWidth(m: android.util.DisplayMetrics) =
-        OverlayNative.width(m.widthPixels, m.density)
-
-    private fun refresh() {
-        val handle = session.takeIf { it != 0L } ?: return
+    private fun refresh(position: Long = 0L, now: Long = -1L, playing: Boolean = false, translation: Boolean = false) {
+        val handle = session
+        if (handle == 0L) return
         val m = context.resources.displayMetrics
-        val spec = OverlayInput(windowWidth(m), m.density.toDouble(), m.scaledDensity.toDouble(),
-            controls.size, color, accent.toLong() and 0xffffffffL, controls.visible, controls.editing, handle, revision)
-        if (lastSpec == spec) return
-        lastSpec = spec
+        val next = OverlayNative.update(handle, position, now, playing, translation, params?.width ?: 0,
+            m.widthPixels, m.density, m.scaledDensity, controls.size, color, accent, controls.visible, controls.editing)
+        if (next < 0L) view?.invalidate()
+        if (next <= 0L) return
+        revision = next
         preparation?.cancel()
         preparation = renderer.launch {
             var frameId = 0L
             try {
-                val bytes = OverlayNative.prepare(handle, workflowJson.encodeToString(OverlayInput.serializer(), spec).encodeToByteArray())
+                val bytes = OverlayNative.prepare(handle, next)
                 if (bytes.isEmpty()) return@launch
                 val frame = workflowJson.decodeFromString(OverlayLayout.serializer(), bytes.decodeToString())
                 frameId = frame.ID
                 withContext(Dispatchers.Main.immediate) {
-                    if (lastSpec == spec && Settings.canDrawOverlays(context)) {
+                    if (session == handle && revision == next && Settings.canDrawOverlays(context)) {
                         install(frame)
                         frameId = 0
                     }
@@ -731,7 +723,6 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         session = 0L
         page = null
         service = null
-        lastSpec = null
         controls = controls.copy(visible = false, editing = false, timeout = 0)
     }
 }

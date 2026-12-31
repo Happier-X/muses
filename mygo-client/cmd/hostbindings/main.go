@@ -13,9 +13,29 @@ import (
 
 var types = map[string]string{"x": "fields", "s": "String", "n": "Number", "b": "Boolean", "j": "JsonElement"}
 
+func requestArgument(t reflect.Type, key string) string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Slice || t.Kind() == reflect.Map {
+		return "collectionArgument(" + key + ")"
+	}
+	return "payload(" + key + ")"
+}
+
 func render(specs []contract.Method) []byte {
 	var out bytes.Buffer
-	out.WriteString("package com.muses.player.core.scrape\n\nimport kotlinx.serialization.json.*\n\nobject HostApi {\n")
+	out.WriteString(`package com.muses.player.core.scrape
+
+import kotlinx.serialization.json.*
+
+// 仅嵌入序列化器生成的完整集合，避免为每个元素再构造 JSON 节点。
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+private inline fun <reified T> collectionArgument(value: T): JsonElement =
+    if (value == null) JsonNull else JsonUnquotedLiteral(workflowJson.encodeToString(value))
+
+object HostApi {
+`)
 	names := map[reflect.Type]string{}
 	for _, spec := range contract.Models {
 		names[reflect.TypeOf(spec.Value)] = spec.Package
@@ -47,7 +67,7 @@ func render(specs []contract.Method) []byte {
 					panic("非文档参数 " + k)
 				}
 				typ = fieldType(input, input.Implements(reflect.TypeFor[interface{ IsSet() }]()), "scrape", names)
-				value = "payload(" + k + ")"
+				value = requestArgument(input, k)
 			} else if t != "j" {
 				if !field.Required {
 					typ += "?"

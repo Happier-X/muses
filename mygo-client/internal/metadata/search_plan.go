@@ -117,16 +117,20 @@ func searchPlan(m object) any {
 	case "ports":
 		targets := []object{}
 		seen := map[string]bool{}
-		for _, key := range searchPorts(m) {
-			if !seen[key] {
-				d, id, _ := strings.Cut(key, ":")
-				targets = append(targets, object{"dimension": d, "source": id})
-				seen[key] = true
-			}
-		}
+		// 诊断和重试已指定来源，沿用原来二次搜索的默认上限，直接返回原列表中的执行顺序。
+		target, retry := m["target"], m["retry"]
 		limit := 50
-		if get(m, "options", "maxCandidates") != nil {
-			limit = max(1, integer(get(m, "options", "maxCandidates")))
+		if target == nil && retry == nil {
+			for _, key := range searchPorts(m) {
+				if !seen[key] {
+					d, id, _ := strings.Cut(key, ":")
+					targets = append(targets, object{"dimension": d, "source": id})
+					seen[key] = true
+				}
+			}
+			if n := get(m, "options", "maxCandidates"); n != nil {
+				limit = max(1, integer(n))
+			}
 		}
 		out := object{"targets": targets, "limit": limit}
 		for _, dim := range []string{"TEXT", "COVER", "LYRICS"} {
@@ -134,17 +138,19 @@ func searchPlan(m object) any {
 			amll := false
 			for i, v := range list(m, "ports", dim) {
 				id := val(v)
-				ok := seen[dim+":"+id]
-				if m["retry"] != nil {
-					ok = slices.Contains(list(m, "retry", dim), v)
-				}
-				if m["target"] != nil {
-					ok = get(m, "target", "dimension") == dim && get(m, "target", "source") == id
+				var ok bool
+				switch {
+				case target != nil:
+					ok = get(target, "dimension") == dim && get(target, "source") == id
+				case retry != nil:
+					ok = slices.Contains(list(retry, dim), v)
+				default:
+					ok = seen[dim+":"+id]
 				}
 				if !ok {
 					continue
 				}
-				if dim == "LYRICS" && id == "amll" && m["target"] == nil && m["retry"] == nil {
+				if dim == "LYRICS" && id == "amll" {
 					if !amll {
 						indices = append([]int{i}, indices...)
 						amll = true

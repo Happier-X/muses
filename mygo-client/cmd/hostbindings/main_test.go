@@ -90,7 +90,7 @@ func TestBindings(t *testing.T) {
 func TestNativeRequestChannels(t *testing.T) {
 	api := string(render(contract.Methods))
 	for method, expected := range map[string][]string{
-		"libraryPlayback":   {`nativeValue(exchange(nativeRequest("libraryRepository", "playback", checked = true)`, `put("ids", payload(ids))`, `put("restore", restore)`},
+		"libraryPlayback":   {`nativeValue(exchange(nativeRequest("libraryRepository", "playback", checked = true)`, `put("ids", collectionArgument(ids))`, `put("online", collectionArgument(online))`, `put("restore", restore)`},
 		"embedDownloadTags": {"it.size <= GoMetadata.limit", "?.let { nativeValue"},
 		"queueExecution":    {"it.size <= 1048576", "?.let { nativeValue"},
 		"probe":             {"send(nativeRequest(", "singleOrNull() == 1.toByte()"},

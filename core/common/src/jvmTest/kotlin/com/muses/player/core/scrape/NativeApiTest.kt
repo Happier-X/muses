@@ -22,6 +22,32 @@ class NativeApiTest : GoLyricFixture() {
         }
     }
 
+    @Test fun 集合参数保留顺序空值和特殊字符() {
+        val ids = listOf("中文🎶", "引号\"和换行\n", "null", "[1,2]", "中文🎶")
+        withReply("[]", { request ->
+            val args = request.getValue("arguments").jsonObject
+            assertEquals(payload(ids), args["items"])
+            assertEquals(JsonArray(emptyList()), args["known"])
+        }) {
+            assertEquals(emptyList(), HostApi.Library.queueChanges("append", ids, emptyList()))
+        }
+        for (saved in listOf(null, emptyList(), listOf(false, true))) {
+            withReply("null", { request ->
+                assertEquals(payload(saved), request.getValue("arguments").jsonObject.getValue("saved"))
+            }) {
+                assertNull(HostApi.Batch.batchProgressPending(null, saved))
+            }
+        }
+        val online = mapOf("键\n" to """{"id":"甲"}""", "空" to "")
+        withReply("""{"value":[]}""", { request ->
+            assertEquals(payload(ids), request["ids"])
+            assertEquals(payload(online), request["online"])
+            assertEquals(buildJsonObject {}, request["saved"])
+        }) {
+            assertEquals(emptyList(), NativeApi.libraryPlayback(ids, online, emptyMap(), null, false))
+        }
+    }
+
     @Test fun typedValuesKeepNullAndCollectionSemantics() {
         withReply("""{"value":null}""", { request ->
             assertEquals(buildJsonObject {

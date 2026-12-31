@@ -13,7 +13,7 @@ func renderNative(out *bytes.Buffer, names map[reflect.Type]string) {
 	out.WriteString(`
 object NativeApi {
     private fun encode(body: JsonObject, checked: Boolean): ByteArray {
-        val bytes = body.toString().encodeToByteArray()
+        val bytes = GoMetadata.encode(body)
         if (checked) require(bytes.size <= GoMetadata.limit) { "请求数据过大，请减少批量处理数量" }
         return bytes
     }
@@ -81,7 +81,7 @@ object NativeApi {
 				switch strings.TrimSuffix(typ, "?") {
 				case "String", "Int", "Long", "Boolean", "kotlinx.serialization.json.JsonObject", "kotlinx.serialization.json.JsonArray":
 				default:
-					value = "payload(" + value + ")"
+					value = requestArgument(a.Type, value)
 				}
 			}
 			put := fmt.Sprintf("put(%q, %s)", a.Name, value)

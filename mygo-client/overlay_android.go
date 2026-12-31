@@ -38,6 +38,7 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	"muses/mygo-client/internal/contract"
 	mediaplan "muses/mygo-client/internal/metadata"
 	"path/filepath"
 	"runtime"
@@ -97,35 +98,32 @@ func Java_com_muses_player_core_media_playback_OverlayNative_open(env *C.JNIEnv,
 	return C.jlong(id)
 }
 
-//export Java_com_muses_player_core_media_playback_OverlayNative_tick
-func Java_com_muses_player_core_media_playback_OverlayNative_tick(env *C.JNIEnv, receiver C.jobject, id, position, now C.jlong, playing, translation C.jboolean) C.jlong {
+//export Java_com_muses_player_core_media_playback_OverlayNative_update
+func Java_com_muses_player_core_media_playback_OverlayNative_update(env *C.JNIEnv, receiver C.jobject, id, position, now C.jlong, playing, translation C.jboolean, installed, screen C.jint, density, scaled C.jfloat, size C.jint, color C.jlong, accent C.jint, controls, editing C.jboolean) C.jlong {
 	value, ok := overlayTimelines.Load(int64(id))
 	if !ok {
 		return 0
 	}
-	return C.jlong(value.(*overlayTimeline).tick(int64(position), int64(now), playing != 0, translation != 0))
+	layout := contract.OverlayInput{
+		Width: int32(screen), Density: float64(density), Scaled: float64(scaled), Size: int32(size),
+		Color: int64(color), Accent: int64(uint32(accent)), Controls: controls != 0, Editing: editing != 0,
+	}
+	return C.jlong(value.(*overlayTimeline).update(int64(position), int64(now), playing != 0, translation != 0, int(installed), layout))
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_prepare
-func Java_com_muses_player_core_media_playback_OverlayNative_prepare(env *C.JNIEnv, receiver C.jobject, session C.jlong, payload C.jbyteArray) C.jbyteArray {
+func Java_com_muses_player_core_media_playback_OverlayNative_prepare(env *C.JNIEnv, receiver C.jobject, session, revision C.jlong) C.jbyteArray {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	n := C.overlaySize(env, payload)
-	if n <= 0 || n > 1<<20 {
-		return C.overlayBytes(env, nil, 0)
-	}
-	data := make([]byte, n)
-	C.overlayRead(env, payload, (*C.jbyte)(unsafe.Pointer(&data[0])), n)
-	var spec overlaySpec
-	if json.Unmarshal(data, &spec) != nil {
-		return C.overlayBytes(env, nil, 0)
-	}
 	value, ok := overlayTimelines.Load(int64(session))
 	if !ok {
 		return C.overlayBytes(env, nil, 0)
 	}
 	timeline := value.(*overlayTimeline)
-	timeline.apply(&spec)
+	spec, ok := timeline.frameSpec(int64(revision))
+	if !ok {
+		return C.overlayBytes(env, nil, 0)
+	}
 	frame := newOverlayFrame(spec)
 	if frame == nil {
 		return C.overlayBytes(env, nil, 0)
@@ -337,11 +335,6 @@ func Java_com_muses_player_core_media_playback_OverlayNative_touch(env *C.JNIEnv
 		return C.jlong(g.(*mediaplan.OverlayGesture).Touch(int(action), float32(x), float32(y), int(slop), int(left), int(top), int(w), int(h), int(sw), int(sh)))
 	}
 	return 0
-}
-
-//export Java_com_muses_player_core_media_playback_OverlayNative_width
-func Java_com_muses_player_core_media_playback_OverlayNative_width(env *C.JNIEnv, receiver C.jobject, screen C.jint, density C.jfloat) C.jint {
-	return C.jint(mediaplan.OverlayWidth(int(screen), float32(density)))
 }
 
 //export Java_com_muses_player_core_media_playback_OverlayNative_sample
