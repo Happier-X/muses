@@ -268,6 +268,11 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_notificationFavori
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(out))), C.jint(len(out)))
 }
 
+//export Java_com_muses_player_core_media_playback_PlaybackNative_restoreConfig
+func Java_com_muses_player_core_media_playback_PlaybackNative_restoreConfig(env *C.JNIEnv, receiver C.jobject, initialOne, initialShuffle, currentOne, currentShuffle C.jboolean) C.jint {
+	return C.jint(mediaplan.RestorePlaybackConfig(initialOne != 0, initialShuffle != 0, currentOne != 0, currentShuffle != 0))
+}
+
 //export Java_com_muses_player_core_media_playback_PlaybackNative_lyricPoll
 func Java_com_muses_player_core_media_playback_PlaybackNative_lyricPoll(env *C.JNIEnv, receiver C.jobject, now, read, cover C.jlong, changed, precise C.jboolean) C.jint {
 	return C.jint(mediaplan.LyricPoll(int64(now), int64(read), int64(cover), changed != 0, precise != 0))
@@ -279,8 +284,13 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_overlayPosition(en
 }
 
 //export Java_com_muses_player_core_media_playback_PlaybackNative_notificationPoll
-func Java_com_muses_player_core_media_playback_PlaybackNative_notificationPoll(env *C.JNIEnv, receiver C.jobject, now, last C.jlong, changed, song, installed, online, fresh C.jboolean) C.jint {
-	return C.jint(mediaplan.NotificationPoll(int64(now), int64(last), changed != 0, song != 0, installed != 0, online != 0, fresh != 0))
+func Java_com_muses_player_core_media_playback_PlaybackNative_notificationPoll(env *C.JNIEnv, receiver C.jobject, now, last C.jlong, changed, song, installed, sameSong, hasLines, applied C.jboolean, songID C.jbyteArray) C.jint {
+	return C.jint(mediaplan.NotificationSessionPoll(int64(now), int64(last), changed != 0, song != 0, installed != 0,
+		sameSong != 0, hasLines != 0, applied != 0, func() string {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			return jniUTF8(env, songID)
+		}))
 }
 
 //export Java_com_muses_player_core_media_playback_PlaybackNative_desktopSource

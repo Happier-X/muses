@@ -3036,13 +3036,11 @@ class MyGoScrape(
                 "apply" -> {
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
                     val fields = workflowJson.decodeFromJsonElement<Map<String, Set<String>>>(body.getValue("fields"))
-                    val selected = command.selected.map(preview.items::get)
-                    for (part in selected.asSequence().chunked(32)) {
-                        val ids = part.map { it.songId }.toSet()
+                    for (part in command.batches) {
                         check(HostApi.Batch.checkSelection(
-                            items = part,
-                            fields = payload(fields.filterKeys { it in ids }),
-                            current = payload(songs.getSongs(ids.toList())),
+                            items = part.indices.map(preview.items::get),
+                            fields = payload(part.ids.associateWith { fields.getValue(it) }),
+                            current = payload(songs.getSongs(part.ids)),
                         )) { HostNotice.SelectionChanged.text }
                     }
                     check(viewModel.pageState.value === preview) { HostNotice.PreviewChanged.text }
@@ -5778,7 +5776,7 @@ class DownloadManager(
         try {
             transitions.taskBegin(task.id)
             synchronized(schedulerLock) { scheduler.begun(task.id) }
-            val preparation = HostApi.Download.prepareDownload(task.summary())
+            val preparation = HostApi.Download.prepareDownload(task.summary(), candidateProvider != null)
             preparation.error?.let { error(it) }
             if (!preparation.cached && !confirmLibraryDuplicate(task.track.toSong(), task.quality)) {
                 transitions.taskDecline(task.id)
@@ -5790,14 +5788,15 @@ class DownloadManager(
             val (audio, lyrics) = if (preparation.cached) {
                 val file = verifiedAudio(task.localAudioPath, task.localAudioHash, directory)
                 val inspection = inspectAudio(task.id, file)
-                validateAudioDuration(inspection.durationMs, task.track)
+                validateAudioDuration(inspection.durationMs, preparation.expectedMs)
                 if (preparation.rate) rate(task, file, inspection.quality, warnings)
                 file to task.localLyrics
-            } else prepareAudio(task, requireNotNull(preparation.ref), scratch, warnings)
+            } else prepareAudio(task, preparation, scratch, warnings)
 
             val total = audio.length()
             // 保存前重新查询，避免使用已移除的音源。
-            val destination = HostApi.Download.transferDestination(task.summary(), currentSources(), currentDefaultTarget(), total)
+            val destination = HostApi.Download.transferDestination(task.target, task.transferredBytes,
+                task.transferTotalBytes, currentSources(), currentDefaultTarget(), total)
             val target = destination.target
             destination.warning?.let(warnings::add)
             transitions.taskTransfer(task.id, target = target, total = total, warnings = warnings)
@@ -5833,11 +5832,10 @@ class DownloadManager(
         }
     }
 
-    private suspend fun prepareAudio(task: DownloadTask, ref: OnlineTrackRef, scratch: File,
+    private suspend fun prepareAudio(task: DownloadTask, preparation: DownloadPreparation, scratch: File,
         warnings: MutableList<String>): Pair<File, String?> {
-        val requested = LxQuality.fromKey(task.quality) ?: LxQuality.DEFAULT
-        val (audioRef, extension, measured) = downloadAudio(task, ref, requested, scratch)
-        val audio = File(scratch.parentFile, downloadBaseName(task.track) + "." + extension)
+        val (audioRef, extension, measured) = downloadAudio(task, preparation, scratch)
+        val audio = File(scratch.parentFile, preparation.baseName + "." + extension)
         transitions.taskMetadata(task.id)
         rate(task, audio, measured, warnings)
         val (info, failed) = collectMetadata(task, audioRef)
@@ -5892,10 +5890,11 @@ class DownloadManager(
 
     /** 各平台的同档位资源全部不可用后才降档，歌词与封面使用最终下载的曲目引用。 */
     private suspend fun downloadAudio(
-        task: DownloadTask, ref: OnlineTrackRef, requested: LxQuality, scratch: File,
+        task: DownloadTask, preparation: DownloadPreparation, scratch: File,
     ): Triple<OnlineTrackRef, String, DownloadAudioQuality?> {
         val taskId = task.id
-        var state = HostApi.Download.attemptStart(state = null, requested = requested.key, multi = candidateProvider != null)
+        val ref = requireNotNull(preparation.ref)
+        var state = requireNotNull(preparation.attempt)
         val items = mutableListOf(ref)
         val rejected = mutableSetOf<String>()
         var lastError: Exception? = null
@@ -5938,7 +5937,7 @@ class DownloadManager(
                         transitions.taskReset(taskId)
                     }
                     transitions.taskDownloading(taskId, quality = resolved.quality?.key)
-                    val (ext, actual) = fetchAudio(task, resolved.url, scratch, task.resumeValidator.takeIf { state.Resume })
+                    val (ext, actual) = fetchAudio(taskId, resolved.url, scratch, task.resumeValidator.takeIf { state.Resume }, preparation.expectedMs)
                     state = HostApi.Download.attemptAudio(state, quality.name, actual.takeIf { state.Multi }, ext)
                     if (state.Next == "accept") return Triple(item, ext, actual)
                     if (state.Save) {
@@ -5975,16 +5974,16 @@ class DownloadManager(
         check(NativeApi.cleanDownloadCache(transfer, taskId, "part", "")) { "无法清理旧音频分片，请重试" }
     }
 
-    private suspend fun fetchAudio(task: DownloadTask, url: String, scratch: File, validator: String?): Pair<String, DownloadAudioQuality?> {
-        val extension = runTransfer(task.id, url, validator = validator).Extension
+    private suspend fun fetchAudio(id: String, url: String, scratch: File, validator: String?, expectedMs: Long): Pair<String, DownloadAudioQuality?> {
+        val extension = runTransfer(id, url, validator = validator).Extension
         if (extension.isEmpty()) throw DownloadQualityUnavailable(HostNotice.AudioUnsupported.text)
-        val inspection = inspectAudio(task.id, scratch, extension)
+        val inspection = inspectAudio(id, scratch, extension)
         try {
-            validateAudioDuration(inspection.durationMs, task.track)
+            validateAudioDuration(inspection.durationMs, expectedMs)
         } catch (e: DownloadQualityUnavailable) {
             // 试听分片不能续传、不能作为音质降档的备用音频保存。
-            resetPart(task.id)
-            transitions.taskReset(task.id)
+            resetPart(id)
+            transitions.taskReset(id)
             throw e
         }
         return extension to inspection.quality
@@ -5993,8 +5992,8 @@ class DownloadManager(
     private fun inspectAudio(id: String, audio: File, extension: String? = null): DownloadInspection =
         store.audioFiles?.inspect(id, audio.name) ?: inspectAudioHeader(audio, extension)
 
-    private fun validateAudioDuration(actual: Long?, track: DownloadTrack) {
-        HostApi.Download.durationFailure(actual, track.durationMs, track.reference.takeIf { track.durationMs <= 0 })?.let {
+    private fun validateAudioDuration(actual: Long?, expectedMs: Long) {
+        HostApi.Download.durationFailure(actual, expectedMs)?.let {
             throw DownloadQualityUnavailable(it, truncated = true)
         }
     }

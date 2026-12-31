@@ -1252,10 +1252,12 @@ class PlaybackService : MediaSessionService() {
     private fun applyRestoredConfig(player: Player, config: PlayerConfig, initial: PlayerConfig) {
         // 读取期间用户已经切换的模式优先。两项都恢复后才允许写回。
         val current = playerConfig(player)
-        if (current.repeatMode == initial.repeatMode) {
+        val restore = PlaybackNative.restoreConfig(initial.repeatMode == RepeatMode.ONE, initial.shuffleEnabled,
+            current.repeatMode == RepeatMode.ONE, current.shuffleEnabled)
+        if (restore and 1 != 0) {
             player.repeatMode = if (config.repeatMode == RepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_ALL
         }
-        if (current.shuffleEnabled == initial.shuffleEnabled) player.shuffleModeEnabled = config.shuffleEnabled
+        if (restore and 2 != 0) player.shuffleModeEnabled = config.shuffleEnabled
         lastConfig = config
         saveConfigIfChanged(player)
     }
@@ -1448,6 +1450,7 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             var enabled = false
             var previous: String? = null
+            var previousKey = byteArrayOf()
             var lastRead = 0L
             launch {
                 settingsRepository.notificationLyricsEnabled.collect {
@@ -1466,11 +1469,12 @@ class PlaybackService : MediaSessionService() {
                 fun current() = enabled && player.currentMediaItem?.mediaId == id
                 try {
                     val shared = DesktopLyricsState.snapshot.value
-                    val document = shared.document?.takeIf { shared.songId == id && it.lines.isNotEmpty() }
+                    val document = shared.document
+                    val changed = id != previous
+                    val songKey = if (changed && id != null) id.encodeToByteArray() else previousKey
                     val flags = PlaybackNative.notificationPoll(android.os.SystemClock.elapsedRealtime(), lastRead,
-                        id != previous, id != null, notificationSession != 0L,
-                        id != null && OnlineTrackSession.find(id) != null,
-                        document != null && document !== onlineNotificationDocument)
+                        changed, id != null, notificationSession != 0L,
+                        shared.songId == id, !document?.lines.isNullOrEmpty(), document === onlineNotificationDocument, songKey)
                     if (flags and 1 != 0) {
                         cancelNotificationLookup()
                         clearNotificationLyrics()
@@ -1496,7 +1500,9 @@ class PlaybackService : MediaSessionService() {
                         if (!current()) continue
                         lastRead = android.os.SystemClock.elapsedRealtime()
                     }
+                    // 挂起读取期间可能切回上一曲，确认读取完成后再一起更新。
                     previous = id
+                    previousKey = songKey
                     if (flags and 4 != 0 && DesktopLyricsState.snapshot.value === shared) {
                         onlineNotificationLyricsJob?.cancel()
                         installNotificationLyrics(document, null, current = ::current)

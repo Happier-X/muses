@@ -270,14 +270,18 @@ type ScanFields struct {
 	Fields map[string]string `json:"fields"`
 	Names  []string          `json:"names"`
 }
+type ScrapeSelectionBatch struct {
+	Indices []int32  `json:"indices"`
+	IDs     []string `json:"ids"`
+}
 type ScrapeAction struct {
-	ID       *string  `json:"id" fallback:"null"`
-	Journal  *string  `json:"journal" fallback:"null"`
-	Steps    []string `json:"steps" fallback:"emptyList()"`
-	Cmd      *string  `json:"cmd" fallback:"null"`
-	Error    *string  `json:"error" fallback:"null"`
-	Selected []int32  `json:"selected" fallback:"emptyList()"`
-	Index    int32    `json:"index" fallback:"-1"`
+	ID      *string                `json:"id" fallback:"null"`
+	Journal *string                `json:"journal" fallback:"null"`
+	Steps   []string               `json:"steps" fallback:"emptyList()"`
+	Cmd     *string                `json:"cmd" fallback:"null"`
+	Error   *string                `json:"error" fallback:"null"`
+	Batches []ScrapeSelectionBatch `json:"batches" fallback:"emptyList()"`
+	Index   int32                  `json:"index" fallback:"-1"`
 }
 type DownloadMetadata struct {
 	Tags      ScrapeChanges `json:"tags"`
@@ -479,11 +483,14 @@ type ReviewDraft struct {
 }
 
 type DownloadPreparation struct {
-	Cached   bool            `json:"cached"`
-	Rate     bool            `json:"rate"`
-	Warnings []string        `json:"warnings"`
-	Ref      *OnlineTrackRef `json:"ref" fallback:"null"`
-	Error    *string         `json:"error" fallback:"null"`
+	BaseName   string           `json:"baseName" fallback:"\"\""`
+	Attempt    *DownloadAttempt `json:"attempt" fallback:"null"`
+	ExpectedMs int64            `json:"expectedMs"`
+	Cached     bool             `json:"cached"`
+	Rate       bool             `json:"rate"`
+	Warnings   []string         `json:"warnings"`
+	Ref        *OnlineTrackRef  `json:"ref" fallback:"null"`
+	Error      *string          `json:"error" fallback:"null"`
 }
 type CacheResult struct {
 	Hash    *string `json:"hash" fallback:"null"`

@@ -97,6 +97,7 @@ var Models = []Model{
 	{"scrape", TransportProfile{}, nil},
 	{"scrape", ScanRequest{}, nil},
 	{"scrape", ScanFields{}, nil},
+	{"scrape", ScrapeSelectionBatch{}, nil},
 	{"scrape", ScrapeAction{}, nil},
 	{"scrape", DownloadMetadata{}, nil},
 	{"scrape", UploadDestination{}, nil},

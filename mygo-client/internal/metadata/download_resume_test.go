@@ -1,6 +1,34 @@
 package metadata
 
-import "testing"
+import (
+	"testing"
+
+	"muses/mygo-client/internal/contract"
+)
+
+func TestPrepareDownloadPlan(t *testing.T) {
+	track := object{"reference": TrackURI("kw", `{"interval":"03:00"}`, "", ""), "title": "CON"}
+	task := object{"track": track, "quality": "未知"}
+	prepare := func(multi bool) contract.DownloadPreparation {
+		return as[contract.DownloadPreparation](step(t, "downloadWork", object{"cmd": "prepare", "task": task, "multi": multi}))
+	}
+	plan := prepare(true)
+	if plan.BaseName != "_CON" || plan.ExpectedMs != 180000 || plan.Ref == nil || plan.Attempt == nil ||
+		!plan.Attempt.Multi || plan.Attempt.Count != -1 || plan.Attempt.Next != "resolve" || plan.Attempt.Levels[0] != contract.DefaultQuality {
+		t.Fatal(plan)
+	}
+	task["quality"], track["durationMs"] = "flac", 50000
+	plan = prepare(false)
+	if plan.ExpectedMs != 50000 || plan.Attempt == nil || plan.Attempt.Count != 1 || plan.Attempt.Levels[0] != "flac" {
+		t.Fatal(plan)
+	}
+	task["localAudioPath"], task["warnings"] = "cached", []string{"封面缺失"}
+	track["durationMs"] = 0
+	plan = prepare(true)
+	if !plan.Cached || plan.Ref != nil || plan.Attempt != nil || plan.ExpectedMs != 180000 || len(plan.Warnings) != 1 {
+		t.Fatal(plan)
+	}
+}
 
 func TestDownloadDestinationBeforeSave(t *testing.T) {
 	preferred := object{"kind": "WEBDAV", "sourceId": "remote", "label": "远程"}
@@ -16,8 +44,9 @@ func TestDownloadDestinationBeforeSave(t *testing.T) {
 		{[]any{local}, "LOCAL", true},
 		{[]any{}, "DEVICE", true},
 	} {
-		v := downloadWork(object{"cmd": "destination", "task": object{"target": preferred}, "configured": configured, "sources": tc.sources})
-		if val(v, "target", "kind") != tc.kind || get(v, "upload") != (tc.kind == "WEBDAV") || (get(v, "warning") != nil) != tc.changed {
+		v := step(t, "downloadWork", object{"cmd": "destination", "preferred": preferred, "configured": configured,
+			"sources": tc.sources, "transferredBytes": 100, "transferTotalBytes": 100, "total": 100})
+		if val(v, "target", "kind") != tc.kind || get(v, "upload") != (tc.kind == "WEBDAV") || (get(v, "warning") != nil) != tc.changed || get(v, "recover") != !tc.changed {
 			t.Fatalf("%+v: %v", tc, v)
 		}
 	}

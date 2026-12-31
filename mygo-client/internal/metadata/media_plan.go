@@ -67,6 +67,18 @@ func mediaPlan(m object) any {
 	return nil
 }
 
+// RestorePlaybackConfig 只允许恢复读盘期间未被用户切换的项。位 1 循环，位 2 随机。
+func RestorePlaybackConfig(initialOne, initialShuffle, currentOne, currentShuffle bool) int {
+	flags := 0
+	if currentOne == initialOne {
+		flags |= 1
+	}
+	if currentShuffle == initialShuffle {
+		flags |= 2
+	}
+	return flags
+}
+
 // 高频轮询只跨 JNI 传递时间和状态，不序列化歌词。
 func LyricPoll(now, read, cover int64, changed, precise bool) int {
 	bits := 0
@@ -85,6 +97,19 @@ func OverlayPosition(x, y, w, h, screenW, screenH int) int64 {
 	x = min(max(0, x), max(0, screenW-w))
 	y = min(max(0, y), max(0, screenH-h))
 	return int64(x)<<32 | int64(y)
+}
+
+// NotificationSessionPoll 仅在有新文档时从 JNI 读取曲目编号，不跨桥回传整首歌。
+func NotificationSessionPoll(now, last int64, changed, hasSong, installed, sameSong, hasLines, applied bool, songID func() string) int {
+	fresh := hasSong && sameSong && hasLines && !applied
+	online := false
+	if fresh {
+		id := songID()
+		playingOnline.mu.Lock()
+		_, online = playingOnline.tracks[id]
+		playingOnline.mu.Unlock()
+	}
+	return NotificationPoll(now, last, changed, hasSong, installed, online, fresh)
 }
 
 // 通知轮询只读取标志，不让播放器在每个时钟周期重新传递歌词。

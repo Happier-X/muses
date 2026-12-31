@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"muses/mygo-client/internal/contract"
 	"slices"
 	"strings"
 )
@@ -95,16 +96,30 @@ func validateScrape(m object) any {
 			if len(fields) == 0 {
 				return fail("所选字段已变更，请重新确认")
 			}
-			selected := []int{}
+			// 按预览顺序分批查库，宿主只需按本批编号取字段，避免每批遍历全部选择。
+			const batchSize = 32
+			var batches []contract.ScrapeSelectionBatch
+			seen := make(map[string]bool, len(fields))
 			for i, k := range list(m, "items") {
-				if _, ok := fields[val(k)]; ok {
-					selected = append(selected, i)
+				id := val(k)
+				if _, ok := fields[id]; !ok {
+					continue
 				}
+				if seen[id] {
+					return fail("所选字段已变更，请重新确认")
+				}
+				if len(seen)%batchSize == 0 {
+					batches = append(batches, contract.ScrapeSelectionBatch{})
+				}
+				seen[id] = true
+				part := &batches[len(batches)-1]
+				part.Indices = append(part.Indices, int32(i))
+				part.IDs = append(part.IDs, id)
 			}
-			if len(selected) != len(fields) {
+			if len(seen) != len(fields) {
 				return fail("所选字段已变更，请重新确认")
 			}
-			return object{"cmd": cmd, "selected": selected}
+			return object{"cmd": cmd, "batches": batches}
 		}
 		if cmd == "review" {
 			i := slices.Index(list(m, "items"), any(id))

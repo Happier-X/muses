@@ -4,24 +4,42 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 
 	"muses/mygo-client/internal/contract"
 )
 
 // 大音频始终在临时目录中。宿主只负责平台标签、网络及持久化调用。
 func downloadWork(m object) any {
-	task := obj(m, "task")
 	switch m["cmd"] {
 	case "prepare":
+		task := obj(m, "task")
+		track := obj(task, "track")
 		local := task["localAudioPath"] != nil
+		expected := longValue(track["durationMs"])
+		var ref object
+		if !local || expected <= 0 {
+			ref = parseURI(val(track, "reference"))
+		}
+		if expected <= 0 {
+			expected, _ = audioFlow(object{"cmd": "duration", "info": ref["musicInfoJson"]}).(int64)
+		}
 		out := object{"cached": local, "rate": !local || task["actualQualityLabel"] == nil, "warnings": []any{}}
+		out["expectedMs"] = expected
 		if local {
-			out["warnings"] = task["warnings"]
-		} else {
-			out["ref"] = parseURI(val(task, "track", "reference"))
-			if obj(out, "ref") == nil {
-				out["error"] = "在线歌曲信息无效，请重新加入队列"
+			if task["warnings"] != nil {
+				out["warnings"] = task["warnings"]
 			}
+		} else if ref == nil {
+			out["error"] = "在线歌曲信息无效，请重新加入队列"
+		} else {
+			key := val(task, "quality")
+			if !slices.ContainsFunc(contract.Qualities, func(q contract.Quality) bool { return q.Key == key }) {
+				key = contract.DefaultQuality
+			}
+			out["ref"] = ref
+			out["baseName"] = fileBase(val(track, "artist"), val(track, "title"))
+			out["attempt"] = downloadAttempt(object{"event": "start", "multi": m["multi"], "requested": key})
 		}
 		return out
 	case "verify":
@@ -40,6 +58,7 @@ func downloadWork(m object) any {
 		}
 		return downloadControl(object{"cmd": "integrity", "valid": valid, "expected": m["expected"], "hash": hash, "export": export})
 	case "destination":
+		task := object{"target": m["preferred"], "transferredBytes": m["transferredBytes"], "transferTotalBytes": m["transferTotalBytes"]}
 		target := destination(object{"cmd": "effective", "preferred": task["target"], "configured": m["configured"], "sources": m["sources"]})
 		if get(target, "kind") == nil {
 			target = object{"kind": "DEVICE", "label": "设备下载目录"}
