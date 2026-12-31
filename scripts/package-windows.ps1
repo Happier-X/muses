@@ -15,7 +15,8 @@ $isccPath = if ($iscc) { $iscc.Source } else {
 Push-Location $repoRoot
 try {
     New-Item -ItemType Directory -Path $payload -Force | Out-Null
-    & go -C mygo-client build -mod=readonly -trimpath -ldflags "-s -w -H=windowsgui -X main.windowsReleaseVersion=$Version" -o (Join-Path $payload 'Muses.exe') .
+    # 减少函数间的填充字节，保留编译器内联优化。
+    & go -C mygo-client build -mod=readonly -trimpath -ldflags "-s -w -funcalign=8 -H=windowsgui -X main.windowsReleaseVersion=$Version" -o (Join-Path $payload 'Muses.exe') .
     if ($LASTEXITCODE -ne 0) { throw 'MyGo Windows 构建失败' }
 
     $sources = Join-Path $repoRoot 'core/lxsdk/src/jvmShared/resources/lxscripts'

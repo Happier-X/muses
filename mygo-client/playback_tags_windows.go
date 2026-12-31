@@ -4,12 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -107,43 +105,12 @@ func probePlaybackTags(ctx context.Context, path string) (playbackTags, bool) {
 		return playbackTags{}, false
 	}
 	decoder, _ := decoderTool("ffmpeg.exe")
-	const fields = "format=duration:format_tags:stream=codec_name,codec_type,bit_rate,sample_rate,bits_per_sample,bits_per_raw_sample,duration:stream_tags:stream_disposition=attached_pic"
-	data, err := scanOutput(ctx, probe, 2<<20, "-v", "error", "-protocol_whitelist", "file", "-show_entries", fields, "-of", "json", "-i", path)
-	if err != nil {
+	result := probeAudio(ctx, probe, decoder, path)
+	if result == nil {
 		return playbackTags{}, false
 	}
-	var metadata struct {
-		Format struct {
-			Duration string
-			Tags     map[string]string
-		}
-		Streams []probeStream
-	}
-	if json.Unmarshal(data, &metadata) != nil {
-		return playbackTags{}, false
-	}
-	var audio *probeStream
-	cover := -1
-	for i, stream := range metadata.Streams {
-		if audio == nil && stream.CodecType == "audio" {
-			audio = &metadata.Streams[i]
-		}
-		if cover < 0 && stream.CodecType == "video" && stream.Disposition.Attached == 1 {
-			cover = i
-		}
-	}
-	if audio == nil {
-		return playbackTags{}, false
-	}
-	var tags playbackTags
-	tags.Quality = audio.quality()
-	for _, duration := range []string{metadata.Format.Duration, audio.Duration} {
-		if seconds, err := strconv.ParseFloat(duration, 64); err == nil && seconds > 0 && seconds < 9e15 {
-			tags.DurationMS = int64(seconds*1000 + 0.5)
-			break
-		}
-	}
-	for _, group := range []map[string]string{audio.Tags, metadata.Format.Tags} {
+	tags := playbackTags{Quality: result.quality, DurationMS: result.durationMS, Cover: result.cover}
+	for _, group := range result.tags {
 		for key, value := range group {
 			if strings.TrimSpace(value) == "" {
 				continue
@@ -172,12 +139,6 @@ func probePlaybackTags(ctx context.Context, path string) (playbackTags, bool) {
 			}
 		}
 	}
-	if cover >= 0 && decoder != "" {
-		if image, err := scanOutput(ctx, decoder, 8<<20, "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", path,
-			"-map", fmt.Sprintf("0:%d", cover), "-frames:v", "1", "-c:v", "copy", "-f", "image2pipe", "pipe:1"); err == nil {
-			tags.Cover = image
-		}
-	}
 	return tags, true
 }
 
@@ -186,26 +147,9 @@ func storePlaybackCover(data []byte) (string, bool) {
 		return "", false
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
-	dir := filepath.Join(localCacheDirectory(), "covers")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	target := filepath.Join(localCacheDirectory(), "covers", digest+".jpg")
+	if _, err := os.Stat(target); err != nil && !writeCoverFile(target, data) {
 		return "", false
-	}
-	target := filepath.Join(dir, digest+".jpg")
-	if _, err := os.Stat(target); err != nil {
-		tmp, err := os.CreateTemp(dir, "playback-cover-*.partial")
-		if err != nil {
-			return "", false
-		}
-		_, writeErr := tmp.Write(data)
-		closeErr := tmp.Close()
-		if writeErr != nil || closeErr != nil {
-			os.Remove(tmp.Name())
-			return "", false
-		}
-		if err := os.Rename(tmp.Name(), target); err != nil {
-			os.Remove(tmp.Name())
-			return "", false
-		}
 	}
 	return "file:///" + filepath.ToSlash(target), true
 }

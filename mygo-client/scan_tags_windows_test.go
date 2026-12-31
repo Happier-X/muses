@@ -59,6 +59,11 @@ func TestScanTaggedAudioSamples(t *testing.T) {
 			}
 			original := scannedFile{Path: path}
 			probeLocalTags(t.Context(), probe, ffmpeg, target, &original)
+			played, ok := probePlaybackTags(t.Context(), path)
+			if !ok || played.Title != original.Title || played.DurationMS != original.DurationMS ||
+				played.Quality != original.Quality || played.Lyrics != original.Lyrics || len(played.Cover) == 0 {
+				t.Fatal("播放与扫描读取的歌曲信息或封面不一致")
+			}
 			if track.Title != original.Title || track.Album != original.Album || track.Artist != original.Artist || track.Lyrics != original.Lyrics || track.Cover != original.Cover || track.Quality != original.Quality {
 				t.Fatalf("与外部探测不一致 %+v %+v", track, original)
 			}

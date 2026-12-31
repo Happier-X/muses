@@ -215,11 +215,19 @@ func readLocalTags(ctx context.Context, probe, decoder string, target scanTarget
 	probeLocalTags(ctx, probe, decoder, target, track)
 }
 
-func probeLocalTags(ctx context.Context, probe, decoder string, target scanTarget, track *scannedFile) {
+type audioProbe struct {
+	quality    string
+	durationMS int64
+	tags       [2]map[string]string
+	cover      []byte
+}
+
+// 扫描和播放共用探测结果，各自决定流标签和容器标签的优先级。
+func probeAudio(ctx context.Context, probe, decoder, path string) *audioProbe {
 	const fields = "format=duration:format_tags:stream=codec_name,codec_type,bit_rate,sample_rate,bits_per_sample,bits_per_raw_sample,duration:stream_tags:stream_disposition=attached_pic"
-	data, err := scanOutput(ctx, probe, 2<<20, "-v", "error", "-protocol_whitelist", "file", "-show_entries", fields, "-of", "json", "-i", track.Path)
+	data, err := scanOutput(ctx, probe, 2<<20, "-v", "error", "-protocol_whitelist", "file", "-show_entries", fields, "-of", "json", "-i", path)
 	if err != nil {
-		return
+		return nil
 	}
 	var metadata struct {
 		Format struct {
@@ -229,7 +237,7 @@ func probeLocalTags(ctx context.Context, probe, decoder string, target scanTarge
 		Streams []probeStream
 	}
 	if json.Unmarshal(data, &metadata) != nil {
-		return
+		return nil
 	}
 	var audio *probeStream
 	cover := -1
@@ -242,18 +250,41 @@ func probeLocalTags(ctx context.Context, probe, decoder string, target scanTarge
 		}
 	}
 	if audio == nil {
+		return nil
+	}
+	result := &audioProbe{
+		quality: audio.quality(),
+		tags:    [2]map[string]string{audio.Tags, metadata.Format.Tags},
+	}
+	result.durationMS, _ = probeDuration(metadata.Format.Duration, audio.Duration)
+	if cover >= 0 && decoder != "" {
+		if image, err := scanOutput(ctx, decoder, 8<<20, "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", path,
+			"-map", fmt.Sprintf("0:%d", cover), "-frames:v", "1", "-c:v", "copy", "-f", "image2pipe", "pipe:1"); err == nil {
+			result.cover = image
+		}
+	}
+	return result
+}
+
+func probeDuration(first, fallback string) (int64, bool) {
+	for _, value := range []string{first, fallback} {
+		if sec, err := strconv.ParseFloat(value, 64); err == nil && sec > 0 && sec < 9e15 {
+			return int64(sec*1000 + 0.5), true
+		}
+	}
+	return 0, false
+}
+
+func probeLocalTags(ctx context.Context, probe, decoder string, target scanTarget, track *scannedFile) {
+	result := probeAudio(ctx, probe, decoder, track.Path)
+	if result == nil {
 		return
 	}
 	track.Tagged = true
-	track.Quality = audio.quality()
-	for _, duration := range []string{metadata.Format.Duration, audio.Duration} {
-		if seconds, err := strconv.ParseFloat(duration, 64); err == nil && seconds > 0 && seconds < 9e15 {
-			track.DurationMS = int64(seconds*1000 + 0.5)
-			break
-		}
-	}
+	track.Quality = result.quality
+	track.DurationMS = result.durationMS
 	meta := scanMetadata{Fields: make(map[string]string)}
-	for _, tags := range []map[string]string{audio.Tags, metadata.Format.Tags} {
+	for _, tags := range result.tags {
 		for key, value := range tags {
 			if strings.TrimSpace(value) == "" {
 				continue
@@ -266,27 +297,27 @@ func probeLocalTags(ctx context.Context, probe, decoder string, target scanTarge
 		}
 	}
 	track.Title, track.Artist, track.Album, track.Lyrics = meta.tags(true)
-	if cover < 0 || decoder == "" {
-		return
+	if len(result.cover) > 0 {
+		saveLocalCover(target, track, result.cover)
 	}
-	image, err := scanOutput(ctx, decoder, 8<<20, "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", track.Path, "-map", fmt.Sprintf("0:%d", cover), "-frames:v", "1", "-c:v", "copy", "-f", "image2pipe", "pipe:1")
-	if err != nil || len(image) == 0 {
-		return
-	}
-	saveLocalCover(target, track, image)
 }
 
 func saveLocalCover(target scanTarget, track *scannedFile, image []byte) {
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(target.ID+"|"+track.Path)))
-	if os.MkdirAll(target.Cache, 0700) != nil {
-		return
+	track.Cover = writeCoverFile(filepath.Join(target.Cache, id), image)
+}
+
+func writeCoverFile(path string, image []byte) bool {
+	dir := filepath.Dir(path)
+	if os.MkdirAll(dir, 0700) != nil {
+		return false
 	}
-	tmp, err := os.CreateTemp(target.Cache, "cover-*.tmp")
+	tmp, err := os.CreateTemp(dir, "cover-*.tmp")
 	if err != nil {
-		return
+		return false
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(image)
 	closeErr := tmp.Close()
-	track.Cover = err == nil && closeErr == nil && os.Rename(tmp.Name(), filepath.Join(target.Cache, id)) == nil
+	return err == nil && closeErr == nil && os.Rename(tmp.Name(), path) == nil
 }

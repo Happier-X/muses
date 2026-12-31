@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 
 	"muses/mygo-client/internal/contract"
 	meta "muses/mygo-client/internal/metadata"
@@ -109,19 +108,17 @@ func inspectDownloadFile(ctx context.Context, id, name string) (*contract.Downlo
 }
 
 func downloadInspection(stream probeStream, formatDuration string) *contract.DownloadInspection {
-	m := stream.measurement()
-	for _, value := range []string{stream.Duration, formatDuration} {
-		if sec, err := strconv.ParseFloat(value, 64); err == nil && sec > 0 && sec < 9e15 {
-			ms := int64(sec*1000 + 0.5)
-			// 缺失码率或采样参数只影响音质判断，仍可用时长识别试听片段。
-			if m.Lossless && (m.Bits <= 0 || m.SampleRate <= 0) || !m.Lossless && m.BitrateKbps <= 0 {
-				return &contract.DownloadInspection{DurationMs: &ms}
-			}
-			q := contract.DownloadAudioQuality{Codec: stream.CodecName, Lossless: m.Lossless, BitDepth: int32(m.Bits), SampleRate: int32(m.SampleRate), Bitrate: int64(m.BitrateKbps)}
-			return &contract.DownloadInspection{DurationMs: &ms, Quality: &q}
-		}
+	ms, ok := probeDuration(stream.Duration, formatDuration)
+	if !ok {
+		return nil
 	}
-	return nil
+	m := stream.measurement()
+	// 缺失码率或采样参数只影响音质判断，仍可用时长识别试听片段。
+	if m.Lossless && (m.Bits <= 0 || m.SampleRate <= 0) || !m.Lossless && m.BitrateKbps <= 0 {
+		return &contract.DownloadInspection{DurationMs: &ms}
+	}
+	q := contract.DownloadAudioQuality{Codec: stream.CodecName, Lossless: m.Lossless, BitDepth: int32(m.Bits), SampleRate: int32(m.SampleRate), Bitrate: int64(m.BitrateKbps)}
+	return &contract.DownloadInspection{DurationMs: &ms, Quality: &q}
 }
 
 // 只操作当前任务的两个固定文件。候选保存失败时保留原备用文件和下载分片。

@@ -7,7 +7,6 @@ import (
 	"io"
 	"math"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -44,16 +43,9 @@ func newDecodedTrack(kind, input string) (*decodedTrack, error) {
 	} else if kind != "file" || !filepath.IsAbs(input) {
 		return nil, errInvalidDecoderInput
 	}
-	app, err := os.Executable()
+	binary, err := decoderTool("ffmpeg.exe")
 	if err != nil {
-		return nil, err
-	}
-	binary := filepath.Join(filepath.Dir(app), "decoder", "ffmpeg.exe")
-	if _, err := os.Stat(binary); errors.Is(err, os.ErrNotExist) {
-		binary, err = exec.LookPath("ffmpeg.exe")
-		if err != nil {
-			return nil, errors.New("找不到 FFmpeg 解码器")
-		}
+		return nil, errors.New("找不到 FFmpeg 解码器")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &decodedTrack{ctx: ctx, cancel: cancel, binary: binary, input: input, protocol: protocol}, nil
