@@ -39,6 +39,18 @@ func TestCatalogCallback(t *testing.T) {
 	}
 }
 
+func TestCatalogWorkflowCallback(t *testing.T) {
+	// 元数据允许超过普通请求的上限，播放位置不能被转换成浮点数。
+	input := `{"op":"metadata","action":"workflow","stage":"sessionPlan","cmd":"queue","items":["甲","乙"],"id":"乙","position":9007199254740993}`
+	r := httptest.NewRequest(http.MethodPost, "/catalog", strings.NewReader(input+strings.Repeat(" ", 1<<20)))
+	r.Header.Set("Authorization", "Bearer secret")
+	w := httptest.NewRecorder()
+	catalogHandler("secret", nil).ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Body.String() != `{"index":1,"position":9007199254740993}` {
+		t.Fatalf("播放队列请求返回 %d %s", w.Code, w.Body)
+	}
+}
+
 func TestDownloadCallback(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
 	dir := transferDirectory()

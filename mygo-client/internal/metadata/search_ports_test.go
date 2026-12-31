@@ -2,9 +2,43 @@ package metadata
 
 import (
 	"muses/mygo-client/internal/contract"
+	"reflect"
 	"slices"
 	"testing"
 )
+
+func TestSearchDiagnosticPlans(t *testing.T) {
+	var binding string
+	for _, method := range contract.Methods {
+		if method.Name == "searchDiagnostics" {
+			binding = method.ID()
+		}
+	}
+	if binding == "" {
+		t.Fatal("缺少批量诊断绑定")
+	}
+	ports := object{
+		"TEXT": []string{"kw", "wy", "kw"}, "COVER": []string{"kw", "lrcapi"},
+		"LYRICS": []string{"tx", "amll", "qrc", "wy", "amll", "tx"},
+	}
+	for _, options := range []object{
+		{"platform": "KW", "lyricsPlatform": "TX", "maxCandidates": 1, "dimensions": []string{"LYRICS", "COVER", "TEXT"}},
+		{"platform": "LRCAPI", "lyricsPlatform": "WY", "dimensions": []string{"TEXT", "COVER", "LYRICS"}},
+		{"platform": "ALL", "lyricsPlatform": "ALL", "dimensions": []string{}},
+	} {
+		got := step(t, "binding", object{"binding": binding, "arguments": object{"options": options, "ports": ports}})
+		normal := step(t, "searchPlan", object{"cmd": "ports", "options": options, "ports": ports})
+		want := []any{}
+		for _, target := range list(normal, "targets") {
+			plan := obj(step(t, "searchPlan", object{"cmd": "ports", "options": options, "ports": ports, "target": target}))
+			plan["targets"] = []any{target}
+			want = append(want, plan)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("批量诊断与逐来源调度不同：%v，原结果 %v", got, want)
+		}
+	}
+}
 
 func TestSearchPortsDirectExecution(t *testing.T) {
 	ports := object{

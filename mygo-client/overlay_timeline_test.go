@@ -44,7 +44,7 @@ func TestOverlaySnapshotTiming(t *testing.T) {
 
 func TestOverlaySnapshotStoredLyrics(t *testing.T) {
 	notification, err := decodeNotificationSnapshot([]byte(`{"document":{"lines":[{"timeMs":1000,"text":"通知","translation":"译文","syllables":[{"text":"通知"}]}]}}`))
-	if err != nil || notification.sessionLRC() != "[00:01.000]通知" || notification.lineText(1000) != "通知" {
+	if err != nil || notification.sessionLRC() != "[00:01.000]通知" || notification.lineText(notification.lineIndex(1000)) != "通知" {
 		t.Fatal("通知应只保留行时间和正文", notification, err)
 	}
 	service, err := decodeNotificationSnapshot([]byte(`{"raw":"[00:01.25]本地歌词","format":"LRC"}`))
@@ -185,8 +185,37 @@ func TestNotificationTimeline(t *testing.T) {
 		t.Fatal(got)
 	}
 	for ms, want := range map[int64]string{-11: "", 1249: "忽略", 1250: "在线歌词", 61233: "在线歌词", 61234: "匹配歌词", 90000: "匹配歌词"} {
-		if got := doc.lineText(ms); got != want {
+		if got := doc.lineText(doc.lineIndex(ms)); got != want {
 			t.Fatal(ms, got)
 		}
+	}
+}
+
+func TestNotificationLineIndex(t *testing.T) {
+	doc := notificationTimeline{
+		{100, "  首行 "}, {300, "同一时间的旧行"}, {300, "下一行"}, {400, "　\t "}, {500, "尾行"},
+	}
+	for _, tc := range []struct {
+		ms    int64
+		index int
+		text  string
+	}{
+		{99, -1, ""}, {100, 0, "首行"}, {299, 0, "首行"}, {300, 2, "下一行"},
+		{400, -1, ""}, {500, 4, "尾行"}, {150, 0, "首行"},
+	} {
+		i := doc.lineIndex(tc.ms)
+		if i != tc.index || doc.lineText(i) != tc.text {
+			t.Fatalf("%d 毫秒定位到第 %d 行，文本为 %q", tc.ms, i, doc.lineText(i))
+		}
+	}
+	if doc.lineText(len(doc)) != "" || notificationTimeline(nil).lineIndex(0) != -1 {
+		t.Fatal("空会话或越界行不应返回歌词")
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		if doc.lineIndex(200) != 0 {
+			t.Fatal("同行采样的索引发生变化")
+		}
+	}); n != 0 {
+		t.Fatalf("通知歌词定位发生 %v 次分配", n)
 	}
 }

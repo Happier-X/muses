@@ -746,26 +746,36 @@ class EditCloudMetaSearch(
         const val AMLL_PORT_ID: String = "amll"
     }
 
-    private fun ports(options: SearchOptions, target: SourceDiagnosticTarget? = null, retry: EditCloudMetaResult? = null) =
+    private fun portIds() = payload(mapOf("TEXT" to textProviders.map { it.id.wire },
+        "COVER" to coverProviders.map { it.id.wire }, "LYRICS" to lyricsPorts.map { it.id }))
+
+    private fun ports(options: SearchOptions, retry: EditCloudMetaResult? = null) =
         HostApi.Search.searchPorts(
-            options = options, target = payload(target),
+            options = options, target = JsonNull, ports = portIds(),
             retry = payload(retry?.let { mapOf("TEXT" to it.text.failedSources,
                 "COVER" to it.cover.failedSources, "LYRICS" to it.lyrics.failedSources) }),
-            ports = payload(mapOf("TEXT" to textProviders.map { it.id.wire },
-                "COVER" to coverProviders.map { it.id.wire }, "LYRICS" to lyricsPorts.map { it.id }))
         )
 
     fun diagnosticTargets(options: SearchOptions = SearchOptions()) = ports(options).targets
+    fun diagnosticPlans(options: SearchOptions) = HostApi.Search.searchDiagnostics(options, portIds())
 
     suspend fun diagnose(
         query: EditCloudMetaQuery,
         options: SearchOptions = SearchOptions(),
         nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
         onResult: (SourceDiagnosticResult) -> Unit,
+    ) = diagnose(query, diagnosticPlans(options), nowMs, onResult)
+
+    suspend fun diagnose(
+        query: EditCloudMetaQuery, plans: List<SearchPorts>,
+        nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+        onResult: (SourceDiagnosticResult) -> Unit,
     ) = kotlinx.coroutines.withContext(com.muses.player.core.network.ProviderDiagnosticContext) {
         require(query.title.isNotBlank() && query.songId.isNotBlank())
-        for (target in diagnosticTargets(options)) {
+        val normalized by lazy { HostApi.Search.discoverQuery(query) }
+        for (plan in plans) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val target = plan.targets.single()
             val started = nowMs()
             var checkingImage = false
             fun report(result: EditCloudMetaResult? = null, error: EditSourceFailure? = null) =
@@ -777,7 +787,7 @@ class EditCloudMetaSearch(
                 )
             val row = hostAttempt({
                 requestSource {
-                    val result = runSearch(query, options, target = target)
+                    val result = runSearch(normalized, null) { plan }
                     diagnosticCoverProbe?.let { probe ->
                         result.cover.items.forEach {
                             checkingImage = true
@@ -847,7 +857,7 @@ class EditCloudMetaSearch(
         previous: EditCloudMetaResult,
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
-        val retry = runSearch(query, SearchOptions(), signal, retry = previous)
+        val retry = runSearch(HostApi.Search.discoverQuery(query), signal) { ports(SearchOptions(), previous) }
         return HostApi.Search.discoverMergePrevious(previous = previous, result = retry)
     }
 
@@ -855,14 +865,13 @@ class EditCloudMetaSearch(
         query: EditCloudMetaQuery,
         options: SearchOptions = SearchOptions(),
         signal: AbortSignal? = null,
-    ) = runSearch(query, options, signal)
+    ) = runSearch(HostApi.Search.discoverQuery(query), signal) { ports(options) }
 
     private suspend fun runSearch(
-        query: EditCloudMetaQuery, options: SearchOptions, signal: AbortSignal? = null,
-        target: SourceDiagnosticTarget? = null, retry: EditCloudMetaResult? = null,
+        q: EditCloudMetaQuery?, signal: AbortSignal?, select: () -> SearchPorts,
     ): EditCloudMetaResult {
-        val q = HostApi.Search.discoverQuery(query = query) ?: return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
-        val plan = ports(options, target, retry)
+        if (q == null) return EditCloudMetaResult(emptyDim(), emptyDim(), emptyDim())
+        val plan = select()
         val tq = q.textQuery()
         val cq = q.coverQuery()
         return coroutineScope {
@@ -3545,14 +3554,15 @@ class ScrapeReviewViewModel constructor(
         stopSourceDiagnostics()
         val seq = ++diagnosticSeq
         val sources = _searchSources.value
+        val plans = editCloudMetaSearch.diagnosticPlans(sources.searchOptions())
         _diagnostics.value = SourceDiagnosticsState(query = query, sources = sources, running = true,
-            targets = editCloudMetaSearch.diagnosticTargets(sources.searchOptions()))
+            targets = plans.flatMap { it.targets })
         fun receive(event: String, row: com.muses.player.core.scrape.editmeta.SourceDiagnosticResult? = null) {
             HostApi.Review.diagnosisEvent(event = event, expected = seq, actual = diagnosticSeq, state = _diagnostics.value, row = row)?.let { _diagnostics.value = it }
         }
         diagnosticJob = workflowScope.launch {
             try {
-                editCloudMetaSearch.diagnose(query, sources.searchOptions()) { row ->
+                editCloudMetaSearch.diagnose(query, plans) { row ->
                     receive("row", row)
                 }
             } catch (e: CancellationException) {

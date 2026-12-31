@@ -83,6 +83,7 @@ var Inputs = map[string]reflect.Type{
 	"davComplete.song":                result[Song](),
 	"listeningFlowHistory.song":       result[RecentPlayEntry](),
 	"searchPorts.options":             result[SearchOptions](),
+	"searchDiagnostics.options":       result[SearchOptions](),
 	"searchPlanDiagnostic.target":     result[SourceDiagnosticTarget](),
 	"discoverMergePrevious.previous":  result[EditCloudMetaResult](),
 	"discoverMergePrevious.result":    result[EditCloudMetaResult](),

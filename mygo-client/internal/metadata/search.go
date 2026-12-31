@@ -340,9 +340,19 @@ func (r request) textHit(t track) object {
 	return hit
 }
 
+// RequestHeader 可在宿主分发命令时一并读取，避免为确定操作再次扫描整个请求。
+type RequestHeader struct{ Action, Stage string }
+
 func Dispatch(data []byte) []byte {
-	var header struct{ Action, Stage string }
-	if json.Unmarshal(data, &header) == nil && header.Action == "workflow" {
+	var header RequestHeader
+	if json.Unmarshal(data, &header) != nil {
+		return []byte("null")
+	}
+	return header.Dispatch(data)
+}
+
+func (header RequestHeader) Dispatch(data []byte) []byte {
+	if header.Action == "workflow" {
 		raw, _ := json.Marshal(workflow(data, header.Stage))
 		return raw
 	}

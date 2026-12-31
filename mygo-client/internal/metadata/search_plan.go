@@ -114,12 +114,13 @@ func searchPlan(m object) any {
 			}
 		}
 		return rows
-	case "ports":
+	case "ports", "diagnostics":
 		targets := []object{}
 		seen := map[string]bool{}
 		// 诊断和重试已指定来源，沿用原来二次搜索的默认上限，直接返回原列表中的执行顺序。
 		target, retry := m["target"], m["retry"]
-		limit := 50
+		const defaultLimit = 50
+		limit := defaultLimit
 		if target == nil && retry == nil {
 			for _, key := range searchPorts(m) {
 				if !seen[key] {
@@ -133,6 +134,10 @@ func searchPlan(m object) any {
 			}
 		}
 		out := object{"targets": targets, "limit": limit}
+		var bySource map[string][]int
+		if m["cmd"] == "diagnostics" {
+			bySource = make(map[string][]int, len(targets))
+		}
 		for _, dim := range []string{"TEXT", "COVER", "LYRICS"} {
 			indices := []int{}
 			amll := false
@@ -160,6 +165,24 @@ func searchPlan(m object) any {
 				}
 			}
 			out[strings.ToLower(dim)] = indices
+			if bySource != nil {
+				ports := list(m, "ports", dim)
+				for _, i := range indices {
+					key := dim + ":" + val(ports[i])
+					bySource[key] = append(bySource[key], i)
+				}
+			}
+		}
+		if bySource != nil {
+			// 保持目标的展示顺序，执行索引沿用普通搜索的过滤和 AMLL 去重规则。
+			plans := make([]object, 0, len(targets))
+			for _, t := range targets {
+				dim := val(t, "dimension")
+				plan := object{"targets": []object{t}, "limit": defaultLimit, "text": []int{}, "cover": []int{}, "lyrics": []int{}}
+				plan[strings.ToLower(dim)] = bySource[dim+":"+val(t, "source")]
+				plans = append(plans, plan)
+			}
+			return plans
 		}
 		return out
 	}

@@ -203,13 +203,21 @@ func Java_com_muses_player_core_media_playback_OverlayNative_accent(env *C.JNIEn
 	return C.jint(nativePreview(env, receiver, uri).accent)
 }
 
+//export Java_com_muses_player_core_media_playback_OverlayNative_lineIndex
+func Java_com_muses_player_core_media_playback_OverlayNative_lineIndex(env *C.JNIEnv, receiver C.jobject, id, position C.jlong) C.jint {
+	if value, ok := notificationTimelines.Load(int64(id)); ok {
+		return C.jint(value.(notificationTimeline).lineIndex(int64(position)))
+	}
+	return -1
+}
+
 //export Java_com_muses_player_core_media_playback_OverlayNative_lineText
-func Java_com_muses_player_core_media_playback_OverlayNative_lineText(env *C.JNIEnv, receiver C.jobject, id, position C.jlong) C.jbyteArray {
+func Java_com_muses_player_core_media_playback_OverlayNative_lineText(env *C.JNIEnv, receiver C.jobject, id C.jlong, index C.jint) C.jbyteArray {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var raw []byte
 	if value, ok := notificationTimelines.Load(int64(id)); ok {
-		raw = []byte(value.(notificationTimeline).lineText(int64(position)))
+		raw = []byte(value.(notificationTimeline).lineText(int(index)))
 	}
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(raw))), C.jint(len(raw)))
 }

@@ -1142,6 +1142,7 @@ class PlaybackService : MediaSessionService() {
     private var onlineNotificationDocument: com.muses.player.core.lyrics.model.LyricsDocument? = null
     /** 歌词模式已写入当前曲的替换 metadata（值相等即本轮跳过 replaceMediaItem） */
     private var appliedLyricMetadata: androidx.media3.common.MediaMetadata? = null
+    private var appliedLyricIndex = -1
     /** 流媒体标签晚到后可能重新覆盖会话，限制重新写入频率。 */
     private var lastLyricReassertAt = 0L
     /** 仅真正切歌才清理歌词状态，歌词替换本身也可能触发转场事件。 */
@@ -1519,18 +1520,21 @@ class PlaybackService : MediaSessionService() {
             if (appliedLyricMetadata != null) restoreNotificationMetadata(player)
             return
         }
-        val lyricLine = OverlayNative.lineText(notificationSession, player.currentPosition).decodeToString().ifEmpty { null }
-        if (lyricLine != null) {
-            val metadata = PlaybackMetadataUpdates.notificationText(player.mediaMetadata, lyricLine, original?.label.orEmpty())
-            // 相同值跳过：媒体元数据没变就不反复 replaceMediaItem（每轮 Timeline 变更都会触发
-            // 持久化保存），车机端同值 setMetadata 也少一次通知刷新。
+        val index = OverlayNative.lineIndex(notificationSession, player.currentPosition)
+        val cached = appliedLyricMetadata?.takeIf { index >= 0 && index == appliedLyricIndex }
+        val lyricLine = if (index < 0) null else cached?.title?.toString()
+            ?: OverlayNative.lineText(notificationSession, index).decodeToString().ifEmpty { null }
+        val current = player.mediaMetadata
+        if (lyricLine != null && current != cached) {
+            val metadata = PlaybackMetadataUpdates.notificationText(current, lyricLine, original?.label.orEmpty())
             val now = android.os.SystemClock.elapsedRealtime()
-            val sessionOverwritten = PlaybackMetadataUpdates.overwritten(player.mediaMetadata, metadata)
+            val sessionOverwritten = PlaybackMetadataUpdates.overwritten(current, metadata)
             if (PlaybackNative.reassertLine(now, lastLyricReassertAt, metadata != appliedLyricMetadata, sessionOverwritten)) {
                 if (!player.replaceMetadata(metadata)) return
                 appliedLyricMetadata = metadata
                 lastLyricReassertAt = now
             }
+            appliedLyricIndex = index
         }
         // 注入会话歌词 key 放在 replaceMediaItem **之后**：替换会让 media3 整体重建 metadata
         // （白名单重建），把刚注入的 LYRICS/ucar.* 抹掉——先注入后替换等于每换一行歌词都
@@ -1663,6 +1667,7 @@ class PlaybackService : MediaSessionService() {
     private fun clearNotificationLyrics() {
         if (notificationSession != 0L) OverlayNative.release(notificationSession)
         notificationSession = 0L
+        appliedLyricIndex = -1
         onlineNotificationDocument = null
         lyricsRaw = null
     }

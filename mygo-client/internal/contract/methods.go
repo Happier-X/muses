@@ -258,6 +258,7 @@ var Methods = []Method{
 	{"scriptBuiltins", "sourcePlan", "builtins", "enabled:b! status:s", result[JsonObject]()},
 	{"scriptValidate", "sourcePlan", "validate", "blank:b! size:n!", result[*string]()},
 	{"searchPlanDiagnostic", "searchPlan", "diagnostic", "target:j result:j error:j checked:b!", result[SourceDiagnosticResult]()},
+	{"searchDiagnostics", "searchPlan", "diagnostics", "options:j ports:j", result[[]SearchPorts]()},
 	{"searchPlanHits", "searchPlan", "hits", "dimension:s hits:j provider:s", nil},
 	{"searchPorts", "searchPlan", "ports", "options:j target:j retry:j ports:j", result[SearchPorts]()},
 	{"sessionConfig", "sessionStore", "config", "raw:s", result[*PlayerConfig]()},

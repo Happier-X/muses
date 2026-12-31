@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"io"
 	"muses/mygo-client/internal/contract"
 	"muses/mygo-client/internal/transfer"
@@ -50,8 +49,8 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
-		var cmd catalogCommand
-		if json.Unmarshal(data, &cmd) != nil || len(data) > 1<<20 && cmd.Op != "parseLyrics" && cmd.Op != "metadata" && cmd.Op != "scriptStore" && cmd.Op != "libraryRepository" && cmd.Op != "sourceManager" && cmd.Op != "downloadTags" {
+		cmd, ok := parseCatalogRequest(data)
+		if !ok {
 			w.Write([]byte("[]"))
 			return
 		}
@@ -72,7 +71,7 @@ func catalogHandler(token string, lookup providerLookup) http.Handler {
 			return
 		}
 		if cmd.Op == "listeningHistory" {
-			result, err := listeningCallback(r.Context(), cmd)
+			result, err := listeningCallback(r.Context(), cmd.catalogCommand)
 			if err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
 				return

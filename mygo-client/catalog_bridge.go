@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"muses/mygo-client/internal/lyric"
 	metasearch "muses/mygo-client/internal/metadata"
@@ -23,15 +24,41 @@ type catalogCommand struct {
 	Pages, IDs []string
 }
 
+type catalogEnvelope struct {
+	catalogCommand
+	metasearch.RequestHeader
+}
+
+func parseCatalogRequest(data []byte) (catalogEnvelope, bool) {
+	var req catalogEnvelope
+	if err := json.Unmarshal(data, &req); err != nil {
+		// 其他命令的 action 和 stage 不受元数据类型约束，仍按原有命令结构校验。
+		var mismatch *json.UnmarshalTypeError
+		if !errors.As(err, &mismatch) {
+			return catalogEnvelope{}, false
+		}
+		req = catalogEnvelope{}
+		if json.Unmarshal(data, &req.catalogCommand) != nil {
+			return catalogEnvelope{}, false
+		}
+	}
+	switch req.Op {
+	case "parseLyrics", "metadata", "scriptStore", "libraryRepository", "sourceManager", "downloadTags":
+		return req, true
+	default:
+		return req, len(data) <= 1<<20
+	}
+}
+
 func catalogDispatch(ctx context.Context, data []byte, lookup providerLookup) []byte {
-	var command catalogCommand
-	if json.Unmarshal(data, &command) != nil || len(data) > 1<<20 && command.Op != "parseLyrics" && command.Op != "metadata" && command.Op != "scriptStore" && command.Op != "libraryRepository" && command.Op != "sourceManager" && command.Op != "downloadTags" {
+	command, ok := parseCatalogRequest(data)
+	if !ok {
 		return []byte("[]")
 	}
 	return dispatchCatalogCommand(ctx, command, data, lookup)
 }
 
-func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []byte, lookup providerLookup) []byte {
+func dispatchCatalogCommand(ctx context.Context, command catalogEnvelope, data []byte, lookup providerLookup) []byte {
 	switch command.Op {
 	case "sourceManager":
 		if appDataDirectory() == "" {
@@ -69,7 +96,7 @@ func dispatchCatalogCommand(ctx context.Context, command catalogCommand, data []
 		}
 		return metasearch.Scripts(data, filepath.Join(appDataDirectory(), "lxscripts"))
 	case "metadata":
-		return metasearch.Dispatch(data)
+		return command.RequestHeader.Dispatch(data)
 	case "parseLyrics":
 		return lyric.Dispatch(data)
 	case "tracks":

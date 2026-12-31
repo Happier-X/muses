@@ -188,12 +188,20 @@ func (d overlayDocument) indexAt(position int64) int {
 	return sort.Search(len(d.Lines), func(i int) bool { return d.Lines[i].MS > position }) - 1
 }
 
-func (lines notificationTimeline) lineText(position int64) string {
-	i := sort.Search(len(lines), func(i int) bool { return lines[i].TimeMS > position })
-	if i == 0 {
+// 每次采样只返回当前会话内的行号。前奏和空白行都清空车机行文本。
+func (lines notificationTimeline) lineIndex(position int64) int {
+	i := sort.Search(len(lines), func(i int) bool { return lines[i].TimeMS > position }) - 1
+	if lines.lineText(i) == "" {
+		return -1
+	}
+	return i
+}
+
+func (lines notificationTimeline) lineText(index int) string {
+	if index < 0 || index >= len(lines) {
 		return ""
 	}
-	return strings.TrimSpace(lines[i-1].Text)
+	return strings.TrimSpace(lines[index].Text)
 }
 
 // 车机全文使用标准行级 LRC，原有本地歌词由宿主原样传递。
