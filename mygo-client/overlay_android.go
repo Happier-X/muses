@@ -284,13 +284,16 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_overlayPosition(en
 }
 
 //export Java_com_muses_player_core_media_playback_PlaybackNative_notificationPoll
-func Java_com_muses_player_core_media_playback_PlaybackNative_notificationPoll(env *C.JNIEnv, receiver C.jobject, now, last C.jlong, changed, song, installed, sameSong, hasLines, applied C.jboolean, songID C.jbyteArray) C.jint {
-	return C.jint(mediaplan.NotificationSessionPoll(int64(now), int64(last), changed != 0, song != 0, installed != 0,
-		sameSong != 0, hasLines != 0, applied != 0, func() string {
-			runtime.LockOSThread()
-			defer runtime.UnlockOSThread()
-			return jniUTF8(env, songID)
-		}))
+func Java_com_muses_player_core_media_playback_PlaybackNative_notificationPoll(env *C.JNIEnv, receiver C.jobject, now, last C.jlong, changed, song, installed, requested, sameSong, hasLines, applied C.jboolean, songID C.jbyteArray) C.jint {
+	state := mediaplan.NotificationState{
+		Changed: changed != 0, HasSong: song != 0, Installed: installed != 0, Requested: requested != 0,
+		SameSong: sameSong != 0, HasLines: hasLines != 0, Applied: applied != 0,
+	}
+	return C.jint(mediaplan.NotificationSessionPoll(int64(now), int64(last), state, func() string {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		return jniUTF8(env, songID)
+	}))
 }
 
 //export Java_com_muses_player_core_media_playback_PlaybackNative_desktopSource

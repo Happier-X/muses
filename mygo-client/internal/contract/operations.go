@@ -281,6 +281,7 @@ type ScrapeAction struct {
 	Cmd     *string                `json:"cmd" fallback:"null"`
 	Error   *string                `json:"error" fallback:"null"`
 	Batches []ScrapeSelectionBatch `json:"batches" fallback:"emptyList()"`
+	Order   []int32                `json:"order" fallback:"emptyList()"`
 	Index   int32                  `json:"index" fallback:"-1"`
 }
 type DownloadMetadata struct {

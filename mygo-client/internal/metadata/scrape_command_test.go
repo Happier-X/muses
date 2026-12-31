@@ -2,9 +2,59 @@ package metadata
 
 import (
 	"muses/mygo-client/internal/contract"
+	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 )
+
+func TestScrapeWriteOrder(t *testing.T) {
+	items := make([]string, 66)
+	items[0], items[63], items[64], items[65] = "z", "b", "c", "a"
+	fields := object{}
+	for _, id := range []string{"a", "b", "c", "z"} {
+		fields[id] = []string{"title"}
+	}
+	action := as[contract.ScrapeAction](step(t, "scrapeCommand", object{
+		"revision": 7, "items": items,
+		"body": object{"action": "apply", "revision": 7, "fields": fields},
+	}))
+	if !slices.Equal(action.Order, []int32{63, 0, 65, 64}) {
+		t.Fatalf("写回顺序应在每 64 行预览内按编号排列：%v", action.Order)
+	}
+}
+
+func TestScrapeCheckedChanges(t *testing.T) {
+	rows := []object{
+		{"songId": "甲", "currentTitle": "旧", "matchedTitle": "匹配", "editTitle": "手改",
+			"currentCoverUri": "旧封面", "coverUrl": "新封面", "matchedArtist": "未选", "checkedFields": []string{"artist"}},
+		{"songId": "乙", "matchedLyrics": "歌词", "matchedAlbum": "专辑"},
+	}
+	fields := object{"甲": []string{"title", "cover"}, "乙": []string{"lyrics", "album"}}
+	current := object{"甲": object{"title": "旧", "coverUri": "旧封面"}, "乙": object{}}
+	check := func() any {
+		return step(t, "checkSelection", object{"items": rows, "fields": fields, "current": current})
+	}
+	preview := step(t, "batch", object{"cmd": "byId", "items": rows, "selection": fields})
+	previous := step(t, "batch", object{"cmd": "changes", "items": preview})
+	want := object{"甲": object{"title": "手改", "coverRemoteUrl": "新封面"}, "乙": object{"lyrics": "歌词", "album": "专辑"}}
+	if got := check(); !reflect.DeepEqual(got, previous) || !reflect.DeepEqual(got, want) {
+		t.Fatalf("校验应直接产出原写回变更：%v，原结果 %v", got, previous)
+	}
+	for _, song := range []any{nil, object{"lyrics": "新歌词"}, object{"album": "新专辑"}} {
+		current["乙"] = song
+		if got := check(); got != nil {
+			t.Fatalf("曲库变更后不得返回部分写回结果：%v", got)
+		}
+	}
+	current["乙"] = object{}
+	for _, names := range [][]string{{}, {"title"}, {"lyrics", "未知"}} {
+		fields["乙"] = names
+		if got := check(); got != nil {
+			t.Fatalf("无效选择 %v 不应产生写回变更：%v", names, got)
+		}
+	}
+}
 
 func TestScrapeApplyBatches(t *testing.T) {
 	for _, n := range []int{1, 32, 33, 64, 65} {

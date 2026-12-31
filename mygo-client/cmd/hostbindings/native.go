@@ -17,9 +17,11 @@ object NativeApi {
         if (checked) require(bytes.size <= GoMetadata.limit) { "请求数据过大，请减少批量处理数量" }
         return bytes
     }
-    private inline fun nativeRequest(op: String, checked: Boolean = false, fields: JsonObjectBuilder.() -> Unit): ByteArray =
+    private inline fun nativeRequest(op: String, command: String? = null, key: String = "cmd",
+        checked: Boolean = false, fields: JsonObjectBuilder.() -> Unit = {}): ByteArray =
         encode(buildJsonObject {
             put("op", op)
+            if (command != null) put(key, command)
             fields()
         }, checked)
 
@@ -27,8 +29,22 @@ object NativeApi {
     private fun nativeEnvelope(raw: String) = hostResult<JsonObject>(raw).also { data ->
         data["error"]?.jsonPrimitive?.contentOrNull?.let { error(it) }
     }
-    private inline fun <reified T> nativeValue(raw: String): T =
-        workflowJson.decodeFromJsonElement(nativeEnvelope(raw)["value"] ?: error("数据读写失败"))
+
+    @kotlinx.serialization.Serializable
+    private class NativeReply<T>(val value: T, val error: String? = null)
+
+    // 大曲库直接解码为业务对象，仅在解码失败时检查缺少 value 的错误响应。
+    private fun <T> readValue(raw: String, serializer: kotlinx.serialization.KSerializer<T>): T {
+        val reply = try {
+            workflowJson.decodeFromString(NativeReply.serializer(serializer), raw)
+        } catch (e: kotlinx.serialization.SerializationException) {
+            if ("value" !in nativeEnvelope(raw)) error("数据读写失败")
+            throw e
+        }
+        reply.error?.let { error(it) }
+        return reply.value
+    }
+    private inline fun <reified T> nativeValue(raw: String): T = readValue(raw, kotlinx.serialization.serializer<T>())
 
 `)
 	seen := map[string]bool{}
@@ -51,9 +67,6 @@ object NativeApi {
 			}
 			params = append(params, callback)
 		}
-		if m.Command != "" {
-			fields = append(fields, fmt.Sprintf("put(%q, %q)", cmd, m.Command))
-		}
 		keys := map[string]bool{"op": true, cmd: m.Command != ""}
 		for _, a := range m.Args {
 			if keys[a.Name] {
@@ -64,7 +77,12 @@ object NativeApi {
 			value := a.Name
 			if a.Type != nil {
 				typ = fieldType(a.Type, false, "scrape", names)
-				value = "payload(" + value + ")"
+				// 原生标量直接写入 JSON，复杂对象才需要 Kotlin 序列化器。
+				switch strings.TrimSuffix(typ, "?") {
+				case "String", "Int", "Long", "Boolean", "kotlinx.serialization.json.JsonObject", "kotlinx.serialization.json.JsonArray":
+				default:
+					value = "payload(" + value + ")"
+				}
 			}
 			put := fmt.Sprintf("put(%q, %s)", a.Name, value)
 			if strings.HasSuffix(typ, "?") {
@@ -82,11 +100,20 @@ object NativeApi {
 			prefix = "suspend "
 		}
 		// 生成时按 Go 契约选定传输、上限及解码方式。专用回调不经过默认连接。
-		checked := ""
-		if op == "libraryRepository" || op == "metadata" {
-			checked = ", checked = true"
+		options := []string{fmt.Sprintf("%q", op)}
+		if m.Command != "" {
+			options = append(options, fmt.Sprintf("%q", m.Command))
+			if cmd != "cmd" {
+				options = append(options, fmt.Sprintf("key = %q", cmd))
+			}
 		}
-		request := fmt.Sprintf("nativeRequest(%q%s) {\n            %s\n        }", op, checked, strings.Join(fields, "\n            "))
+		if op == "libraryRepository" || op == "metadata" {
+			options = append(options, "checked = true")
+		}
+		request := "nativeRequest(" + strings.Join(options, ", ") + ")"
+		if len(fields) != 0 {
+			request += " {\n            " + strings.Join(fields, "\n            ") + "\n        }"
+		}
 		limit := ""
 		switch {
 		case m.Name == "insertQueueTask" || m.Name == "queueExecution" || m.Name == "commitQueueFavorites":

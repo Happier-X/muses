@@ -90,11 +90,15 @@ func TestBindings(t *testing.T) {
 func TestNativeRequestChannels(t *testing.T) {
 	api := string(render(contract.Methods))
 	for method, expected := range map[string][]string{
-		"libraryPlayback":   {"nativeValue(exchange(nativeRequest(\"libraryRepository\", checked = true)", "put(\"cmd\", \"playback\")"},
+		"libraryPlayback":   {`nativeValue(exchange(nativeRequest("libraryRepository", "playback", checked = true)`, `put("ids", payload(ids))`, `put("restore", restore)`},
 		"embedDownloadTags": {"it.size <= GoMetadata.limit", "?.let { nativeValue"},
 		"queueExecution":    {"it.size <= 1048576", "?.let { nativeValue"},
 		"probe":             {"send(nativeRequest(", "singleOrNull() == 1.toByte()"},
-		"listenOnline":      {"send(nativeRequest(", "put(\"action\", \"online\")"},
+		"listenOnline":      {`send(nativeRequest("listening", "online", key = "action")`},
+		"transferStart":     {`nativeRequest("transferAudio", "start", key = "action")`, `if (validator != null) put("validator", validator)`},
+		"libraryVisible":    {`nativeRequest("libraryRepository", "visible", checked = true))`},
+		"scriptsPoll":       {`if (step != null) put("step", step)`, `if (now != null) put("now", now)`},
+		"listenEvent":       {`nativeRequest("listening") {`, `put("action", action)`},
 	} {
 		_, body, ok := strings.Cut(api, "fun "+method+"(")
 		body, _, _ = strings.Cut(body, "\n    fun ")

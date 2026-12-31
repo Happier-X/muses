@@ -99,9 +99,14 @@ func OverlayPosition(x, y, w, h, screenW, screenH int) int64 {
 	return int64(x)<<32 | int64(y)
 }
 
+type NotificationState struct {
+	Changed, HasSong, Installed, Requested bool
+	SameSong, HasLines, Applied            bool
+}
+
 // NotificationSessionPoll 仅在有新文档时从 JNI 读取曲目编号，不跨桥回传整首歌。
-func NotificationSessionPoll(now, last int64, changed, hasSong, installed, sameSong, hasLines, applied bool, songID func() string) int {
-	fresh := hasSong && sameSong && hasLines && !applied
+func NotificationSessionPoll(now, last int64, state NotificationState, songID func() string) int {
+	fresh := state.HasSong && state.SameSong && state.HasLines && !state.Applied
 	online := false
 	if fresh {
 		id := songID()
@@ -109,7 +114,12 @@ func NotificationSessionPoll(now, last int64, changed, hasSong, installed, sameS
 		_, online = playingOnline.tracks[id]
 		playingOnline.mu.Unlock()
 	}
-	return NotificationPoll(now, last, changed, hasSong, installed, online, fresh)
+	flags := NotificationPoll(now, last, state.Changed, state.HasSong, state.Installed, online, fresh)
+	// 位 8 只重读曲库。同曲只发起一次在线任务，完成或取消后仍可接收页面文档。
+	if flags&2 != 0 && !state.Changed && state.Requested {
+		flags |= 8
+	}
+	return flags
 }
 
 // 通知轮询只读取标志，不让播放器在每个时钟周期重新传递歌词。

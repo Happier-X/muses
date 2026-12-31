@@ -146,33 +146,35 @@ func reviewCommand(m object) any {
 }
 func checkSelection(m object) any {
 	selected := obj(m, "fields")
-	if len(selected) == 0 {
-		return false
+	rows := list(m, "items")
+	if len(selected) == 0 || len(selected) != len(rows) {
+		return nil
 	}
-	for _, v := range list(m, "items") {
+	changes := make(object, len(rows))
+	for _, v := range rows {
 		row := obj(v)
 		id := val(row, "songId")
 		names := list(selected, id)
-		allowed := batchAvailable(row)
-		if len(names) == 0 {
-			return false
+		current := obj(m, "current", id)
+		if len(names) == 0 || current == nil || changes[id] != nil {
+			return nil
 		}
+		allowed := batchAvailable(row)
 		for _, raw := range names {
 			k := val(raw)
 			if !slices.Contains(allowed, any(k)) {
-				return false
+				return nil
 			}
 			if k == "cover" {
 				k = "coverUri"
 			}
-			current := obj(m, "current", id)
-			if current == nil || current[k] != row["current"+upper(k)] {
-				return false
+			if current[k] != row["current"+upper(k)] {
+				return nil
 			}
 		}
-		delete(selected, id)
+		changes[id] = batchPatch(row, names)
 	}
-	return len(selected) == 0
+	return changes
 }
 func canApply(m object) any {
 	song := obj(m, "song")

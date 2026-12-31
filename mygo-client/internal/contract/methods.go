@@ -126,7 +126,7 @@ var Methods = []Method{
 	{"batchProgressPending", "batchProgress", "pending", "journalId:s saved:j", result[*ScrapeUndoInfo]()},
 	{"batchProgressUndo", "batchProgress", "undo", "pending:b! reverted:n failed:n unconfirmed:n", result[UndoDecision]()},
 	{"chains", "chains", "", "desktop:b!", result[ScrapeProfile]()},
-	{"checkSelection", "checkSelection", "", "items:j fields:j current:j", result[bool]()},
+	{"checkSelection", "checkSelection", "", "items:j fields:j current:j", result[*map[string]ScrapeChanges]()},
 	{"codec", "lxCodec", "", "cmd:s! data:s input:s format:s key:s iv:s size:n", result[*string]()},
 	{"coverStore", "coverStore", "", "directory:s! temporary:s limit:n!", result[*JsonObject]()},
 	{"credentialPlanChange", "credentialPlan", "change", "operation:s! id:s type:s valid:b! hasOld:b applied:b! existing:b! password:b!", result[*string]()},

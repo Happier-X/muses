@@ -1143,14 +1143,11 @@ class PlaybackService : MediaSessionService() {
     // ── 通知歌词模式 ──
     /** 原始元数据（切歌时快照；开启歌词模式后不从 player.currentMediaItem 读，防脏读） */
     private var original: MediaTitle? = null
-    /** 标记当前 MediaItem 是否已被歌词模式修改过（防重复 replaceMediaItem 触发持久化循环） */
-    private var metadataModified = false
     /** 当前曲歌词行缓存（解析一次，position 轮询只做二分查找） */
     private var notificationSession = 0L
     /** 当前曲歌词 LRC 全文原样（随 [SessionLyricsBridge] 注入平台会话 LYRICS key） */
     private var lyricsRaw: String? = null
     private var onlineNotificationLyricsJob: kotlinx.coroutines.Job? = null
-    private var notificationLyricsSongId: String? = null
     private var onlineNotificationDocument: com.muses.player.core.lyrics.model.LyricsDocument? = null
     /** 歌词模式已写入当前曲的替换 metadata（值相等即本轮跳过 replaceMediaItem） */
     private var appliedLyricMetadata: androidx.media3.common.MediaMetadata? = null
@@ -1443,7 +1440,6 @@ class PlaybackService : MediaSessionService() {
     private fun cancelNotificationLookup() {
         onlineNotificationLyricsJob?.cancel()
         onlineNotificationLyricsJob = null
-        notificationLyricsSongId = null
     }
 
     private fun startNotificationLyricsMonitoring(player: Player) {
@@ -1473,13 +1469,12 @@ class PlaybackService : MediaSessionService() {
                     val changed = id != previous
                     val songKey = if (changed && id != null) id.encodeToByteArray() else previousKey
                     val flags = PlaybackNative.notificationPoll(android.os.SystemClock.elapsedRealtime(), lastRead,
-                        changed, id != null, notificationSession != 0L,
+                        changed, id != null, notificationSession != 0L, onlineNotificationLyricsJob != null,
                         shared.songId == id, !document?.lines.isNullOrEmpty(), document === onlineNotificationDocument, songKey)
                     if (flags and 1 != 0) {
                         cancelNotificationLookup()
                         clearNotificationLyrics()
                         SessionLyricsBridge.push(mediaSession, null)
-                        metadataModified = false
                         appliedLyricMetadata = null
                         original = null
                     }
@@ -1487,7 +1482,9 @@ class PlaybackService : MediaSessionService() {
                         val songId = requireNotNull(id)
                         val local = songRepository.getSong(songId)
                         if (!current()) continue
-                        val online = OnlineTrackSession.find(songId)
+                        val allowOnline = flags and 8 == 0
+                        val online = if (allowOnline && (local == null || changed && local.artist == null))
+                            OnlineTrackSession.find(songId) else null
                         if (flags and 1 != 0) {
                             val item = player.currentMediaItem?.mediaMetadata
                             original = HostApi.Media.mediaMetadata(
@@ -1496,7 +1493,15 @@ class PlaybackService : MediaSessionService() {
                                 item = MediaTitle(item?.title?.toString(), item?.artist?.toString()),
                             )
                         }
-                        (local ?: online)?.let { parseCurrentSongLyrics(it, ::current) }
+                        (local ?: online)?.let { song ->
+                            if (song.sourceType != com.muses.player.core.model.SourceType.ONLINE) {
+                                installNotificationLyrics(null, song.lyrics, song.lyricsFormat?.wire, ::current)
+                            } else if (allowOnline) {
+                                onlineNotificationLyricsJob = loadOnlineLyrics(song, "NotificationLyrics", ::current) {
+                                    installNotificationLyrics(it, null, current = ::current)
+                                }
+                            }
+                        }
                         if (!current()) continue
                         lastRead = android.os.SystemClock.elapsedRealtime()
                     }
@@ -1517,21 +1522,10 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private suspend fun parseCurrentSongLyrics(song: Song, current: () -> Boolean) {
-        val songId = song.id
-        if (song.sourceType == com.muses.player.core.model.SourceType.ONLINE) {
-            if (notificationLyricsSongId == songId) return
-            notificationLyricsSongId = songId
-            onlineNotificationLyricsJob = loadOnlineLyrics(song, "NotificationLyrics", current) {
-                installNotificationLyrics(it, null, current = current)
-            }
-        } else installNotificationLyrics(null, song.lyrics, song.lyricsFormat?.wire, current)
-    }
-
     private fun updateNotificationMetadataWithLyric(player: Player) {
         val session = mediaSession ?: return
         if (notificationSession == 0L) {
-            if (metadataModified) restoreNotificationMetadata(player)
+            if (appliedLyricMetadata != null) restoreNotificationMetadata(player)
             return
         }
         val lyricLine = OverlayNative.lineText(notificationSession, player.currentPosition).decodeToString().ifEmpty { null }
@@ -1544,7 +1538,6 @@ class PlaybackService : MediaSessionService() {
             if (PlaybackNative.reassertLine(now, lastLyricReassertAt, metadata != appliedLyricMetadata, sessionOverwritten)) {
                 if (!player.replaceMetadata(metadata)) return
                 appliedLyricMetadata = metadata
-                metadataModified = true
                 lastLyricReassertAt = now
             }
         }
@@ -1566,7 +1559,6 @@ class PlaybackService : MediaSessionService() {
         val title = original?.title ?: return
         val metadata = PlaybackMetadataUpdates.notificationText(player.mediaMetadata, title, original?.artist)
         if (!player.replaceMetadata(metadata)) return
-        metadataModified = false
         appliedLyricMetadata = null
         // 关歌词模式/切歌走此恢复：清掉平台会话里的歌词 key（media3 若已重建 metadata 则幂等跳过）
         SessionLyricsBridge.push(mediaSession, null)
@@ -1647,7 +1639,6 @@ class PlaybackService : MediaSessionService() {
             if (plan.config) saveConfigIfChanged(player)
             if (plan.save) scheduleSnapshotSave(player)
             if (!plan.reset) return
-            metadataModified = false
             appliedLyricMetadata = null
             transitionSongId = id
             if (id == null) return

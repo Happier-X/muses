@@ -30,6 +30,19 @@ func batchAvailable(row object) []any {
 	}
 	return out
 }
+func batchPatch(row object, fields []any) object {
+	patch := object{}
+	for _, raw := range fields {
+		key := val(raw)
+		name := key
+		if name == "cover" {
+			name = "coverRemoteUrl"
+		}
+		patch[name] = batchValue(row, key)
+	}
+	return patch
+}
+
 func batch(m object) any {
 	cmd := str(m, "cmd")
 	if cmd == "lyrics" {
@@ -64,18 +77,9 @@ func batch(m object) any {
 			continue
 		}
 		if cmd == "changes" {
-			patch := object{}
-			for _, k := range allowed {
-				if slices.Contains(chosen, k) {
-					name := val(k)
-					if name == "cover" {
-						name = "coverRemoteUrl"
-					}
-					patch[name] = batchValue(row, val(k))
-				}
-			}
-			if len(patch) > 0 {
-				changes[id] = patch
+			fields := slices.DeleteFunc(allowed, func(k any) bool { return !slices.Contains(chosen, k) })
+			if len(fields) > 0 {
+				changes[id] = batchPatch(row, fields)
 			}
 			continue
 		}

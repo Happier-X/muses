@@ -100,7 +100,9 @@ func validateScrape(m object) any {
 			const batchSize = 32
 			var batches []contract.ScrapeSelectionBatch
 			seen := make(map[string]bool, len(fields))
-			for i, k := range list(m, "items") {
+			items := list(m, "items")
+			order := make([]int32, 0, len(fields))
+			for i, k := range items {
 				id := val(k)
 				if _, ok := fields[id]; !ok {
 					continue
@@ -115,11 +117,19 @@ func validateScrape(m object) any {
 				part := &batches[len(batches)-1]
 				part.Indices = append(part.Indices, int32(i))
 				part.IDs = append(part.IDs, id)
+				order = append(order, int32(i))
 			}
 			if len(seen) != len(fields) {
 				return fail("所选字段已变更，请重新确认")
 			}
-			return object{"cmd": cmd, "batches": batches}
+			// 原预览每 64 行返回一个变更映射，JSON 编码按歌曲编号排序。保留该写回顺序。
+			slices.SortFunc(order, func(a, b int32) int {
+				if a/64 != b/64 {
+					return int(a/64 - b/64)
+				}
+				return strings.Compare(val(items[a]), val(items[b]))
+			})
+			return object{"cmd": cmd, "batches": batches, "order": order}
 		}
 		if cmd == "review" {
 			i := slices.Index(list(m, "items"), any(id))

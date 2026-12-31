@@ -17,7 +17,7 @@ func TestNativeBindings(t *testing.T) {
 	}
 	for _, signature := range []string{
 		"restoreConfig(initialOne: Boolean, initialShuffle: Boolean, currentOne: Boolean, currentShuffle: Boolean): Int",
-		"notificationPoll(now: Long, last: Long, changed: Boolean, song: Boolean, installed: Boolean, sameSong: Boolean, hasLines: Boolean, applied: Boolean, songID: ByteArray): Int",
+		"notificationPoll(now: Long, last: Long, changed: Boolean, song: Boolean, installed: Boolean, requested: Boolean, sameSong: Boolean, hasLines: Boolean, applied: Boolean, songID: ByteArray): Int",
 	} {
 		if !strings.Contains(sources["PlaybackNative"], signature) {
 			t.Errorf("播放服务缺少绑定 %s", signature)

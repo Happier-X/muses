@@ -2952,6 +2952,7 @@ class RpcServer(
 	"review": {
 		"MyGoScrape": `package com.muses.player.feature.scrape
 import com.muses.player.core.data.repository.GoLibrary
+import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.scrape.*
 import kotlinx.serialization.json.*
 import com.muses.player.core.data.repository.SettingsRepository
@@ -3036,16 +3037,16 @@ class MyGoScrape(
                 "apply" -> {
                     val preview = viewModel.pageState.value as ScrapePageState.Preview
                     val fields = workflowJson.decodeFromJsonElement<Map<String, Set<String>>>(body.getValue("fields"))
+                    val changes = mutableMapOf<String, ScrapeChanges>()
                     for (part in command.batches) {
-                        check(HostApi.Batch.checkSelection(
+                        changes.putAll(checkNotNull(HostApi.Batch.checkSelection(
                             items = part.indices.map(preview.items::get),
                             fields = payload(part.ids.associateWith { fields.getValue(it) }),
                             current = payload(songs.getSongs(part.ids)),
-                        )) { HostNotice.SelectionChanged.text }
+                        )) { HostNotice.SelectionChanged.text })
                     }
                     check(viewModel.pageState.value === preview) { HostNotice.PreviewChanged.text }
-                    viewModel.setWritebackSelection(fields)
-                    viewModel.confirmWriteback()
+                    viewModel.confirmSelection(preview, fields, changes, command.order)
                 }
                 "verifyUndo" -> steps.addAll(plan(body, refreshed = true).steps)
                 else -> reviewFirstId = command.executeStep(step, viewModel, store, body, reviewFirstId)
@@ -3762,6 +3763,7 @@ import com.muses.player.core.model.Song
 import com.muses.player.core.model.scrape.OnlineTextMatchFailReason
 import com.muses.player.core.model.scrape.OnlineTextMatchResult
 import com.muses.player.core.model.scrape.ScrapeCandidate
+import com.muses.player.core.model.scrape.ScrapeChanges
 import com.muses.player.core.scrape.cover.CoverMatcher
 import com.muses.player.core.scrape.cover.OnlineCoverMatchFailReason
 import com.muses.player.core.scrape.cover.OnlineCoverMatchResult
@@ -3945,8 +3947,16 @@ class ScrapeViewModel(
     internal fun editPreview(body: JsonObject) = updatePreview { it.copy(items = it.items.applyPreview(body)) }
 
     override fun applyPreviewCommand(body: JsonObject) = editPreview(body)
-    fun setWritebackSelection(fieldsBySong: Map<String, Set<String>>) = updatePreview { state ->
-        state.copy(items = state.items.batch("byId") { put("selection", payload(fieldsBySong)) })
+    internal fun confirmSelection(preview: ScrapePageState.Preview, fields: Map<String, Set<String>>,
+        changes: Map<String, ScrapeChanges>, order: List<Int>) {
+        // 已校验的勾选仅用于取消和失败时恢复预览，保留原候选及手改内容。
+        val state = preview.copy(items = preview.items.map { row ->
+            val chosen = fields[row.songId].orEmpty()
+            if (row.checkedFields == chosen && row.checked == chosen.isNotEmpty()) row
+            else row.copy(checkedFields = chosen, checked = chosen.isNotEmpty())
+        })
+        _pageState.value = state
+        writeback(state, changes, order.map { state.items[it].songId }, emptyMap())
     }
 
     private inline fun updatePreview(transform: (ScrapePageState.Preview) -> ScrapePageState.Preview) {
@@ -3964,12 +3974,17 @@ class ScrapeViewModel(
         val selected = buildMap {
             for (part in state.items.asSequence().chunked(64)) putAll(HostApi.Batch.previewChanges(part))
         }
+        writeback(state, selected, selected.keys.toList(), reviewedCovers)
+    }
+
+    private fun writeback(state: ScrapePageState.Preview, selected: Map<String, ScrapeChanges>,
+        ids: List<String>, reviewedCovers: Map<String, ByteArray>) {
         if (selected.isEmpty()) return
         _errorMessage.value = null
         _pageState.value = ScrapePageState.Writing(selected.size)
         writebackJob = workflowScope.launch {
             try {
-                val songs = songRepository.scrapeSongs(selected.keys.toList())
+                val songs = songRepository.scrapeSongs(ids)
                 val changes = selected.filterKeys { it in songs }
                 if (changes.isEmpty()) {
                     _errorMessage.value = HostApi.Review.batchIssue(operation = "missing", busy = null)
