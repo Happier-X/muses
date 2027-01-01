@@ -105,20 +105,27 @@ internal class LyricControls(context: Context, player: Player, scope: CoroutineS
 	}
 	w.WriteString("    )\n")
 	for _, p := range contract.OverlayPreferences {
+		if p.Field == "enabled" {
+			fmt.Fprintf(&w, "    private val active = MutableStateFlow(%s)\n", p.Default)
+			w.WriteString("    val enabled get() = active.value\n    suspend fun awaitEnabled() = active.first { it }\n")
+			continue
+		}
 		fmt.Fprintf(&w, "    var %s = %s\n        private set\n", p.Field, p.Default)
 	}
 	w.WriteString("    init {\n")
 	for _, p := range contract.OverlayPreferences {
 		update := ""
+		target := p.Field
 		switch p.Field {
 		case "size", "color":
 			update = "overlay.setStyle(size.toInt(), color)"
 		case "enabled":
+			target = "active.value"
 			update = "if (!enabled) overlay.hide()"
 		case "locked":
 			update = "overlay.setLocked(locked)"
 		}
-		fmt.Fprintf(&w, "        scope.launch { settings.%s.distinctUntilChanged().collect {\n            %s = it\n", p.Key, p.Field)
+		fmt.Fprintf(&w, "        scope.launch { settings.%s.distinctUntilChanged().collect {\n            %s = it\n", p.Key, target)
 		if update != "" {
 			fmt.Fprintf(&w, "            %s\n", update)
 		}

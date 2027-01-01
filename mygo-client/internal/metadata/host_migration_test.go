@@ -8,6 +8,15 @@ import (
 	"testing"
 )
 
+func TestLyricCoverPolling(t *testing.T) {
+	if LyricPoll(3000, 0, 0, false, true, false) != 0 || LyricPoll(3000, 0, 0, true, true, false) != 1 {
+		t.Fatal("已有逐字歌词且关闭取色时不应再读取曲库")
+	}
+	if LyricPoll(3000, 0, 2000, false, false, true) != 6 || LyricPoll(3000, 0, 0, false, true, true) != 2 {
+		t.Fatal("开启取色后应复用歌词查询或单独刷新封面")
+	}
+}
+
 func TestPlayerCommandGuards(t *testing.T) {
 	run := func(cmd string, args object) object {
 		return obj(step(t, "playerCommand", object{"queue": []string{"a", "b"}, "current": "b", "method": "/player/" + cmd, "duration": 12500, "args": args}))
@@ -27,7 +36,7 @@ func TestPlayerCommandGuards(t *testing.T) {
 	if run("seek", object{"songId": "a", "positionMs": 0})["error"] == nil {
 		t.Fatal("切歌后不能跳转")
 	}
-	if LyricPoll(2000, 0, 1000, false, false) != 4 || LyricPoll(0, 0, 0, true, true) != 3 {
+	if LyricPoll(2000, 0, 1000, false, false, false) != 4 || LyricPoll(0, 0, 0, true, true, true) != 3 {
 		t.Fatal("歌词刷新时机")
 	}
 	if OverlayPosition(-2, 9999, 500, 20, 320, 400) != 380 {

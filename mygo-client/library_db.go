@@ -60,7 +60,22 @@ func withLibraryFile(ctx context.Context, path string, write bool, run func(*sql
 	return tx.Commit()
 }
 
-func loadLibrary(ctx context.Context, out *library) error { return collectionSongs(ctx, "", "", out) }
+const libraryPageSize = 64
+
+func loadLibrary(ctx context.Context, out *library) error {
+	return loadLibraryPages(ctx, out, nil)
+}
+
+// 首屏和完整列表共用一个只读事务与游标，避免两次查询间发生增删造成重行、漏行。
+func loadLibraryPages(ctx context.Context, out *library, first func([]song)) error {
+	return withLibrary(ctx, false, func(tx *sql.Tx) error {
+		tracks, err := readSongPages(ctx, tx, "", "", first)
+		if err == nil {
+			out.Songs = tracks
+		}
+		return err
+	})
+}
 
 // 搜索、收藏和历史仍有各自的会话。普通曲库与专辑、艺术家沿用界面的排序。
 func libraryQueue(ctx context.Context, body any) (string, []string, error) {
@@ -120,7 +135,7 @@ func withCollection(ctx context.Context, field string, read func(*sql.Tx) error)
 }
 
 // 列表和播放队列共用筛选条件及顺序，避免只查编号时被索引改变顺序。
-func collectionRows(ctx context.Context, tx *sql.Tx, field, id, columns string) (*sql.Rows, int, error) {
+func collectionRows(ctx context.Context, tx *sql.Tx, field, id, columns string) (*sql.Rows, func() (int, error), error) {
 	query := " FROM songs WHERE missing=0"
 	order := ""
 	var args []any
@@ -142,11 +157,13 @@ func collectionRows(ctx context.Context, tx *sql.Tx, field, id, columns string) 
 		query += " AND id IN (SELECT songId FROM song_artist_cross_ref WHERE artistId=?)"
 		args = []any{id}
 	default:
-		return nil, 0, errors.New("未知曲库分组")
+		return nil, nil, errors.New("未知曲库分组")
 	}
-	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+query, args...).Scan(&count); err != nil {
-		return nil, 0, err
+	// 小结果集直接读完，尤其避免短列表和无命中搜索重复执行模糊匹配。
+	count := func() (int, error) {
+		var n int
+		err := tx.QueryRowContext(ctx, "SELECT count(*)"+query, args...).Scan(&n)
+		return n, err
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT "+columns+query+order, args...)
 	return rows, count, err
@@ -169,10 +186,17 @@ func readQueueIDs(ctx context.Context, tx *sql.Tx, field, id string) ([]string, 
 		return nil, err
 	}
 	defer rows.Close()
-	ids := make([]string, 0, count)
 	if field == "" {
+		ids := make([]string, 0, libraryPageSize)
 		var key string
 		for rows.Next() {
+			if len(ids) == libraryPageSize {
+				n, err := count()
+				if err != nil {
+					return nil, err
+				}
+				ids = slices.Grow(ids, n-len(ids))
+			}
 			if err := rows.Scan(&key); err != nil {
 				return nil, err
 			}
@@ -182,20 +206,25 @@ func readQueueIDs(ctx context.Context, tx *sql.Tx, field, id string) ([]string, 
 	}
 	// 专辑和歌手按 Unicode 小写标题排序，不能改用 SQLite 的 ASCII 排序。
 	type item struct{ id, title string }
-	items := make([]item, 0, count)
+	items := make([]item, 0)
 	var track item
 	for rows.Next() {
 		if err := rows.Scan(&track.id, &track.title); err != nil {
 			return nil, err
 		}
+		track.title = strings.ToLower(track.title)
 		items = append(items, track)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(items, func(a, b item) int {
-		return compareCollectionSongs(a.title, a.id, b.title, b.id)
+		if c := strings.Compare(a.title, b.title); c != 0 {
+			return c
+		}
+		return strings.Compare(a.id, b.id)
 	})
+	ids := make([]string, 0, len(items))
 	for _, track := range items {
 		ids = append(ids, track.id)
 	}
@@ -203,13 +232,29 @@ func readQueueIDs(ctx context.Context, tx *sql.Tx, field, id string) ([]string, 
 }
 
 func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error) {
+	return readSongPages(ctx, tx, field, id, nil)
+}
+
+func readSongPages(ctx context.Context, tx *sql.Tx, field, id string, first func([]song)) ([]song, error) {
+	// 桌面普通列表只判断封面是否非空值，其他列表仍按 Unicode 去除空白后判断。
+	cover := "coverUri IS NOT NULL"
+	var hasCover int64
+	var uri sql.NullString
+	var coverDest any = &hasCover
+	if runtime.GOOS == "android" || field == "favorites" || field == "search" {
+		cover, coverDest = "coverUri", &uri
+	}
+	quality := "audioQuality,CASE WHEN audioQuality IS NULL THEN path END"
+	if runtime.GOOS != "android" && field != "search" && field != "favorites" {
+		quality = "CASE WHEN sourceType!='ONLINE' THEN audioQuality END,CASE WHEN audioQuality IS NULL AND sourceType!='ONLINE' THEN path END"
+	}
 	rows, count, err := collectionRows(ctx, tx, field, id,
-		"id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,CASE WHEN audioQuality IS NULL THEN path ELSE '' END,sourceType")
+		"id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,"+cover+","+quality)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	tracks := make([]song, 0, count)
+	tracks := make([]song, 0, libraryPageSize)
 	// 仅在本次读取中共享重复标签，避免把所有不同的专辑名长期留在索引里。
 	labels := make(map[string]string)
 	share := func(s string) string {
@@ -222,22 +267,31 @@ func readSongs(ctx context.Context, tx *sql.Tx, field, id string) ([]song, error
 		return s
 	}
 	var t song
-	var cover, quality sql.NullString
-	var path, source string
+	var qualityLabel, path sql.NullString
 	for rows.Next() {
-		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.DurationMs, &cover, &quality, &path, &source); err != nil {
+		if len(tracks) == libraryPageSize {
+			if first != nil {
+				first(tracks[:len(tracks):len(tracks)])
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
+			n, err := count()
+			if err != nil {
+				return nil, err
+			}
+			tracks = slices.Grow(tracks, n-len(tracks))
+		}
+		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.DurationMs, coverDest, &qualityLabel, &path); err != nil {
 			return nil, err
 		}
-		t.HasCover = cover.Valid && (runtime.GOOS != "android" && field != "favorites" && field != "search" || strings.TrimSpace(cover.String) != "")
+		t.HasCover = hasCover != 0 || uri.Valid && strings.TrimSpace(uri.String) != ""
 		t.Artist, t.Album = share(t.Artist), share(t.Album)
-		t.QualityLabel = ""
-		if source != "ONLINE" || runtime.GOOS == "android" || field == "search" {
-			t.QualityLabel = quality.String
-			if !quality.Valid {
-				t.QualityLabel = audioFormat(path)
-			}
-			t.QualityLabel = share(t.QualityLabel)
+		t.QualityLabel = qualityLabel.String
+		if path.Valid {
+			t.QualityLabel = audioFormat(path.String)
 		}
+		t.QualityLabel = share(t.QualityLabel)
 		tracks = append(tracks, t)
 	}
 	if err := rows.Err(); err != nil {

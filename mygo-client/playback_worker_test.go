@@ -150,6 +150,31 @@ func TestQueueAddedPrune(t *testing.T) {
 	}
 }
 
+func TestLibraryReadyBeforeSettings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		v := screen{songs: ui.NewSignal[*library](nil), libraryError: ui.NewSignal(""), preferences: ui.NewSignalFunc(playbackSettings{}, nil)}
+		posts := make(chan func(), 2)
+		resume := make(chan struct{})
+		go v.runLibraryWithSettings(ctx, func(f func()) { posts <- f },
+			func(context.Context, *library) error { return nil },
+			func(_ context.Context, p *playbackSettings) error { <-resume; p.Quality = "old"; return nil })
+		synctest.Wait()
+		if len(posts) != 1 {
+			close(resume)
+			t.Fatal("偏好读取阻塞了曲库显示")
+		}
+		(<-posts)()
+		v.preferences.Set(playbackSettings{Quality: "new"})
+		close(resume)
+		(<-posts)()
+		if v.songs.Peek() == nil || v.preferences.Peek().Quality != "new" {
+			t.Fatal("曲库未发布或启动时覆盖了新设置")
+		}
+	})
+}
+
 func TestLibraryLoadDoesNotBlockPlayback(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

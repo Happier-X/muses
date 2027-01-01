@@ -80,8 +80,9 @@ android {
     }
 }
 
-// 发布 APK 压缩原生库，由系统在安装时解压当前架构。调试包仍直接映射库文件。
+// 发布包同时压缩字节码和原生库，交由系统在安装时处理。调试包保留默认布局。
 androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    variant.packaging.dex.useLegacyPackaging.set(true)
     variant.packaging.jniLibs.useLegacyPackaging.set(true)
 }
 

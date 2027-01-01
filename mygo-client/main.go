@@ -23,6 +23,7 @@ func main() {
 		mygo.App.OnMemoryWarning(func() {
 			artworkMemoryCache.clear()
 			mobilePreviews.clear()
+			clearLyricSearchIndex()
 			metasearch.ClearLyricMemos()
 		})
 		mygo.App.OnSaveState(func() []byte {
@@ -73,6 +74,7 @@ type screen struct {
 	window                                  func() *mygo.Window
 	windowMaximized                         *ui.Signal[bool]
 	songs                                   *ui.Signal[*library]
+	libraryPreview                          *ui.Signal[*library]
 	player                                  *ui.Signal[state]
 	statusView                              func() playerStatus
 	trackView                               func() song
@@ -130,34 +132,42 @@ func message(err error) string {
 // 曲库读取与播放命令独立执行。容量为一的刷新队列合并扫描和标签更新，
 // 一次只读取一个快照，保证主线程按顺序接收结果。
 func (v *screen) runLibrary(ctx context.Context, post func(func()), load func(context.Context, *library) error) {
+	v.runLibraryWithSettings(ctx, post, load, readPlaybackSettings)
+}
+
+func (v *screen) runLibraryWithSettings(ctx context.Context, post func(func()), load func(context.Context, *library) error, read func(context.Context, *playbackSettings) error) {
 	loadedPreferences := false
 	for ctx.Err() == nil {
 		request, cancel := context.WithTimeout(ctx, 35*time.Second)
 		var data library
 		err := load(request, &data)
 		cancel()
-		var preferences *playbackSettings
-		if err == nil && !loadedPreferences {
-			var prefs playbackSettings
-			preferenceRequest, stop := context.WithTimeout(ctx, 4*time.Second)
-			if readPlaybackSettings(preferenceRequest, &prefs) == nil {
-				preferences = &prefs
-				loadedPreferences = true
-			}
-			stop()
-		}
 		post(func() {
 			if ctx.Err() != nil {
 				return
 			}
 			v.libraryError.Set(message(err))
+			if v.libraryPreview != nil {
+				v.libraryPreview.Set(nil)
+			}
 			if err == nil {
 				v.songs.Set(&data)
 			}
-			if preferences != nil && v.preferences.Get().Quality == "" {
-				v.preferences.Set(*preferences)
-			}
 		})
+		// 曲库可用后立即交给界面，首次读取偏好失败时在下次刷新重试。
+		if err == nil && !loadedPreferences && ctx.Err() == nil {
+			var prefs playbackSettings
+			request, stop := context.WithTimeout(ctx, 4*time.Second)
+			loadedPreferences = read(request, &prefs) == nil
+			stop()
+			if loadedPreferences {
+				post(func() {
+					if ctx.Err() == nil && v.preferences.Peek().Quality == "" && v.settingsRevision == 0 {
+						v.preferences.Set(prefs)
+					}
+				})
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -303,7 +313,24 @@ func view(window func() *mygo.Window, snapshot *dockSnapshot, ready func(*screen
 	v.watchSyncedPlaybackSettings(readPlaybackSettings)
 	post := ui.Current().Post
 	v.settingsPost = post
-	go v.runLibrary(ctx, post, loadLibrary)
+	v.libraryPreview = ui.NewSignal[*library](nil)
+	first := func(page []song) {
+		post(func() {
+			if ctx.Err() == nil && v.songs.Peek() == nil {
+				v.libraryPreview.Set(&library{Songs: page})
+			}
+		})
+	}
+	go v.runLibrary(ctx, post, func(request context.Context, out *library) error {
+		if first == nil {
+			return loadLibrary(request, out)
+		}
+		err := loadLibraryPages(request, out, first)
+		if err == nil {
+			first = nil
+		}
+		return err
+	})
 	go v.checkStartupUpdate(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -340,11 +367,20 @@ func (v *screen) libraryShell() {
 		"/": libraryScroll, "/albums": ui.NewScrollState(), "/artists": ui.NewScrollState(),
 	}
 	localMusic := v.newLocalMusicScan()
-	results := func() []song {
+	allSongs := func() []song {
 		if data := v.songs.Get(); data != nil {
 			return data.Songs
 		}
 		return nil
+	}
+	results := func() []song {
+		// 仅曲库列表显示首屏，随机播放、队列和收藏始终使用完整快照。
+		if v.songs.Get() == nil && v.libraryPreview != nil {
+			if page := v.libraryPreview.Get(); page != nil {
+				return page.Songs
+			}
+		}
+		return allSongs()
 	}
 	ctx := ui.Current()
 	safe := ctx.SafeArea()
@@ -547,8 +583,13 @@ func (v *screen) libraryShell() {
 								return
 							}
 							ui.Row().Style(row, s.Height(40), s.Padding(0, 16)).Children(func() {
-								count := func() string { return fmt.Sprint(len(results())) }
-								v.shuffleSongsButton(results, count, collectionSelection{})
+								count := func() string {
+									if v.songs.Get() == nil {
+										return "正在加载…"
+									}
+									return fmt.Sprint(len(allSongs()))
+								}
+								v.shuffleSongsButton(allSongs, count, collectionSelection{})
 							})
 						})
 						ui.Dynamic(func() {

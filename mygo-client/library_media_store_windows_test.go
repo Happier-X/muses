@@ -18,6 +18,59 @@ func commitMediaFolder(ctx context.Context, target mediaFolder, tracks []songRow
 	return commitMediaRows(ctx, target, len(tracks), func(i int) (songRow, error) { return tracks[i], nil })
 }
 
+func TestMediaStoreIncrementalRescan(t *testing.T) {
+	db, _ := testRoomLibrary(t)
+	ctx := t.Context()
+	target, err := prepareMediaFolder(ctx, "", "/Music")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []songRow{
+		{ID: "tagged", SourceID: target.id, SourceType: "LOCAL", Path: "a.flac", Title: "甲", TagsVersion: songTagsVersion, Lyrics: optionalText("歌词")},
+		{ID: "light", SourceID: target.id, SourceType: "LOCAL", Path: "b.flac", Title: "乙"},
+	}
+	if _, err := commitMediaFolder(ctx, target, rows); err != nil {
+		t.Fatal(err)
+	}
+	target.fresh = false
+	// 按实际落库次数检查，防止先全部标缺失、再恢复成原值。
+	if _, err := db.Exec(`CREATE TABLE writes(kind TEXT);
+ CREATE TRIGGER count_song AFTER UPDATE ON songs BEGIN INSERT INTO writes VALUES('song'); END;
+ CREATE TRIGGER count_index AFTER DELETE ON artists BEGIN INSERT INTO writes VALUES('index'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(input []songRow, missing, writes int, rebuild bool) {
+		t.Helper()
+		if _, err := db.Exec("DELETE FROM writes"); err != nil {
+			t.Fatal(err)
+		}
+		result, err := commitMediaFolder(ctx, target, input)
+		if err != nil || result.Missing != missing || result.Added != 0 || result.Skipped {
+			t.Fatal(result, err)
+		}
+		var updated int
+		var rebuilt bool
+		if err := db.QueryRow(`SELECT (SELECT count(*) FROM writes WHERE kind='song'),
+ EXISTS(SELECT 1 FROM writes WHERE kind='index')`).Scan(&updated, &rebuilt); err != nil || updated != writes || rebuilt != rebuild {
+			t.Fatalf("更新 %d 首，重建索引 %t，错误 %v", updated, rebuilt, err)
+		}
+	}
+	check(rows, 0, 0, false)
+	rows[1].Title, rows[1].Path = "新标题", "新文件.flac"
+	check(rows, 0, 1, false)
+	check(rows[:1], 1, 1, true)
+	check(rows[:1], 1, 0, false)
+	check(rows, 0, 1, true)
+	rows[1].Artist = optionalText("新歌手")
+	check(rows, 0, 1, true)
+	// 其他连接可能更新了别的音源，不能只用本次写入行数判定索引可用。
+	if _, err := db.Exec("UPDATE songs SET artist='外部更新' WHERE id='z'"); err != nil {
+		t.Fatal(err)
+	}
+	check(rows, 0, 0, true)
+	check(rows, 0, 0, false)
+}
+
 func TestMediaStoreImportAndRescan(t *testing.T) {
 	db, _ := testRoomLibrary(t)
 	ctx := t.Context()

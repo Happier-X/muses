@@ -249,14 +249,19 @@ func (row *songRow) hasScanTags() bool {
 }
 
 // 系统媒体列表和远程目录不含完整标签。与 mergeScannedSong 一致，
-// 只补空字段，保留已读标签、人工标题、封面和歌词。
+// 只补空字段，保留已读标签、人工标题、封面和歌词。用同组参数判断变化，
+// 让 SQLite 直接跳过无需更新的行，避免搬动包含大段歌词的记录。
 const refreshScannedSong = `UPDATE songs SET missing=0,
- path=coalesce(?,path),
- title=CASE WHEN tagsVersion<? AND metaTitle IS NULL THEN coalesce(?,title) ELSE title END,
- artist=coalesce(artist,?),albumTitle=coalesce(albumTitle,?),
- durationMs=CASE WHEN durationMs<=0 THEN ? ELSE durationMs END,
- durationSec=CASE WHEN durationSec<=0 THEN ? ELSE durationSec END
- WHERE id=? AND sourceId=?`
+ path=coalesce(?1,path),
+ title=CASE WHEN tagsVersion<?2 AND metaTitle IS NULL THEN coalesce(?3,title) ELSE title END,
+ artist=coalesce(artist,?4),albumTitle=coalesce(albumTitle,?5),
+ durationMs=CASE WHEN durationMs<=0 THEN ?6 ELSE durationMs END,
+ durationSec=CASE WHEN durationSec<=0 THEN ?7 ELSE durationSec END
+ WHERE id=?8 AND sourceId=?9 AND (
+ missing<>0 OR (?1 IS NOT NULL AND path IS NOT ?1)
+ OR (tagsVersion<?2 AND metaTitle IS NULL AND ?3 IS NOT NULL AND title IS NOT ?3)
+ OR (artist IS NULL AND ?4 IS NOT NULL) OR (albumTitle IS NULL AND ?5 IS NOT NULL)
+ OR (durationMs<=0 AND durationMs<>?6) OR (durationSec<=0 AND durationSec<>?7))`
 
 // 在同一个写事务中合并、标记缺失并更新索引，本地和 WebDAV 音源共用。
 func reconcileSource(ctx context.Context, tx *sql.Tx, id string, existing []scanReference, entities []songRow, result *sourceScanResult) error {
@@ -267,9 +272,6 @@ func reconcileRows(ctx context.Context, tx *sql.Tx, id string, existing []scanRe
 	seen := make(map[string]bool, len(existing))
 	for _, old := range existing {
 		seen[old.ID] = false
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE songs SET missing=1 WHERE sourceId=?", id); err != nil {
-		return err
 	}
 	refresh, err := tx.PrepareContext(ctx, refreshScannedSong)
 	if err != nil {
@@ -304,6 +306,9 @@ func reconcileRows(ctx context.Context, tx *sql.Tx, id string, existing []scanRe
 				return err
 			}
 			entity = mergeScannedSong(old, entity)
+			if entity == old {
+				continue
+			}
 		} else {
 			added++
 		}
@@ -311,7 +316,19 @@ func reconcileRows(ctx context.Context, tx *sql.Tx, id string, existing []scanRe
 			return err
 		}
 	}
-	if err := rebuildDerivedIndexes(ctx, tx); err != nil {
+	// 仅标记本次消失的曲目，已经缺失的曲目仍计入汇总。
+	for _, old := range existing {
+		if !old.Missing && !seen[old.ID] {
+			if _, err := tx.ExecContext(ctx, "UPDATE songs SET missing=1 WHERE id=? AND sourceId=?", old.ID, id); err != nil {
+				return err
+			}
+		}
+	}
+	err = checkDerivedIndexes(ctx, tx)
+	if errors.Is(err, errIndexDirty) {
+		err = rebuildDerivedIndexes(ctx, tx)
+	}
+	if err != nil {
 		return err
 	}
 	*result = sourceScanResult{Scanned: count, Added: added, Missing: missing}

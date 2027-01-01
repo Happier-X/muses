@@ -19,6 +19,7 @@ func TestNativeBindings(t *testing.T) {
 		t.Fatal("歌词快照绑定不匹配")
 	}
 	for _, signature := range []string{
+		"lyricPoll(now: Long, read: Long, cover: Long, changed: Boolean, precise: Boolean, accent: Boolean): Int",
 		"restoreConfig(initialOne: Boolean, initialShuffle: Boolean, currentOne: Boolean, currentShuffle: Boolean): Int",
 		"notificationPoll(now: Long, last: Long, changed: Boolean, song: Boolean, installed: Boolean, requested: Boolean, sameSong: Boolean, hasLines: Boolean, applied: Boolean, songID: ByteArray): Int",
 	} {

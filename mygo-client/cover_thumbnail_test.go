@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -63,6 +64,70 @@ func testThumbnailPNG(t *testing.T, red uint8) []byte {
 	}
 	return b.Bytes()
 }
+func TestCoverConcurrentLoads(t *testing.T) {
+	data := testThumbnailPNG(t, 80)
+	synctest.Test(t, func(t *testing.T) {
+		var cache previewCache
+		var calls atomic.Int32
+		ready := make(chan struct{})
+		results := make(chan coverPreview, 3)
+		load := func(ctx context.Context) {
+			results <- cache.load(ctx, "content://cover/1", func([]byte) []byte {
+				calls.Add(1)
+				<-ready
+				return data
+			})
+		}
+		go load(t.Context())
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		go load(ctx)
+		go load(t.Context())
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		close(ready)
+		if len((<-results).png) != 0 || len((<-results).png) == 0 || len((<-results).png) == 0 || calls.Load() != 1 {
+			t.Fatal("相同封面应共用解码结果，等待者取消不应影响其他请求")
+		}
+	})
+}
+
+func TestCoverCanceledLoader(t *testing.T) {
+	data := testThumbnailPNG(t, 80)
+	synctest.Test(t, func(t *testing.T) {
+		var cache previewCache
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go cache.load(ctx, "content://cover/2", func([]byte) []byte {
+			<-ctx.Done()
+			return nil
+		})
+		synctest.Wait()
+		result := make(chan coverPreview, 1)
+		go func() {
+			result <- cache.load(t.Context(), "content://cover/2", func([]byte) []byte { return data })
+		}()
+		synctest.Wait()
+		cancel()
+		if len((<-result).png) == 0 {
+			t.Fatal("首个请求取消后不应影响仍然可见的封面")
+		}
+	})
+}
+
+func TestCoverClearDuringLoad(t *testing.T) {
+	var cache previewCache
+	data := testThumbnailPNG(t, 80)
+	preview := cache.load(t.Context(), "content://cover/1", func([]byte) []byte {
+		cache.clear()
+		return data
+	})
+	if len(preview.png) == 0 || cache.bytes != 0 || len(cache.loading) != 0 {
+		t.Fatal("内存告警后旧任务不应重新填充缓存")
+	}
+}
+
 func TestCoverFileRefresh(t *testing.T) {
 	var cache previewCache
 	file := filepath.Join(t.TempDir(), "测试 封面.png")
@@ -129,9 +194,9 @@ func TestCoverFallbackAndCache(t *testing.T) {
 		t.Fatal("已取消请求返回了图片")
 	}
 	for i := range 21 {
-		cache.remember(strconv.Itoa(i), coverPreview{png: data})
+		cache.rememberLocked(strconv.Itoa(i), coverPreview{png: data})
 	}
-	if _, ok := cache.lookup("0"); ok || len(cache.entries) != 20 {
+	if _, ok := cache.entries["0"]; ok || len(cache.entries) != 20 {
 		t.Fatal("缩略图缓存未淘汰旧项")
 	}
 }
@@ -139,7 +204,7 @@ func TestCoverFallbackAndCache(t *testing.T) {
 func TestPreviewCacheByteLimit(t *testing.T) {
 	var cache previewCache
 	put := func(key string, capacity int) {
-		cache.remember(key, coverPreview{png: make([]byte, 1, capacity)})
+		cache.rememberLocked(key, coverPreview{png: make([]byte, 1, capacity)})
 	}
 	const quarter = previewCacheLimit / 4
 	put("a", quarter)
@@ -149,7 +214,7 @@ func TestPreviewCacheByteLimit(t *testing.T) {
 	if cache.bytes != previewCacheLimit || len(cache.entries) != 3 {
 		t.Fatal("重复写入未扣除旧缓冲区")
 	}
-	cache.lookup("b")
+	cache.touch("b")
 	put("d", 3*quarter)
 	put("e", previewCacheLimit+1)
 	if cache.bytes != previewCacheLimit || len(cache.entries) != 2 || cache.entries["b"].png == nil || cache.entries["d"].png == nil {

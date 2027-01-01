@@ -1095,6 +1095,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1320,6 +1321,7 @@ class PlaybackService : MediaSessionService() {
                     colorJob?.cancel()
                     colorJob = null
                     colorKey = null
+                    if (!controls.enabled) controls.awaitEnabled()
                     continue
                 }
                 try {
@@ -1330,11 +1332,13 @@ class PlaybackService : MediaSessionService() {
                         precise = document?.hasPreciseDesktopLyrics() == true
                         checkedDocument = document
                     }
-                    val poll = PlaybackNative.lyricPoll(now, lastRead, lastCoverRead, id != lastId, precise)
+                    val poll = PlaybackNative.lyricPoll(now, lastRead, lastCoverRead, id != lastId, precise, controls.coverAccentEnabled)
                     if (poll and 1 != 0) {
                         lyricsJob?.cancel()
                         lyricsJob = null
                         overlay.hide()
+                        coverUri = null
+                        allowArtworkFallback = true
                         fallback = DesktopLyricsSnapshot(id,
                             player.mediaMetadata.title?.toString().orEmpty(), player.mediaMetadata.artist?.toString())
                         lastId = id
@@ -1352,7 +1356,6 @@ class PlaybackService : MediaSessionService() {
                     if (poll and 4 != 0) {
                         lastRead = now
                         if (song != null) {
-                            coverUri = song.coverUri
                             val source = PlaybackNative.desktopSource(
                                 com.muses.player.core.model.online.parseOnlineTrack(song.path) != null,
                                 fallback.document != null, fallback.document?.hasPreciseDesktopLyrics() == true,
@@ -1446,13 +1449,13 @@ class PlaybackService : MediaSessionService() {
 
     private fun startNotificationLyricsMonitoring(player: Player) {
         serviceScope.launch {
-            var enabled = false
+            val enabled = kotlinx.coroutines.flow.MutableStateFlow(false)
             var previous: String? = null
             var previousKey = byteArrayOf()
             var lastRead = 0L
             launch {
                 settingsRepository.notificationLyricsEnabled.collect {
-                    enabled = it
+                    enabled.value = it
                     if (!it) {
                         previous = null
                         cancelNotificationLookup()
@@ -1461,10 +1464,11 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             while (true) {
+                if (!enabled.value) enabled.first { it }
                 delay(100)
-                if (!enabled) continue
+                if (!enabled.value) continue
                 val id = player.currentMediaItem?.mediaId
-                fun current() = enabled && player.currentMediaItem?.mediaId == id
+                fun current() = enabled.value && player.currentMediaItem?.mediaId == id
                 try {
                     val shared = DesktopLyricsState.snapshot.value
                     val document = shared.document

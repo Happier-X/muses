@@ -15,8 +15,9 @@ $isccPath = if ($iscc) { $iscc.Source } else {
 Push-Location $repoRoot
 try {
     New-Item -ItemType Directory -Path $payload -Force | Out-Null
-    # 发布版移除 MyGo 界面检查器，减少函数间的填充字节，保留内联优化。
-    & go -C mygo-client build -mod=readonly -trimpath -tags mygo_noinspector -ldflags "-s -w -funcalign=8 -H=windowsgui -X main.windowsReleaseVersion=$Version" -o (Join-Path $payload 'Muses.exe') .
+    # 主窗口和桌面歌词均使用原生视图，无需内置浏览器或界面检查器。
+    $tags = 'mygo_noinspector,mygo_nowebview'
+    & go -C mygo-client build -mod=readonly -trimpath -tags $tags -ldflags "-s -w -funcalign=8 -H=windowsgui -X main.windowsReleaseVersion=$Version" -o (Join-Path $payload 'Muses.exe') .
     if ($LASTEXITCODE -ne 0) { throw 'MyGo Windows 构建失败' }
 
     $sources = Join-Path $repoRoot 'core/lxsdk/src/jvmShared/resources/lxscripts'
@@ -27,7 +28,7 @@ try {
     # 测试程序与客户端并列，确保使用随包的解码器，避免误测开发机上的完整版本。
     $test = Join-Path $payload 'decoder.test.exe'
     try {
-        & go -C mygo-client test -c -mod=readonly -tags mygo_noinspector -o $test .
+        & go -C mygo-client test -c -mod=readonly -tags $tags -o $test .
         if ($LASTEXITCODE -ne 0) { throw '解码器测试编译失败' }
         & $test '-test.run' '^TestDecoderPlaybackAndSeek$' '-test.timeout' '45s'
         if ($LASTEXITCODE -ne 0) { throw '随包解码器播放或跳转失败' }

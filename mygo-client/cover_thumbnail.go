@@ -31,9 +31,16 @@ type coverPreview struct {
 	accent uint32
 }
 
+type previewLoad struct {
+	done     chan struct{}
+	preview  coverPreview
+	canceled bool
+}
+
 type previewCache struct {
 	mu      sync.Mutex
 	entries map[string]coverPreview
+	loading map[string]*previewLoad
 	recent  []string
 	bytes   int
 }
@@ -43,18 +50,9 @@ var mobilePreviews previewCache
 func (c *previewCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries, c.recent, c.bytes = nil, nil, 0
+	c.entries, c.recent, c.bytes, c.loading = nil, nil, 0, nil
 }
 
-func (c *previewCache) lookup(key string) (coverPreview, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	v, ok := c.entries[key]
-	if ok {
-		c.touch(key)
-	}
-	return v, ok
-}
 func (c *previewCache) touch(key string) {
 	for i, k := range c.recent {
 		if k == key {
@@ -64,12 +62,10 @@ func (c *previewCache) touch(key string) {
 	}
 	c.recent = append(c.recent, key)
 }
-func (c *previewCache) remember(key string, v coverPreview) {
+func (c *previewCache) rememberLocked(key string, v coverPreview) {
 	if len(v.png) == 0 || cap(v.png) > previewCacheLimit {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.entries == nil {
 		c.entries = map[string]coverPreview{}
 	}
@@ -140,7 +136,14 @@ func decodePreview(data []byte, systemThumbnail bool) coverPreview {
 		sample *= 2
 	}
 	if sample > 1 {
-		small := image.NewNRGBA(image.Rect(0, 0, max(1, cfg.Width/sample), max(1, cfg.Height/sample)))
+		bounds := image.Rect(0, 0, max(1, cfg.Width/sample), max(1, cfg.Height/sample))
+		var small draw.Image
+		// 不透明封面可直接走缩放器的 RGBA 快速路径，透明图保留非预乘精度。
+		if src, ok := img.(interface{ Opaque() bool }); ok && src.Opaque() {
+			small = image.NewRGBA(bounds)
+		} else {
+			small = image.NewNRGBA(bounds)
+		}
 		draw.ApproxBiLinear.Scale(small, small.Bounds(), img, img.Bounds(), draw.Src, nil)
 		img = small
 	}
@@ -181,9 +184,51 @@ func (c *previewCache) load(ctx context.Context, uri string, systemDecode func([
 		}
 		key += "\x00" + strconv.FormatInt(info.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(info.Size(), 10)
 	}
-	if v, ok := c.lookup(key); ok {
-		return v
+	// 列表、播放页和悬浮歌词请求同一封面时，只让一个调用者解码。
+	// 系统解码可能依赖当前 JNI 线程，不能移到新协程。
+	for ctx.Err() == nil {
+		c.mu.Lock()
+		if v, ok := c.entries[key]; ok {
+			c.touch(key)
+			c.mu.Unlock()
+			return v
+		}
+		if wait := c.loading[key]; wait != nil {
+			c.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return coverPreview{}
+			case <-wait.done:
+				// 首个调用者取消时，仍然可见的页面可以自行重试。
+				if wait.canceled {
+					continue
+				}
+				return wait.preview
+			}
+		}
+		if c.loading == nil {
+			c.loading = make(map[string]*previewLoad)
+		}
+		job := &previewLoad{done: make(chan struct{})}
+		c.loading[key] = job
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			if c.loading[key] == job {
+				delete(c.loading, key)
+				c.rememberLocked(key, job.preview)
+			}
+			job.canceled = len(job.preview.png) == 0 && ctx.Err() != nil
+			close(job.done)
+			c.mu.Unlock()
+		}()
+		job.preview = loadPreview(ctx, uri, systemDecode)
+		return job.preview
 	}
+	return coverPreview{}
+}
+
+func loadPreview(ctx context.Context, uri string, systemDecode func([]byte) []byte) coverPreview {
 	var raw []byte
 	var v coverPreview
 	if !strings.HasPrefix(uri, "content://") {
@@ -198,6 +243,5 @@ func (c *previewCache) load(ctx context.Context, uri string, systemDecode func([
 	if len(v.png) == 0 && systemDecode != nil && ctx.Err() == nil {
 		v = decodePreview(systemDecode(raw), true)
 	}
-	c.remember(key, v)
 	return v
 }

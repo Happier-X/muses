@@ -28,6 +28,26 @@ func trackLibraryChanges(ctx context.Context, tx *sql.Tx) error {
 
 var errIndexDirty = errors.New("曲库索引待刷新")
 
+// 读取和扫描都依赖同一组触发器。首次扫描旧曲库也要初始化索引。
+func checkDerivedIndexes(ctx context.Context, tx *sql.Tx) error {
+	var ready bool
+	if err := tx.QueryRowContext(ctx, `SELECT count(*)=4 FROM sqlite_master WHERE name IN
+ ('muses_index_dirty','muses_index_insert','muses_index_delete','muses_index_update')`).Scan(&ready); err != nil {
+		return err
+	}
+	if !ready {
+		return errIndexDirty
+	}
+	var dirty bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM muses_index_dirty)").Scan(&dirty); err != nil {
+		return err
+	}
+	if dirty {
+		return errIndexDirty
+	}
+	return nil
+}
+
 // 在读取结果的同一快照检查标记。仅首次使用或歌曲归属变化时切换到写事务。
 func withIndexedLibrary(ctx context.Context, run func(*sql.Tx) error) error {
 	path, err := libraryPath(ctx)
@@ -35,20 +55,8 @@ func withIndexedLibrary(ctx context.Context, run func(*sql.Tx) error) error {
 		return err
 	}
 	err = withLibraryFile(ctx, path, false, func(tx *sql.Tx) error {
-		var ready bool
-		if err := tx.QueryRowContext(ctx, `SELECT count(*)=4 FROM sqlite_master WHERE name IN
- ('muses_index_dirty','muses_index_insert','muses_index_delete','muses_index_update')`).Scan(&ready); err != nil {
+		if err := checkDerivedIndexes(ctx, tx); err != nil {
 			return err
-		}
-		if !ready {
-			return errIndexDirty
-		}
-		var dirty bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM muses_index_dirty)").Scan(&dirty); err != nil {
-			return err
-		}
-		if dirty {
-			return errIndexDirty
 		}
 		return run(tx)
 	})

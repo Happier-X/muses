@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"iter"
 	"regexp"
 	"strconv"
 	"strings"
@@ -101,48 +102,60 @@ func splitLyricRunes(text string, count int) (string, string) {
 	return text, ""
 }
 
-// 逐行解析，命中后无需再处理余下的时间标记。
+// 直接搜索和索引共用正文提取规则，保留每行边界，避免跨句命中。
+func lyricSearchLines(ctx context.Context, raw string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		xml := false
+		if strings.Contains(raw, "<") {
+			lower := strings.ToLower(raw)
+			xml = strings.Contains(lower, "<tt") || strings.Contains(lower, "<body")
+			if xml {
+				raw = lyricXMLText(raw)
+			}
+		}
+		// 直接切分原文，换关键词时不必扫描完当前歌曲的剩余歌词。
+		for raw != "" {
+			if ctx.Err() != nil {
+				return
+			}
+			line := raw
+			if i := strings.IndexAny(raw, "\r\n"); i >= 0 {
+				line, raw = raw[:i], strings.TrimLeft(raw[i+1:], "\r\n")
+			} else {
+				raw = ""
+			}
+			if !xml {
+				line = stripLyricMarkers(line)
+			}
+			if clean := normalizeLyricSpaces(line); clean != "" && !yield(clean) {
+				return
+			}
+		}
+	}
+}
+
+// 单曲或超出索引预算的歌词仍可逐行查找，命中后提前结束。
 func (q lyricQuery) match(ctx context.Context, raw string) (lyricSnippet, bool) {
 	if q.text == "" || ctx.Err() != nil {
 		return lyricSnippet{}, false
 	}
-	xml := false
-	if strings.Contains(raw, "<") {
-		lower := strings.ToLower(raw)
-		xml = strings.Contains(lower, "<tt") || strings.Contains(lower, "<body")
-		if xml {
-			raw = lyricXMLText(raw)
-		}
-	}
-	// 直接切分原文，换关键词时不必扫描完当前歌曲的剩余歌词。
-	for raw != "" {
-		if ctx.Err() != nil {
-			return lyricSnippet{}, false
-		}
-		line := raw
-		if i := strings.IndexAny(raw, "\r\n"); i >= 0 {
-			line, raw = raw[:i], strings.TrimLeft(raw[i+1:], "\r\n")
-		} else {
-			raw = ""
-		}
-		if !xml {
-			line = stripLyricMarkers(line)
-		}
-		clean := normalizeLyricSpaces(line)
+	for clean := range lyricSearchLines(ctx, raw) {
 		lower := strings.ToLower(clean)
-		pos := strings.Index(lower, q.text)
-		if pos < 0 {
-			continue
+		if pos := strings.Index(lower, q.text); pos >= 0 {
+			return q.snippet(clean, lower[:pos]), true
 		}
-		// 大小写转换可能改变字节长度，按字符位置截取原文。
-		index := utf8.RuneCountInString(lower[:pos])
-		skipped, window := splitLyricRunes(clean, max(index-30, 0))
-		before, rest := splitLyricRunes(window, min(index, 30))
-		matched, rest := splitLyricRunes(rest, q.length)
-		after, tail := splitLyricRunes(rest, 50)
-		return buildLyricSnippet(before, matched, after, skipped != "", tail != ""), true
 	}
 	return lyricSnippet{}, false
+}
+
+func (q lyricQuery) snippet(clean, prefix string) lyricSnippet {
+	// 大小写转换可能改变字节长度，按字符位置截取原文。
+	index := utf8.RuneCountInString(prefix)
+	skipped, window := splitLyricRunes(clean, max(index-30, 0))
+	before, rest := splitLyricRunes(window, min(index, 30))
+	matched, rest := splitLyricRunes(rest, q.length)
+	after, tail := splitLyricRunes(rest, 50)
+	return buildLyricSnippet(before, matched, after, skipped != "", tail != "")
 }
 
 // 三段文字共享一份独立的可见片段。损坏字节逐个替换，保持与字符计数一致。
@@ -180,6 +193,7 @@ func searchLibraryLyrics(ctx context.Context, keyword string) (searchPage, error
 		return searchPage{}, errors.New("请输入记得的一句歌词")
 	}
 	page := searchPage{LyricSnippets: map[string]lyricSnippet{}}
+	index := newLyricSearchIndex()
 	var ids []string
 	err := withLibrary(ctx, false, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,title,coalesce(artist,''),coalesce(albumTitle,''),durationMs,coverUri,audioQuality,
@@ -198,7 +212,7 @@ func searchLibraryLyrics(ctx context.Context, keyword string) (searchPage, error
 				return err
 			}
 			page.SongsWithLyrics++
-			snippet, ok := query.match(ctx, lyrics)
+			snippet, ok := index.match(ctx, query, lyrics)
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -223,6 +237,7 @@ func searchLibraryLyrics(ctx context.Context, keyword string) (searchPage, error
 	if err := ctx.Err(); err != nil {
 		return searchPage{}, err
 	}
+	index.publish()
 	page.PageID = registerLibrarySearchPage(ids)
 	return page, nil
 }

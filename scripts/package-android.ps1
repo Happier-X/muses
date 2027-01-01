@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $abis = @('arm64-v8a', 'armeabi-v7a', 'x86_64')
-$report = @('### 安卓安装包体积（MiB）', '', '| 安装包 | 总计 | 原生库 | 其中 MyGo |', '|---|---:|---:|---:|')
+$report = @('### 安卓安装包体积（MiB）', '', '| 安装包 | 总计 | 字节码 | 原生库 | 其中 MyGo |', '|---|---:|---:|---:|---:|')
 foreach ($channel in 'muses', 'miui') {
     $dir = "app/build/outputs/apk/$channel/release"
     $metadata = Get-Content "$dir/output-metadata.json" -Raw -Encoding utf8 | ConvertFrom-Json
@@ -24,7 +24,12 @@ foreach ($channel in 'muses', 'miui') {
         try {
             $native = 0
             $mygo = 0
+            $dex = 0
             foreach ($entry in $zip.Entries) {
+                if ($entry.FullName -match '^classes[0-9]*.dex$') {
+                    if ($entry.CompressedLength -ge $entry.Length) { throw "$name 的 $($entry.FullName) 未压缩" }
+                    $dex += $entry.CompressedLength
+                }
                 if ($entry.FullName -notmatch '^lib/([^/]+)/') { continue }
                 if ($Matches[1] -notin $expected) { throw "$name 包含多余架构 $($entry.FullName)" }
                 $native += $entry.CompressedLength
@@ -35,7 +40,8 @@ foreach ($channel in 'muses', 'miui') {
                 if ($lib.CompressedLength -ge $lib.Length) { throw "$name 的 $arch MyGo 原生库未压缩" }
                 $mygo += $lib.CompressedLength
             }
-            $report += '| {0} | {1:F2} | {2:F2} | {3:F2} |' -f $name, ($file.Length / 1MB), ($native / 1MB), ($mygo / 1MB)
+            if (!$zip.GetEntry('classes.dex')) { throw "$name 缺少主字节码文件" }
+            $report += '| {0} | {1:F2} | {2:F2} | {3:F2} | {4:F2} |' -f $name, ($file.Length / 1MB), ($dex / 1MB), ($native / 1MB), ($mygo / 1MB)
         } finally {
             $zip.Dispose()
         }

@@ -80,16 +80,17 @@ func RestorePlaybackConfig(initialOne, initialShuffle, currentOne, currentShuffl
 }
 
 // 高频轮询只跨 JNI 传递时间和状态，不序列化歌词。
-func LyricPoll(now, read, cover int64, changed, precise bool) int {
+func LyricPoll(now, read, cover int64, changed, precise, accent bool) int {
 	bits := 0
 	if changed {
 		bits |= 1
 	}
-	if changed || now-cover >= 2000 {
-		bits |= 2
-	}
 	if !precise && (changed || now-read >= 2000) {
 		bits |= 4
+	}
+	// 读取整首歌曲时顺便刷新封面。关闭取色后无需单独读取封面信息。
+	if accent && (changed || bits&4 != 0 || now-cover >= 2000) {
+		bits |= 2
 	}
 	return bits
 }

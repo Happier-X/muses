@@ -292,8 +292,8 @@ func Java_com_muses_player_core_media_playback_PlaybackNative_restoreConfig(env 
 }
 
 //export Java_com_muses_player_core_media_playback_PlaybackNative_lyricPoll
-func Java_com_muses_player_core_media_playback_PlaybackNative_lyricPoll(env *C.JNIEnv, receiver C.jobject, now, read, cover C.jlong, changed, precise C.jboolean) C.jint {
-	return C.jint(mediaplan.LyricPoll(int64(now), int64(read), int64(cover), changed != 0, precise != 0))
+func Java_com_muses_player_core_media_playback_PlaybackNative_lyricPoll(env *C.JNIEnv, receiver C.jobject, now, read, cover C.jlong, changed, precise, accent C.jboolean) C.jint {
+	return C.jint(mediaplan.LyricPoll(int64(now), int64(read), int64(cover), changed != 0, precise != 0, accent != 0))
 }
 
 //export Java_com_muses_player_core_media_playback_PlaybackNative_overlayPosition
