@@ -8,6 +8,39 @@ import (
 	"testing"
 )
 
+func TestRetryLyricsDistinct(t *testing.T) {
+	rows := []any{
+		object{"text": "主歌", "source": "甲", "format": "lrc"},
+		object{"text": "主歌", "source": "甲", "format": "lrc", "translationText": nil},
+		object{"text": "主歌", "source": "甲", "format": "lrc", "translationText": ""},
+		object{"text": "主歌", "source": "甲", "format": "lrc", "translationText": "译文"},
+		object{"text": "主歌", "source": "乙", "format": "lrc"},
+		object{"text": "主歌", "source": "甲", "format": "ttml"},
+	}
+	for _, extra := range []object{rows[1].(object), {"text": "主歌", "source": "甲", "format": "lrc", "extra": true},
+		{"text": "主歌", "source": "甲", "format": "lrc", "translationText": []any{"译文"}}} {
+		all := append(append([]any{}, rows...), extra, rows[0], rows[3])
+		if !reflect.DeepEqual(distinctLyrics(all), distinctRows(all)) {
+			t.Fatal("重试歌词去重改变了字段或顺序", extra)
+		}
+	}
+}
+
+func BenchmarkRetryLyricsDistinct(b *testing.B) {
+	row := object{"text": strings.Repeat("歌词", 4096), "format": "lrc", "source": "甲"}
+	rows := []any{row, row}
+	for name, distinct := range map[string]func([]any) []any{"完整编码": distinctRows, "字段比较": distinctLyrics} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if len(distinct(rows)) != 1 {
+					b.Fatal("去重失败")
+				}
+			}
+		})
+	}
+}
+
 func TestSearchDiagnosticSummary(t *testing.T) {
 	failure := object{"source": "kw", "kind": "NETWORK"}
 	for _, tc := range []struct {

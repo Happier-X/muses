@@ -304,22 +304,6 @@ val Song.libraryQualityLabel: String?
 fun libraryQualityLabel(audioQuality: String?, path: String): String? =
     audioQuality ?: HostApi.Media.audioLabel(path)
 `,
-		"SongIdentity": `package com.muses.player.core.model
-
-import com.muses.player.core.scrape.*
-import kotlinx.serialization.json.*
-
-private fun Song.identity() = buildJsonObject {
-    put("id", id)
-    put("title", title)
-    put("artist", artist)
-}
-
-fun Song.matchingTracks(items: List<Song>): List<Song> = items.chunked(512).flatMap { rows ->
-    val matches = HostApi.Download.duplicates(song = identity(), items = JsonArray(rows.map { it.identity() }))
-    matches.map(rows::get)
-}
-`,
 		"CachedOnlineTrackMetadataResolver": `package com.muses.player.core.model.online
 import com.muses.player.core.scrape.HostApi
 import com.muses.player.core.scrape.hostResult
@@ -841,6 +825,7 @@ class EditCloudMetaSearch(
                 if (signal?.isAborted() == true) throw EditSearchAbortedException()
                 val hits = fetch(p)
                 if (signal?.isAborted() == true) throw EditSearchAbortedException()
+                if (hits.isEmpty()) continue
                 if (query != null && p is TextMetaProvider) {
                     batches.add(buildJsonObject { put("provider", p.id.name); put("hits", payload(hits)) })
                 } else hits.filterTo(items) { it !is EditCoverCandidate || urls.add(it.remoteUrl.lowercase()) }
@@ -862,13 +847,15 @@ class EditCloudMetaSearch(
     }
 
     private inline fun <reified T> hits(dim: EditDimKey, rows: List<T>): List<T> =
-        hostResult(HostApi.Search.searchPlanHits(dimension = dim.name, hits = payload(rows), provider = null))
+        if (rows.isEmpty()) rows else hostResult(HostApi.Search.searchPlanHits(dimension = dim.name, hits = payload(rows), provider = null))
 
     suspend fun retryFailed(
         query: EditCloudMetaQuery,
         previous: EditCloudMetaResult,
         signal: AbortSignal? = null,
     ): EditCloudMetaResult {
+        if (previous.text.failedSources.isEmpty() && previous.cover.failedSources.isEmpty() &&
+            previous.lyrics.failedSources.isEmpty()) return previous
         val retry = runSearch(HostApi.Search.discoverQuery(query), signal) { ports(SearchOptions(), previous) }
         return HostApi.Search.discoverMergePrevious(previous = previous, result = retry)
     }
@@ -5517,17 +5504,6 @@ object JaudiotaggerTagPort : TagPort {
 `,
 	},
 	"shell": {
-		"DownloadLibraryDuplicate": `package com.muses.player.download
-
-import com.muses.player.core.model.Song
-import com.muses.player.core.model.SourceType
-import com.muses.player.core.model.matchingTracks
-
-/** 跨来源按歌名及歌手匹配，保留现场、翻唱等版本文字，避免只凭同名误报。 */
-internal fun matchingLibrarySongs(incoming: Song, library: List<Song>): List<Song> {
-    return incoming.matchingTracks(library.filter { it.sourceType != SourceType.ONLINE })
-}
-`,
 		"DownloadManager": `package com.muses.player.download
 import com.muses.player.core.scrape.HostNotice
 import com.muses.player.core.scrape.hostAttempt
@@ -5714,9 +5690,9 @@ class DownloadManager(
     }
 
     private suspend fun confirmLibraryDuplicate(song: Song, quality: String): Boolean = duplicatePromptLock.withLock {
-        val matches = hostAttempt({ songs.duplicates(song) }) { e -> throw IllegalStateException(HostNotice.DuplicateCheck.text, e) }
-        if (matches.isEmpty()) return@withLock true
-        val prompt = DownloadLibraryDuplicate(UUID.randomUUID().toString(), song, quality, matches)
+        val prompt = hostAttempt({ songs.duplicatePrompt(song, quality) }) { e ->
+            throw IllegalStateException(HostNotice.DuplicateCheck.text, e)
+        } ?: return@withLock true
         val response = CompletableDeferred<Boolean>()
         duplicateResponses[prompt.id] = response
         duplicatePromptState.value = prompt
@@ -6288,15 +6264,9 @@ class MyGoDownloads(
         return HostApi.Download.destinationTarget(key = key, sources = sources) ?: HostNotice.TargetChanged.fail()
     }
 
-    fun pendingDuplicate(): JsonObject {
-        val prompt = manager.libraryDuplicatePrompt.value ?: return buildJsonObject { }
-        return HostApi.Library.queueDuplicate(
-            id = prompt.id,
-            title = prompt.song.title,
-            quality = prompt.quality,
-            existing = prompt.existing.map { it.id },
-        )
-    }
+    fun pendingDuplicate(): JsonObject = manager.libraryDuplicatePrompt.value?.let {
+        com.muses.player.core.scrape.payload(it).jsonObject
+    } ?: buildJsonObject { }
 
     suspend fun snapshot(): JsonObject {
         manager.awaitReady()
@@ -7450,7 +7420,7 @@ class WritebackOrchestratorTest {
         val failedReads = mutableSetOf<String>()
         val failedWrites = mutableSetOf<String>()
 
-        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
+        override suspend fun duplicatePrompt(song: com.muses.player.core.model.Song, quality: String): Nothing = error("本测试不执行下载查重")
 
         override suspend fun deleteSourceSongs(sourceId: String) {
             songs.entries.removeIf { it.value.sourceId == sourceId }
@@ -8827,6 +8797,33 @@ class WritebackOrchestratorTest {
 `,
 	},
 	"shellTest": {
+		"SongIdentity": `package com.muses.player.core.model
+
+import com.muses.player.core.scrape.*
+import kotlinx.serialization.json.*
+
+private fun Song.identity() = buildJsonObject {
+    put("id", id)
+    put("title", title)
+    put("artist", artist)
+}
+
+fun Song.matchingTracks(items: List<Song>): List<Song> = items.chunked(512).flatMap { rows ->
+    val matches = HostApi.Download.duplicates(song = identity(), items = JsonArray(rows.map { it.identity() }))
+    matches.map(rows::get)
+}
+`,
+		"DownloadLibraryDuplicate": `package com.muses.player.download
+
+import com.muses.player.core.model.Song
+import com.muses.player.core.model.SourceType
+import com.muses.player.core.model.matchingTracks
+
+/** 跨来源按歌名及歌手匹配，保留现场、翻唱等版本文字，避免只凭同名误报。 */
+internal fun matchingLibrarySongs(incoming: Song, library: List<Song>): List<Song> {
+    return incoming.matchingTracks(library.filter { it.sourceType != SourceType.ONLINE })
+}
+`,
 		"DownloadManagerTest": `package com.muses.player.download
 
 import com.muses.player.core.media.scanner.*
@@ -9244,7 +9241,12 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
             override suspend fun deleteById(id: String) = Unit
         }
         val songs = object : SongRepository {
-            override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = matchingLibrarySongs(song, librarySongs.toList())
+            override suspend fun duplicatePrompt(song: Song, quality: String): DownloadLibraryDuplicate? {
+                val matches = matchingLibrarySongs(song, librarySongs.toList())
+                if (matches.isEmpty()) return null
+                return DownloadLibraryDuplicate(java.util.UUID.randomUUID().toString(), song.title, quality,
+                    matches.size, matches.take(5).map { it.id })
+            }
             override suspend fun deleteSourceSongs(sourceId: String) = error("不能删除曲库")
             override suspend fun getSong(id: String): Song? = null
             override suspend fun upsert(song: Song) { added += song }
@@ -9786,7 +9788,7 @@ class DownloadManagerTest : com.muses.player.core.lyrics.fixture.GoLyricFixture(
                 metaSources = com.muses.player.core.model.scrape.MetaSources(title = com.muses.player.core.model.scrape.MetaFieldSource.SCRAPE),
                 lyricsSource = com.muses.player.core.model.scrape.LyricsSource.SCRAPE)
             val repository = object : SongRepository {
-                override suspend fun duplicates(song: Song) = h.songs.duplicates(song)
+                override suspend fun duplicatePrompt(song: Song, quality: String) = h.songs.duplicatePrompt(song, quality)
                 override suspend fun deleteSourceSongs(sourceId: String) = h.songs.deleteSourceSongs(sourceId)
                 override suspend fun getSong(id: String) = song
                 override suspend fun upsert(value: Song) { song = value }
@@ -10523,7 +10525,7 @@ class ScrapeAiViewModelTest : com.muses.player.core.lyrics.fixture.GoLyricFixtur
         var song = Song("song", "source", "/fake/song.mp3", "曲名", "歌手", "旧专辑")
         var updates = 0
         var failUpdates = false
-        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
+        override suspend fun duplicatePrompt(song: com.muses.player.core.model.Song, quality: String): Nothing = error("本测试不执行下载查重")
         override suspend fun getSong(id: String) = song.takeIf { it.id == id }
         override suspend fun upsert(song: Song) {
             check(!failUpdates) { "模拟曲库更新失败" }
@@ -11383,7 +11385,7 @@ class ScrapeBatchWritebackTest : com.muses.player.core.lyrics.fixture.GoLyricFix
         val songs = listOf("甲", "乙").associateWith { Song(it, "来源", "/$it.mp3", "歌曲$it") }.toMutableMap()
         val updates = mutableListOf<String>()
         var readBehavior: suspend (String) -> Song? = { songs[it] }
-        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
+        override suspend fun duplicatePrompt(song: com.muses.player.core.model.Song, quality: String): Nothing = error("本测试不执行下载查重")
         override suspend fun getSong(id: String) = readBehavior(id)
         override suspend fun upsert(song: Song) { songs[song.id] = song; updates.add(song.id) }
         override suspend fun deleteSourceSongs(sourceId: String): Unit = error("本测试不删除歌曲")
@@ -11676,7 +11678,7 @@ class ScrapePendingUndoTest : com.muses.player.core.lyrics.fixture.GoLyricFixtur
     private class MemorySongs : SongRepository {
         val songs = listOf("甲", "乙").associateWith { Song(it, "来源", "/$it.mp3", "歌曲$it") }.toMutableMap()
         val updates = mutableListOf<String>()
-        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
+        override suspend fun duplicatePrompt(song: com.muses.player.core.model.Song, quality: String): Nothing = error("本测试不执行下载查重")
         override suspend fun getSong(id: String) = songs[id]
         override suspend fun upsert(song: Song) { songs[song.id] = song; updates.add(song.id) }
         override suspend fun deleteSourceSongs(sourceId: String): Unit = error("本测试不删除歌曲")
@@ -11917,7 +11919,7 @@ class ScrapeWorkflowTest : com.muses.player.core.lyrics.fixture.GoLyricFixture()
             Song(id = it, sourceId = "source", path = "/$it.mp3", title = "歌曲 $it", artist = "歌手", album = "专辑")
         }.toMutableMap()
         var readError: String? = null
-        override suspend fun duplicates(song: com.muses.player.core.model.Song): List<com.muses.player.core.model.Song> = error("本测试不执行下载查重")
+        override suspend fun duplicatePrompt(song: com.muses.player.core.model.Song, quality: String): Nothing = error("本测试不执行下载查重")
         override suspend fun getSong(id: String): Song? {
             check(id != readError) { "模拟读取失败" }
             return songs[id]

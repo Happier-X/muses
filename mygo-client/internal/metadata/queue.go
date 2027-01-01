@@ -24,7 +24,7 @@ func queueFlow(m object) any {
 	switch cmd {
 	case "duplicate":
 		ids := list(m, "existing")
-		return object{"id": m["id"], "title": m["title"], "quality": m["quality"], "count": len(ids), "songIds": ids[:min(len(ids), 5)]}
+		return object{"id": m["id"], "title": m["title"], "quality": m["quality"], "count": len(ids), "songIds": ids[:min(len(ids), contract.DuplicatePreviewLimit)]}
 	case "downloadPreference":
 		switch m["setting"] {
 		case nil, "target":

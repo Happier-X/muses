@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -279,14 +280,15 @@ func (q repositoryRequest) execute(ctx context.Context, path string) (any, error
 			if q.Cmd == "removeSongs" {
 				_, err = tx.ExecContext(ctx, "DELETE FROM songs WHERE sourceId=?", q.ID)
 			}
-		case "matches":
-			// 只扫描身份字段，避免把整库歌词和封面装入宿主。
+		case "matches", "duplicatePrompt":
+			// 同一次曲库快照内统计全部版本。旧宿主仍可通过 matches 读取全部编号。
 			rows, e := tx.QueryContext(ctx, "SELECT id,title,coalesce(artist,'') FROM songs WHERE missing=0 AND sourceType!='ONLINE' ORDER BY title COLLATE NOCASE")
 			if e != nil {
 				return e
 			}
 			defer rows.Close()
 			ids := []string{}
+			var count int32
 			key := identity.SongIdentity(q.Title)
 			for rows.Next() {
 				var id, title, artist string
@@ -294,10 +296,20 @@ func (q repositoryRequest) execute(ctx context.Context, path string) (any, error
 					return e
 				}
 				if id == q.ID || key != "" && key == identity.SongIdentity(title) && identity.SameArtists(q.Artist, artist) {
-					ids = append(ids, id)
+					count++
+					if q.Cmd == "matches" || len(ids) < contract.DuplicatePreviewLimit {
+						ids = append(ids, id)
+					}
 				}
 			}
-			result = ids
+			switch {
+			case q.Cmd == "matches":
+				result = ids
+			case count == 0:
+				result = nil
+			default:
+				result = contract.DownloadLibraryDuplicate{Id: rand.Text(), Title: q.Title, Quality: q.Quality, Count: count, SongIds: ids}
+			}
 			return rows.Err()
 		case "ordered":
 			rows, e := tx.QueryContext(ctx, "SELECT id FROM songs WHERE missing=0 ORDER BY title COLLATE NOCASE")

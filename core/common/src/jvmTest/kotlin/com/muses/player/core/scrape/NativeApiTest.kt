@@ -1,8 +1,11 @@
 package com.muses.player.core.scrape
 
+import com.muses.player.core.data.repository.GoLibrary
 import com.muses.player.core.download.DownloadScheduler
 import com.muses.player.core.lyrics.fixture.GoLyricFixture
+import com.muses.player.core.model.Song
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import kotlin.test.Test
@@ -47,6 +50,30 @@ class NativeApiTest : GoLyricFixture() {
             assertEquals(buildJsonObject {}, request["saved"])
         }) {
             assertEquals(emptyList(), NativeApi.libraryPlayback(ids, online, emptyMap(), null, false))
+        }
+    }
+
+    @Test fun 下载查重一次请求只传歌曲身份和音质() {
+        val song = Song("online:1", "online", "不传路径", "歌曲", "歌手", lyrics = "不传歌词")
+        var calls = 0
+        val prompt = """{"id":"提示","title":"歌曲","quality":"flac","count":7,"songIds":["a","b","c","d","e"]}"""
+        withReply("""{"value":$prompt}""", { request ->
+            calls++
+            assertEquals(buildJsonObject {
+                put("op", "libraryRepository")
+                put("cmd", "duplicatePrompt")
+                put("id", song.id)
+                put("title", song.title)
+                put("artist", song.artist)
+                put("quality", "flac")
+            }, request)
+        }) {
+            val got = runBlocking { GoLibrary.duplicatePrompt(song, "flac") }
+            assertEquals(Json.parseToJsonElement(prompt), payload(got))
+            assertEquals(1, calls)
+        }
+        withReply("""{"value":null}""") {
+            assertNull(runBlocking { GoLibrary.duplicatePrompt(song, "flac") })
         }
     }
 

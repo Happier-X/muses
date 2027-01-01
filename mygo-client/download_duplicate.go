@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"muses/mygo-client/internal/contract"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -28,7 +30,7 @@ func (d *downloadDuplicate) loadVersions(ctx context.Context) error {
 		return nil
 	}
 	return withLibrary(ctx, false, func(tx *sql.Tx) error {
-		for _, id := range d.SongIDs[:min(len(d.SongIDs), 5)] {
+		for _, id := range d.SongIDs[:min(len(d.SongIDs), contract.DuplicatePreviewLimit)] {
 			var v downloadVersion
 			var file string
 			err := tx.QueryRowContext(ctx, `SELECT s.path,coalesce(s.audioQuality,''),coalesce(src.name,''),s.sourceType FROM songs s LEFT JOIN sources src ON src.id=s.sourceId WHERE s.id=?`, id).Scan(&file, &v.AudioQuality, &v.Source, &v.SourceType)
@@ -83,7 +85,7 @@ func (d downloadDuplicate) description() string {
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "曲库中已存在「%s」：\n", d.Title)
-	shown := min(len(d.Versions), 5)
+	shown := min(len(d.Versions), contract.DuplicatePreviewLimit)
 	for _, v := range d.Versions[:shown] {
 		fmt.Fprintln(&text, v.label())
 	}

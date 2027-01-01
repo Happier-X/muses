@@ -113,18 +113,15 @@ func (q *desktopQueue) confirm(ctx context.Context, t *contract.DownloadTask) er
 	if t.Track.Artist != nil {
 		artist = *t.Track.Artist
 	}
-	v, err := (repositoryRequest{Cmd: "matches", Title: t.Track.Title, Artist: artist}).execute(ctx, path)
-	if err != nil {
+	v, err := (repositoryRequest{Cmd: "duplicatePrompt", Title: t.Track.Title, Artist: artist, Quality: t.Quality}).execute(ctx, path)
+	if err != nil || v == nil {
 		return err
 	}
-	ids := v.([]string)
-	if len(ids) == 0 {
-		return nil
-	}
+	prompt := v.(contract.DownloadLibraryDuplicate)
 	answer := make(chan bool, 1)
 	q.prompt.Lock()
 	q.answer = answer
-	q.duplicate = downloadDuplicate{ID: t.Id, Title: t.Track.Title, Quality: t.Quality, Count: len(ids), SongIDs: ids}
+	q.duplicate = downloadDuplicate{ID: prompt.Id, Title: prompt.Title, Quality: prompt.Quality, Count: int(prompt.Count), SongIDs: prompt.SongIds}
 	q.prompt.Unlock()
 	defer func() { q.prompt.Lock(); q.answer = nil; q.duplicate = downloadDuplicate{}; q.prompt.Unlock() }()
 	select {

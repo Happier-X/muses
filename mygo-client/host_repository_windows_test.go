@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"muses/mygo-client/internal/contract"
@@ -151,6 +153,69 @@ func TestHostRepository(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHostDuplicatePrompt(t *testing.T) {
+	ctx := t.Context()
+	db, path := testRoomLibrary(t)
+	lyrics := strings.Repeat("原歌词", 4096)
+	for i := range 9 {
+		kind := "LOCAL"
+		if i == 1 {
+			kind = "WEBDAV"
+		} else if i == 7 {
+			kind = "ONLINE"
+		}
+		if _, err := db.Exec(`INSERT INTO songs(id,sourceId,sourceType,path,title,artist,lyrics,durationMs,durationSec,tagsVersion,missing)
+            VALUES(?, 'source', ?, ?, '同名', '歌手', ?, 1000, 1, 1, ?)`, fmt.Sprintf("match:%d", i), kind, fmt.Sprintf("/%d.flac", i), lyrics, i == 8); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := repositoryRequest{Cmd: "duplicatePrompt", ID: "online:1", Title: "同名", Artist: "歌手", Quality: "flac"}
+	read := func() *contract.DownloadLibraryDuplicate {
+		t.Helper()
+		data, _ := json.Marshal(req)
+		reply := repositoryReply(ctx, path, data)
+		var out struct {
+			Value *contract.DownloadLibraryDuplicate
+		}
+		decoder := json.NewDecoder(bytes.NewReader(reply))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&out) != nil || out.Value == nil {
+			t.Fatalf("查重响应错误或包含多余字段，长度 %d", len(reply))
+		}
+		return out.Value
+	}
+	prompt := read()
+	req.Cmd = "matches"
+	all, err := req.execute(ctx, path)
+	if err != nil || len(all.([]string)) != 7 || prompt.Count != 7 || !slices.Equal(prompt.SongIds, all.([]string)[:5]) {
+		t.Fatal(prompt, all, err)
+	}
+	req.Cmd = "duplicatePrompt"
+	retry := read()
+	if prompt.Title != req.Title || prompt.Quality != req.Quality || prompt.Id == "" || prompt.Id == retry.Id {
+		t.Fatal("提示内容或重试标识错误", prompt)
+	}
+	answer := make(chan bool, 1)
+	queue := desktopQueue{duplicate: downloadDuplicate{ID: retry.Id}, answer: answer}
+	respond := func(id string) error {
+		return queue.change(ctx, downloadsPath, map[string]string{"action": "confirm", "id": id}, nil)
+	}
+	if respond(prompt.Id) != staleDownloadQueue || len(answer) != 0 {
+		t.Fatal("旧答复不能确认新一轮下载")
+	}
+	if respond(retry.Id) != nil || len(answer) != 1 || !<-answer || respond(retry.Id) != staleDownloadQueue {
+		t.Fatal("重试只能确认一次")
+	}
+	req.Artist = "其他歌手"
+	if got, err := req.execute(ctx, path); err != nil || got != nil {
+		t.Fatal("只有同名不应提示重复", got, err)
+	}
+	req.ID = "match:1"
+	if got := read(); got.Count != 1 || !slices.Equal(got.SongIds, []string{"match:1"}) {
+		t.Fatal("编号匹配的远程曲目应保留", got)
 	}
 }
 

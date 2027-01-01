@@ -563,7 +563,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
         handler.postDelayed(hideControls, timeout.toLong())
     }
 
-    suspend fun update(id: String, shared: DesktopLyricsSnapshot, fallback: DesktopLyricsSnapshot,
+    suspend fun update(id: String, shared: DesktopLyricsSnapshot?, fallback: DesktopLyricsSnapshot,
         position: Long, translation: Boolean, playing: Boolean, current: () -> Boolean) {
         if (!Settings.canDrawOverlays(context)) { hide(); return }
         val now = SystemClock.uptimeMillis()
@@ -572,7 +572,7 @@ class DesktopLyricsOverlay(private val context: Context, private val onClose: ()
             var pending = 0L
             try {
                 withContext(Dispatchers.Default) {
-                    pending = OverlayNative.open(fallback.encodeForPlayback(id), shared.encodeForPlayback(id), notification = false)
+                    pending = OverlayNative.open(fallback.encodeForPlayback(id), shared?.encodeForPlayback(id) ?: byteArrayOf(), notification = false)
                 }
                 if (token != generation || !current()) return
                 check(pending != 0L) { HostNotice.OverlayRead.text }
@@ -1389,7 +1389,9 @@ class PlaybackService : MediaSessionService() {
                             }
                         } }
                     }
-                    overlay.update(id, shared, fallback, player.currentPosition, controls.translation, player.isPlaying) {
+                    // 当前播放页已有逐字歌词时，只传这份文档，避免重复编码后台歌词。
+                    overlay.update(id, if (precise) null else shared, if (precise) shared else fallback,
+                        player.currentPosition, controls.translation, player.isPlaying) {
                         controls.enabled && player.currentMediaItem?.mediaId == id
                     }
                 } catch (e: CancellationException) {

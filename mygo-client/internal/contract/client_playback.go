@@ -17,11 +17,14 @@ type DownloadQualityReport struct {
 	Warning *string `json:"warning"`
 }
 
+const DuplicatePreviewLimit = 5
+
 type DownloadLibraryDuplicate struct {
-	Id       string `json:"id"`
-	Song     Song   `json:"song"`
-	Quality  string `json:"quality"`
-	Existing []Song `json:"existing"`
+	Id      string   `json:"id"`
+	Title   string   `json:"title"`
+	Quality string   `json:"quality"`
+	Count   int32    `json:"count"`
+	SongIds []string `json:"songIds"`
 }
 
 type TransferState struct {

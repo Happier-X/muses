@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"muses/mygo-client/internal/contract"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,11 @@ func TestOverlayTimelineSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := overlayDocument{SongID: "s", Lines: []lyricLine{{MS: 1000, Text: "普通"}}}
+	// 逐字页面作为唯一输入时，结果与同时传递页面和后台快照一致。
+	solo := chooseOverlayDocument("s", overlayDocument{}, precise)
+	if !reflect.DeepEqual(solo, chooseOverlayDocument("s", precise, plain)) {
+		t.Fatal("只传逐字文档时丢失了歌曲信息、翻译或音节时间")
+	}
 	for _, pair := range [][2]overlayDocument{{plain, precise}, {precise, plain}, {{SongID: "s"}, precise}} {
 		if !chooseOverlayDocument("s", pair[0], pair[1]).precise() {
 			t.Fatal("普通行或空文档覆盖了逐字歌词")

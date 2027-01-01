@@ -15,7 +15,7 @@ func repositoryBindings(script bool) string {
 	}
 	var b strings.Builder
 	op := "libraryRepository"
-	aliases := map[string]string{"visible": "visibleIds", "untagged": "untaggedIds", "song": "getSong", "songs": "getSongs", "matches": "duplicates", "saveSong": "upsert", "removeSongs": "removeSourceSongs", "sources": "observeSources", "source": "getSource", "saveSource": "upsert", "deleteSource": "deleteById"}
+	aliases := map[string]string{"visible": "visibleIds", "untagged": "untaggedIds", "song": "getSong", "songs": "getSongs", "saveSong": "upsert", "removeSongs": "removeSourceSongs", "sources": "observeSources", "source": "getSource", "saveSource": "upsert", "deleteSource": "deleteById"}
 	if script {
 		op = "scriptStore"
 		aliases = map[string]string{"sync": "applySync", "ids": "builtinIds", "toggle": "setEnabled"}
@@ -71,7 +71,7 @@ object GoLibrary : SongRepository, SourceRepository {
 			prefix = ""
 		} else {
 			switch cmd {
-			case "visible", "untagged", "playable", "removeSongs", "queue", "playback", "playbackInfo", "commitPlaybackTags":
+			case "visible", "untagged", "playable", "removeSongs", "playback", "playbackInfo", "commitPlaybackTags":
 			case "sources":
 				prefix = "override "
 			default:
@@ -93,7 +93,7 @@ object GoLibrary : SongRepository, SourceRepository {
 				case "original":
 					value = "body[\"originalScripts\"]"
 				}
-			case !script && cmd == "matches":
+			case !script && cmd == "duplicatePrompt" && a.Name != "quality":
 				value = "song." + a.Name
 			default:
 				decl := value + ": " + fieldType(a.Type, false, "", names)
@@ -128,14 +128,11 @@ object GoLibrary : SongRepository, SourceRepository {
             }
         }.toList()
     }`
-			case "songs", "queue", "scrapeSongs":
-				call = "ids.distinct().chunked(128).flatMap { part -> io { NativeApi." + m.Name + "(part) } }"
-				if cmd != "queue" {
-					call += ".associateBy { it.id }"
-				}
-			case "matches":
-				params = []string{"song: Song"}
-				call = "queue(io { " + call + " })"
+			case "songs", "scrapeSongs":
+				call = "ids.distinct().chunked(128).flatMap { part -> io { NativeApi." + m.Name + "(part) } }.associateBy { it.id }"
+			case "duplicatePrompt":
+				params = append([]string{"song: Song"}, params...)
+				call = "io { " + call + " }"
 			case "sources":
 				call = "sources.map { io { " + call + " } }"
 			case "source":

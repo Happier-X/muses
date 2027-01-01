@@ -19,6 +19,36 @@ func distinctRows(rows []any) []any {
 	}
 	return out
 }
+
+// 重试时按歌词的原始字段去重，避免用整份歌词和译文重新编码 JSON 键。
+// 未知结构仍按完整记录比较，兼容旧宿主和扩展字段。
+func distinctLyrics(rows []any) []any {
+	type key struct {
+		text, format, source string
+		translation          any
+		present              bool
+	}
+	seen := make(map[key]bool, len(rows))
+	out := make([]any, 0, len(rows))
+	for _, v := range rows {
+		row := obj(v)
+		text, t := row["text"].(string)
+		format, f := row["format"].(string)
+		source, s := row["source"].(string)
+		raw, present := row["translationText"]
+		_, translated := raw.(string)
+		if !t || !f || !s || raw != nil && !translated || len(row) > 4 || len(row) == 4 && !present {
+			return distinctRows(rows)
+		}
+		k := key{text, format, source, raw, present}
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func discover(m object) any {
 	switch m["cmd"] {
 	case "query":
@@ -103,7 +133,11 @@ func discover(m object) any {
 				continue
 			}
 			previous := list(before, "items")
-			items := distinctRows(append(previous, list(row, "items")...))
+			distinct := distinctRows
+			if k == "lyrics" {
+				distinct = distinctLyrics
+			}
+			items := distinct(append(previous, list(row, "items")...))
 			row["items"] = items
 			if len(items) > 0 {
 				row["status"] = "OK"
