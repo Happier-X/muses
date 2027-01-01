@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
-
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -13,19 +15,42 @@ const onlinePageSize = 30
 
 // 目录元数据只用于展示。播放引用中的实际音质由宿主按用户偏好选择。
 func (c catalogSong) displaySong() song {
-	track := song{ID: "online:" + c.Platform + ":" + c.SongID, Title: c.Name, Artist: c.Artist, Album: c.Album, HasCover: strings.TrimSpace(c.CoverURL) != ""}
+	return c.displayWithID("online:" + c.Platform + ":" + c.SongID)
+}
+
+// 展示只读取三个标签。保留原始值以兼容数字、字符串和类型不符的单个字段。
+func catalogLabel(raw jsontext.Value) string {
+	if raw.Kind() == '"' {
+		var label string
+		if json.Unmarshal(raw, &label) == nil {
+			return label
+		}
+	} else if raw.Kind() == '0' {
+		return string(raw)
+	}
+	return ""
+}
+
+func (c catalogSong) displayWithID(id string) song {
+	track := song{ID: id, Title: c.Name, Artist: c.Artist, Album: c.Album, HasCover: strings.TrimSpace(c.CoverURL) != ""}
 	if c.DurationMS != nil {
 		track.DurationMs = *c.DurationMS
 	}
-	var info catalogObject
-	dec := json.NewDecoder(strings.NewReader(c.MusicInfoJSON))
-	dec.UseNumber()
-	if json.Valid([]byte(c.MusicInfoJSON)) && dec.Decode(&info) == nil {
-		switch q := info.str("catalogQuality"); q {
+	var info struct {
+		Quality     jsontext.Value `json:"catalogQuality"`
+		Performance jsontext.Value `json:"catalogPerformance"`
+		Origin      jsontext.Value `json:"originCoverType"`
+	}
+	if c.MusicInfoJSON != "" && jsonv2.Unmarshal([]byte(c.MusicInfoJSON), &info, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) == nil {
+		switch q := catalogLabel(info.Quality); q {
 		case "Hi-Res", "SQ", "HQ", "标准":
 			track.QualityLabel = q
 		}
-		if c.Platform == "wy" && info.number("originCoverType") == 1 || info.str("catalogPerformance") == "original" {
+		var origin int64
+		if c.Platform == "wy" && len(info.Origin) > 0 {
+			origin, _ = strconv.ParseInt(catalogLabel(info.Origin), 10, 64)
+		}
+		if origin == 1 || catalogLabel(info.Performance) == "original" {
 			track.PerformanceLabel = "原唱"
 		}
 	}
@@ -46,7 +71,7 @@ func appendCatalog(previous []song, rows []catalogSong) []song {
 			continue
 		}
 		seen[id] = true
-		out = append(out, row.displaySong())
+		out = append(out, row.displayWithID(id))
 	}
 	return out
 }

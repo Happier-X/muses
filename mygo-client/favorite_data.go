@@ -24,32 +24,57 @@ func newFavoriteIndex() favoriteIndex {
 }
 
 func (index favoriteIndex) add(track song) {
+	index.addTitle(track, songIdentity(track.Title))
+}
+
+func (index favoriteIndex) addTitle(track song, title string) {
 	index.ids[track.ID] = true
-	if title := songIdentity(track.Title); title != "" {
+	if title != "" {
 		index.artists[title] = append(index.artists[title], track.Artist)
 	}
 }
 
 func (index favoriteIndex) contains(track song) bool {
-	return index.ids[track.ID] || slices.ContainsFunc(index.artists[songIdentity(track.Title)], func(artist string) bool { return sameArtists(track.Artist, artist) })
+	return index.ids[track.ID] || index.hasArtist(songIdentity(track.Title), track.Artist)
+}
+
+func (index favoriteIndex) hasArtist(title, artist string) bool {
+	return slices.ContainsFunc(index.artists[title], func(other string) bool { return sameArtists(artist, other) })
+}
+
+// 计数和实际下载共用判重路径，只有需要曲目时才收集结果。
+func (index favoriteIndex) visitMissing(candidates []song, visit func(song)) int {
+	count := 0
+	for _, track := range candidates {
+		if index.ids[track.ID] {
+			continue
+		}
+		title := songIdentity(track.Title)
+		if index.hasArtist(title, track.Artist) {
+			continue
+		}
+		index.addTitle(track, title)
+		count++
+		if visit != nil {
+			visit(track)
+		}
+	}
+	return count
 }
 
 func combineFavorites(local, online []song) []song {
 	if len(online) == 0 {
 		return local
 	}
-	index := newFavoriteIndex()
+	size := len(local) + len(online)
+	index := favoriteIndex{ids: make(map[string]bool, size), artists: make(map[string][]string, size)}
 	for _, track := range local {
 		index.add(track)
 	}
 	result := local
-	for _, track := range online {
-		if index.contains(track) {
-			continue
-		}
+	index.visitMissing(online, func(track song) {
 		result = append(result, track)
-		index.add(track)
-	}
+	})
 	return result
 }
 
@@ -83,18 +108,13 @@ func loadDownloadQueue(ctx context.Context) (downloadQueue, error) {
 		queue.MissingFavorites = -1
 		return queue, nil
 	}
-	queue.MissingFavorites = len(missingFavorites(index, response.FavoriteCandidates))
+	queue.MissingFavorites = index.visitMissing(response.FavoriteCandidates, nil)
 	return queue, nil
 }
 
 func missingFavorites(index favoriteIndex, candidates []song) []song {
 	var missing []song
-	for _, candidate := range candidates {
-		if !index.contains(candidate) {
-			index.add(candidate)
-			missing = append(missing, candidate)
-		}
-	}
+	index.visitMissing(candidates, func(candidate song) { missing = append(missing, candidate) })
 	return missing
 }
 

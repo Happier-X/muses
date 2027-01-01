@@ -179,6 +179,17 @@ func TestStatisticsCalendarRetention(t *testing.T) {
 	if _, ok := got.Days["2020-01-31"]; ok || len(got.Days) != 1100 || got.EarliestMonth != "2020-02" || got.Days["2020-02-01"].PlayCount != 3 {
 		t.Fatal("跨设备超限后应仅移除最早一天", got.EarliestMonth, len(got.Days))
 	}
+	// 跨设备补入多天，裁剪边界跨过闰年二月。
+	for i := range 30 {
+		b.Days[first.AddDate(0, 0, 1100+i).Format(time.DateOnly)] = dailyStatistics{PlayCount: 1}
+	}
+	got = mergeStatistics("r", []deviceStatistics{b, a})
+	if len(got.Days) != 1100 || got.EarliestMonth != "2020-03" || got.Days["2020-03-02"].PlayCount != 1 || got.Days["2025-01-01"].PlayCount != 1 {
+		t.Fatal("一次补入多天后应保留最新的 1100 天", got.EarliestMonth, len(got.Days))
+	}
+	if _, ok := got.Days["2020-03-01"]; ok {
+		t.Fatal("裁剪后仍保留了边界之前的日期")
+	}
 }
 
 func TestStatisticsLimits(t *testing.T) {

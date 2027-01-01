@@ -17,8 +17,21 @@ type historyEntry struct {
 }
 
 type historyRow struct {
-	key, heading string
+	day, heading string
 	entry        historyEntry
+}
+
+// 分开日期和歌曲编号，避免为每首歌拼接前缀，也允许歌曲编号恰好是日期。
+type historyKey struct {
+	id    string
+	isDay bool
+}
+
+func (row historyRow) key() historyKey {
+	if row.day != "" {
+		return historyKey{id: row.day, isDay: true}
+	}
+	return historyKey{id: row.entry.Song.ID}
 }
 
 type historySnapshot struct {
@@ -55,10 +68,10 @@ func historyRows(entries []historyEntry, now time.Time) *historySnapshot {
 		default:
 			label = played.Format("1月2日") + " " + weekdays[played.Weekday()]
 		}
-		rows = append(rows, historyRow{key: "day:" + day, heading: fmt.Sprintf("%s · %d 首", label, end-start)})
+		rows = append(rows, historyRow{day: day, heading: fmt.Sprintf("%s · %d 首", label, end-start)})
 		for i, entry := range entries[start:end] {
 			queue[start+i] = entry.Song.ID
-			rows = append(rows, historyRow{key: "song:" + entry.Song.ID, entry: entry})
+			rows = append(rows, historyRow{entry: entry})
 		}
 		start = end
 	}
@@ -114,8 +127,8 @@ func (v *screen) historyScreen(router *ui.Router, scroll *ui.ScrollState) {
 	})
 }
 
-func (v *screen) historyList(data *ui.Signal[*historySnapshot], scroll *ui.ScrollState) *ui.ListElement[historyRow, string] {
-	list := ui.List(func() []historyRow { return data.Get().rows }, func(row historyRow) string { return row.key }, func(row historyRow, _ ui.ListRow) {
+func (v *screen) historyList(data *ui.Signal[*historySnapshot], scroll *ui.ScrollState) *ui.ListElement[historyRow, historyKey] {
+	list := ui.List(func() []historyRow { return data.Get().rows }, historyRow.key, func(row historyRow, _ ui.ListRow) {
 		if row.heading != "" {
 			ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Padding(0, 12), s.Background(s.Palette.Background)).Children(func() {
 				ui.Text(row.heading).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))

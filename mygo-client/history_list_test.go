@@ -72,11 +72,11 @@ func TestHistoryListLocalDayBoundaries(t *testing.T) {
 		entries = append(entries, historyEntry{Song: song{ID: strconv.Itoa(i)}, PlayedAt: now.Add(delta).UnixMilli()})
 	}
 	data := historyRows(entries, now)
-	var keys []string
+	var keys []historyKey
 	for _, row := range data.rows {
-		keys = append(keys, row.key)
+		keys = append(keys, row.key())
 	}
-	if !slices.Equal(keys, []string{"day:2027-01-01", "song:0", "song:1", "day:2026-12-31", "song:2", "day:2026-12-30", "song:3"}) ||
+	if !slices.Equal(keys, []historyKey{{"2027-01-01", true}, {"0", false}, {"1", false}, {"2026-12-31", true}, {"2", false}, {"2026-12-30", true}, {"3", false}}) ||
 		!slices.Equal(data.queue, []string{"0", "1", "2", "3"}) || data.rows[0].heading != "今天 · 2 首" || data.rows[3].heading != "昨天 · 1 首" {
 		t.Fatal(keys, data.queue, data.rows)
 	}
@@ -151,5 +151,13 @@ func TestHistoryListKeepsFocusAndPlaysLatestQueue(t *testing.T) {
 		}
 	default:
 		t.Fatal("未提交播放请求")
+	}
+}
+
+func TestHistoryListDateID(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	data := historyRows([]historyEntry{{Song: song{ID: "2027-01-01"}, PlayedAt: now.UnixMilli()}}, now)
+	if data.rows[0].key() == data.rows[1].key() {
+		t.Fatal("日期和同名歌曲行冲突")
 	}
 }

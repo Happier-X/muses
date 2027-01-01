@@ -79,14 +79,15 @@ func compareStatisticsTitles(a, b string) int {
 func mergeStatistics(revision string, devices []deviceStatistics) playStatistics {
 	const dayLimit = 1100
 	// 多个设备的日期可能重叠，按单个设备的最大天数预分配。
-	capacity := 0
+	capacity, songCapacity := 0, 0
 	for _, d := range devices {
 		capacity = max(capacity, len(d.Days))
+		songCapacity = max(songCapacity, len(d.Songs))
 	}
 	result := playStatistics{Revision: revision, Days: make(map[string]dailyStatistics, min(capacity, dayLimit))}
 	var earliest string
-	positions := map[string]int{}
-	var songs []rankedSong
+	positions := make(map[string]int, songCapacity)
+	songs := make([]rankedSong, 0, songCapacity)
 	for _, d := range devices {
 		result.TotalListenMS = addDuration(result.TotalListenMS, d.TotalListenMS)
 		result.TotalPlayCount = addPlays(result.TotalPlayCount, d.TotalPlayCount)
@@ -107,7 +108,16 @@ func mergeStatistics(revision string, devices []deviceStatistics) playStatistics
 			}
 		}
 	}
-	if excess := len(result.Days) - dayLimit; excess > 0 {
+	if excess := len(result.Days) - dayLimit; excess == 1 {
+		// 日历满后新增一天时，只需移除已知最早日期并找到下一天。
+		delete(result.Days, earliest)
+		first := true
+		for date := range result.Days {
+			if first || date < earliest {
+				earliest, first = date, false
+			}
+		}
+	} else if excess > 1 {
 		dates := make([]string, 0, len(result.Days))
 		for date := range result.Days {
 			dates = append(dates, date)
