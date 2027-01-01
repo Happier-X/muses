@@ -473,6 +473,11 @@ func queueLibraryIndex(data *library, subset []string) map[string]*song {
 	return byID
 }
 
+// 进度轮询沿用同一个只读快照。重排、增删或切换来源后仍按完整顺序比较。
+func sameQueueIDs(a, b []string) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0] || slices.Equal(a, b))
+}
+
 func (v *screen) queueSheet(open *ui.Signal[bool]) {
 	safe := ui.Current().SafeArea()
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
@@ -481,7 +486,7 @@ func (v *screen) queueSheet(open *ui.Signal[bool]) {
 			s.Background(s.Palette.Surface), s.Radius(24, 24, 0, 0), s.Padding(12), s.Gap(8),
 			s.PaddingBottom(func() float32 { return 12 + safe.Get().Bottom }),
 			songSheetMotion, s.Enter(s.Y(32), s.Opacity(0)), s.Exit(s.Y(32), s.Opacity(0))).Children(func() {
-			ids := ui.NewMemoFunc(func() []string { return v.player.Get().Queue }, slices.Equal)
+			ids := ui.NewMemoFunc(func() []string { return v.player.Get().Queue }, sameQueueIDs)
 			currentIndex := ui.NewMemo(func() int { return v.player.Get().currentQueueIndex() })
 			confirmClear := ui.NewSignal[*[]string](nil)
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 8)).Children(func() {

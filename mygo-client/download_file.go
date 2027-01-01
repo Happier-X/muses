@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -238,8 +239,10 @@ func downloadRowsWithSummary(raw []byte) ([]json.RawMessage, []contract.QueueRow
 }
 
 func parseDownloadRows(raw []byte, visit func(int, downloadRowHeader)) ([]json.RawMessage, error) {
-	// 原始队列在编辑期间只读。按解码偏移引用每行，只替换发生变化的行。
-	d := jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowDuplicateNames(true))
+	// 直接从数组读取任务头，跳过歌词等大字段。保留旧字段匹配、合并和严格 UTF-8 校验，
+	// 统一返回队列损坏错误时无需为了复现旧版错误顺序而预扫整行。
+	d := jsontext.NewDecoder(bytes.NewBuffer(raw), json.DefaultOptionsV1(),
+		json.ReportErrorsWithLegacySemantics(false), jsontext.AllowInvalidUTF8(false))
 	if tok, err := d.ReadToken(); err != nil || tok.Kind() != '[' {
 		return nil, invalidDownloadQueue
 	}
@@ -247,18 +250,16 @@ func parseDownloadRows(raw []byte, visit func(int, downloadRowHeader)) ([]json.R
 	seen := map[string]bool{}
 	var key downloadRowHeader
 	for d.PeekKind() != ']' {
-		value, err := d.ReadValue()
-		if err != nil {
+		start := d.InputOffset()
+		key = downloadRowHeader{}
+		if jsonv2.UnmarshalDecode(d, &key) != nil || key.ID == "" || seen[key.ID] || key.Track == nil || key.Track.Id == "" {
 			return nil, invalidDownloadQueue
 		}
-		end := int(d.InputOffset())
-		row := raw[end-len(value) : end : end]
+		// 偏移从上一行末尾开始。去掉分隔符，原样保留行内空白、未知字段和大段歌词。
+		end := d.InputOffset()
+		row := bytes.TrimLeft(raw[start:end:end], ", \t\r\n")
 		i := len(rows)
 		rows = append(rows, row)
-		key = downloadRowHeader{}
-		if json.Unmarshal(row, &key) != nil || key.ID == "" || seen[key.ID] || key.Track == nil || key.Track.Id == "" {
-			return nil, invalidDownloadQueue
-		}
 		seen[key.ID] = true
 		visit(i, key)
 	}

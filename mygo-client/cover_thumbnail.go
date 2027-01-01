@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	_ "image/gif"
 	"image/png"
 	"io"
@@ -121,6 +122,51 @@ func readCoverData(reader io.Reader, size int64) []byte {
 	return data
 }
 
+// 透明缩略图按像素中心做双线性降采样。直接写入预乘的 16 位颜色，
+// 由 SetRGBA64 一次转为非预乘像素，避免通用 Set 对每个颜色做接口分配。
+func downsampleTransparent(src *image.NRGBA, bounds image.Rectangle) *image.NRGBA {
+	dst := image.NewNRGBA(bounds)
+	r := src.Bounds()
+	sx, sy := float64(r.Dx())/float64(bounds.Dx()), float64(r.Dy())/float64(bounds.Dy())
+	for y := range bounds.Dy() {
+		v := (float64(y)+0.5)*sy - 0.5
+		y0 := r.Min.Y + int(v)
+		y1 := min(y0+1, r.Max.Y-1)
+		fy := v - float64(int(v))
+		for x := range bounds.Dx() {
+			u := (float64(x)+0.5)*sx - 0.5
+			x0 := r.Min.X + int(u)
+			x1 := min(x0+1, r.Max.X-1)
+			fx := u - float64(int(u))
+			a, b := src.RGBA64At(x0, y0), src.RGBA64At(x1, y0)
+			c, d := src.RGBA64At(x0, y1), src.RGBA64At(x1, y1)
+			blend := func(a, b, c, d uint16) uint16 {
+				top := float64(a)*(1-fx) + float64(b)*fx
+				bottom := float64(c)*(1-fx) + float64(d)*fx
+				return uint16(top*(1-fy) + bottom*fy)
+			}
+			dst.SetRGBA64(bounds.Min.X+x, bounds.Min.Y+y, color.RGBA64{
+				R: blend(a.R, b.R, c.R, d.R), G: blend(a.G, b.G, c.G, d.G),
+				B: blend(a.B, b.B, c.B, d.B), A: blend(a.A, b.A, c.A, d.A),
+			})
+		}
+	}
+	return dst
+}
+
+func scalePreview(img image.Image, bounds image.Rectangle) image.Image {
+	var small draw.Image
+	if src, ok := img.(interface{ Opaque() bool }); ok && src.Opaque() {
+		small = image.NewRGBA(bounds)
+	} else if src, ok := img.(*image.NRGBA); ok {
+		return downsampleTransparent(src, bounds)
+	} else {
+		small = image.NewNRGBA(bounds)
+	}
+	draw.ApproxBiLinear.Scale(small, bounds, img, img.Bounds(), draw.Src, nil)
+	return small
+}
+
 // 超大原图交给系统降采样，避免在 Go 堆中展开整张相片。
 func decodePreview(data []byte, systemThumbnail bool) coverPreview {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
@@ -137,15 +183,7 @@ func decodePreview(data []byte, systemThumbnail bool) coverPreview {
 	}
 	if sample > 1 {
 		bounds := image.Rect(0, 0, max(1, cfg.Width/sample), max(1, cfg.Height/sample))
-		var small draw.Image
-		// 不透明封面可直接走缩放器的 RGBA 快速路径，透明图保留非预乘精度。
-		if src, ok := img.(interface{ Opaque() bool }); ok && src.Opaque() {
-			small = image.NewRGBA(bounds)
-		} else {
-			small = image.NewNRGBA(bounds)
-		}
-		draw.ApproxBiLinear.Scale(small, small.Bounds(), img, img.Bounds(), draw.Src, nil)
-		img = small
+		img = scalePreview(img, bounds)
 	}
 	// 安卓系统已降采样并编码过的 PNG 可以直接复用，原图仍需重新编码。
 	if !systemThumbnail || format != "png" || sample > 1 || cap(data) > 512<<10 {

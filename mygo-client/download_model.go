@@ -2,12 +2,19 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"time"
 )
 
 func (q downloadQueue) running() bool {
-	return q.ScrapeScheduled || slices.ContainsFunc(q.Tasks, func(task downloadTask) bool { return task.Active })
+	if q.ScrapeScheduled {
+		return true
+	}
+	for i := range q.Tasks {
+		if q.Tasks[i].Active {
+			return true
+		}
+	}
+	return false
 }
 
 func (q downloadQueue) pollDelay(failed bool) time.Duration {
@@ -83,19 +90,42 @@ type downloadListModel struct {
 	tasks, uploads map[string]int
 }
 
-// 轮询只改变进度或文案时，沿用上一份只读行顺序和编号索引。
+// 进度、文案和组内状态变化不改变行顺序，沿用上一份只读行和编号索引。
 func (m *downloadListModel) next(q downloadQueue) *downloadListModel {
 	if m == nil || len(m.queue.Tasks) != len(q.Tasks) ||
-		!slices.Equal(m.queue.ScrapeUploads, q.ScrapeUploads) ||
-		m.queue.ScrapeScheduled != q.ScrapeScheduled || m.queue.ScrapeUploading != q.ScrapeUploading ||
-		m.queue.MissingFavorites != q.MissingFavorites {
+		len(m.queue.ScrapeUploads) != len(q.ScrapeUploads) {
 		return makeDownloadList(q)
 	}
-	changed := m.queue.Message != q.Message
+	header := m.header
+	header.missingFavorites = q.MissingFavorites
+	header.uploading = q.ScrapeUploading != ""
+	if m.queue.ScrapeScheduled != q.ScrapeScheduled {
+		header.active = q.running()
+	}
+	changed := m.queue.Message != q.Message || m.queue.ScrapeUploading != q.ScrapeUploading ||
+		m.queue.ScrapeScheduled != q.ScrapeScheduled || m.queue.MissingFavorites != q.MissingFavorites
+	for i := range q.ScrapeUploads {
+		if m.queue.ScrapeUploads[i].ID != q.ScrapeUploads[i].ID {
+			return makeDownloadList(q)
+		}
+		changed = changed || m.queue.ScrapeUploads[i] != q.ScrapeUploads[i]
+	}
 	for i := range q.Tasks {
 		old, task := &m.queue.Tasks[i], &q.Tasks[i]
-		if old.ID != task.ID || old.Status != task.Status || old.Active != task.Active {
+		if old.ID != task.ID || old.Active != task.Active {
 			return makeDownloadList(q)
+		}
+		if old.Status != task.Status {
+			if old.Status == "COMPLETED" || task.Status == "COMPLETED" {
+				return makeDownloadList(q)
+			}
+			if old.Status == "PENDING_UPLOAD" {
+				header.pendingUploads--
+			}
+			if task.Status == "PENDING_UPLOAD" {
+				header.pendingUploads++
+			}
+			changed = true
 		}
 		changed = changed || *old != *task
 	}
@@ -104,7 +134,18 @@ func (m *downloadListModel) next(q downloadQueue) *downloadListModel {
 	}
 	next := *m
 	next.queue = q
+	next.header = header
 	return &next
+}
+
+func (t *downloadTask) group() int {
+	if t.Active {
+		return 0
+	}
+	if t.Status == "COMPLETED" {
+		return 2
+	}
+	return 1
 }
 
 func makeDownloadList(q downloadQueue) *downloadListModel {
@@ -131,8 +172,10 @@ func makeDownloadList(q downloadQueue) *downloadListModel {
 	if m.header.total == 0 {
 		add("empty", "", 0)
 	}
-	var groups [3][]string
-	for i, t := range q.Tasks {
+	// 先统计组大小，再按原队列顺序直接写入各组，省去三份临时编号切片。
+	var counts, offsets [3]int
+	for i := range q.Tasks {
+		t := &q.Tasks[i]
 		m.tasks[t.ID] = i
 		if t.Status == "PENDING_UPLOAD" {
 			m.header.pendingUploads++
@@ -140,23 +183,22 @@ func makeDownloadList(q downloadQueue) *downloadListModel {
 		if t.Status != "COMPLETED" {
 			m.header.pending = true
 		}
-		group := 1
-		if t.Active {
-			group = 0
-			m.header.active = true
-		} else if t.Status == "COMPLETED" {
-			group = 2
-		}
-		groups[group] = append(groups[group], t.ID)
+		counts[t.group()]++
 	}
+	m.header.active = m.header.active || counts[0] > 0
 	for i, title := range []string{"进行中", "待处理", "已完成"} {
-		if len(groups[i]) == 0 {
+		if counts[i] == 0 {
 			continue
 		}
-		add("group", title, len(groups[i]))
-		for _, id := range groups[i] {
-			add("task", id, 0)
-		}
+		add("group", title, counts[i])
+		offsets[i] = len(m.rows)
+		m.rows = m.rows[:len(m.rows)+counts[i]]
+	}
+	for i := range q.Tasks {
+		t := &q.Tasks[i]
+		group := t.group()
+		m.rows[offsets[group]].key = downloadRowKey{"task", t.ID}
+		offsets[group]++
 	}
 	return m
 }

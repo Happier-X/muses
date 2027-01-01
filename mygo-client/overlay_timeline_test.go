@@ -10,14 +10,18 @@ import (
 
 func BenchmarkNotificationSnapshot(b *testing.B) {
 	const row = `{"timeMs":1250,"text":"测试","translation":"译文","syllables":[{"text":"测","startTimeMs":1250,"endTimeMs":1400},{"text":"试","startTimeMs":1400,"endTimeMs":1800}]}`
-	data := []byte(`{"document":{"lines":[` + strings.Repeat(row+",", 511) + row + `]}}`)
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		doc, err := decodeNotificationSnapshot(data)
-		if err != nil || len(doc) != 512 || doc[511].Text != "测试" {
-			b.Fatal("通知快照解析失败", err)
-		}
+	for _, tc := range []struct{ name, line string }{{"完整", row}, {"行级", `{"timeMs":1250,"text":"测试"}`}} {
+		b.Run(tc.name, func(b *testing.B) {
+			data := []byte(`{"document":{"lines":[` + strings.Repeat(tc.line+",", 511) + tc.line + `]}}`)
+			b.ReportAllocs()
+			for b.Loop() {
+				doc, err := decodeNotificationSnapshot(data)
+				if err != nil || len(doc) != 512 || doc[511] != (notificationLine{1250, "测试"}) {
+					b.Fatal("通知快照解析失败", err)
+				}
+			}
+			b.ReportMetric(float64(len(data)), "wire-B/op")
+		})
 	}
 }
 

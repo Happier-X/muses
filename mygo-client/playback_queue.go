@@ -91,14 +91,16 @@ func activeOnlineTracks(ctx context.Context, ids []string) ([]savedOnlineSong, e
 // 播放使用页面生成时的引用，避免后续搜索覆盖已选的音源或音质。
 func resolvePlaybackQueue(ctx context.Context, body any) (playbackQueue, error) {
 	if args, ok := body.(map[string]string); ok && args["scope"] == "search" {
-		q := playbackQueue{ID: args["songId"]}
-		for _, track := range currentCatalog.selectTracks([]string{args["pageId"]}, nil) {
-			if validTrackReference(track.Path) {
-				q.Queue = append(q.Queue, track.ID)
-				q.Online = append(q.Online, track)
-			}
+		// selectTracks 已返回独立快照，可就地过滤无效引用，避免再次复制所有曲目。
+		tracks := currentCatalog.selectTracks([]string{args["pageId"]}, nil)
+		tracks = slices.DeleteFunc(tracks, func(track savedOnlineSong) bool { return !validTrackReference(track.Path) })
+		q := playbackQueue{ID: args["songId"], Queue: make([]string, len(tracks)), Online: tracks}
+		found := false
+		for i := range tracks {
+			q.Queue[i] = tracks[i].ID
+			found = found || q.Queue[i] == q.ID
 		}
-		if !slices.Contains(q.Queue, q.ID) {
+		if !found {
 			return playbackQueue{}, errors.New("曲目列表已失效，请刷新页面")
 		}
 		return q, nil

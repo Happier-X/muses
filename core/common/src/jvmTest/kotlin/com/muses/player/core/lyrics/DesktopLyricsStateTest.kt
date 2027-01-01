@@ -31,6 +31,19 @@ class DesktopLyricsStateTest {
     @Test fun 通知快照保留本地原文和格式() {
         val local = DesktopLyricsSnapshot(raw = "[00:01.25]本地歌词", format = "LRC")
         assertEquals("""{"raw":"[00:01.25]本地歌词","format":"LRC"}""", local.encodeForPlayback(null).decodeToString())
+        assertEquals(local.encodeForPlayback(null).decodeToString(), local.encodeForNotification().decodeToString())
+    }
+
+    @Test fun 通知只传行时间和原文并保留空行及相同时间的顺序() {
+        val line = LyricLine(1250, text = "测\"试", translation = "译文", romanization = "注音",
+            syllables = listOf(LyricSyllable("测", 1250, 1400), LyricSyllable("试", 1400, 1800)))
+        val lines = listOf(line, line.copy(text = ""), line.copy(timeMs = 2000, text = "末行"))
+        val snapshot = DesktopLyricsSnapshot(document = LyricsDocument(lines))
+        val data = snapshot.encodeForNotification()
+        val decoded = Json.decodeFromString(DesktopLyricsSnapshot.serializer(), data.decodeToString())
+        assertEquals(lines.map { LyricLine(it.timeMs, text = it.text) }, decoded.document?.lines)
+        assertEquals(true, data.size < snapshot.encodeForPlayback(null).size / 2)
+        assertEquals(0, snapshot.copy(songId = "另一首").encodeForNotification().size)
     }
 
     @Test fun 切歌清除旧文档() {

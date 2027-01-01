@@ -17,7 +17,29 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"golang.org/x/image/draw"
 )
+
+func TestCoverTransparentScale(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for _, size := range []image.Point{{1024, 1024}, {651, 381}, {1, 321}, {643, 1}, {399, 8}} {
+		// 子图同时覆盖非零起点与额外的行间距。
+		canvas := image.NewNRGBA(image.Rect(0, 0, size.X+9, size.Y+7))
+		for i := range canvas.Pix {
+			canvas.Pix[i] = byte(rng.Uint32())
+		}
+		src := canvas.SubImage(image.Rectangle{Max: size}.Add(image.Pt(3, 5))).(*image.NRGBA)
+		src.SetNRGBA(3, 5, color.NRGBA{R: 255})
+		bounds := image.Rect(0, 0, max(1, size.X/4), max(1, size.Y/4))
+		want := image.NewNRGBA(bounds)
+		draw.ApproxBiLinear.Scale(want, bounds, src, src.Bounds(), draw.Src, nil)
+		got := scalePreview(src, bounds).(*image.NRGBA)
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Fatalf("透明封面 %v 缩放后像素发生变化", size)
+		}
+	}
+}
 
 func BenchmarkCoverPreview(b *testing.B) {
 	for _, size := range []int{160, 1024} {

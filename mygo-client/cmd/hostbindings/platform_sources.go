@@ -1080,7 +1080,7 @@ import com.muses.player.core.data.repository.SongRepository
 import com.muses.player.core.data.tag.AudioTagReader
 import com.muses.player.core.lyrics.hasPreciseDesktopLyrics
 import com.muses.player.core.lyrics.DesktopLyricsSnapshot
-import com.muses.player.core.lyrics.encodeForPlayback
+import com.muses.player.core.lyrics.encodeForNotification
 import com.muses.player.core.lyrics.DesktopLyricsState
 import com.muses.player.core.model.Song
 import com.muses.player.core.model.online.OnlineTrackSession
@@ -1096,6 +1096,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1148,6 +1149,8 @@ class PlaybackService : MediaSessionService() {
     private var lastLyricReassertAt = 0L
     /** 仅真正切歌才清理歌词状态，歌词替换本身也可能触发转场事件。 */
     private var transitionSongId: String? = null
+    private val hasMedia = MutableStateFlow(false)
+    private val playingNow = MutableStateFlow(false)
 
     // ExoPlayer 强制主线程访问（player-accessed-on-wrong-thread 崩溃防护），
     // 服务生命周期本就在主线程；曲库/DataStore 挂起调用内部自行切 IO
@@ -1207,6 +1210,8 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(PlayerBindings.notifications(this, ::decorateFocusNotification))
 
         player.addListener(persistenceListener)
+        hasMedia.value = player.currentMediaItem != null
+        playingNow.value = player.isPlaying
         // 09-07 通知歌词模式：监听开关 + 歌词 + 播放位置，动态替换 MediaMetadata
         startNotificationLyricsMonitoring(player)
         startDesktopLyricsMonitoring(player)
@@ -1222,8 +1227,9 @@ class PlaybackService : MediaSessionService() {
         // 一个节拍内的未落盘量在服务销毁时由 flush 兜底
         serviceScope.launch {
             while (true) {
+                if (!playingNow.value) playingNow.first { it }
                 kotlinx.coroutines.delay(PlayerBindings.checkpoint)
-                Listening.event("checkpoint")
+                if (playingNow.value) Listening.event("checkpoint")
             }
         }
     }
@@ -1305,6 +1311,8 @@ class PlaybackService : MediaSessionService() {
             var lastRead = 0L
             var lyricsJob: kotlinx.coroutines.Job? = null
             while (true) {
+                // 先释放上一首的窗口和任务，空队列等到 Media3 报告新曲目再恢复。
+                if (lastId == null && !hasMedia.value) hasMedia.first { it }
                 kotlinx.coroutines.delay(100)
                 val id = player.currentMediaItem?.mediaId
                 if (!controls.enabled || id == null || !android.provider.Settings.canDrawOverlays(this@PlaybackService)) {
@@ -1449,7 +1457,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun startNotificationLyricsMonitoring(player: Player) {
         serviceScope.launch {
-            val enabled = kotlinx.coroutines.flow.MutableStateFlow(false)
+            val enabled = MutableStateFlow(false)
             var previous: String? = null
             var previousKey = byteArrayOf()
             var lastRead = 0L
@@ -1465,6 +1473,7 @@ class PlaybackService : MediaSessionService() {
             }
             while (true) {
                 if (!enabled.value) enabled.first { it }
+                if (previous == null && !hasMedia.value) hasMedia.first { it }
                 delay(100)
                 if (!enabled.value) continue
                 val id = player.currentMediaItem?.mediaId
@@ -1644,6 +1653,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun onEvents(player: Player, events: Player.Events) {
             val id = player.currentMediaItem?.mediaId
+            hasMedia.value = id != null
             val plan = MediaEvents(events, id != transitionSongId)
             if (plan.config) saveConfigIfChanged(player)
             if (plan.save) scheduleSnapshotSave(player)
@@ -1671,6 +1681,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playingNow.value = isPlaying
             val player = mediaSession?.player ?: return
             serviceScope.launch {
                 Listening.event("state", isPlaying && player.currentMediaItem != null)
@@ -1692,7 +1703,7 @@ class PlaybackService : MediaSessionService() {
         try {
             val full = kotlinx.coroutines.withContext(Dispatchers.Default) {
                 val snapshot = DesktopLyricsSnapshot(document = document, raw = raw, format = format)
-                pending = OverlayNative.open(snapshot.encodeForPlayback(null), byteArrayOf(), notification = true)
+                pending = OverlayNative.open(snapshot.encodeForNotification(), byteArrayOf(), notification = true)
                 if (pending == 0L) return@withContext null
                 raw ?: OverlayNative.sessionLrc(pending).decodeToString()
             }

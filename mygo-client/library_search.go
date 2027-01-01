@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 var librarySearchPages = struct {
@@ -41,6 +42,26 @@ func registerLibrarySearchPage(ids []string) string {
 	return id
 }
 
+// SQLite 的 lower 只转换 ASCII。汉字、数字和普通英文可以直接在库内做字面匹配，
+// 遇到其他文字或可能由 İ、K 映射而来的 i、k，仍用 Go 的 Unicode 规则。
+func groupSearchConditions(term string) (album, artist string, args []any) {
+	fold := false
+	for _, r := range term {
+		switch {
+		case r == 'i' || r == 'k':
+			return "", "", nil
+		case 'a' <= r && r <= 'z':
+			fold = true
+		case r > unicode.MaxASCII && !unicode.Is(unicode.Han, r):
+			return "", "", nil
+		}
+	}
+	if fold {
+		return " WHERE instr(lower(title),?1) OR instr(lower(artist),?1)", " WHERE instr(lower(name),?1)", []any{term}
+	}
+	return " WHERE instr(title,?1) OR instr(artist,?1)", " WHERE instr(name,?1)", []any{term}
+}
+
 // searchLibrary 直接查询 Room 曲库，返回歌曲、专辑、艺术家分组并为播放队列登记页面。
 func searchLibrary(ctx context.Context, keyword string) (searchPage, []collection, []collection, error) {
 	term := strings.TrimSpace(keyword)
@@ -57,18 +78,19 @@ func searchLibrary(ctx context.Context, keyword string) (searchPage, []collectio
 			return err
 		}
 
-		albumRows, err := tx.QueryContext(ctx, "SELECT id,title,coalesce(artist,''),songCount FROM albums ORDER BY title COLLATE NOCASE ASC")
+		albumFilter, artistFilter, args := groupSearchConditions(lowerTerm)
+		albumRows, err := tx.QueryContext(ctx, "SELECT id,title,coalesce(artist,''),songCount FROM albums"+albumFilter+" ORDER BY title COLLATE NOCASE ASC", args...)
 		if err != nil {
 			return err
 		}
+		var album collection
 		for albumRows.Next() {
-			var item collection
-			if err := albumRows.Scan(&item.ID, &item.Title, &item.Artist, &item.SongCount); err != nil {
+			if err := albumRows.Scan(&album.ID, &album.Title, &album.Artist, &album.SongCount); err != nil {
 				albumRows.Close()
 				return err
 			}
-			if strings.Contains(strings.ToLower(item.Title), lowerTerm) || strings.Contains(strings.ToLower(item.Artist), lowerTerm) {
-				albums = append(albums, item)
+			if albumFilter != "" || strings.Contains(strings.ToLower(album.Title), lowerTerm) || strings.Contains(strings.ToLower(album.Artist), lowerTerm) {
+				albums = append(albums, album)
 			}
 		}
 		if err := albumRows.Err(); err != nil {
@@ -77,18 +99,18 @@ func searchLibrary(ctx context.Context, keyword string) (searchPage, []collectio
 		}
 		albumRows.Close()
 
-		artistRows, err := tx.QueryContext(ctx, "SELECT id,name,songCount FROM artists ORDER BY name COLLATE NOCASE ASC")
+		artistRows, err := tx.QueryContext(ctx, "SELECT id,name,songCount FROM artists"+artistFilter+" ORDER BY name COLLATE NOCASE ASC", args...)
 		if err != nil {
 			return err
 		}
+		var artist collection
 		for artistRows.Next() {
-			var item collection
-			if err := artistRows.Scan(&item.ID, &item.Name, &item.SongCount); err != nil {
+			if err := artistRows.Scan(&artist.ID, &artist.Name, &artist.SongCount); err != nil {
 				artistRows.Close()
 				return err
 			}
-			if strings.Contains(strings.ToLower(item.Name), lowerTerm) {
-				artists = append(artists, item)
+			if artistFilter != "" || strings.Contains(strings.ToLower(artist.Name), lowerTerm) {
+				artists = append(artists, artist)
 			}
 		}
 		if err := artistRows.Err(); err != nil {
@@ -99,6 +121,9 @@ func searchLibrary(ctx context.Context, keyword string) (searchPage, []collectio
 		return nil
 	})
 	if err != nil {
+		return searchPage{}, nil, nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return searchPage{}, nil, nil, err
 	}
 	ids := make([]string, len(page.Songs))

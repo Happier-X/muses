@@ -158,7 +158,14 @@ func validTrackReference(uri string) bool {
 	if encoded == "" {
 		return false
 	}
-	_, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(encoded, "="))
+	// 这里只校验格式。常见的在线引用在栈上解码，长引用仍按实际长度分配。
+	encoded = strings.TrimRight(encoded, "=")
+	var scratch [1024]byte
+	if base64.RawURLEncoding.DecodedLen(len(encoded)) > len(scratch) {
+		_, err := base64.RawURLEncoding.DecodeString(encoded)
+		return err == nil
+	}
+	_, err := base64.RawURLEncoding.Decode(scratch[:], []byte(encoded))
 	return err == nil
 }
 

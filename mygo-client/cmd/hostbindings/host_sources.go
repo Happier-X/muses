@@ -5026,6 +5026,7 @@ class PlatformCredentials(
 `,
 		"DesktopLyricsState": `package com.muses.player.core.lyrics
 
+import com.muses.player.core.lyrics.model.LyricLine
 import com.muses.player.core.lyrics.model.LyricsDocument
 import com.muses.player.core.lyrics.model.LyricTimingKind
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -5046,6 +5047,15 @@ fun LyricsDocument.hasPreciseDesktopLyrics(): Boolean = lines.any {
 fun DesktopLyricsSnapshot.encodeForPlayback(id: String?) = if (songId == id)
     Json.encodeToString(DesktopLyricsSnapshot.serializer(), this).encodeToByteArray()
 else byteArrayOf()
+
+// 通知和车机共用行时间与原文。省略逐字、翻译和伴唱，避免先编码再由 Go 丢弃。
+fun DesktopLyricsSnapshot.encodeForNotification(): ByteArray {
+    if (songId != null) return byteArrayOf()
+    val lines = document?.lines
+    if (raw != null || lines == null) return DesktopLyricsSnapshot(raw = raw, format = format).encodeForPlayback(null)
+    val timed = lines.map { LyricLine(it.timeMs, text = it.text) }
+    return DesktopLyricsSnapshot(document = LyricsDocument(timed)).encodeForPlayback(null)
+}
 `,
 		"LyricsMatcher": `package com.muses.player.core.lyrics
 
