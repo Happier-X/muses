@@ -297,6 +297,18 @@ func TestDownloadQueuePreservesInvalidData(t *testing.T) {
 	if string(queueBytes(t)) != "{" {
 		t.Fatal("覆盖了损坏的文件")
 	}
+	for _, tail := range []string{`{"id":"a","track":{"id":"two"}}`, `{"id":"b"}`} {
+		raw := `[{"id":"a","track":{"id":"one"}},` + tail + "]"
+		if err := os.WriteFile(downloadQueuePath(), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, cmd := range []string{"remove", "execute"} {
+			_, err := editDownloadQueue(ctx, downloadFileRequest{Cmd: cmd, ID: "a"})
+			if !errors.Is(err, invalidDownloadQueue) || string(queueBytes(t)) != raw {
+				t.Fatalf("%s 命中首行后没有保留异常队列，错误 %v", cmd, err)
+			}
+		}
+	}
 }
 
 func TestDownloadQueueTransitions(t *testing.T) {

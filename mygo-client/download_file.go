@@ -91,7 +91,13 @@ func (scheduler *downloadScheduler) reply(ctx context.Context, data []byte) []by
 	case "dispatch":
 		value, err = scheduler.dispatch(ctx, req)
 	case "schedule":
-		value, err = scheduler.step(ctx, req)
+		var step downloadStep
+		step, err = scheduler.step(ctx, req)
+		// 只有跨桥响应需要限制大小，桌面执行器可以直接使用已选中的原始行。
+		if len(step.Raw) > contract.SnapshotLimit {
+			step.FileId, step.Raw = &step.id, nil
+		}
+		value = step
 	case "transition", "insert", "remove", "favorites", "execute":
 		value, err = editDownloadQueue(ctx, req)
 	default:
@@ -182,60 +188,84 @@ func updateDownloadFile(ctx context.Context, req downloadFileRequest) (bool, err
 	return false, invalidDownloadQueue
 }
 
-func downloadRows(raw []byte, id string, phase contract.DownloadStatus) ([]json.RawMessage, int, error) {
-	return parseDownloadRows(raw, id, phase, nil)
+type downloadRowHeader struct {
+	Status         contract.DownloadStatus
+	ID             string
+	Track          *contract.TrackKey
+	LocalAudioPath *string
+	Target         *struct{ Kind string }
 }
 
-func parseDownloadRows(raw []byte, id string, phase contract.DownloadStatus, summary *[]contract.QueueRow) ([]json.RawMessage, int, error) {
+func downloadRows(raw []byte, id string, phase contract.DownloadStatus) ([]json.RawMessage, int, error) {
+	rows, index, status, err := findDownloadRow(raw, id)
+	if status != phase {
+		index = -1
+	}
+	return rows, index, err
+}
+
+// 即使命中也要校验后续记录，避免改写包含重复编号或损坏行的队列。
+func findDownloadRow(raw []byte, id string) ([]json.RawMessage, int, contract.DownloadStatus, error) {
+	index := -1
+	var status contract.DownloadStatus
+	rows, err := parseDownloadRows(raw, func(i int, key downloadRowHeader) {
+		if key.ID == id {
+			index, status = i, key.Status
+		}
+	})
+	if err != nil {
+		return nil, -1, "", err
+	}
+	return rows, index, status, nil
+}
+
+func downloadRowsWithSummary(raw []byte) ([]json.RawMessage, []contract.QueueRow, error) {
+	var summary []contract.QueueRow
+	rows, err := parseDownloadRows(raw, func(_ int, key downloadRowHeader) {
+		item := contract.QueueRow{Track: *key.Track, Id: key.ID, Status: key.Status, Local: key.LocalAudioPath != nil}
+		if item.Status == "" {
+			item.Status = "WAITING"
+		}
+		if key.Target != nil {
+			if key.Target.Kind == "" {
+				key.Target.Kind = "DEVICE"
+			}
+			item.Kind = &key.Target.Kind
+		}
+		summary = append(summary, item)
+	})
+	return rows, summary, err
+}
+
+func parseDownloadRows(raw []byte, visit func(int, downloadRowHeader)) ([]json.RawMessage, error) {
 	// 原始队列在编辑期间只读。按解码偏移引用每行，只替换发生变化的行。
 	d := jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowDuplicateNames(true))
 	if tok, err := d.ReadToken(); err != nil || tok.Kind() != '[' {
-		return nil, -1, invalidDownloadQueue
+		return nil, invalidDownloadQueue
 	}
 	rows := []json.RawMessage{}
 	seen := map[string]bool{}
-	index := -1
+	var key downloadRowHeader
 	for d.PeekKind() != ']' {
 		value, err := d.ReadValue()
 		if err != nil {
-			return nil, -1, invalidDownloadQueue
+			return nil, invalidDownloadQueue
 		}
 		end := int(d.InputOffset())
 		row := raw[end-len(value) : end : end]
 		i := len(rows)
 		rows = append(rows, row)
-		var key struct {
-			Status         contract.DownloadStatus
-			ID             string
-			Track          *contract.TrackKey
-			LocalAudioPath *string
-			Target         *struct{ Kind string }
-		}
+		key = downloadRowHeader{}
 		if json.Unmarshal(row, &key) != nil || key.ID == "" || seen[key.ID] || key.Track == nil || key.Track.Id == "" {
-			return nil, -1, invalidDownloadQueue
+			return nil, invalidDownloadQueue
 		}
 		seen[key.ID] = true
-		if summary != nil {
-			item := contract.QueueRow{Track: *key.Track, Id: key.ID, Status: key.Status, Local: key.LocalAudioPath != nil}
-			if item.Status == "" {
-				item.Status = "WAITING"
-			}
-			if key.Target != nil {
-				if key.Target.Kind == "" {
-					key.Target.Kind = "DEVICE"
-				}
-				item.Kind = &key.Target.Kind
-			}
-			*summary = append(*summary, item)
-		}
-		if key.ID == id && key.Status == phase {
-			index = i
-		}
+		visit(i, key)
 	}
 	if _, err := d.ReadToken(); err != nil || len(bytes.TrimSpace(raw[d.InputOffset():])) != 0 {
-		return nil, -1, invalidDownloadQueue
+		return nil, invalidDownloadQueue
 	}
-	return rows, index, nil
+	return rows, nil
 }
 
 type downloadEdit struct {
@@ -332,28 +362,33 @@ func editDownloadQueue(ctx context.Context, req downloadFileRequest) (any, error
 	if err != nil {
 		return nil, err
 	}
-	var summary []contract.QueueRow
-	rows, _, err := parseDownloadRows(raw, "", "", &summary)
+	if req.Cmd == "execute" || req.Cmd == "remove" {
+		rows, i, status, err := findDownloadRow(raw, req.ID)
+		if err != nil || i < 0 {
+			return false, err
+		}
+		if req.Cmd == "remove" {
+			// 暂停完成后若任务又被启动，不能在传输过程中删除记录。
+			if status.Active() {
+				return nil, staleDownloadQueue
+			}
+			return true, writeDownloadRows(ctx, path, slices.Delete(rows, i, i+1))
+		}
+		next, ok := workflow.ApplyDownloadExecution(req.Binding, req.Arguments, rows[i], req.Embedded)
+		if !ok {
+			return nil, invalidDownloadQueue
+		}
+		if next == nil || bytes.Equal(rows[i], next) {
+			return false, nil
+		}
+		rows[i] = next
+		return true, writeDownloadRows(ctx, path, rows)
+	}
+	rows, summary, err := downloadRowsWithSummary(raw)
 	if err != nil {
 		return nil, err
 	}
 	switch req.Cmd {
-	case "execute":
-		for i, item := range summary {
-			if item.Id != req.ID {
-				continue
-			}
-			next, ok := workflow.ApplyDownloadExecution(req.Binding, req.Arguments, rows[i], req.Embedded)
-			if !ok {
-				return nil, invalidDownloadQueue
-			}
-			if next == nil || bytes.Equal(rows[i], next) {
-				return false, nil
-			}
-			rows[i] = next
-			return true, writeDownloadRows(ctx, path, rows)
-		}
-		return false, nil
 	case "favorites":
 		return saveFavoriteBatch(ctx, path, rows, summary, req)
 	case "insert":
@@ -376,18 +411,6 @@ func editDownloadQueue(ctx context.Context, req downloadFileRequest) (any, error
 			rows[*edit.Index] = req.Task
 		}
 		return edit, writeDownloadRows(ctx, path, rows)
-	case "remove":
-		for i, row := range summary {
-			if row.Id != req.ID {
-				continue
-			}
-			// 暂停完成后若任务又被启动，不能在传输过程中删除记录。
-			if row.Status.Active() {
-				return nil, staleDownloadQueue
-			}
-			return true, writeDownloadRows(ctx, path, slices.Delete(rows, i, i+1))
-		}
-		return false, nil
 	case "transition":
 		result, err := applyQueueTransition(req.Request, rows, summary)
 		if err == nil && result.Changed {

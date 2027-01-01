@@ -4,14 +4,66 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"muses/mygo-client/internal/contract"
 )
+
+func BenchmarkScheduledDownloadRows(b *testing.B) {
+	testRoomLibrary(b)
+	items := make([]string, 4096)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"id":"%d","track":{"id":"%d","title":"歌曲","artist":"歌手"},"status":"WAITING"}`, i, i)
+	}
+	if err := os.WriteFile(downloadQueuePath(), []byte("["+strings.Join(items, ",")+"]"), 0600); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		rows, pos, err := scheduledDownloadRows(b.Context())
+		if err != nil || len(rows) != len(items) || pos["4095"] != 4095 {
+			b.Fatal(len(rows), pos["4095"], err)
+		}
+	}
+}
+
+func TestDownloadScheduleLargeTask(t *testing.T) {
+	testRoomLibrary(t)
+	ctx := t.Context()
+	const prefix = `{"id":"big","track":{"id":"song","lyrics":"`
+	const suffix = `"}}`
+	for _, size := range []int{contract.SnapshotLimit, contract.SnapshotLimit + 1} {
+		row := prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix
+		if err := os.WriteFile(downloadQueuePath(), []byte("["+row+"]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		newScheduler := func() *downloadScheduler {
+			return &downloadScheduler{session: "test", pending: []string{"big"}}
+		}
+		step, err := newScheduler().step(ctx, downloadFileRequest{Session: "test", Event: "next"})
+		if err != nil || string(step.Raw) != row {
+			t.Fatalf("本地任务应保留原始行，大小 %d，错误 %v", len(step.Raw), err)
+		}
+		reply := newScheduler().reply(ctx, []byte(`{"cmd":"schedule","session":"test","event":"next"}`))
+		var out struct{ Value contract.QueueScheduleStep }
+		if err := json.Unmarshal(reply, &out); err != nil {
+			t.Fatal(err)
+		}
+		if size == contract.SnapshotLimit {
+			if out.Value.FileId != nil || out.Value.Task == nil || out.Value.Task.Id != "big" {
+				t.Fatal("达到上限仍应直接返回任务")
+			}
+		} else if out.Value.Task != nil || out.Value.FileId == nil || *out.Value.FileId != "big" {
+			t.Fatal("跨桥任务超限时只应返回任务编号")
+		}
+	}
+}
 
 func TestDownloadScheduleLifecycle(t *testing.T) {
 	testRoomLibrary(t)

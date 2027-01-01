@@ -31,19 +31,8 @@ func (q *desktopQueue) run() {
 			q.Unlock()
 			return
 		}
-		id := q.scheduler.active
-		if step.FileId != nil {
-			rows, pos, e := scheduledDownloadRows(context.Background())
-			i, ok := pos[id]
-			if e != nil || !ok {
-				q.scheduler.reset()
-				q.Unlock()
-				return
-			}
-			step.Raw = rows[i]
-		}
 		var t contract.DownloadTask
-		if json.Unmarshal(step.Raw, &t) != nil || t.Id != id {
+		if json.Unmarshal(step.Raw, &t) != nil || t.Id != step.id {
 			q.scheduler.reset()
 			q.Unlock()
 			return

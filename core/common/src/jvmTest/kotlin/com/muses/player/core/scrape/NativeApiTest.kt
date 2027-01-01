@@ -1,6 +1,8 @@
 package com.muses.player.core.scrape
 
+import com.muses.player.core.download.DownloadScheduler
 import com.muses.player.core.lyrics.fixture.GoLyricFixture
+import java.io.File
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import kotlin.test.Test
@@ -45,6 +47,29 @@ class NativeApiTest : GoLyricFixture() {
             assertEquals(buildJsonObject {}, request["saved"])
         }) {
             assertEquals(emptyList(), NativeApi.libraryPlayback(ids, online, emptyMap(), null, false))
+        }
+    }
+
+    @Test fun 超限下载按编号读取到目标行即停止() {
+        val file = File.createTempFile("queue", ".json")
+        try {
+            // 末项包含当前宿主未知的字段，选中前面的任务时无需还原它。
+            file.writeText("""[
+                {"id":"a","track":{"id":"1","sourceId":"s","reference":"r","title":"甲"}},
+                {"id":"b","track":{"id":"2","sourceId":"s","reference":"r","title":"乙","lyrics":"原歌词"}},
+                {"id":"c","track":{"id":"3","sourceId":"s","reference":"r","title":"丙"},"future":true}
+            ]""")
+            withReply("""{"value":{"fileId":"b"}}""") {
+                val step = DownloadScheduler(file).next(emptyList(), false)
+                assertEquals("b", step.task?.id)
+                assertEquals("原歌词", step.task?.track?.lyrics)
+            }
+            withReply("""{"value":{"fileId":"missing"}}""") {
+                file.writeText("[]")
+                assertFailsWith<NoSuchElementException> { DownloadScheduler(file).next(emptyList(), false) }
+            }
+        } finally {
+            file.delete()
         }
     }
 

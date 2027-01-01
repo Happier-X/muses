@@ -24,6 +24,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.DecodeSequenceMode
+import kotlinx.serialization.json.decodeToSequence
 
 private suspend fun <R> queueTransaction(store: DataStore<Preferences>, read: (Preferences) -> R): R {
     var result: Result<R>? = null
@@ -57,11 +59,14 @@ class DownloadScheduler internal constructor(private val file: File?) {
     fun pause(id: String?) = send("pause", id).cancel
     fun begun(id: String) { send("begun", id) }
     suspend fun snapshot(store: DownloadQueueStore) = if (file == null) store.load() else emptyList()
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     fun next(rows: List<DownloadTask>, uploading: Boolean): QueueScheduleStep {
         val step = send("next", uploading = uploading, rows = rows)
         val id = step.fileId ?: return step
-        val all = if (file == null) rows else Json.decodeFromString<List<DownloadTask>>(file.readText())
-        return step.copy(task = all.first { it.id == id })
+        val task = if (file == null) rows.first { it.id == id } else file.inputStream().use { input ->
+            Json.decodeToSequence<DownloadTask>(input, DecodeSequenceMode.ARRAY_WRAPPED).first { it.id == id }
+        }
+        return step.copy(task = task)
     }
 }
 

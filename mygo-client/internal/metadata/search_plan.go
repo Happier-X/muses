@@ -94,11 +94,12 @@ func searchPlan(m object) any {
 		if m["error"] != nil {
 			return object{"target": m["target"], "status": "FAILED", "failure": m["error"], "imageChecked": m["checked"], "elapsedMs": 0}
 		}
-		dim := obj(m, "result", strings.ToLower(val(m, "target", "dimension")))
-		count := len(list(dim, "items"))
-		var failure any
-		if rows := list(dim, "sourceFailures"); len(rows) > 0 {
-			failure = rows[0]
+		dim := obj(m, "result")
+		count, failure := integer(dim["count"]), dim["failure"]
+		if dim["count"] == nil {
+			// 兼容仍发送完整搜索结果的宿主。
+			dim = obj(dim, strings.ToLower(val(m, "target", "dimension")))
+			count, failure = len(list(dim, "items")), at(dim, 0, "sourceFailures")
 		}
 		status := discover(object{"cmd": "diagnostic", "dimension": get(m, "target", "dimension"), "status": dim["status"], "count": strconv.Itoa(count), "checked": m["checked"]})
 		return object{"target": m["target"], "status": status, "failure": failure, "imageChecked": m["checked"], "candidateCount": count, "elapsedMs": 0}

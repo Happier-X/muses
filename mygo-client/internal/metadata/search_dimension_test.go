@@ -4,8 +4,33 @@ import (
 	"encoding/json"
 	"muses/mygo-client/internal/contract"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestSearchDiagnosticSummary(t *testing.T) {
+	failure := object{"source": "kw", "kind": "NETWORK"}
+	for _, tc := range []struct {
+		dimension, status, want string
+		count                   int
+		checked                 bool
+	}{
+		{"TEXT", "OK", "OK", 3, false},
+		{"COVER", "OK", "UNVERIFIED", 1, false},
+		{"COVER", "OK", "OK", 1, true},
+		{"LYRICS", "NETWORK", "FAILED", 0, false},
+		{"LYRICS", "NO_MATCH", "NO_MATCH", 0, false},
+	} {
+		m := object{"cmd": "diagnostic", "target": object{"dimension": tc.dimension, "source": "kw"}, "checked": tc.checked}
+		m["result"] = object{strings.ToLower(tc.dimension): object{"status": tc.status, "items": make([]object, tc.count), "sourceFailures": []object{failure}}}
+		full := step(t, "searchPlan", m)
+		m["result"] = object{"status": tc.status, "count": tc.count, "failure": failure}
+		got := step(t, "searchPlan", m)
+		if !reflect.DeepEqual(got, full) || val(got, "status") != tc.want || integer(get(got, "candidateCount")) != tc.count {
+			t.Fatalf("%s 诊断摘要与完整结果不一致：%v，原结果 %v", tc.dimension, got, full)
+		}
+	}
+}
 
 func TestSearchTextDimension(t *testing.T) {
 	query := object{"songId": "甲", "title": "歌曲", "artist": "歌手", "durationSec": 180}

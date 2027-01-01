@@ -45,8 +45,7 @@ func (q *desktopQueue) init(ctx context.Context) error {
 	if raw == "" {
 		raw = "[]"
 	}
-	var summary []contract.QueueRow
-	rows, _, err := parseDownloadRows([]byte(raw), "", "", &summary)
+	rows, summary, err := downloadRowsWithSummary([]byte(raw))
 	if err != nil {
 		return err
 	}

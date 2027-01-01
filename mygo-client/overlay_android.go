@@ -230,7 +230,7 @@ func Java_com_muses_player_core_media_playback_OverlayNative_sessionLrc(env *C.J
 	if !ok {
 		return C.overlayBytes(env, nil, 0)
 	}
-	raw := []byte(value.(notificationTimeline).sessionLRC())
+	raw := value.(notificationTimeline).sessionLRC()
 	return C.overlayBytes(env, (*C.jbyte)(unsafe.Pointer(unsafe.SliceData(raw))), C.jint(len(raw)))
 }
 

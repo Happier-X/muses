@@ -29,6 +29,7 @@ type downloadScheduler struct {
 // 直接返回文件中的任务，避免重新编码时覆盖省略字段的默认值或丢失歌词。
 type downloadStep struct {
 	contract.QueueScheduleStep
+	id  string
 	Raw json.RawMessage `json:"task,omitempty"`
 }
 
@@ -217,11 +218,7 @@ func (s *downloadScheduler) step(ctx context.Context, r downloadFileRequest) (do
 			if index >= 0 {
 				s.pending = remaining
 				s.active, s.starting = id, id
-				if len(rows[index]) > contract.SnapshotLimit {
-					step.FileId = &id
-				} else {
-					step.Raw = rows[index]
-				}
+				step.id, step.Raw = id, rows[index]
 				return step, nil
 			}
 		}
@@ -255,16 +252,14 @@ func scheduledDownloadRows(ctx context.Context) ([]json.RawMessage, map[string]i
 	} else if err != nil {
 		return nil, nil, err
 	}
-	var summary []contract.QueueRow
-	rows, _, err := parseDownloadRows(raw, "", "", &summary)
+	positions := make(map[string]int)
+	rows, err := parseDownloadRows(raw, func(i int, row downloadRowHeader) {
+		if !row.Status.Active() && row.Status != "COMPLETED" {
+			positions[row.ID] = i
+		}
+	})
 	if err != nil {
 		return nil, nil, err
-	}
-	positions := make(map[string]int, len(summary))
-	for i, row := range summary {
-		if !row.Status.Active() && row.Status != "COMPLETED" {
-			positions[row.Id] = i
-		}
 	}
 	return rows, positions, ctx.Err()
 }

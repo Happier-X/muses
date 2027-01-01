@@ -2,10 +2,10 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"muses/mygo-client/internal/contract"
 	mediaplan "muses/mygo-client/internal/metadata"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -88,6 +88,10 @@ func (d overlayDocument) precise() bool {
 }
 
 func chooseOverlayDocument(id string, page, service overlayDocument) overlayDocument {
+	// 播放页的逐字文档始终优先，无需再解析后台保存的歌词原文。
+	if page.SongID == id && page.precise() {
+		return page
+	}
 	if service.SongID == id && service.Raw != "" {
 		service.Lines = storedLyrics(service.Raw, strings.ToLower(service.Format))
 		service.Raw = ""
@@ -95,7 +99,7 @@ func chooseOverlayDocument(id string, page, service overlayDocument) overlayDocu
 	if service.SongID != id {
 		service = overlayDocument{SongID: id}
 	}
-	if page.SongID != id || len(page.Lines) == 0 || service.precise() && !page.precise() {
+	if page.SongID != id || len(page.Lines) == 0 || service.precise() {
 		return service
 	}
 	return page
@@ -205,17 +209,32 @@ func (lines notificationTimeline) lineText(index int) string {
 }
 
 // 车机全文使用标准行级 LRC，原有本地歌词由宿主原样传递。
-func (lines notificationTimeline) sessionLRC() string {
-	var text strings.Builder
+func (lines notificationTimeline) sessionLRC() []byte {
+	// 为时间戳、换行和原文预留空间，直接把结果交给 JNI。
+	size := 0
+	for _, line := range lines {
+		if line.TimeMS >= 0 {
+			size += 12 + len(line.Text)
+		}
+	}
+	text := make([]byte, 0, size)
 	for _, line := range lines {
 		ms := line.TimeMS
 		if ms < 0 {
 			continue
 		}
-		if text.Len() > 0 {
-			text.WriteByte('\n')
+		if len(text) > 0 {
+			text = append(text, '\n')
 		}
-		fmt.Fprintf(&text, "[%02d:%02d.%03d]%s", ms/60000, ms/1000%60, ms%1000, line.Text)
+		text = append(text, '[')
+		if ms < 10*60000 {
+			text = append(text, '0')
+		}
+		text = strconv.AppendInt(text, ms/60000, 10)
+		sec := ms / 1000 % 60
+		text = append(text, ':', '0'+byte(sec/10), '0'+byte(sec%10), '.',
+			'0'+byte(ms/100%10), '0'+byte(ms/10%10), '0'+byte(ms%10), ']')
+		text = append(text, line.Text...)
 	}
-	return text.String()
+	return text
 }

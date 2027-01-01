@@ -1299,6 +1299,8 @@ class PlaybackService : MediaSessionService() {
             var colorJob: kotlinx.coroutines.Job? = null
             var lastId: String? = null
             var fallback = DesktopLyricsSnapshot()
+            var checkedDocument: LyricsDocument? = null
+            var precise = false
             var lastRead = 0L
             var lyricsJob: kotlinx.coroutines.Job? = null
             while (true) {
@@ -1310,6 +1312,8 @@ class PlaybackService : MediaSessionService() {
                     lyricsJob = null
                     if (lastId != null) {
                         fallback = DesktopLyricsSnapshot()
+                        checkedDocument = null
+                        precise = false
                         coverUri = null
                         lastId = null
                     }
@@ -1321,8 +1325,12 @@ class PlaybackService : MediaSessionService() {
                 try {
                     val now = android.os.SystemClock.elapsedRealtime()
                     val shared = DesktopLyricsState.snapshot.value
-                    val poll = PlaybackNative.lyricPoll(now, lastRead, lastCoverRead, id != lastId,
-                        shared.songId == id && shared.document?.hasPreciseDesktopLyrics() == true)
+                    val document = shared.document.takeIf { shared.songId == id }
+                    if (checkedDocument !== document) {
+                        precise = document?.hasPreciseDesktopLyrics() == true
+                        checkedDocument = document
+                    }
+                    val poll = PlaybackNative.lyricPoll(now, lastRead, lastCoverRead, id != lastId, precise)
                     if (poll and 1 != 0) {
                         lyricsJob?.cancel()
                         lyricsJob = null

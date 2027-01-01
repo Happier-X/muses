@@ -759,6 +759,18 @@ class EditCloudMetaSearch(
     fun diagnosticTargets(options: SearchOptions = SearchOptions()) = ports(options).targets
     fun diagnosticPlans(options: SearchOptions) = HostApi.Search.searchDiagnostics(options, portIds())
 
+    // 诊断只汇总目标维度，不把歌词全文和候选详情再传回 Go。
+    private fun EditCloudMetaResult.summary(key: EditDimKey) = buildJsonObject {
+        val dim = when (key) {
+            EditDimKey.TEXT -> text
+            EditDimKey.COVER -> cover
+            EditDimKey.LYRICS -> lyrics
+        }
+        put("status", dim.status.name)
+        put("count", dim.items.size)
+        put("failure", payload(dim.sourceFailures.firstOrNull()))
+    }
+
     suspend fun diagnose(
         query: EditCloudMetaQuery,
         options: SearchOptions = SearchOptions(),
@@ -781,7 +793,7 @@ class EditCloudMetaSearch(
             fun report(result: EditCloudMetaResult? = null, error: EditSourceFailure? = null) =
                 HostApi.Search.searchPlanDiagnostic(
                     target = target,
-                    result = payload(result),
+                    result = result?.summary(target.dimension) ?: JsonNull,
                     error = payload(error),
                     checked = checkingImage,
                 )

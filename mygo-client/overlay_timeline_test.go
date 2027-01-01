@@ -44,7 +44,7 @@ func TestOverlaySnapshotTiming(t *testing.T) {
 
 func TestOverlaySnapshotStoredLyrics(t *testing.T) {
 	notification, err := decodeNotificationSnapshot([]byte(`{"document":{"lines":[{"timeMs":1000,"text":"通知","translation":"译文","syllables":[{"text":"通知"}]}]}}`))
-	if err != nil || notification.sessionLRC() != "[00:01.000]通知" || notification.lineText(notification.lineIndex(1000)) != "通知" {
+	if err != nil || string(notification.sessionLRC()) != "[00:01.000]通知" || notification.lineText(notification.lineIndex(1000)) != "通知" {
 		t.Fatal("通知应只保留行时间和正文", notification, err)
 	}
 	service, err := decodeNotificationSnapshot([]byte(`{"raw":"[00:01.25]本地歌词","format":"LRC"}`))
@@ -123,6 +123,9 @@ func TestOverlayTimelineSelection(t *testing.T) {
 		}
 	}
 	wrong := precise
+	if got := chooseOverlayDocument("s", precise, overlayDocument{SongID: "s", Raw: "[00:01.00]后台"}); got.Title != precise.Title {
+		t.Fatal("后台原文覆盖了页面逐字歌词")
+	}
 	wrong.SongID = "other"
 	if chooseOverlayDocument("s", plain, wrong).precise() {
 		t.Fatal("显示了上一首歌的歌词")
@@ -179,9 +182,26 @@ func TestOverlayTimelineNewSongAndPlainLines(t *testing.T) {
 	}
 }
 
+func BenchmarkNotificationSessionLRC(b *testing.B) {
+	lines := make(notificationTimeline, 512)
+	for i := range lines {
+		lines[i] = notificationLine{TimeMS: int64(i) * 1200, Text: "测试歌词"}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if len(lines.sessionLRC()) != len(lines)*(12+len("测试歌词"))-1 {
+			b.Fatal("车机歌词长度异常")
+		}
+	}
+}
+
 func TestNotificationTimeline(t *testing.T) {
 	doc := notificationTimeline{{TimeMS: -10, Text: "忽略"}, {TimeMS: 1250, Text: "在线歌词"}, {TimeMS: 61234, Text: "匹配歌词"}}
-	if got := doc.sessionLRC(); got != "[00:01.250]在线歌词\n[01:01.234]匹配歌词" {
+	if got := string(doc.sessionLRC()); got != "[00:01.250]在线歌词\n[01:01.234]匹配歌词" {
+		t.Fatal(got)
+	}
+	boundary := notificationTimeline{{0, ""}, {599999, "甲"}, {600001, "乙"}, {6000000, " 丙 "}, {-1, "忽略"}}
+	if got := string(boundary.sessionLRC()); got != "[00:00.000]\n[09:59.999]甲\n[10:00.001]乙\n[100:00.000] 丙 " {
 		t.Fatal(got)
 	}
 	for ms, want := range map[int64]string{-11: "", 1249: "忽略", 1250: "在线歌词", 61233: "在线歌词", 61234: "匹配歌词", 90000: "匹配歌词"} {
