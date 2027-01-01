@@ -15,6 +15,29 @@ import (
 	"time"
 )
 
+func TestScrapeSelectionValidation(t *testing.T) {
+	s := scrapeService{
+		batch: scrapeSnapshot{Stage: "preview", Candidates: []scrapeCandidate{
+			{ID: "a", CheckedFields: []string{"title"}},
+			{ID: "b", CheckedFields: []string{"artist", "album"}},
+		}},
+		matches: map[string]*desktopMatch{"a": {}, "b": {}},
+	}
+	fields := map[string][]string{"b": {"artist", "album"}, "a": {"title"}}
+	if err := s.validateScrapeSelection(t.Context(), fields); err != nil || len(fields) != 2 {
+		t.Fatal("有效选择应原样保留", err, fields)
+	}
+	for _, invalid := range []map[string][]string{nil, {"c": {"title"}}, {"b": {"album", "artist"}}} {
+		if s.validateScrapeSelection(t.Context(), invalid) != changedScrape {
+			t.Fatal("应拒绝失效选择", invalid)
+		}
+	}
+	delete(s.matches, "b")
+	if s.validateScrapeSelection(t.Context(), fields) != changedScrape {
+		t.Fatal("应拒绝缺少匹配结果的选择")
+	}
+}
+
 func TestStandaloneScrape(t *testing.T) {
 	standaloneLibrary(t)
 	ctx := t.Context()

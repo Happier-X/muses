@@ -66,3 +66,20 @@ func TestScrapePreviewRetrySections(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func BenchmarkScrapePreview(b *testing.B) {
+	data := &scrapeSnapshot{Stage: "preview", Candidates: make([]scrapeCandidate, 2000)}
+	for i := range data.Candidates {
+		data.Candidates[i] = scrapeCandidate{ID: fmt.Sprint(i), Fields: []string{"title", "artist"}}
+	}
+	for _, count := range []int{1, len(data.Candidates)} {
+		for i := range count {
+			data.Candidates[i].CheckedFields = data.Candidates[i].Fields
+		}
+		b.Run(fmt.Sprintf("已选%d首", count), func(b *testing.B) {
+			for b.Loop() {
+				makePreview(data)
+			}
+		})
+	}
+}

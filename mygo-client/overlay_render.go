@@ -76,7 +76,11 @@ type overlaySpan struct {
 }
 
 func overlaySpans(line string, words []lyricWord) []overlaySpan {
+	if len(words) == 0 || line == "" {
+		return nil
+	}
 	var joined strings.Builder
+	joined.Grow(len(line))
 	for _, word := range words {
 		joined.WriteString(word.Text)
 	}
@@ -99,11 +103,15 @@ func overlaySpans(line string, words []lyricWord) []overlaySpan {
 	}
 	return spans
 }
+
+// 保留原文的字符索引，连续的回车和换行分别占一个空格。
+var overlayLineBreaks = strings.NewReplacer("\n", " ", "\r", " ")
+
 func (f *overlayFrame) addLine(line string, box image.Rectangle, size float32, tint s.Color, words []overlaySpan, shadow bool) {
 	if line == "" || box.Empty() {
 		return
 	}
-	line = strings.NewReplacer("\n", " ", "\r", " ").Replace(line)
+	line = overlayLineBreaks.Replace(line)
 	style := s.Of(s.FontWeight(s.Semibold), s.FontSize(size))
 	strip := overlayStrip{box: box}
 	height := box.Dy()
@@ -114,11 +122,14 @@ func (f *overlayFrame) addLine(line string, box image.Rectangle, size float32, t
 		if len(words) == 0 {
 			return
 		}
+		strip.masks = make([]overlayMask, 0, len(words))
+		selection := layout.Selection(0, 0)
 		for _, w := range words {
 			a, b := w.start, w.end
 			x, _, _ := layout.Caret(a)
 			y, _, _ := layout.Caret(b)
-			for _, rect := range layout.Selection(a, b) {
+			selection = layout.AppendSelection(selection[:0], a, b, false)
+			for _, rect := range selection {
 				lo, hi := overlayRound(rect.X)+3, overlayRound(rect.X+rect.W)+3
 				if hi > lo {
 					strip.masks = append(strip.masks, overlayMask{lo, hi, w.from, w.to, x > y})

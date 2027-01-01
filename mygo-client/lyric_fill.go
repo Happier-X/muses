@@ -281,10 +281,13 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 
 	// 通常一个音节只有一个选区。整行共用底层数组，跨行音节可占多个连续选区。
 	pieces := make([]lyricFillPiece, 0, len(words))
+	// 选区只在当前排版中临时使用，绘制时只保留复制后的矩形和中心点。
+	selection := layout.Selection(0, 0)
 	for i := range words {
 		word := &words[i]
 		first := len(pieces)
-		for _, rect := range layout.Selection(word.start, word.end) {
+		selection = layout.AppendSelection(selection[:0], word.start, word.end, false)
+		for _, rect := range selection {
 			for index, visualLine := range layout.Lines {
 				if visualLine.Y != rect.Y {
 					continue
@@ -330,7 +333,8 @@ func shapeLyricFill(line lyricLine, style s.Attr, shape ui.TextShape, options ly
 				part.Lines = slices.Clone(layout.Lines[index : index+1])
 				part.Lines[0].Glyphs = visual.Glyphs[start:last]
 				center := ui.Point{X: glyph.X + glyph.Advance/2, Y: visual.Y + visual.Height/2}
-				for _, rect := range layout.Selection(glyph.Cluster, glyph.Cluster+max(1, glyph.Runes)) {
+				selection = layout.AppendSelection(selection[:0], glyph.Cluster, glyph.Cluster+max(1, glyph.Runes), false)
+				for _, rect := range selection {
 					if rect.Y == visual.Y {
 						center.X = rect.X + rect.W/2
 						break

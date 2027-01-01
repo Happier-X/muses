@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -260,13 +261,8 @@ func (s *scrapeService) handle(ctx context.Context, path string, body, out any) 
 	case "reviewWritebackFailure":
 		batch.ReviewFirstID = a.ID
 	case "apply":
-		if batch.Stage != "preview" || len(a.Fields) == 0 {
-			return changedScrape
-		}
-		for id, fields := range a.Fields {
-			if s.matches[id] == nil || !slices.ContainsFunc(batch.Candidates, func(c scrapeCandidate) bool { return c.ID == id && slices.Equal(fields, c.CheckedFields) }) {
-				return changedScrape
-			}
+		if err := s.validateScrapeSelection(ctx, a.Fields); err != nil {
+			return err
 		}
 		batch.Stage = "writing"
 		batch.Current = 0
@@ -279,6 +275,25 @@ func (s *scrapeService) handle(ctx context.Context, path string, body, out any) 
 		return errors.New("未知刮削操作")
 	}
 	return desktopReply(out, batch)
+}
+
+func (s *scrapeService) validateScrapeSelection(ctx context.Context, fields map[string][]string) error {
+	candidates := s.batch.Candidates
+	if s.batch.Stage != "preview" || len(fields) == 0 || len(fields) > len(candidates) {
+		return changedScrape
+	}
+	// 每个编号只核销一次，保留原始选择供后台写入。
+	pending := maps.Clone(fields)
+	for i := range candidates {
+		c := &candidates[i]
+		if selected, ok := pending[c.ID]; ok && slices.Equal(selected, c.CheckedFields) && s.matches[c.ID] != nil {
+			delete(pending, c.ID)
+			if len(pending) == 0 {
+				return ctx.Err()
+			}
+		}
+	}
+	return changedScrape
 }
 
 func setField(fields []string, f string, checked bool) []string {

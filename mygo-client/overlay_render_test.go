@@ -5,6 +5,8 @@ import (
 	"image"
 	"slices"
 	"testing"
+
+	s "github.com/egoist/mygo/style"
 )
 
 func BenchmarkOverlayWordProgress(b *testing.B) {
@@ -50,6 +52,20 @@ func TestOverlayMixedDirections(t *testing.T) {
 				t.Fatalf("进度 %d 毫秒，第 %d 列透明度错误 %d", tc.pos, x, got)
 			}
 		}
+	}
+}
+
+func TestOverlayLineBreakMasks(t *testing.T) {
+	box := image.Rect(0, 0, 360, 48)
+	masks := func(line string) []overlayMask {
+		var f overlayFrame
+		f.addLine(line, box, 20, s.RGB(255, 255, 255),
+			[]overlaySpan{{0, 1, 0, 100}, {3, 5, 100, 200}, {5, 6, 200, 300}}, false)
+		return f.strips[0].masks
+	}
+	got, want := masks("A\r\nBC星"), masks("A  BC星")
+	if len(want) != 3 || !slices.Equal(got, want) {
+		t.Fatalf("换行后逐字高亮位置发生偏移，得到 %v，预期 %v", got, want)
 	}
 }
 

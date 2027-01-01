@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -76,37 +79,59 @@ func decodeRecent(ctx context.Context, value string) ([]recentRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var raw struct{ Entries []json.RawMessage }
-	if value != "" {
-		if err := json.Unmarshal([]byte(value), &raw); err != nil {
-			return nil, errors.New("历史记录格式无效")
-		}
+	if value == "" {
+		return []recentRecord{}, nil
 	}
-	records := make([]recentRecord, 0, len(raw.Entries))
-	for _, entry := range raw.Entries {
-		// 隐藏页面或重新刷新后，停止旧快照的逐条解析，不提交部分结果。
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var row struct {
-			SongID             string
-			Title              *string
-			Subtitle, CoverURI string
-			PlayedAt           json.Number
-		}
-		if json.Unmarshal(entry, &row) != nil || row.SongID == "" || row.Title == nil {
-			continue
-		}
-		played, err := row.PlayedAt.Int64()
+	// 逐条借用解码器缓冲区，避免复制整份历史和每首歌的在线引用。
+	type recentItem struct {
+		SongID             string
+		Title              *string
+		Subtitle, CoverURI string
+		PlayedAt           json.Number
+	}
+	read := jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, dst *[]recentRecord) error {
+		tok, err := d.ReadToken()
 		if err != nil {
-			continue
+			return err
 		}
-		records = append(records, recentRecord{SongID: row.SongID, Title: *row.Title, Subtitle: row.Subtitle, PlayedAt: played, HasCover: strings.TrimSpace(row.CoverURI) != ""})
-	}
+		*dst = (*dst)[:0]
+		if tok.Kind() == 'n' {
+			return nil
+		}
+		if tok.Kind() != '[' {
+			return errors.New("历史记录列表格式无效")
+		}
+		var row recentItem
+		for d.PeekKind() != ']' {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			entry, err := d.ReadValue()
+			if err != nil {
+				return err
+			}
+			row = recentItem{}
+			if jsonv2.Unmarshal(entry, &row, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false)) != nil || row.SongID == "" || row.Title == nil {
+				continue
+			}
+			played, err := row.PlayedAt.Int64()
+			if err != nil {
+				continue
+			}
+			*dst = append(*dst, recentRecord{SongID: row.SongID, Title: *row.Title, Subtitle: row.Subtitle, PlayedAt: played, HasCover: strings.TrimSpace(row.CoverURI) != ""})
+		}
+		_, err = d.ReadToken()
+		return err
+	})
+	history := struct{ Entries []recentRecord }{Entries: []recentRecord{}}
+	decodeErr := jsonv2.UnmarshalRead(strings.NewReader(value), &history, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false), jsonv2.WithUnmarshalers(read))
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return records, nil
+	if decodeErr != nil {
+		return nil, errors.New("历史记录格式无效")
+	}
+	return history.Entries, nil
 }
 
 // 设备和歌曲顺序影响同一首歌的元数据覆盖规则及并列排名，不能用无序映射迭代。
@@ -117,23 +142,24 @@ type orderedEntry[T any] struct {
 }
 
 func (v *orderedValues[T]) UnmarshalJSON(data []byte) error {
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	start, err := dec.Token()
-	if err != nil || start != json.Delim('{') {
+	dec := jsontext.NewDecoder(bytes.NewBuffer(data), json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
+	start, err := dec.ReadToken()
+	if err != nil || start.Kind() != '{' {
 		return errors.New("统计明细格式无效")
 	}
-	for dec.More() {
-		key, err := dec.Token()
+	for dec.PeekKind() != '}' {
+		key, err := dec.ReadToken()
 		if err != nil {
 			return err
 		}
+		name := key.String()
 		var row T
-		if err = dec.Decode(&row); err != nil {
+		if err = jsonv2.UnmarshalDecode(dec, &row); err != nil {
 			return err
 		}
-		*v = append(*v, orderedEntry[T]{key.(string), row})
+		*v = append(*v, orderedEntry[T]{name, row})
 	}
-	_, err = dec.Token()
+	_, err = dec.ReadToken()
 	return err
 }
 
@@ -167,7 +193,7 @@ type storedStats struct {
 }
 
 func (s storedStats) device() deviceStatistics {
-	d := deviceStatistics{TotalListenMS: int64(s.TotalListenMS), TotalPlayCount: s.TotalPlayCount.count(), Days: make(map[string]dailyStatistics)}
+	d := deviceStatistics{TotalListenMS: int64(s.TotalListenMS), TotalPlayCount: s.TotalPlayCount.count(), Days: make(map[string]dailyStatistics, len(s.Days)), Songs: make([]rankedSong, 0, len(s.Songs))}
 	for day, r := range s.Days {
 		d.Days[day] = dailyStatistics{ListenMS: int64(r.ListenMS), PlayCount: r.PlayCount.count()}
 	}

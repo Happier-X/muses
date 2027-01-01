@@ -22,20 +22,29 @@ type previewModel struct {
 }
 
 func makePreview(data *scrapeSnapshot) *previewModel {
-	p := &previewModel{selected: make(map[string][]string)}
+	p := &previewModel{}
 	if data == nil || data.Stage != "preview" {
 		return p
 	}
-	pending := make(map[string]bool)
-	p.rows = make([]previewRow, 0, len(data.Candidates)+len(data.Unmatched)+len(data.NetworkFailed)+2)
-	for _, item := range data.Candidates {
-		pending[item.ID] = true
+	count := len(data.Candidates) + len(data.Unmatched) + len(data.NetworkFailed)
+	pending := make(map[string]struct{}, count)
+	p.rows = make([]previewRow, 0, count+2)
+	selected := 0
+	for i := range data.Candidates {
+		if len(data.Candidates[i].CheckedFields) > 0 {
+			selected++
+		}
+	}
+	p.selected = make(map[string][]string, selected)
+	for i := range data.Candidates {
+		item := &data.Candidates[i]
+		pending[item.ID] = struct{}{}
 		p.available += len(item.Fields)
 		if len(item.CheckedFields) > 0 {
 			p.selected[item.ID] = item.CheckedFields
 			p.fields += len(item.CheckedFields)
 		}
-		p.rows = append(p.rows, previewRow{key: previewKey{"candidate", item.ID}, candidate: item})
+		p.rows = append(p.rows, previewRow{key: previewKey{"candidate", item.ID}, candidate: *item})
 	}
 	add := func(section, title string, items []scrapeMissingSong) {
 		if len(items) == 0 {
@@ -43,7 +52,7 @@ func makePreview(data *scrapeSnapshot) *previewModel {
 		}
 		p.rows = append(p.rows, previewRow{key: previewKey{section + "Header", ""}, title: fmt.Sprintf("%s · %d 首", title, len(items))})
 		for _, item := range items {
-			pending[item.ID] = true
+			pending[item.ID] = struct{}{}
 			p.rows = append(p.rows, previewRow{key: previewKey{section, item.ID}, title: item.Title})
 		}
 	}

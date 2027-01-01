@@ -49,10 +49,13 @@ type catalogSession struct {
 
 var currentCatalog catalogSession
 
-func catalogReference(s catalogSong, quality string) savedOnlineSong {
+func catalogReference(s catalogSong, id, quality string) savedOnlineSong {
 	uri := metasearch.TrackURI(s.Platform, s.MusicInfoJSON, "online", quality)
-	display := s.displaySong()
-	return savedOnlineSong{ID: display.ID, SourceID: "online", Path: uri, Title: s.Name, Artist: s.Artist, Album: s.Album, CoverURI: s.CoverURL, DurationMS: display.DurationMs}
+	ref := savedOnlineSong{ID: id, SourceID: "online", Path: uri, Title: s.Name, Artist: s.Artist, Album: s.Album, CoverURI: s.CoverURL}
+	if s.DurationMS != nil {
+		ref.DurationMS = *s.DurationMS
+	}
+	return ref
 }
 
 func registerCatalog(ctx context.Context, group, parent string, songs []catalogSong) (string, error) {
@@ -79,31 +82,31 @@ func (c *catalogSession) register(group, parent, quality string, songs []catalog
 			return "", errors.New("搜索结果已失效，请重新搜索")
 		}
 	}
-	capacity := len(songs)
-	for _, batch := range page.batches {
-		capacity += len(batch)
-	}
-	seen := make(map[string]bool, capacity)
-	for s := range page.tracks {
-		seen[s.ID] = true
-	}
-	var tracks []savedOnlineSong
-	for _, s := range songs {
+	// 只索引本页的新编号，历史批次越长也无需扩大去重表。
+	pending := make(map[string]bool, len(songs))
+	ids := make([]string, len(songs))
+	for i := range songs {
+		s := &songs[i]
 		if group != "" && group != "preview" && s.Platform != group || s.Platform == "" || s.SongID == "" {
 			return "", errors.New("歌曲平台或编号无效")
 		}
 		id := "online:" + s.Platform + ":" + s.SongID
-		if !seen[id] {
-			if tracks == nil {
-				tracks = make([]savedOnlineSong, 0, len(songs))
-			}
-			tracks = append(tracks, catalogReference(s, quality))
-			seen[id] = true
+		if !pending[id] {
+			pending[id] = true
+			ids[i] = id
 		}
 	}
-	if len(tracks) > 0 {
-		if len(tracks)*2 < cap(tracks) {
-			tracks = slices.Clone(tracks)
+	for _, batch := range page.batches {
+		for i := range batch {
+			delete(pending, batch[i].ID)
+		}
+	}
+	if len(pending) > 0 {
+		tracks := make([]savedOnlineSong, 0, len(pending))
+		for i, id := range ids {
+			if pending[id] {
+				tracks = append(tracks, catalogReference(songs[i], id, quality))
+			}
 		}
 		page.batches = append(page.batches, tracks)
 	}
@@ -151,24 +154,35 @@ func (c *catalogSession) selectTracks(pages, ids []string) []savedOnlineSong {
 		}
 		return out
 	}
-	wanted := map[string]savedOnlineSong{}
+	wanted := make(map[string]*savedOnlineSong, len(ids))
 	for _, id := range ids {
-		wanted[id] = savedOnlineSong{}
+		wanted[id] = nil
 	}
-	for i := len(c.pages) - 1; i >= 0 && len(seen) < len(wanted); i-- {
-		for s := range c.pages[i].tracks {
-			if _, ok := wanted[s.ID]; ok && !seen[s.ID] {
-				wanted[s.ID] = s
-				seen[s.ID] = true
-				if len(seen) == len(wanted) {
-					break
+	// 分支页面共享不可变批次，按页面从新到旧只查一次。
+	visited := make(map[*savedOnlineSong]bool)
+	remaining := len(wanted)
+search:
+	for i := len(c.pages) - 1; i >= 0 && remaining > 0; i-- {
+		for _, batch := range c.pages[i].batches {
+			if len(batch) == 0 || visited[&batch[0]] {
+				continue
+			}
+			visited[&batch[0]] = true
+			for j := range batch {
+				s := &batch[j]
+				if prev, ok := wanted[s.ID]; ok && prev == nil {
+					wanted[s.ID] = s
+					remaining--
+					if remaining == 0 {
+						break search
+					}
 				}
 			}
 		}
 	}
 	for _, id := range ids {
-		if s := wanted[id]; s.ID != "" {
-			out = append(out, s)
+		if s := wanted[id]; s != nil {
+			out = append(out, *s)
 			delete(wanted, id)
 		}
 	}

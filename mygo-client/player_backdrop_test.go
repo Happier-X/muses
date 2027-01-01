@@ -29,6 +29,18 @@ func BenchmarkBackdropFrame(b *testing.B) {
 	}
 }
 
+func TestBackdropFrameChannelAverage(t *testing.T) {
+	for radius := 0; radius <= flowMaxRadius; radius++ {
+		avg := flowChannelAverage(radius)
+		window := 2*radius + 1
+		for sum := 0; sum <= 255*window; sum++ {
+			if got, want := avg(sum), uint32(sum/window); got != want {
+				t.Fatalf("半径 %d，通道和 %d，均值为 %d，预期 %d", radius, sum, got, want)
+			}
+		}
+	}
+}
+
 func TestBackdropFrameRefreshesSamples(t *testing.T) {
 	cover := backdropTestCover()
 	var renderer flowRenderer

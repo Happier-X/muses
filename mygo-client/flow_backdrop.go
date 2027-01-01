@@ -77,12 +77,23 @@ func preprocessFlowCover(src image.Image) *flowCover {
 	return &flowCover{width: width, height: height, pixels: pixels}
 }
 
+const flowMaxRadius = 12
+
+// 窗口最多 25 个像素，通道和最多 6375。倒数向上取整后的误差小于
+// 6375/2²⁰，低于相邻余数对应的 1/25，右移取整与整数除法完全一致。
+func flowChannelAverage(radius int) func(int) uint32 {
+	const shift = 20
+	window := radius*2 + 1
+	reciprocal := uint32(((1 << shift) + window - 1) / window)
+	return func(sum int) uint32 { return uint32(sum) * reciprocal >> shift }
+}
+
 // 横向结果全部写入临时区后，纵向结果可直接写回原像素。
 func flowBoxBlur(src, tmp []uint32, width, height, radius int) {
 	if width <= 1 || height <= 1 || len(src) < width*height {
 		return
 	}
-	window := radius*2 + 1
+	avg := flowChannelAverage(radius)
 	for y := range height {
 		var alpha, red, green, blue int
 		for k := -radius; k <= radius; k++ {
@@ -93,7 +104,7 @@ func flowBoxBlur(src, tmp []uint32, width, height, radius int) {
 			blue += int(value & 255)
 		}
 		for x := range width {
-			tmp[y*width+x] = flowPack(uint32(alpha/window), uint32(red/window), uint32(green/window), uint32(blue/window))
+			tmp[y*width+x] = flowPack(avg(alpha), avg(red), avg(green), avg(blue))
 			sub := src[y*width+flowClampInt(x-radius, 0, width-1)]
 			add := src[y*width+flowClampInt(x+radius+1, 0, width-1)]
 			alpha += int(add>>24&255) - int(sub>>24&255)
@@ -112,7 +123,7 @@ func flowBoxBlur(src, tmp []uint32, width, height, radius int) {
 			blue += int(value & 255)
 		}
 		for y := range height {
-			src[y*width+x] = flowPack(uint32(alpha/window), uint32(red/window), uint32(green/window), uint32(blue/window))
+			src[y*width+x] = flowPack(avg(alpha), avg(red), avg(green), avg(blue))
 			sub := tmp[flowClampInt(y-radius, 0, height-1)*width+x]
 			add := tmp[flowClampInt(y+radius+1, 0, height-1)*width+x]
 			alpha += int(add>>24&255) - int(sub>>24&255)
@@ -206,7 +217,7 @@ func (r *flowRenderer) render(cover *flowCover, viewportWidth, viewportHeight in
 				flowClampByte(red*brightness), flowClampByte(green*brightness), flowClampByte(blue*brightness))
 		}
 	}
-	radius := flowClampInt(max(width, height)/18, 1, 12)
+	radius := flowClampInt(max(width, height)/18, 1, flowMaxRadius)
 	flowBoxBlur(pixels, r.work[n:2*n], width, height, radius)
 	// 色场始终不透明，可直接输出 MyGo 能接管的预乘 RGBA。
 	if result == nil || result.Rect.Dx() != width || result.Rect.Dy() != height {
