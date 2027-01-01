@@ -18,6 +18,26 @@ func InterruptedDownload(local, webdav bool) (string, string) {
 	return "PAUSED", retained
 }
 
+// 文件队列和宿主消息共用状态判断。预期状态缺失时不能启动旧任务。
+type queueConditions struct {
+	selected, targeted, expected bool
+	active, local, quality       bool
+}
+
+func (c queueConditions) eligible(cmd, status string) bool {
+	switch cmd {
+	case "start":
+		return c.selected && !c.active && status != "COMPLETED" && c.expected
+	case "pause":
+		return c.targeted && status != "COMPLETED" && status != "FAILED" && status != "PENDING_UPLOAD"
+	case "recover":
+		return c.active
+	case "configure":
+		return c.targeted && !c.selected && !c.active && status != "COMPLETED" && (!c.quality || !c.local)
+	}
+	return false
+}
+
 func queueFlow(m object) any {
 	rows := list(m, "queue")
 	cmd := val(m, "cmd")
@@ -125,25 +145,23 @@ func queueFlow(m object) any {
 	for _, item := range rows {
 		id, status := val(item, "id"), val(item, "status")
 		active := get(item, "active") == true
+		targeted := m["id"] == id || cmd == "pause" && m["id"] == nil
+		expected := m["expected"] == nil || get(m, "expected", id) == status
+		conditions := queueConditions{
+			selected: ids[id], targeted: targeted, expected: expected,
+			active: active, local: get(item, "local") == true, quality: m["quality"] != nil,
+		}
+		if !conditions.eligible(cmd, status) {
+			continue
+		}
 		switch cmd {
-		case "start":
-			if ids[id] && !active && status != "COMPLETED" && (m["expected"] == nil || get(m, "expected", id) == status) {
-				patches[id] = object{}
-			}
+		case "start", "configure":
+			patches[id] = object{}
 		case "pause":
-			if (m["id"] == nil || id == m["id"]) && status != "COMPLETED" && status != "FAILED" && status != "PENDING_UPLOAD" {
-				patches[id] = object{"status": "PAUSED"}
-			}
+			patches[id] = object{"status": "PAUSED"}
 		case "recover":
-			if !active {
-				continue
-			}
 			state, message := InterruptedDownload(get(item, "local") == true, get(item, "webdav") == true)
 			patches[id] = object{"status": state, "error": message}
-		case "configure":
-			if m["id"] == id && !ids[id] && !active && status != "COMPLETED" && (m["quality"] == nil || get(item, "local") != true) {
-				patches[id] = object{}
-			}
 		}
 	}
 	return patches

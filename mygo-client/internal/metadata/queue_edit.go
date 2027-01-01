@@ -9,16 +9,10 @@ import (
 // 主机只传任务摘要，音频、歌词和登录信息始终留在原事务内。
 func planQueueEdit(m object) any {
 	rows := list(m, "queue")
-	for _, raw := range rows {
-		r := obj(raw)
-		status, _ := r["status"].(string)
-		r["active"] = contract.DownloadStatus(status).Active()
-		r["webdav"] = r["kind"] == "WEBDAV"
-	}
 	switch m["cmd"] {
 	case "favorites":
-		favorites := []any{}
-		indices := []int{}
+		favorites := make([]any, 0, len(list(m, "favorites")))
+		indices := make([]int, 0, cap(favorites))
 		for i, v := range list(m, "favorites") {
 			if get(v, "liked") == true {
 				favorites = append(favorites, get(v, "track"))
@@ -31,7 +25,7 @@ func planQueueEdit(m object) any {
 			return nil
 		}
 		plan := obj(m, "plan")
-		keep := []int{}
+		keep := make([]int, 0, len(rows))
 		removed := map[string]bool{}
 		for _, id := range list(plan, "remove") {
 			removed[val(id)] = true
@@ -61,6 +55,12 @@ func planQueueEdit(m object) any {
 		}
 		return object{"accepted": accepted, "keep": keep, "add": add}
 	}
+	for _, raw := range rows {
+		r := obj(raw)
+		status, _ := r["status"].(string)
+		r["active"] = contract.DownloadStatus(status).Active()
+		r["webdav"] = r["kind"] == "WEBDAV"
+	}
 	patches, ok := queueFlow(m).(object)
 	if !ok {
 		return nil
@@ -88,20 +88,77 @@ func planQueueEdit(m object) any {
 }
 
 // 文件队列和偏好队列共用调度规则，避免两端对可启动任务的判断不同。
-func PlanQueueTransition(request contract.QueueTransition, rows []contract.QueueRow) contract.QueueChanges {
-	m := as[object](request)
-	m["queue"] = as[[]any](rows)
-	return as[contract.QueueChanges](planQueueEdit(m))
+func PlanQueueTransition(req contract.QueueTransition, rows []contract.QueueRow) contract.QueueChanges {
+	selected := make(map[string]bool, len(req.Ids))
+	for _, id := range req.Ids {
+		selected[id] = true
+	}
+	patches := make(map[string]contract.QueuePatch)
+	for i := range rows {
+		row := &rows[i]
+		targeted := req.Id == nil && req.Cmd == "pause" || req.Id != nil && *req.Id == row.Id
+		expected := true
+		if req.Expected != nil && *req.Expected != nil {
+			value, ok := (*req.Expected)[row.Id]
+			expected = ok && value == string(row.Status)
+		}
+		conditions := queueConditions{
+			selected: selected[row.Id], targeted: targeted, expected: expected,
+			active: row.Status.Active(), local: row.Local, quality: req.Quality != nil,
+		}
+		if !conditions.eligible(req.Cmd, string(row.Status)) {
+			continue
+		}
+		patch := contract.QueuePatch{}
+		switch req.Cmd {
+		case "start":
+			patch.ClearError = true
+			if row.Kind == nil {
+				patch.Target = req.Target
+			}
+		case "configure":
+			patch.Target, patch.Quality = req.Target, req.Quality
+		case "pause":
+			status := contract.DownloadStatus("PAUSED")
+			patch.Status = &status
+		case "recover":
+			state, message := InterruptedDownload(row.Local, row.Kind != nil && *row.Kind == "WEBDAV")
+			status := contract.DownloadStatus(state)
+			patch.Status, patch.Error = &status, &message
+		}
+		patches[row.Id] = patch
+	}
+	accepted := make([]string, 0, len(patches))
+	for i := range rows {
+		if _, ok := patches[rows[i].Id]; ok {
+			accepted = append(accepted, rows[i].Id)
+		}
+	}
+	return contract.QueueChanges{Patches: patches, Accepted: accepted}
 }
 
 // 在完整队列仍被文件锁保护时沿用收藏选择、原任务匹配与音质规则。
 func PlanQueueFavorites(plan contract.FavoriteBatch, rows []contract.QueueRow, saved []contract.FavoriteSelection, quality *string) *contract.FavoriteEdit {
-	bookmarks := make([]contract.QueueBookmark, len(saved))
-	for i, item := range saved {
-		t := item.Track
-		bookmarks[i] = contract.QueueBookmark{Liked: item.Liked, Track: contract.TrackKey{Id: t.Id, Title: t.Title, Artist: t.Artist}}
+	// 只投影判重所需的字段，保留未喜欢项的位置以便回填原收藏下标。
+	track := func(id, title string, artist *string) object {
+		t := object{"id": id, "title": title}
+		if artist != nil {
+			t["artist"] = *artist
+		}
+		return t
 	}
-	m := object{"cmd": "favorites", "plan": as[object](plan), "queue": as[[]any](rows), "favorites": as[[]any](bookmarks)}
+	bookmarks := make([]any, len(saved))
+	for i, item := range saved {
+		if item.Liked {
+			t := item.Track
+			bookmarks[i] = object{"liked": true, "track": track(t.Id, t.Title, t.Artist)}
+		}
+	}
+	queue := make([]any, len(rows))
+	for i, row := range rows {
+		queue[i] = object{"id": row.Id, "status": string(row.Status), "track": track(row.Track.Id, row.Track.Title, row.Track.Artist)}
+	}
+	m := object{"cmd": "favorites", "plan": as[object](plan), "queue": queue, "favorites": bookmarks}
 	if quality != nil {
 		m["quality"] = *quality
 	}

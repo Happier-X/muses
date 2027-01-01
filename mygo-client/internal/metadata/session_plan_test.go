@@ -21,6 +21,21 @@ func TestDecodedStrings(t *testing.T) {
 	}
 }
 
+func TestQueueItemsCompatibility(t *testing.T) {
+	for _, raw := range []any{nil, []any{}, []string{"甲", "乙", "甲"}, []any{"甲", nil, 1, "乙", "甲"}} {
+		want := decodedStrings(raw)
+		ids := queueItems(raw)
+		if ids.len() != len(want) {
+			t.Fatal(raw)
+		}
+		for i, id := range want {
+			if ids.at(i) != id || ids.index(id) != slices.Index(want, id) {
+				t.Fatal(raw, i)
+			}
+		}
+	}
+}
+
 func BenchmarkPlaySelection(b *testing.B) {
 	var binding string
 	for _, method := range contract.Methods {
