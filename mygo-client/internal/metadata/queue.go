@@ -156,7 +156,7 @@ func favoritePlan(m object, rows []any) any {
 	if len(expected) != len(rows) {
 		return nil
 	}
-	tasks := map[string]any{}
+	tasks := make(map[string]any, len(rows))
 	for i, r := range rows {
 		id := val(r, "id")
 		if expected[i] != id {
@@ -164,26 +164,42 @@ func favoritePlan(m object, rows []any) any {
 		}
 		tasks[id] = r
 	}
-	saved := map[string]int{}
 	favorites := list(m, "favorites")
+	saved := make(map[string]int, len(favorites))
 	for i, t := range favorites {
 		saved[val(t, "id")] = i
 	}
-	chosen := map[string]bool{}
-	for _, k := range list(plan, "selected") {
+	selected := list(plan, "selected")
+	chosen := make(map[string]bool, len(selected))
+	for _, k := range selected {
 		id := val(k)
 		if _, ok := saved[id]; !ok {
 			return nil
 		}
 		chosen[id] = true
 	}
+	// 同编号直接命中。只有跨平台匹配才为选中的收藏建立一次歌名索引。
+	var byTitle map[string][]string
 	matches := func(id string) bool {
 		track := get(tasks[id], "track")
 		if chosen[val(track, "id")] {
 			return true
 		}
-		for key := range chosen {
-			if sameTrack(track, favorites[saved[key]]) {
+		title := SongIdentity(val(track, "title"))
+		if title == "" {
+			return false
+		}
+		if byTitle == nil {
+			byTitle = make(map[string][]string, len(chosen))
+			for key := range chosen {
+				item := favorites[saved[key]]
+				name := SongIdentity(val(item, "title"))
+				byTitle[name] = append(byTitle[name], val(item, "artist"))
+			}
+		}
+		artist := val(track, "artist")
+		for _, other := range byTitle[title] {
+			if SameArtists(artist, other) {
 				return true
 			}
 		}
@@ -195,25 +211,32 @@ func favoritePlan(m object, rows []any) any {
 		}
 	}
 	remove := list(plan, "remove")
+	removed := make(map[string]bool, len(remove))
 	for _, k := range remove {
 		if get(tasks[val(k)], "status") != "COMPLETED" || !matches(val(k)) {
 			return nil
 		}
+		if id, ok := k.(string); ok {
+			removed[id] = true
+		}
 	}
-	keep := map[string]bool{}
+	keep := make(map[string]bool, len(tasks))
 	for id, r := range tasks {
-		if !slices.Contains(remove, any(id)) {
+		if !removed[id] {
 			keep[val(r, "track", "id")] = true
 		}
 	}
-	indices := []int{}
-	for _, key := range list(plan, "add") {
+	add := list(plan, "add")
+	indices := make([]int, 0, len(add))
+	added := make(map[int]bool, len(add))
+	for _, key := range add {
 		id := val(key)
 		if !chosen[id] || keep[id] {
 			return nil
 		}
-		if !slices.Contains(indices, saved[id]) {
-			indices = append(indices, saved[id])
+		if i := saved[id]; !added[i] {
+			added[i] = true
+			indices = append(indices, i)
 		}
 	}
 	return indices

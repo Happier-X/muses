@@ -153,7 +153,12 @@ func recLetters(value string) string {
 		return -1
 	}, value)
 }
-func recName(value string) string { return recLetters(recBrackets.ReplaceAllString(value, "")) }
+func recName(value string) string {
+	if strings.ContainsAny(value, "（([") {
+		value = recBrackets.ReplaceAllString(value, "")
+	}
+	return recLetters(value)
+}
 
 type recIdentity struct{ title, artist string }
 
@@ -163,20 +168,44 @@ func (a recIdentity) matches(b recIdentity) bool {
 	return a.title == b.title && recArtistMatch(a.artist, b.artist)
 }
 
-type recIndex map[string]map[string]bool
+// 大部分歌名只有一位歌手，出现同名的其他歌手时再建立集合。
+type recArtists struct {
+	first  string
+	others map[string]bool
+}
+type recIndex map[string]recArtists
 
 func (idx recIndex) add(id recIdentity) {
 	if id.title == "" {
 		return
 	}
-	if idx[id.title] == nil {
-		idx[id.title] = map[string]bool{}
+	artists, ok := idx[id.title]
+	if !ok {
+		idx[id.title] = recArtists{first: id.artist}
+	} else if artists.first != id.artist {
+		if artists.others == nil {
+			artists.others = make(map[string]bool)
+			idx[id.title] = artists
+		}
+		artists.others[id.artist] = true
 	}
-	idx[id.title][id.artist] = true
 }
 func (idx recIndex) contains(id recIdentity, strict bool) bool {
-	for a := range idx[id.title] {
-		if a == "" || id.artist == "" || a == id.artist || !strict && recArtistMatch(a, id.artist) {
+	artists, ok := idx[id.title]
+	if !ok {
+		return false
+	}
+	if artists.first == "" || id.artist == "" || artists.first == id.artist || artists.others[id.artist] || artists.others[""] {
+		return true
+	}
+	if strict {
+		return false
+	}
+	if recArtistMatch(artists.first, id.artist) {
+		return true
+	}
+	for a := range artists.others {
+		if recArtistMatch(a, id.artist) {
 			return true
 		}
 	}

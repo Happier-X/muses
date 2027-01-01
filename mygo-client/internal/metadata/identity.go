@@ -12,12 +12,16 @@ var artistSplit = regexp.MustCompile("(?i)[/、,&;|+]+|[[:space:]]+(?:feat[.]?|f
 var artistAlias = regexp.MustCompile("^([^()]+)[(]([^()]+)[)]$")
 
 func SongIdentity(text string) string {
+	return normalizedIdentity(norm.NFKC.String(text))
+}
+
+func normalizedIdentity(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r <= 0xffff && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
 			return unicode.ToLower(r)
 		}
 		return -1
-	}, norm.NFKC.String(text))
+	}, text)
 }
 
 type aliases [2]string
@@ -36,19 +40,27 @@ func artistLanguage(s string) int {
 }
 
 func artistsOf(text string) []aliases {
+	text = norm.NFKC.String(text)
+	parts := []string{text}
+	if strings.ContainsAny(text, "/、,&;|+ \t\n\r\v\f") {
+		parts = artistSplit.Split(text, -1)
+	}
 	var artists []aliases
-	for _, raw := range artistSplit.Split(norm.NFKC.String(text), -1) {
-		name := SongIdentity(raw)
+	for _, raw := range parts {
+		name := normalizedIdentity(raw)
 		if name == "" {
 			continue
 		}
 		pair := aliases{name, ""}
-		if parts := artistAlias.FindStringSubmatch(strings.TrimSpace(raw)); parts != nil {
-			a, b := artistLanguage(parts[1]), artistLanguage(parts[2])
-			if a == 1 && b == 2 || a == 2 && b == 1 {
-				pair = aliases{SongIdentity(parts[1]), SongIdentity(parts[2])}
-				if pair[0] > pair[1] {
-					pair[0], pair[1] = pair[1], pair[0]
+		if strings.Contains(raw, "(") {
+			parts := artistAlias.FindStringSubmatch(strings.TrimSpace(raw))
+			if parts != nil {
+				a, b := artistLanguage(parts[1]), artistLanguage(parts[2])
+				if a == 1 && b == 2 || a == 2 && b == 1 {
+					pair = aliases{normalizedIdentity(parts[1]), normalizedIdentity(parts[2])}
+					if pair[0] > pair[1] {
+						pair[0], pair[1] = pair[1], pair[0]
+					}
 				}
 			}
 		}
@@ -61,9 +73,16 @@ func artistsOf(text string) []aliases {
 
 // 每位歌手只能配对一次。双语别名有多个候选时，允许调整之前的配对。
 func SameArtists(left, right string) bool {
-	a, b := artistsOf(left), artistsOf(right)
+	a := artistsOf(left)
+	if left == right {
+		return len(a) != 0
+	}
+	b := artistsOf(right)
 	if len(a) == 0 || len(a) != len(b) {
 		return false
+	}
+	if len(a) == 1 {
+		return slices.Contains(b[0][:], a[0][0]) || a[0][1] != "" && slices.Contains(b[0][:], a[0][1])
 	}
 	owners := make([]int, len(b))
 	var match func(int, []bool) bool
@@ -80,8 +99,10 @@ func SameArtists(left, right string) bool {
 		}
 		return false
 	}
+	seen := make([]bool, len(b))
 	for i := range a {
-		if !match(i, make([]bool, len(b))) {
+		clear(seen)
+		if !match(i, seen) {
 			return false
 		}
 	}

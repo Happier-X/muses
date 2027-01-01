@@ -67,11 +67,28 @@ func (p *recProfile) own(row recLibrarySong) {
 	}
 }
 func recTop(counts map[string]int, limit int, format string) []string {
-	keys := slices.Sorted(maps.Keys(counts))
-	slices.SortStableFunc(keys, func(a, b string) int { return counts[b] - counts[a] })
-	keys = keys[:min(limit, len(keys))]
-	for i, k := range keys {
-		keys[i] = fmt.Sprintf(format, k, counts[k])
+	// 只维护提示词中需要的名次，同次数仍按名称升序。
+	type entry struct {
+		name  string
+		count int
+	}
+	limit = min(limit, len(counts))
+	if limit <= 0 {
+		return nil
+	}
+	top := make([]entry, 0, limit)
+	for name, count := range counts {
+		i := len(top)
+		for i > 0 && (count > top[i-1].count || count == top[i-1].count && name < top[i-1].name) {
+			i--
+		}
+		if i < limit {
+			top = slices.Insert(top[:min(len(top), limit-1)], i, entry{name, count})
+		}
+	}
+	keys := make([]string, len(top))
+	for i, k := range top {
+		keys[i] = fmt.Sprintf(format, k.name, k.count)
 	}
 	return keys
 }
@@ -84,7 +101,7 @@ func recDisplay(title, artist string) string {
 func makeRecProfile(library map[string]recLibrarySong) recProfile {
 	p := recProfile{count: len(library), owned: recIndex{}, recent: recIndex{}, known: map[string]bool{}, weights: map[string]float64{}}
 	artists, albums, sources := map[string]int{}, map[string]int{}, map[string]int{}
-	samples := map[string]bool{}
+	samples := make(map[string]bool, len(library))
 	for _, row := range library {
 		p.own(row)
 		if knownRecArtist(row.artist) {
@@ -108,11 +125,18 @@ func makeRecProfile(library map[string]recLibrarySong) recProfile {
 			samples[recDisplay(row.title, row.artist)] = true
 		}
 	}
+	// 蓄水池抽样让每个不同的展示名等概率入选，不保留整份曲库切片。
+	p.samples = make([]string, 0, min(len(samples), 60))
+	seen := 0
 	for k := range samples {
-		p.samples = append(p.samples, k)
+		seen++
+		if len(p.samples) < 60 {
+			p.samples = append(p.samples, k)
+		} else if i := rand.IntN(seen); i < 60 {
+			p.samples[i] = k
+		}
 	}
 	rand.Shuffle(len(p.samples), func(i, j int) { p.samples[i], p.samples[j] = p.samples[j], p.samples[i] })
-	p.samples = p.samples[:min(len(p.samples), 60)]
 	p.artists = recTop(artists, 30, "%s(%d)")
 	p.albums = recTop(albums, 12, "%s(%d)")
 	p.sources = recTop(sources, 3, "%s %d 首")
@@ -269,7 +293,10 @@ func readRecProfile(ctx context.Context) (recProfile, []recDownload, error) {
 func (p recProfile) withPool(pool recommendationPool) recProfile {
 	p.owned = maps.Clone(p.owned)
 	for k, v := range p.owned {
-		p.owned[k] = maps.Clone(v)
+		if v.others != nil {
+			v.others = maps.Clone(v.others)
+			p.owned[k] = v
+		}
 	}
 	p.weights = maps.Clone(p.weights)
 	var liked []string
